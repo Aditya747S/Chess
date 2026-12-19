@@ -1,0 +1,1021 @@
+/* Flat modern desktop workbench shell — driven by semantic --ui-* tokens. */
+
+.workbench {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+  color: var(--ui-ink);
+  background: var(--ui-canvas);
+  font-family: var(--ui-font);
+  font-size: 0.6875rem;
+}
+
+/* ---------- Title Bar ---------- */
+
+.titleBar {
+  position: relative;
+  z-index: 20;
+  flex: none;
+  display: flex;
+  align-items: center;
+  height: 32px;
+  background: var(--ui-chrome);
+  border-bottom: 1px solid var(--ui-border);
+  user-select: none;
+}
+
+.orbArea {
+  display: flex;
+  align-items: center;
+  height: 100%;
+  padding-left: 8px;
+  gap: 3px;
+}
+
+.orbButton {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid transparent;
+  transition:
+    background 100ms ease,
+    border-color 100ms ease;
+}
+
+.orbButton img {
+  display: block;
+  width: 21px;
+  height: 21px;
+}
+
+.orbButton:hover {
+  background: var(--ui-hover);
+  border-color: var(--ui-border);
+}
+
+.quickAccess {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 100%;
+  margin-left: 6px;
+  padding-left: 6px;
+  border-left: 1px solid var(--ui-border-subtle);
+}
+
+.quickButton {
+  color: var(--ui-ink-muted) !important;
+  border-radius: var(--ui-radius-sm) !important;
+  width: 26px !important;
+  height: 24px !important;
+  min-width: 24px !important;
+  min-height: 24px !important;
+  border: 1px solid transparent !important;
+}
+
+.quickButton:hover {
+  color: var(--ui-ink) !important;
+  background: var(--ui-hover) !important;
+}
+
+.titleCenter {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.appTitle {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--ui-ink);
+  letter-spacing: 0.01em;
+}
+
+.appSubtitle {
+  font-size: 0.71875rem;
+  font-weight: 400;
+  color: var(--ui-ink-muted);
+}
+
+.windowButtons {
+  display: flex;
+  align-self: stretch;
+  margin-left: auto;
+}
+
+.windowButton {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ui-ink-muted);
+  cursor: pointer;
+  transition:
+    background 100ms ease,
+    color 100ms ease;
+}
+
+.windowButton svg {
+  width: 11px;
+  height: 11px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.25;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.windowButton:hover {
+  background: var(--ui-hover);
+  color: var(--ui-ink);
+}
+
+.closeButton:hover {
+  color: #ffffff;
+  background: var(--ui-danger);
+}
+
+/* ---------- Flat Modern Ribbon ---------- */
+
+.ribbon {
+  position: relative;
+  z-index: 15;
+  flex: none;
+  background: var(--ui-surface);
+  border-bottom: 1px solid var(--ui-border);
+  user-select: none;
+}
+
+.ribbonTabs {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 40px;
+  padding: 3px 10px 0;
+  background: var(--ui-chrome);
+  border-bottom: 1px solid var(--ui-border);
+}
+
+.ribbonTab {
+  flex: none;
+  height: 36px;
+  padding: 0 18px;
+  border: 1px solid transparent;
+  border-bottom: 2px solid transparent;
+  border-radius: var(--ui-radius-sm) var(--ui-radius-sm) 0 0;
+  background: transparent;
+  color: var(--ui-ink-muted);
+  font-family: inherit;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 32px;
+  cursor: pointer;
+  transition:
+    background 100ms ease,
+    color 100ms ease;
+}
+
+.ribbonTab:hover {
+  color: var(--ui-ink);
+  background: var(--ui-hover);
+}
+
+.ribbonTab[data-active="true"] {
+  position: relative;
+  z-index: 1;
+  margin-bottom: -1px;
+  padding-bottom: 1px;
+  border-color: var(--ui-border);
+  border-bottom-color: var(--ui-surface);
+  background: var(--ui-surface);
+  color: var(--ui-accent-ink);
+  font-weight: 600;
+  box-shadow: inset 0 2px 0 var(--ui-accent);
+}
+
+.ribbonTabsSpacer {
+  flex: 1;
+}
+
+.ribbonStyleBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  align-self: center;
+  height: 28px;
+  padding: 0 11px;
+  margin-right: 2px;
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--ui-ink-muted);
+  font-family: inherit;
+  font-size: 0.78125rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background 100ms ease,
+    color 100ms ease;
+}
+
+.ribbonStyleBtn:hover {
+  background: var(--ui-hover);
+  color: var(--ui-ink);
+}
+
+.ribbonHelpBtn {
+  display: grid;
+  place-items: center;
+  align-self: center;
+  width: 22px;
+  height: 22px;
+  margin-left: 2px;
+  padding: 0;
+  border: 1px solid var(--ui-border);
+  border-radius: 50%;
+  background: var(--ui-surface);
+  color: var(--ui-ink-muted);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    background 100ms ease,
+    color 100ms ease;
+}
+
+.ribbonHelpBtn:hover {
+  background: var(--ui-hover);
+  color: var(--ui-ink);
+}
+
+.ribbonCollapse {
+  display: grid;
+  place-items: center;
+  align-self: center;
+  width: 22px;
+  height: 22px;
+  margin-left: 3px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--ui-ink-muted);
+  cursor: pointer;
+  transition:
+    background 100ms ease,
+    color 100ms ease;
+}
+
+.ribbonCollapse:hover {
+  background: var(--ui-hover);
+  color: var(--ui-ink);
+}
+
+.ribbonCollapse svg {
+  width: 11px;
+  height: 11px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* height:auto + padding keeps horizontal scrollbar clear of labels */
+.ribbonPanel {
+  display: flex;
+  align-items: stretch;
+  gap: 0;
+  height: auto;
+  min-height: 120px;
+  padding: 7px 12px;
+  background: var(--ui-surface);
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-gutter: stable;
+}
+
+.ribbonGroup {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 3px 16px;
+  border-right: 1px solid var(--ui-border-subtle);
+}
+
+.ribbonGroup:last-child {
+  border-right: 0;
+}
+
+.ribbonGroupBody {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 84px;
+}
+
+.ribbonGroupLabel {
+  padding-top: 4px;
+  text-align: center;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--ui-ink-subtle);
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.ribbonSplit {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  min-width: 62px;
+  height: 82px;
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius-md);
+  background: transparent;
+  overflow: hidden;
+  transition:
+    background 110ms ease,
+    border-color 110ms ease;
+}
+
+.ribbonSplit:hover {
+  border-color: var(--ui-border);
+  background: var(--ui-hover);
+}
+
+.ribbonSplit[data-active] {
+  border-color: var(--ui-accent-border);
+  background: var(--ui-accent-soft);
+}
+
+.ribbonSplitTop {
+  flex: 1 1 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 8px 2px;
+  border: none;
+  background: transparent;
+  color: var(--ui-ink);
+  cursor: pointer;
+}
+
+.ribbonSplitTop:hover {
+  background: var(--ui-active);
+}
+
+.ribbonSplitDivider {
+  height: 1px;
+  margin: 0 6px;
+  background: var(--ui-border);
+}
+
+.ribbonSplitBottom {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 6px 4px;
+  border: none;
+  background: transparent;
+  color: var(--ui-ink);
+  cursor: pointer;
+}
+
+.ribbonSplitBottom:hover {
+  background: var(--ui-active);
+}
+
+.ribbonBig {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 4px;
+  min-width: 74px;
+  max-width: 108px;
+  height: 82px;
+  padding: 4px 5px 3px;
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--ui-ink);
+  font-family: inherit;
+  font-size: 0.78125rem;
+  font-weight: 500;
+  line-height: 1.12;
+  cursor: pointer;
+  transition:
+    background 100ms ease,
+    border-color 100ms ease,
+    color 100ms ease;
+}
+
+.ribbonBigIcon {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  color: var(--ui-accent);
+  flex: none;
+}
+
+.ribbonBigIcon[data-flat] {
+  width: 38px;
+  height: 38px;
+  color: var(--icon-accent, var(--ui-accent));
+}
+
+:global([data-mantine-color-scheme="dark"]) .ribbonBigIcon[data-flat],
+:global([data-mantine-color-scheme="dark"]) .ribbonSmallIcon {
+  color: color-mix(in srgb, var(--icon-accent, #5ea3f2) 72%, #ffffff);
+}
+
+.ribbonBig:hover:not(:disabled) {
+  background: var(--ui-hover);
+  color: var(--ui-ink);
+}
+
+.ribbonBig:active:not(:disabled) {
+  background: var(--ui-active);
+}
+
+.ribbonBig[data-active="true"],
+.ribbonSmall[data-active="true"] {
+  border-color: var(--ui-accent-border);
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent-ink);
+}
+
+.ribbonBig:disabled,
+.ribbonSmall:disabled,
+.ribbonCheck:disabled {
+  opacity: 0.55;
+  color: var(--ui-ink-subtle);
+  cursor: default;
+}
+
+.ribbonBigLabel {
+  display: block;
+  max-width: 100px;
+  text-align: center;
+  text-wrap: balance;
+}
+
+.ribbonSmallList {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 2px;
+  height: 82px;
+}
+
+.ribbonSmall {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 5px 0 4px;
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--ui-ink);
+  font-family: inherit;
+  font-size: 0.78125rem;
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background 100ms ease,
+    border-color 100ms ease,
+    color 100ms ease;
+}
+
+.ribbonSmallIcon {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  color: var(--icon-accent, var(--ui-accent));
+}
+
+.ribbonSmallIcon svg {
+  flex: none;
+  color: currentColor;
+}
+
+.ribbonSmall:hover:not(:disabled) {
+  background: var(--ui-hover);
+  color: var(--ui-ink);
+}
+
+.ribbonCheckGrid {
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(3, 26px);
+  column-gap: 10px;
+  row-gap: 2px;
+  align-content: center;
+  height: 82px;
+}
+
+.ribbonCheck {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 5px 0 4px;
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--ui-ink);
+  font-family: inherit;
+  font-size: 0.78125rem;
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 100ms ease;
+}
+
+.ribbonCheck:hover:not(:disabled) {
+  background: var(--ui-hover);
+}
+
+.ribbonCheckBox {
+  display: inline-grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border-radius: var(--ui-radius-xs);
+  border: 1px solid var(--ui-border);
+  background: var(--ui-input);
+  color: var(--ui-accent);
+  font-size: 0.625rem;
+  line-height: 1;
+  flex: none;
+}
+
+.ribbonCheckBox[data-checked="true"] {
+  background: var(--ui-accent);
+  border-color: var(--ui-accent);
+  color: #ffffff;
+  font-weight: 700;
+}
+
+/* ---------- Workspace ---------- */
+
+.workspace {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  background: transparent;
+}
+
+.boardPane {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.pageBackdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 11;
+  background: rgba(15, 23, 42, 0.36);
+}
+
+:global([data-mantine-color-scheme="dark"]) .pageBackdrop {
+  background: rgba(0, 0, 0, 0.58);
+}
+
+.pagePane {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 12;
+  width: min(1080px, calc(100% - 48px));
+  height: min(740px, calc(100% - 40px));
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--ui-surface-subtle);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-lg);
+  box-shadow: var(--ui-shadow-modal);
+}
+
+.pagePane[data-maximized="true"] {
+  top: 8px;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  transform: none;
+  width: auto;
+  height: auto;
+  border-radius: var(--ui-radius-md);
+}
+
+.pagePane[data-minimized="true"] {
+  display: none;
+}
+
+@media (max-width: 900px) {
+  .pagePane {
+    top: 6px;
+    left: 6px;
+    right: 6px;
+    bottom: 6px;
+    transform: none;
+    width: auto;
+    height: auto;
+    border-radius: var(--ui-radius-md);
+  }
+}
+
+.pagePaneHeader {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 42px;
+  padding: 0 8px 0 14px;
+  background: var(--ui-chrome);
+  border-bottom: 1px solid var(--ui-border);
+  user-select: none;
+}
+
+.pagePaneTitle {
+  font-size: 0.78125rem;
+  font-weight: 600;
+  color: var(--ui-ink);
+  white-space: nowrap;
+  margin-right: 4px;
+}
+
+.pagePaneNav {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.pagePaneNav::-webkit-scrollbar {
+  display: none;
+}
+
+.pagePaneNavBtn {
+  flex: none;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--ui-ink-muted);
+  font-family: inherit;
+  font-size: 0.75rem;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background 100ms ease,
+    color 100ms ease;
+}
+
+.pagePaneNavBtn:hover {
+  background: var(--ui-hover);
+  color: var(--ui-ink);
+}
+
+.pagePaneNavBtn[data-active="true"] {
+  background: var(--ui-accent-soft);
+  border-color: var(--ui-accent-border);
+  color: var(--ui-accent-ink);
+  font-weight: 600;
+}
+
+.pagePaneSpacer {
+  flex: 1;
+}
+
+.pageWindowControls {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.pageWinBtn {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--ui-ink-muted);
+  cursor: pointer;
+  transition:
+    background 100ms ease,
+    color 100ms ease;
+}
+
+.pageWinBtn:hover {
+  background: var(--ui-hover);
+  color: var(--ui-ink);
+}
+
+.pageWinClose:hover {
+  background: var(--ui-danger);
+  color: #ffffff;
+}
+
+.pageMinimizedBar {
+  position: absolute;
+  right: 14px;
+  bottom: 12px;
+  z-index: 14;
+  display: inline-flex;
+  align-items: stretch;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface);
+  box-shadow: var(--ui-shadow-popover);
+  overflow: hidden;
+}
+
+.pageMinimizedRestore {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  padding: 0 12px;
+  border: 0;
+  background: transparent;
+  color: var(--ui-ink);
+  font-family: inherit;
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 100ms ease;
+}
+
+.pageMinimizedRestore:hover {
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent-ink);
+}
+
+.pageMinimizedClose {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  padding: 0;
+  border: 0;
+  border-left: 1px solid var(--ui-border-subtle);
+  background: transparent;
+  color: var(--ui-ink-muted);
+  cursor: pointer;
+  transition:
+    background 100ms ease,
+    color 100ms ease;
+}
+
+.pageMinimizedClose:hover {
+  background: var(--ui-danger-soft);
+  color: var(--ui-danger);
+}
+
+.pagePaneBody {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+}
+
+/* ---------- Status Bar ---------- */
+
+.statusBar {
+  flex: none;
+  z-index: 20;
+  display: flex;
+  align-items: stretch;
+  height: 24px;
+  background: var(--ui-chrome);
+  border-top: 1px solid var(--ui-border);
+  color: var(--ui-ink-muted);
+  font-size: 0.71875rem;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+
+.statusItem {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 10px;
+  border-right: 1px solid var(--ui-border-subtle);
+  white-space: nowrap;
+}
+
+.statusTabs {
+  display: flex;
+  align-items: center;
+  flex: 0 1 38vw;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.statusTabs::-webkit-scrollbar {
+  display: none;
+}
+
+.statusTab {
+  display: flex;
+  align-items: center;
+  flex: 0 1 170px;
+  min-width: 70px;
+  height: 22px;
+  border-right: 1px solid var(--ui-border-subtle);
+}
+
+.statusTab:hover {
+  background: var(--ui-accent-soft);
+}
+
+.statusTabButton {
+  all: unset;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+  padding: 0 9px;
+  color: var(--ui-ink-muted);
+  cursor: pointer;
+  font: inherit;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.statusTabButton:hover {
+  color: var(--ui-ink);
+}
+
+.statusTabButton:focus-visible {
+  position: relative;
+  z-index: 1;
+  outline: 2px solid var(--ui-accent);
+  outline-offset: -2px;
+}
+
+.statusTabActive {
+  background: var(--ui-accent-soft);
+}
+
+.statusTabActive .statusTabButton {
+  color: var(--ui-accent-ink);
+  font-weight: 600;
+}
+
+.statusTabClose {
+  all: unset;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin-right: 2px;
+  border-radius: var(--ui-radius-sm);
+  color: var(--ui-ink-muted);
+  cursor: pointer;
+}
+
+.statusTabClose:hover {
+  color: var(--ui-danger);
+  background: var(--ui-danger-soft);
+}
+
+.statusTabClose:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: -2px;
+}
+
+.statusSpacer {
+  flex: 1;
+}
+
+.statusBrand {
+  border-right: 0;
+  color: var(--ui-ink);
+  font-weight: 600;
+}
+
+/* ---------- Open Tabs Dropdown Rows ---------- */
+
+.tabRow {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: var(--ui-radius-sm);
+  padding: 1px 3px 1px 1px;
+}
+
+.tabRow:hover {
+  background: var(--ui-accent-soft);
+}
+
+.tabRowBtn {
+  all: unset;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 8px;
+  border-radius: var(--ui-radius-sm);
+  font-size: 0.78125rem;
+  font-weight: 500;
+  color: var(--ui-ink);
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tabRowBtn:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: -2px;
+}
+
+.tabRowBtnActive {
+  font-weight: 600;
+  color: var(--ui-accent-ink);
+}
+
+.tabRowClose {
+  all: unset;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--ui-radius-sm);
+  color: var(--ui-ink-muted);
+  cursor: pointer;
+  transition:
+    background 100ms ease,
+    color 100ms ease;
+}
+
+.tabRowClose:hover:not(:disabled) {
+  background: var(--ui-danger-soft);
+  color: var(--ui-danger);
+}
+
+.tabRowClose:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: -2px;
+}
+
+/* Responsive tightening on narrower windows */
+@media (max-width: 1100px) {
+  .ribbonGroup {
+    padding: 2px 7px;
+  }
+
+  .appSubtitle {
+    display: none;
+  }
+}

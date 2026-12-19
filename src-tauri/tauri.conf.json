@@ -1,0 +1,98 @@
+{
+  "bundle": {
+    "active": true,
+    "category": "BoardGame",
+    "copyright": "",
+    "windows": {
+      "certificateThumbprint": null,
+      "digestAlgorithm": "sha256",
+      "timestampUrl": ""
+    },
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "linux": {
+      "deb": {
+        "depends": []
+      },
+      "appimage": {
+        "bundleMediaFramework": true
+      }
+    },
+    "publisher": "Aditya Sharma",
+    "shortDescription": "Chess GUI",
+    "longDescription": "A desktop chess GUI for game analysis, play, opening books, databases, and training.",
+    "macOS": {
+      "entitlements": "Entitlements.plist",
+      "exceptionDomain": "",
+      "frameworks": [],
+      "providerShortName": null,
+      "signingIdentity": "-"
+    },
+    "resources": {
+      "../sound/": "sound/",
+      "../aixchess.duckdb_extension": "aixchess.duckdb_extension",
+      "resources/vision/": "vision/"
+    },
+    "targets": "all",
+    "createUpdaterArtifacts": false
+  },
+  "build": {
+    "beforeDevCommand": "pnpm prepare:aix-extension && pnpm start-vite",
+    "beforeBuildCommand": "pnpm prepare:aix-extension && pnpm build-vite",
+    "frontendDist": "../dist",
+    "devUrl": "http://localhost:1420"
+  },
+  "productName": "Chess",
+  "mainBinaryName": "chess",
+  "identifier": "app.chess.desktop",
+  "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": [
+          "chess"
+        ]
+      }
+    },
+    "cli": {
+      "args": [
+        {
+          "name": "file",
+          "index": 1,
+          "takesValue": true
+        }
+      ]
+    },
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDdGOTBFNjg2MzFGM0RDODUKUldTRjNQTXhodWFRZjc2MTNVeXRONGJkRjdGUXlCeW1MSlZESUczT0U4eE5hKzBmY3M2S0U2L0oK",
+      "endpoints": []
+    }
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [
+      {
+        "title": "Chess",
+        "visible": false,
+        "decorations": true,
+        "width": 1440,
+        "height": 900,
+        "minWidth": 1024,
+        "minHeight": 680
+      }
+    ],
+    "security": {
+      "assetProtocol": {
+        "scope": [
+          "**"
+        ],
+        "enable": true
+      },
+      "csp": null
+    }
+  }
+}

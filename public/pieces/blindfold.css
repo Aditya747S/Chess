@@ -1,0 +1,6 @@
+/* Blindfold piece set: hides all rendered piece images while keeping the board fully interactive. */
+piece,
+.cg-wrap piece {
+  background-image: none !important;
+  opacity: 0 !important;
+}

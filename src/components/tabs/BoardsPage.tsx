@@ -1,0 +1,871 @@
+import { DragDropContext, Draggable, Droppable } from "@hello-pangea/dnd";
+import { ActionIcon, Box, Divider, Group, ScrollArea, Stack, Tabs, Text } from "@mantine/core";
+import { useElementSize, useHotkeys } from "@mantine/hooks";
+import { IconPlus, IconX } from "@tabler/icons-react";
+import { useAtom, useAtomValue, useSetAtom, useStore } from "jotai";
+import { startTransition, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { Mosaic, MosaicWindow, type MosaicBranch, type MosaicNode } from "react-mosaic-component";
+import { useStore as useZustandStore } from "zustand";
+import { match } from "ts-pattern";
+import { commands } from "@/bindings";
+import {
+  activeTabAtom,
+  isCompactLayoutAtom,
+  materialDisplayAtom,
+  enginesAtom,
+  currentPlayersAtom,
+  showMaterialAtom,
+  showEvalBarAtom,
+  showTabBarAtom,
+  tabsAtom,
+} from "@/state/atoms";
+import { keyMapAtom } from "@/state/keybinds";
+import { createDebouncedSessionStorage } from "@/state/store/debouncedStorage";
+import { createTreeStore } from "@/state/store/tree";
+import { getMaterialDiff } from "@/utils/chess";
+import type { Engine } from "@/utils/engines";
+import {
+  showClockDockAtom,
+  showGameSetupDockAtom,
+  showMoveControlsDockAtom,
+  showEvalPanelAtom,
+  analysisBoardOpenAtom,
+  explainMovesOpenAtom,
+  fullscreenBoardModeAtom,
+  clockStyleAtom,
+  workbenchActiveEngineAtom,
+} from "@/state/workbench";
+import { createTab, genID, isPersistentGameOrigin, type Tab } from "@/utils/tabs";
+import type { TreeState } from "@/utils/treeReducer";
+import { unwrap } from "@/utils/unwrap";
+import BoardAnalysis from "../boards/BoardAnalysis";
+import BoardGame from "../boards/BoardGame";
+import ShowMaterial from "../common/ShowMaterial";
+import { TreeStateContext, TreeStateProvider } from "../common/TreeStateContext";
+import Puzzles from "../puzzles/Puzzles";
+import { ClocksDock } from "../workbench/ClocksDock";
+import { EvalHistoryChart } from "../workbench/EvalHistoryChart";
+import { EvalBarPanel } from "../workbench/EvalBarPanel";
+import { AnalysisBoardDock } from "../workbench/AnalysisBoardPanel";
+import { BoardTab } from "./BoardTab";
+import ConfirmChangesModal from "./ConfirmChangesModal";
+import NewTabHome from "./NewTabHome";
+
+import "react-mosaic-component/react-mosaic-component.css";
+
+import "@/styles/react-mosaic.css";
+import { platform } from "@tauri-apps/plugin-os";
+import { atomWithStorage } from "jotai/utils";
+import classes from "./BoardsPage.module.css";
+
+type ViewId = "left" | "explainMoves" | "analysisBoard" | "clocks" | "topRight" | "bottomRight" | "material" | "evalChart" | "evalBarWhite" | "evalBarBlack";
+const EMPTY_ENGINES: Engine[] = [];
+
+function hasView(node: MosaicNode<ViewId> | null, id: ViewId): boolean {
+  if (node === null) return false;
+  if (typeof node === "string") return node === id;
+  return hasView(node.first, id) || hasView(node.second, id);
+}
+
+function filterViews(
+  node: MosaicNode<ViewId> | null,
+  visible: Set<ViewId>,
+): MosaicNode<ViewId> | null {
+  if (node === null) return null;
+  if (typeof node === "string") return visible.has(node) ? node : null;
+  const first = filterViews(node.first, visible);
+  const second = filterViews(node.second, visible);
+  if (first === null) return second;
+  if (second === null) return first;
+  return { ...node, first, second };
+}
+
+function addBesideBoard(node: MosaicNode<ViewId>, id: ViewId): MosaicNode<ViewId> {
+  if (id === "explainMoves") return addExplainMovesLeftOfBoard(node);
+  if (id === "analysisBoard") return addAnalysisBoardBeside(node);
+  if (id === "evalBarWhite" || id === "evalBarBlack") {
+    return addEvalBarBesideBoard(node, id);
+  }
+  if (node === "left") {
+    return { direction: "row", first: node, second: id, splitPercentage: 70 };
+  }
+  if (typeof node === "string") return node;
+  const firstHasBoard = hasView(node.first, "left");
+  const secondHasBoard = hasView(node.second, "left");
+  if (firstHasBoard && !secondHasBoard) {
+    if (node.first === "left") {
+      return {
+        ...node,
+        second: { direction: "column", first: node.second, second: id, splitPercentage: 75 },
+      };
+    }
+    return { ...node, first: addBesideBoard(node.first, id) };
+  }
+  if (secondHasBoard && !firstHasBoard) {
+    if (node.second === "left") {
+      return {
+        ...node,
+        first: { direction: "column", first: node.first, second: id, splitPercentage: 75 },
+      };
+    }
+    return { ...node, second: addBesideBoard(node.second, id) };
+  }
+  return node;
+}
+
+function addExplainMovesLeftOfBoard(node: MosaicNode<ViewId>): MosaicNode<ViewId> {
+  if (node === "left") return { direction: "row", first: "explainMoves", second: "left", splitPercentage: 30 };
+  if (typeof node === "string") return node;
+  if (hasView(node.first, "left")) {
+    return {
+      ...node,
+      first:
+        node.first === "left"
+          ? { direction: "row", first: "explainMoves", second: "left", splitPercentage: 34 }
+          : addExplainMovesLeftOfBoard(node.first),
+    };
+  }
+  if (hasView(node.second, "left")) {
+    return {
+      ...node,
+      second:
+        node.second === "left"
+          ? { direction: "row", first: "explainMoves", second: "left", splitPercentage: 34 }
+          : addExplainMovesLeftOfBoard(node.second),
+    };
+  }
+  return node;
+}
+
+function addAnalysisBoardBeside(node: MosaicNode<ViewId>): MosaicNode<ViewId> {
+  if (node === "left") return { direction: "row", first: "left", second: "analysisBoard", splitPercentage: 67 };
+  if (typeof node === "string") return node;
+  if (hasView(node.first, "left")) return { ...node, first: addAnalysisBoardBeside(node.first) };
+  if (hasView(node.second, "left")) return { ...node, second: addAnalysisBoardBeside(node.second) };
+  return node;
+}
+
+function addEvalBarBesideBoard(node: MosaicNode<ViewId>, id: ViewId): MosaicNode<ViewId> {
+  if (node === "left") {
+    return { direction: "row", first: node, second: id, splitPercentage: 86 };
+  }
+  if (typeof node === "string") return node;
+
+  if (
+    node.direction === "row" &&
+    node.first === "left" &&
+    (node.second === "evalBarWhite" || node.second === "evalBarBlack")
+  ) {
+    return {
+      direction: "row",
+      first: "left",
+      second: {
+        direction: "row",
+        first: node.second,
+        second: id,
+        splitPercentage: 50,
+      },
+      splitPercentage: 74,
+    };
+  }
+
+  const firstHasBoard = hasView(node.first, "left");
+  const secondHasBoard = hasView(node.second, "left");
+  if (firstHasBoard && !secondHasBoard) return { ...node, first: addEvalBarBesideBoard(node.first, id) };
+  if (secondHasBoard && !firstHasBoard) return { ...node, second: addEvalBarBesideBoard(node.second, id) };
+  return node;
+}
+
+function completeVisibleLayout(
+  node: MosaicNode<ViewId> | null,
+  visiblePanels: ViewId[],
+  verticalClock: boolean,
+): MosaicNode<ViewId> {
+  // Preserve the user's dragged/resized clock position if it is already placed in the layout.
+  const keepExistingClock = verticalClock && hasView(node, "clocks") && visiblePanels.includes("clocks");
+  const layoutPanels =
+    verticalClock && !keepExistingClock ? visiblePanels.filter((id) => id !== "clocks") : visiblePanels;
+  let layout = filterViews(node, new Set(["left", ...layoutPanels])) ?? "left";
+  for (const id of layoutPanels) {
+    if (!hasView(layout, id)) layout = addBesideBoard(layout, id);
+  }
+  if (verticalClock && !keepExistingClock && visiblePanels.includes("clocks")) {
+    layout = addNarrowClockBesideBoard(layout);
+  }
+  return layout;
+}
+
+function addNarrowClockBesideBoard(node: MosaicNode<ViewId>): MosaicNode<ViewId> {
+  if (node === "left") return { direction: "row", first: "left", second: "clocks", splitPercentage: 72 };
+  if (typeof node === "string") return node;
+  if (hasView(node.first, "left")) return { ...node, first: addNarrowClockBesideBoard(node.first) };
+  if (hasView(node.second, "left")) return { ...node, second: addNarrowClockBesideBoard(node.second) };
+  return node;
+}
+
+function DockWindow({
+  title,
+  path,
+  children,
+  onClose,
+  board = false,
+  narrow = false,
+}: {
+  title: string;
+  path: MosaicBranch[];
+  children: React.ReactNode;
+  onClose?: () => void;
+  board?: boolean;
+  narrow?: boolean;
+}) {
+  return (
+    <MosaicWindow<ViewId>
+      title={title}
+      path={path}
+      draggable={!board}
+      className={board ? classes.boardMosaicWindow : `${classes.panelMosaicWindow} ${narrow ? classes.evalBarMosaicWindow : ""}`}
+      renderToolbar={(_props, draggable) => (
+        <div
+          className={`${draggable ? "draggable" : ""} ${
+            board ? classes.boardMosaicToolbar : classes.panelMosaicToolbar
+          }`}
+        >
+          {!board && (
+            <>
+              <span className={classes.dockTitleText}>{title}</span>
+              <ActionIcon
+                className={classes.panelClose}
+                size={22}
+                variant="subtle"
+                aria-label={`Hide ${title}`}
+                title={`Hide ${title}`}
+                onMouseDown={(event) => event.stopPropagation()}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onClose?.();
+                }}
+              >
+                <IconX size={14} />
+              </ActionIcon>
+            </>
+          )}
+        </div>
+      )}
+    >
+      {children}
+    </MosaicWindow>
+  );
+}
+
+function MaterialBalancePanel() {
+  const store = useContext(TreeStateContext)!;
+  const currentNode = useZustandStore(store, (state) => state.currentNode());
+  const materialDisplay = useAtomValue(materialDisplayAtom);
+
+  if (!currentNode?.fen) {
+    return (
+      <Text p="sm" size="sm" c="dimmed">
+        No position is available.
+      </Text>
+    );
+  }
+
+  const materialDiff = getMaterialDiff(currentNode.fen)?.diff ?? 0;
+
+  return (
+    <Stack p="sm" gap="sm" aria-label="Material balance">
+      <Text size="xs" c="dimmed">Current material balance</Text>
+      {materialDisplay === "none" ? (
+        <Text size="sm" c="dimmed">Material display is disabled in Settings.</Text>
+      ) : (
+        <Text size="sm" fw={600}>
+          {materialDiff === 0
+            ? "Material is even"
+            : `${materialDiff > 0 ? "White" : "Black"} ahead by ${Math.abs(materialDiff)}`}
+        </Text>
+      )}
+      <Group justify="space-between" wrap="nowrap">
+        <Text size="sm" fw={600}>White</Text>
+        <ShowMaterial fen={currentNode.fen} color="white" mode={materialDisplay} />
+      </Group>
+      <Divider />
+      <Group justify="space-between" wrap="nowrap">
+        <Text size="sm" fw={600}>Black</Text>
+        <ShowMaterial fen={currentNode.fen} color="black" mode={materialDisplay} />
+      </Group>
+    </Stack>
+  );
+}
+
+function EvalHistoryPanel() {
+  const treeStore = useContext(TreeStateContext)!;
+  const root = useZustandStore(treeStore, (state) => state.root);
+  const engines = useAtomValue(enginesAtom) ?? EMPTY_ENGINES;
+  return <EvalHistoryChart root={root} engines={engines} />;
+}
+
+const treeStorage = createDebouncedSessionStorage<TreeState>();
+
+export default function BoardsPage() {
+  const { t } = useTranslation();
+
+  const [tabs, setTabs] = useAtom(tabsAtom);
+  const [activeTab, setActiveTab] = useAtom(activeTabAtom);
+  const atomStore = useStore();
+  const [pendingClose, setPendingClose] = useState<string | null>(null);
+  const pendingTab = tabs.find((tab) => tab.value === pendingClose);
+
+  useEffect(() => {
+    if (tabs.length === 0) {
+      createTab({
+        tab: { name: t("Tab.NewTab"), type: "new" },
+        setTabs,
+        setActiveTab,
+      });
+    }
+  }, [tabs, setActiveTab, setTabs, t]);
+
+  const closeTab = useCallback(
+    async (value: string | null, forced?: boolean) => {
+      if (pendingClose && !forced) return;
+      if (value !== null) {
+        const tabs = atomStore.get(tabsAtom);
+        const activeTab = atomStore.get(activeTabAtom);
+        const closedTab = tabs.find((tab) => tab.value === value);
+        if (!closedTab) return;
+        if (!forced && closedTab.type === "analysis" && isPersistentGameOrigin(closedTab)) {
+          if (treeStorage.getItem(value)?.state?.dirty) {
+            setPendingClose(value);
+            return;
+          }
+        }
+        if (value === activeTab) {
+          const index = tabs.findIndex((tab) => tab.value === value);
+          if (tabs.length > 1) {
+            if (index === tabs.length - 1) {
+              startTransition(() => setActiveTab(tabs[index - 1].value));
+            } else {
+              startTransition(() => setActiveTab(tabs[index + 1].value));
+            }
+          } else {
+            startTransition(() => setActiveTab(null));
+          }
+        }
+        startTransition(() => setTabs((prev) => prev.filter((tab) => tab.value !== value)));
+        unwrap(await commands.killEngines(value));
+        await commands.abortGame(`${value}-game`);
+      }
+    },
+    [atomStore, pendingClose, setTabs, setActiveTab],
+  );
+
+  function selectTab(index: number) {
+    setActiveTab(tabs[Math.min(index, tabs.length - 1)].value);
+  }
+
+  function cycleTabs(reverse = false) {
+    const index = tabs.findIndex((tab) => tab.value === activeTab);
+    if (reverse) {
+      if (index === 0) {
+        setActiveTab(tabs[tabs.length - 1].value);
+      } else {
+        setActiveTab(tabs[index - 1].value);
+      }
+    } else {
+      if (index === tabs.length - 1) {
+        setActiveTab(tabs[0].value);
+      } else {
+        setActiveTab(tabs[index + 1].value);
+      }
+    }
+  }
+
+  const renameTab = useCallback(
+    (value: string, name: string) => {
+      setTabs((prev) =>
+        prev.map((tab) => {
+          if (tab.value === value) {
+            return { ...tab, name };
+          }
+          return tab;
+        }),
+      );
+    },
+    [setTabs],
+  );
+
+  const duplicateTab = useCallback(
+    (value: string) => {
+      const id = genID();
+      const tab = tabs.find((tab) => tab.value === value);
+      if (sessionStorage.getItem(value)) {
+        sessionStorage.setItem(id, sessionStorage.getItem(value) || "");
+      }
+
+      if (tab) {
+        setTabs((prev) => [
+          ...prev,
+          {
+            name: tab.name,
+            value: id,
+            type: tab.type,
+            gameOrigin: tab.gameOrigin,
+          },
+        ]);
+        startTransition(() => setActiveTab(id));
+      }
+    },
+    [tabs, setTabs, setActiveTab],
+  );
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return;
+    if (platform() !== "macos") return;
+
+    const handler = (e: KeyboardEvent) => {
+      if (e.metaKey && e.key.toLowerCase() === "w") {
+        e.preventDefault();
+        e.stopPropagation();
+        closeTab(activeTab);
+      }
+    };
+
+    window.addEventListener("keydown", handler, { capture: true });
+
+    return () => window.removeEventListener("keydown", handler, { capture: true });
+  }, [activeTab, closeTab]);
+
+  const keyMap = useAtomValue(keyMapAtom);
+  const showTabBar = useAtomValue(showTabBarAtom);
+
+  const handleSetActiveTab = useCallback(
+    (v: string) => {
+      startTransition(() => setActiveTab(v));
+    },
+    [setActiveTab],
+  );
+  useHotkeys([
+    ["alt+1", () => selectTab(0)],
+    ["ctrl+1", () => selectTab(0)],
+    ["alt+2", () => selectTab(1)],
+    ["ctrl+2", () => selectTab(1)],
+    ["alt+3", () => selectTab(2)],
+    ["ctrl+3", () => selectTab(2)],
+    ["alt+4", () => selectTab(3)],
+    ["ctrl+4", () => selectTab(3)],
+    ["alt+5", () => selectTab(4)],
+    ["ctrl+5", () => selectTab(4)],
+    ["alt+6", () => selectTab(5)],
+    ["ctrl+6", () => selectTab(5)],
+    ["alt+7", () => selectTab(6)],
+    ["ctrl+7", () => selectTab(6)],
+    ["alt+8", () => selectTab(7)],
+    ["ctrl+8", () => selectTab(7)],
+    ["alt+9", () => selectTab(tabs.length - 1)],
+    ["ctrl+9", () => selectTab(tabs.length - 1)],
+  ]);
+
+  return (
+    <Tabs
+      value={activeTab}
+      onChange={(v) => setActiveTab(v)}
+      keepMounted={false}
+      className={classes.tabsContainer}
+    >
+      {pendingTab && (
+        <ConfirmChangesModal
+          opened
+          tab={pendingTab}
+          getStore={() => {
+            const state = treeStorage.getItem(pendingTab.value)?.state;
+            return state && createTreeStore(undefined, state);
+          }}
+          onClose={() => setPendingClose(null)}
+          onConfirm={() => closeTab(pendingTab.value, true)}
+        />
+      )}
+      {/* Open tabs now live in the vertical left rail (and ribbon Tabs menu) so the chessboard keeps 100% vertical height. */}
+      {false && showTabBar && (
+        <ScrollArea scrollbarSize={6} className={classes.tabsHeader}>
+          <DragDropContext
+            onDragEnd={({ destination, source }) =>
+              destination?.index !== undefined &&
+              setTabs((prev) => {
+                const result = Array.from(prev);
+                const [removed] = result.splice(source.index, 1);
+                result.splice(destination.index, 0, removed);
+                return result;
+              })
+            }
+          >
+            <Droppable droppableId="droppable" direction="horizontal">
+              {(provided) => (
+                <div
+                  ref={provided.innerRef}
+                  {...provided.droppableProps}
+                  style={{ display: "flex" }}
+                >
+                  {tabs.map((tab, i) => (
+                    <Draggable key={tab.value} draggableId={tab.value} index={i}>
+                      {(provided) => (
+                        <div
+                          ref={provided.innerRef}
+                          {...provided.draggableProps}
+                          {...provided.dragHandleProps}
+                        >
+                          <BoardTab
+                            tab={tab}
+                            tabType={tab.type}
+                            setActiveTab={handleSetActiveTab}
+                            closeTab={closeTab}
+                            renameTab={renameTab}
+                            duplicateTab={duplicateTab}
+                            selected={activeTab === tab.value}
+                          />
+                        </div>
+                      )}
+                    </Draggable>
+                  ))}
+                  {provided.placeholder}
+                  <ActionIcon
+                    variant="default"
+                    radius={0}
+                    onClick={() =>
+                      createTab({
+                        tab: {
+                          name: t("Tab.NewTab"),
+                          type: "new",
+                        },
+                        setTabs,
+                        setActiveTab,
+                      })
+                    }
+                    classNames={{
+                      root: classes.newTab,
+                    }}
+                  >
+                    <IconPlus />
+                  </ActionIcon>
+                  <div className={classes.tabsFiller} />
+                </div>
+              )}
+            </Droppable>
+          </DragDropContext>
+        </ScrollArea>
+      )}
+      {tabs.map((tab) => (
+        <Tabs.Panel
+          key={tab.value}
+          value={tab.value}
+          h="100%"
+          w="100%"
+          pb="sm"
+          px="xs"
+          bg={
+            tab.type === "new" ? "light-dark(var(--mantine-color-gray-0), transparent)" : undefined
+          }
+        >
+          <TabSwitch tab={tab} />
+        </Tabs.Panel>
+      ))}
+    </Tabs>
+  );
+}
+
+interface WindowsState {
+  currentNode: MosaicNode<ViewId> | null;
+}
+
+const defaultWideNode: MosaicNode<ViewId> = {
+  direction: "row",
+  first: "left",
+  second: {
+    direction: "column",
+    first: "clocks",
+    second: {
+      direction: "column",
+      first: "topRight",
+      second: "bottomRight",
+      splitPercentage: 55,
+    },
+    splitPercentage: 20,
+  },
+  splitPercentage: 68,
+};
+
+const defaultCompactNode: MosaicNode<ViewId> = {
+  direction: "column",
+  first: "left",
+  second: {
+    direction: "column",
+    first: "clocks",
+    second: {
+      direction: "column",
+      first: "topRight",
+      second: "bottomRight",
+      splitPercentage: 55,
+    },
+    splitPercentage: 22,
+  },
+  splitPercentage: 54,
+};
+
+const defaultFullscreenNode: MosaicNode<ViewId> = {
+  direction: "row",
+  first: "left",
+  second: "clocks",
+  splitPercentage: 84,
+};
+
+const windowsStateAtom = atomWithStorage<WindowsState>("wb-windows-state-v5", {
+  currentNode: defaultWideNode,
+});
+
+const compactWindowsStateAtom = atomWithStorage<WindowsState>("wb-compact-windows-state-v4", {
+  currentNode: defaultCompactNode,
+});
+
+const fullscreenWindowsStateAtom = atomWithStorage<WindowsState>(
+  "wb-fullscreen-windows-state-v1",
+  {
+    currentNode: defaultFullscreenNode,
+  },
+);
+
+function TabSwitch({ tab }: { tab: Tab }) {
+  const { ref: containerRef, width } = useElementSize();
+  const setIsCompactLayout = useSetAtom(isCompactLayoutAtom);
+  const activeEngine = useAtomValue(workbenchActiveEngineAtom);
+  const [showClocks, setShowClocks] = useAtom(showClockDockAtom);
+  const [showGameSetup, setShowGameSetup] = useAtom(showGameSetupDockAtom);
+  const [showMoveControls, setShowMoveControls] = useAtom(showMoveControlsDockAtom);
+  const [showMaterial, setShowMaterial] = useAtom(showMaterialAtom);
+  const [showEvalPanel, setShowEvalPanel] = useAtom(showEvalPanelAtom);
+  const [showEvalBar, setShowEvalBar] = useAtom(showEvalBarAtom);
+  const [showAnalysisBoard, setShowAnalysisBoard] = useAtom(analysisBoardOpenAtom);
+  const [showExplainMoves, setShowExplainMoves] = useAtom(explainMovesOpenAtom);
+  const clockStyle = useAtomValue(clockStyleAtom);
+  const fullscreenBoardMode = useAtomValue(fullscreenBoardModeAtom);
+  const players = useAtomValue(currentPlayersAtom);
+  const engines = useAtomValue(enginesAtom) ?? EMPTY_ENGINES;
+  const isCompact = width > 0 && width < 850;
+
+  const evalSources = useMemo((): { engine: Engine | null; side: "White" | "Black" }[] => {
+    if (tab.type === "play") {
+      const playersBySide: { engine: Engine; side: "White" | "Black" }[] = [];
+      if (players.white.type === "engine" && players.white.engine) {
+        playersBySide.push({ engine: players.white.engine, side: "White" });
+      }
+      if (players.black.type === "engine" && players.black.engine) {
+        playersBySide.push({ engine: players.black.engine, side: "Black" });
+      }
+      if (playersBySide.length) return playersBySide.slice(0, 2);
+    }
+    const loaded = engines.filter((engine) => engine.loaded).slice(0, 2);
+    if (loaded.length) return loaded.map((engine, index) => ({ engine, side: index === 0 ? "White" as const : "Black" as const }));
+    return [{ engine: null, side: "White" }];
+  }, [engines, players, tab.type]);
+
+  useEffect(() => {
+    setIsCompactLayout(isCompact);
+  }, [isCompact, setIsCompactLayout]);
+
+  const [windowsState, setWindowsState] = useAtom(windowsStateAtom);
+  const [compactWindowsState, setCompactWindowsState] = useAtom(compactWindowsStateAtom);
+  const [fullscreenWindowsState, setFullscreenWindowsState] = useAtom(fullscreenWindowsStateAtom);
+
+  const currentLayoutNode = fullscreenBoardMode
+    ? (fullscreenWindowsState.currentNode ?? defaultFullscreenNode)
+    : isCompact
+      ? (compactWindowsState.currentNode ?? defaultCompactNode)
+      : (windowsState.currentNode ?? defaultWideNode);
+  const visiblePanels = useMemo(() => {
+    const panels: ViewId[] = [];
+    if (fullscreenBoardMode) {
+      // Fullscreen keeps only the board, vertical clock, and optionally open eval bar / Explain Moves
+      panels.push("clocks");
+      if (showExplainMoves && (tab.type === "analysis" || tab.type === "play")) {
+        panels.push("explainMoves");
+      }
+      if (showEvalBar && tab.type !== "new") {
+        panels.push("evalBarWhite");
+        if (evalSources.length > 1) panels.push("evalBarBlack");
+      }
+      return panels;
+    }
+    if (showAnalysisBoard && (tab.type === "analysis" || tab.type === "play")) panels.push("analysisBoard");
+    if (showExplainMoves && (tab.type === "analysis" || tab.type === "play")) panels.push("explainMoves");
+    if (showClocks) panels.push("clocks");
+    if (showGameSetup) panels.push("topRight");
+    if (showMoveControls) panels.push("bottomRight");
+    if (showMaterial) panels.push("material");
+    if (showEvalPanel && tab.type !== "new") panels.push("evalChart");
+    if (showEvalBar && tab.type !== "new") {
+      panels.push("evalBarWhite");
+      if (evalSources.length > 1) panels.push("evalBarBlack");
+    }
+    return panels;
+  }, [fullscreenBoardMode, showAnalysisBoard, showExplainMoves, showClocks, showGameSetup, showMoveControls, showMaterial, showEvalPanel, showEvalBar, evalSources.length, tab.type]);
+  const visibleLayoutNode = useMemo(
+    () =>
+      completeVisibleLayout(
+        currentLayoutNode,
+        visiblePanels,
+        fullscreenBoardMode || (clockStyle === "vertical" && showClocks),
+      ),
+    [currentLayoutNode, visiblePanels, clockStyle, showClocks, fullscreenBoardMode],
+  );
+
+  const handleLayoutChange = useCallback(
+    (currentNode: MosaicNode<ViewId> | null) => {
+      if (fullscreenBoardMode) {
+        setFullscreenWindowsState({ currentNode });
+      } else if (isCompact) {
+        setCompactWindowsState({ currentNode });
+      } else {
+        setWindowsState({ currentNode });
+      }
+    },
+    [fullscreenBoardMode, isCompact, setCompactWindowsState, setFullscreenWindowsState, setWindowsState],
+  );
+
+  const topRightTitle = match(tab.type)
+    .with("analysis", () => "Notation + Openings Book")
+    .with("play", () => "Game Setup & Notation")
+    .with("puzzles", () => "Puzzles")
+    .with("new", () => "Notation")
+    .exhaustive();
+
+  const bottomRightTitle = match(tab.type)
+    .with("analysis", () => (activeEngine ? `Engine: ${activeEngine}` : "Engine Output"))
+    .with("play", () => "Moves & Controls")
+    .with("puzzles", () => "Puzzle Controls")
+    .with("new", () => "Engine Output")
+    .exhaustive();
+
+  const renderTile = useCallback(
+    (id: ViewId, path: MosaicBranch[]) => {
+      if (id === "left") {
+        return (
+          <DockWindow title="Board" path={path} board>
+            <div id="left" className="boardCanvas" />
+          </DockWindow>
+        );
+      }
+      if (id === "clocks") {
+        return (
+          <DockWindow title="Clocks" path={path} narrow={clockStyle === "vertical"} onClose={() => setShowClocks(false)}>
+            <ClocksDock />
+          </DockWindow>
+        );
+      }
+      if (id === "explainMoves") {
+        return (
+          <DockWindow title="Explain Moves" path={path} onClose={() => setShowExplainMoves(false)}>
+            <div id="explainMoves" className="dockBody" />
+          </DockWindow>
+        );
+      }
+      if (id === "analysisBoard") {
+        return (
+          <DockWindow title="Analysis Board" path={path} onClose={() => setShowAnalysisBoard(false)}>
+            <AnalysisBoardDock />
+          </DockWindow>
+        );
+      }
+      if (id === "topRight") {
+        return (
+          <DockWindow title={topRightTitle} path={path} onClose={() => setShowGameSetup(false)}>
+            <div id="topRight" className="dockBody" />
+          </DockWindow>
+        );
+      }
+      if (id === "bottomRight") {
+        return (
+          <DockWindow title={bottomRightTitle} path={path} onClose={() => setShowMoveControls(false)}>
+            <div id="bottomRight" className="dockBody" />
+          </DockWindow>
+        );
+      }
+      if (id === "evalChart") {
+        return (
+          <DockWindow title="Evaluation Chart" path={path} onClose={() => setShowEvalPanel(false)}>
+            <EvalHistoryPanel />
+          </DockWindow>
+        );
+      }
+      if (id === "evalBarWhite" || id === "evalBarBlack") {
+        const source = evalSources[id === "evalBarWhite" ? 0 : 1];
+        if (!source) return null;
+        return (
+          <DockWindow title="Eval" path={path} narrow onClose={() => setShowEvalBar(false)}>
+            <EvalBarPanel
+              engineId={source.engine?.id ?? null}
+              engineName={source.engine?.name ?? "No engine"}
+              side={source.side}
+            />
+          </DockWindow>
+        );
+      }
+      return (
+        <DockWindow title="Material Balance" path={path} onClose={() => setShowMaterial(false)}>
+          <MaterialBalancePanel />
+        </DockWindow>
+      );
+    },
+    [
+      topRightTitle,
+      bottomRightTitle,
+      setShowClocks,
+      setShowAnalysisBoard,
+      setShowGameSetup,
+      setShowMoveControls,
+      setShowMaterial,
+      setShowEvalPanel,
+      evalSources,
+      setShowEvalBar,
+    ],
+  );
+
+  return (
+    <Box ref={containerRef} w="100%" h="100%">
+      {match(tab.type)
+        .with("new", () => <NewTabHome id={tab.value} />)
+        .with("play", () => (
+          <TreeStateProvider id={tab.value}>
+            <Mosaic<ViewId>
+              renderTile={renderTile}
+              value={visibleLayoutNode}
+              onChange={handleLayoutChange}
+              resize={{ minimumPaneSizePercentage: 0 }}
+            />
+            <BoardGame />
+          </TreeStateProvider>
+        ))
+        .with("analysis", () => (
+          <TreeStateProvider id={tab.value}>
+            <Mosaic<ViewId>
+              renderTile={renderTile}
+              value={visibleLayoutNode}
+              onChange={handleLayoutChange}
+              resize={{ minimumPaneSizePercentage: 0 }}
+            />
+            <BoardAnalysis />
+          </TreeStateProvider>
+        ))
+        .with("puzzles", () => (
+          <TreeStateProvider id={tab.value}>
+            <Mosaic<ViewId>
+              renderTile={renderTile}
+              value={visibleLayoutNode}
+              onChange={handleLayoutChange}
+              resize={{ minimumPaneSizePercentage: 0 }}
+            />
+            <Puzzles id={tab.value} />
+          </TreeStateProvider>
+        ))
+        .exhaustive()}
+    </Box>
+  );
+}

@@ -1,0 +1,1083 @@
+import { ActionIcon, Paper, Portal, SegmentedControl, Stack, Tabs } from "@mantine/core";
+import { useToggle } from "@mantine/hooks";
+import { notifications } from "@mantine/notifications";
+import { IconX } from "@tabler/icons-react";
+import type { Piece } from "chessops";
+import { makeUci, parseUci } from "chessops";
+import { INITIAL_FEN } from "chessops/fen";
+import { useAtom, useAtomValue, useSetAtom } from "jotai";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useStore } from "zustand";
+import type { Outcome } from "@/bindings";
+import {
+  commands,
+  type EngineLog,
+  events,
+  type GameConfig,
+  type GameResult,
+  type PlayerConfig,
+} from "@/bindings";
+import type { ChessgroundRef } from "@/chessground/Chessground";
+import {
+  activeTabAtom,
+  currentGameIdAtom,
+  currentGameStateAtom,
+  currentTabSelectedAtom,
+  currentPlayersAtom,
+  enginesAtom,
+  flipBoardAfterMoveAtom,
+  gameInputColorAtom,
+  gameOpeningBookEnabledAtom,
+  gameOpeningBookMaxPlyAtom,
+  gameOpeningBookPathAtom,
+  gamePlayer1SettingsAtom,
+  gamePlayer2SettingsAtom,
+  tabsAtom,
+} from "@/state/atoms";
+import {
+  engineTournamentRunAtom,
+  fullscreenBoardModeAtom,
+  gameCommandAtom,
+  lastActionAtom,
+  pendingGameStartAtom,
+  showGameSetupDockAtom,
+  showMoveControlsDockAtom,
+} from "@/state/workbench";
+import { chooseBestAntichessMove, isAntichessVariant } from "@/utils/antichess";
+import { getPGN } from "@/utils/chess";
+import { positionFromFen } from "@/utils/chessops";
+import { useDocumentDir } from "@/utils/directories";
+import { createTab, saveToFile } from "@/utils/tabs";
+import type { LocalEngine } from "@/utils/engines";
+import {
+  advanceTournamentRun,
+  computeStandings,
+  getCurrentTournamentGame,
+} from "@/utils/tournament";
+import { defaultTree, type GameHeaders } from "@/utils/treeReducer";
+import { unwrap } from "@/utils/unwrap";
+import EngineLogsView from "../common/EngineLogsView";
+import { LiveStateSync } from "../workbench/LiveStateSync";
+import { OpeningTrainingController } from "../workbench/OpeningTrainingController";
+import { CoachController } from "../coach/CoachController";
+import GameNotation from "../common/GameNotation";
+import MoveControls from "../common/MoveControls";
+import { TreeStateContext } from "../common/TreeStateContext";
+import AnalysisPanel from "../panels/analysis/AnalysisPanel";
+import AnnotationPanel from "../panels/annotation/AnnotationPanel";
+import DatabasePanel from "../panels/database/DatabasePanel";
+import InfoPanel from "../panels/info/InfoPanel";
+import { ScoreSheet } from "../workbench/ScoreSheet";
+import PrintController from "../workbench/PrintController";
+import type { OpponentSettings } from "./OpponentForm";
+import Board from "./Board";
+import BoardControls from "./BoardControls";
+import EditingCard from "./EditingCard";
+
+const IS_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+function gameResultToOutcome(result: GameResult): Outcome {
+  if (result.type === "whiteWins") return "1-0";
+  if (result.type === "blackWins") return "0-1";
+  return "1/2-1/2";
+}
+
+type BackendMove = { uci: string; clock: number | null };
+
+function mapBackendMoves(moves: { uci: string; clock: bigint | null }[]): BackendMove[] {
+  return moves.map((m) => ({
+    uci: m.uci,
+    clock: m.clock !== null ? Number(m.clock) : null,
+  }));
+}
+
+function BoardGame() {
+  const [activeTab, setActiveTab] = useAtom(activeTabAtom);
+  const documentDir = useDocumentDir();
+
+  const [editingMode, toggleEditingMode] = useToggle();
+  const [selectedPiece, setSelectedPiece] = useState<Piece | null>(null);
+
+  const store = useContext(TreeStateContext)!;
+  const root = useStore(store, (s) => s.root);
+  const headers = useStore(store, (s) => s.headers);
+  const setFen = useStore(store, (s) => s.setFen);
+  const setHeaders = useStore(store, (s) => s.setHeaders);
+  const setResult = useStore(store, (s) => s.setResult);
+  const appendMove = useStore(store, (s) => s.appendMove);
+  const resetTree = useStore(store, (s) => s.reset);
+
+  const [tabs, setTabs] = useAtom(tabsAtom);
+  const autoFlipBoard = useAtomValue(flipBoardAfterMoveAtom);
+
+  useEffect(() => {
+    const onCopyGame = () => {
+      const { root, headers } = store.getState();
+      const pgn = getPGN(root, {
+        headers,
+        comments: true,
+        extraMarkups: true,
+        glyphs: true,
+        variations: true,
+      });
+      void navigator.clipboard.writeText(pgn).then(() => {
+        notifications.show({
+          title: "Copied Game",
+          message: "Entire game (headers + all moves) copied to clipboard.",
+          color: "teal",
+        });
+      });
+    };
+    const onCopyPgn = () => {
+      const { currentNode, headers } = store.getState();
+      const node = currentNode();
+      const posHeaders = [
+        headers.event && `[Event "${headers.event}"]`,
+        headers.white && `[White "${headers.white}"]`,
+        headers.black && `[Black "${headers.black}"]`,
+        `[SetUp "1"]`,
+        `[FEN "${node.fen}"]`,
+      ]
+        .filter(Boolean)
+        .join("\n");
+      const positionPgn = `${posHeaders}\n\n*`;
+      void navigator.clipboard.writeText(positionPgn).then(() => {
+        notifications.show({
+          title: "Copied Position PGN",
+          message: "Current position PGN (FEN setup) copied to clipboard.",
+          color: "teal",
+        });
+      });
+    };
+    const onSaveGame = () => {
+      const tab = tabs.find((item) => item.value === activeTab);
+      void saveToFile({
+        dir: documentDir,
+        setTabs,
+        tab,
+        store,
+        isUserSave: true,
+      });
+    };
+    window.addEventListener("ag-copy-game", onCopyGame);
+    window.addEventListener("ag-copy-pgn", onCopyPgn);
+    window.addEventListener("ag-save-game", onSaveGame);
+    return () => {
+      window.removeEventListener("ag-copy-game", onCopyGame);
+      window.removeEventListener("ag-copy-pgn", onCopyPgn);
+      window.removeEventListener("ag-save-game", onSaveGame);
+    };
+  }, [activeTab, documentDir, setTabs, store, tabs]);
+
+  const boardRef = useRef(null);
+  const cgRef = useRef<ChessgroundRef>(null);
+  const [gameState, setGameState] = useAtom(currentGameStateAtom);
+  const [players, setPlayers] = useAtom(currentPlayersAtom);
+  const [currentTabSelected, setCurrentTabSelected] = useAtom(currentTabSelectedAtom);
+  const activeSideTab = ["notation", "scoresheet", "database", "annotate", "info"].includes(
+    currentTabSelected,
+  )
+    ? currentTabSelected
+    : "notation";
+
+  const [whiteTime, setWhiteTime] = useState<number | null>(null);
+  const [blackTime, setBlackTime] = useState<number | null>(null);
+  const [gameId, setGameId] = useAtom(currentGameIdAtom);
+
+  const [logsOpened, toggleLogsOpened] = useToggle();
+  const [logsColor, setLogsColor] = useState<"white" | "black">("white");
+  const [engineLogs, setEngineLogs] = useState<EngineLog[]>([]);
+  const openingBookPath = useAtomValue(gameOpeningBookPathAtom);
+  const openingBookEnabled = useAtomValue(gameOpeningBookEnabledAtom);
+  const openingBookMaxPly = useAtomValue(gameOpeningBookMaxPlyAtom);
+  const [pendingGameStart, setPendingGameStart] = useAtom(pendingGameStartAtom);
+  const [tournamentRun, setTournamentRun] = useAtom(engineTournamentRunAtom);
+  const engines = useAtomValue(enginesAtom);
+  const fullscreenBoardMode = useAtomValue(fullscreenBoardModeAtom);
+  const showGameSetupDock = useAtomValue(showGameSetupDockAtom);
+  const showMoveControlsDock = useAtomValue(showMoveControlsDockAtom);
+  const [gameCommand, setGameCommand] = useAtom(gameCommandAtom);
+  const setLastAction = useSetAtom(lastActionAtom);
+  const handledPendingRef = useRef<number | null>(null);
+  const handledTournamentGameRef = useRef<string | null>(null);
+  const autoStartedTabRef = useRef<string | null>(null);
+  const savedWhite = useAtomValue(gamePlayer1SettingsAtom);
+  const savedBlack = useAtomValue(gamePlayer2SettingsAtom);
+  const inputColor = useAtomValue(gameInputColorAtom);
+
+  const hasEngine = players.white.type === "engine" || players.black.type === "engine";
+
+  const isPlayerVsEngine =
+    (players.white.type === "human" && players.black.type === "engine") ||
+    (players.black.type === "human" && players.white.type === "engine");
+
+  const isHumanVsHuman = players.white.type === "human" && players.black.type === "human";
+
+  const fetchEngineLogs = useCallback(async () => {
+    if (!gameId || !hasEngine) return;
+    let color = logsColor;
+    if (players.white.type === "human" && players.black.type === "engine") {
+      color = "black";
+    } else if (players.black.type === "human" && players.white.type === "engine") {
+      color = "white";
+    }
+    const result = await commands.getGameEngineLogs(gameId, color);
+    if (result.status === "ok") {
+      setEngineLogs(result.data);
+    }
+  }, [gameId, logsColor, hasEngine, players.white.type, players.black.type]);
+
+  useEffect(() => {
+    if (logsOpened) {
+      fetchEngineLogs();
+    }
+  }, [logsOpened, fetchEngineLogs]);
+
+  const syncTreeWithMoves = useCallback(
+    (backendMoves: BackendMove[]) => {
+      const treeMoves: string[] = [];
+      let node = root;
+      while (node.children.length > 0) {
+        node = node.children[0];
+        if (node.move) {
+          treeMoves.push(makeUci(node.move));
+        }
+      }
+
+      let needsReset = false;
+      for (let i = 0; i < treeMoves.length; i++) {
+        if (i >= backendMoves.length || treeMoves[i] !== backendMoves[i].uci) {
+          needsReset = true;
+          break;
+        }
+      }
+
+      if (needsReset) {
+        setFen(root.fen);
+        for (const move of backendMoves) {
+          const parsed = parseUci(move.uci);
+          if (parsed) {
+            appendMove({
+              payload: parsed,
+              clock: move.clock !== null ? Number(move.clock) : undefined,
+            });
+          }
+        }
+        return true;
+      }
+
+      if (backendMoves.length > treeMoves.length) {
+        for (let i = treeMoves.length; i < backendMoves.length; i++) {
+          const move = backendMoves[i];
+          const parsed = parseUci(move.uci);
+          if (parsed) {
+            appendMove({
+              payload: parsed,
+              clock: move.clock !== null ? Number(move.clock) : undefined,
+            });
+          }
+        }
+        return true;
+      }
+
+      return false;
+    },
+    [root, setFen, appendMove],
+  );
+
+  function changeToAnalysisMode() {
+    setTabs((prev) =>
+      prev.map((tab) => (tab.value === activeTab ? { ...tab, type: "analysis" } : tab)),
+    );
+  }
+
+  const isAntichess = isAntichessVariant(headers.variant);
+
+  const [pos] = useMemo(() => {
+    let node = root;
+    while (node.children.length > 0) {
+      node = node.children[0];
+    }
+    return positionFromFen(node.fen, headers.variant);
+  }, [root, headers.variant]);
+
+  const currentEndFen = useMemo(() => {
+    let node = root;
+    while (node.children.length > 0) {
+      node = node.children[0];
+    }
+    return node.fen;
+  }, [root]);
+
+  useEffect(() => {
+    if (gameState !== "playing" || !isHumanVsHuman || !autoFlipBoard || !pos) return;
+
+    const { headers, setHeaders } = store.getState();
+    if (headers.orientation !== pos.turn) {
+      setHeaders({ ...headers, orientation: pos.turn });
+    }
+  }, [gameState, isHumanVsHuman, autoFlipBoard, pos, headers.orientation, store]);
+
+  function toPlayerConfig(settings: OpponentSettings): PlayerConfig {
+    if (settings.type === "human") {
+      return {
+        type: "human",
+        name: settings.name ?? "Player",
+      };
+    }
+    return {
+      type: "engine",
+      name: settings.engine?.name ?? "Engine",
+      path: settings.engine?.path ?? "",
+      options: (settings.engineSettings ?? settings.engine?.settings ?? [])
+        .filter((s) => s.name !== "MultiPV")
+        .map((s) => ({
+          name: s.name,
+          value: s.value?.toString() ?? "",
+        })),
+      go: settings.timeControl ? null : settings.go,
+    };
+  }
+
+  function getTreeMoves(): string[] {
+    const moves: string[] = [];
+    let node = root;
+    while (node.children.length > 0) {
+      node = node.children[0];
+      if (node.move) {
+        moves.push(makeUci(node.move));
+      }
+    }
+    return moves;
+  }
+
+  function displayName(settings: OpponentSettings, fallback: string) {
+    if (settings.type === "human") return settings.name?.trim() || fallback;
+    return settings.engine?.name || "Engine";
+  }
+
+  function buildGameHeaders(
+    playerSettings: { white: OpponentSettings; black: OpponentSettings },
+    boardOrientation: "white" | "black",
+    whiteName: string,
+    blackName: string,
+  ): Partial<GameHeaders> {
+    const now = new Date();
+    const dateStr = now.toISOString().slice(0, 10).replace(/-/g, ".");
+    const timeStr = now.toISOString().slice(11, 19);
+
+    const whiteIsEngine = playerSettings.white.type === "engine";
+    const blackIsEngine = playerSettings.black.type === "engine";
+    let eventStr = "Casual Game";
+    if (whiteIsEngine && blackIsEngine) {
+      eventStr = "Engine Match";
+    } else if (whiteIsEngine || blackIsEngine) {
+      eventStr = "Player vs Engine";
+    } else {
+      eventStr = "Player Match";
+    }
+
+    const formatTimeControl = (settings: OpponentSettings): string => {
+      if (!settings.timeControl) return "-";
+      const seconds = settings.timeControl.seconds / 1000;
+      const increment = (settings.timeControl.increment ?? 0) / 1000;
+      return increment ? `${seconds}+${increment}` : `${seconds}`;
+    };
+
+    const whiteTimeControl = formatTimeControl(playerSettings.white);
+    const blackTimeControl = formatTimeControl(playerSettings.black);
+    const sameTimeControl = whiteTimeControl === blackTimeControl;
+
+    const newHeaders: Partial<GameHeaders> = {
+      white: whiteName,
+      black: blackName,
+      event: eventStr,
+      site: "Chess",
+      date: dateStr,
+      time: timeStr,
+      time_control: undefined,
+      white_time_control: undefined,
+      black_time_control: undefined,
+      orientation: boardOrientation,
+    };
+
+    if (sameTimeControl) {
+      if (whiteTimeControl !== "-") {
+        newHeaders.time_control = whiteTimeControl;
+      }
+    } else {
+      newHeaders.white_time_control = whiteTimeControl;
+      newHeaders.black_time_control = blackTimeControl;
+    }
+
+    if (playerSettings.white.type === "engine") {
+      newHeaders.white_elo = playerSettings.white.engine?.elo ?? undefined;
+    }
+
+    if (playerSettings.black.type === "engine") {
+      newHeaders.black_elo = playerSettings.black.engine?.elo ?? undefined;
+    }
+
+    return newHeaders;
+  }
+
+  async function startGame(
+    playerSettings: { white: OpponentSettings; black: OpponentSettings },
+    options: { gameId?: string; initialFen?: string; variant?: string } = {},
+  ) {
+    setPlayers(playerSettings);
+    setGameId(null);
+    setWhiteTime(null);
+    setBlackTime(null);
+    const startTree = store.getState();
+    const startFen = options.initialFen ?? startTree.root.fen;
+    const startHeaders = startTree.headers;
+
+    const boardOrientation =
+      playerSettings.black.type === "human" && playerSettings.white.type === "engine"
+        ? "black"
+        : "white";
+
+    const startLocal = () => {
+      const whiteName = displayName(playerSettings.white, "White");
+      const blackName = displayName(playerSettings.black, "Black");
+      setGameState("playing");
+      setHeaders({
+        ...startHeaders,
+        ...buildGameHeaders(playerSettings, boardOrientation, whiteName, blackName),
+        fen: startFen,
+        variant: options.initialFen !== undefined ? options.variant : startHeaders.variant,
+      });
+      setTabs((prev) =>
+        prev.map((tab) =>
+          tab.value === activeTab ? { ...tab, name: `${whiteName} vs. ${blackName}` } : tab,
+        ),
+      );
+    };
+
+    // Browser preview or Giveaway/Antichess variant (uses built-in Antichess engine):
+    // keep the board fully playable locally.
+    if (!IS_TAURI || isAntichessVariant(startHeaders.variant)) {
+      startLocal();
+      return;
+    }
+
+    const newGameId = options.gameId ?? `${activeTab}-game`;
+    const initialMoves = options.initialFen ? [] : getTreeMoves();
+
+    const config: GameConfig = {
+      white: toPlayerConfig(playerSettings.white),
+      black: toPlayerConfig(playerSettings.black),
+      whiteTimeControl: playerSettings.white.timeControl
+        ? {
+            initialTime: playerSettings.white.timeControl.seconds,
+            increment: playerSettings.white.timeControl.increment ?? 0,
+          }
+        : null,
+      blackTimeControl: playerSettings.black.timeControl
+        ? {
+            initialTime: playerSettings.black.timeControl.seconds,
+            increment: playerSettings.black.timeControl.increment ?? 0,
+          }
+        : null,
+      initialFen: startFen === INITIAL_FEN ? null : startFen,
+      initialMoves,
+      openingBook:
+        openingBookEnabled && openingBookPath
+          ? { path: openingBookPath, maxPly: Math.max(1, openingBookMaxPly) }
+          : null,
+    } as GameConfig;
+
+    setGameId(newGameId);
+    try {
+      const result = await commands.startGame(newGameId, config);
+      const state = unwrap(result);
+
+      setWhiteTime(state.whiteTime !== null ? Number(state.whiteTime) : null);
+      setBlackTime(state.blackTime !== null ? Number(state.blackTime) : null);
+
+      setGameState("playing");
+
+      setFen(state.initialFen);
+      for (const move of mapBackendMoves(state.moves)) {
+        const parsed = parseUci(move.uci);
+        if (parsed) {
+          appendMove({
+            payload: parsed,
+            clock: move.clock ?? undefined,
+          });
+        }
+      }
+
+      setHeaders({
+        ...startHeaders,
+        ...buildGameHeaders(playerSettings, boardOrientation, state.whitePlayer, state.blackPlayer),
+        fen: state.initialFen,
+        variant: options.initialFen !== undefined ? options.variant : startHeaders.variant,
+      });
+
+      setTabs((prev) =>
+        prev.map((tab) =>
+          tab.value === activeTab
+            ? { ...tab, name: `${state.whitePlayer} vs. ${state.blackPlayer}` }
+            : tab,
+        ),
+      );
+    } catch (err) {
+      if (tournamentRun?.tabId === activeTab && tournamentRun.activeGameId === newGameId) {
+        setTournamentRun(null);
+        setGameId(null);
+        setGameState("settingUp");
+        setLastAction(
+          `Tournament stopped: could not start engine game (${err instanceof Error ? err.message : String(err)})`,
+        );
+        return;
+      }
+      console.warn("Game backend unavailable; continuing in local play mode:", err);
+      setGameId(null);
+      startLocal();
+    }
+  }
+
+  const advanceTournament = useCallback(
+    (result: GameResult) => {
+      if (
+        !tournamentRun ||
+        tournamentRun.completed ||
+        tournamentRun.tabId !== activeTab ||
+        tournamentRun.activeGameId !== gameId ||
+        !gameId ||
+        handledTournamentGameRef.current === gameId
+      ) {
+        return;
+      }
+
+      handledTournamentGameRef.current = gameId;
+      const nextRun = advanceTournamentRun(tournamentRun, result);
+      setTournamentRun(nextRun);
+      if (nextRun.completed) {
+        const standings = computeStandings(nextRun.plan.engines, nextRun.completedGames);
+        setLastAction(
+          nextRun.winner
+            ? `Tournament complete · ${nextRun.winner} wins`
+            : `Tournament complete · ${standings.map((standing) => `${standing.engine} ${standing.points}`).join(" · ")}`,
+        );
+        return;
+      }
+
+      const nextGame = getCurrentTournamentGame(nextRun);
+      if (!nextGame) {
+        setTournamentRun(null);
+        setLastAction("Tournament stopped: the next scheduled game could not be found.");
+        return;
+      }
+
+      const localEngines = (engines ?? []).filter(
+        (engine): engine is LocalEngine => engine.type === "local",
+      );
+      const whiteEngine = localEngines.find((engine) => engine.name === nextGame.pairing.white);
+      const blackEngine = localEngines.find((engine) => engine.name === nextGame.pairing.black);
+      if (!whiteEngine || !blackEngine) {
+        setTournamentRun(null);
+        setLastAction("Tournament stopped: a selected engine is no longer available.");
+        return;
+      }
+
+      const nextGameId = `${nextRun.tabId}-tournament-${nextRun.completedGames.length + 1}`;
+      const activeRun = { ...nextRun, activeGameId: nextGameId };
+      const makePlayer = (engine: typeof whiteEngine, minutes: number): OpponentSettings => ({
+        type: "engine",
+        engine,
+        go: { t: "Time", c: minutes * 60_000 },
+        timeControl: {
+          seconds: minutes * 60_000,
+          increment: nextGame.rule.increment * 1_000,
+        },
+        timeUnit: "m",
+        incrementUnit: "s",
+      });
+
+      setTournamentRun(activeRun);
+      store
+        .getState()
+        .setState(
+          defaultTree(
+            nextGame.initialFen,
+            nextGame.rule.variant === "chess960" ? "Chess960" : undefined,
+          ),
+        );
+      setGameState("settingUp");
+      setGameId(null);
+      setWhiteTime(null);
+      setBlackTime(null);
+      setPendingGameStart({
+        id: Date.now() + Math.random(),
+        tab: activeRun.tabId,
+        gameId: nextGameId,
+        initialFen: nextGame.initialFen,
+        variant: nextGame.rule.variant === "chess960" ? "Chess960" : undefined,
+        players: {
+          white: makePlayer(whiteEngine, nextGame.rule.whiteMinutes),
+          black: makePlayer(blackEngine, nextGame.rule.blackMinutes),
+        },
+      });
+      setLastAction(
+        `Tournament · Round ${nextGame.pairing.round}, game ${nextGame.gameNumber}${nextGame.isTiebreak ? " · tiebreak" : ""}`,
+      );
+    },
+    [
+      activeTab,
+      engines,
+      gameId,
+      setGameId,
+      setGameState,
+      setLastAction,
+      setPendingGameStart,
+      setTournamentRun,
+      setWhiteTime,
+      setBlackTime,
+      store,
+      tournamentRun,
+    ],
+  );
+
+  useEffect(() => {
+    if (!pendingGameStart) return;
+    if (pendingGameStart.tab && pendingGameStart.tab !== activeTab) return;
+    if (handledPendingRef.current === pendingGameStart.id) return;
+    handledPendingRef.current = pendingGameStart.id;
+    autoStartedTabRef.current = activeTab;
+    const { players: setupPlayers, gameId: nextGameId, initialFen, variant } = pendingGameStart;
+    if (initialFen) {
+      store.getState().setState(defaultTree(initialFen, variant));
+    }
+    setPendingGameStart(null);
+    void startGame(setupPlayers, { gameId: nextGameId, initialFen, variant });
+  }, [pendingGameStart, setPendingGameStart, activeTab]);
+
+  // Setup now lives in the ribbon: a play tab opens ready to move with saved players.
+  useEffect(() => {
+    if (gameState !== "settingUp" || pendingGameStart) return;
+    if (autoStartedTabRef.current === activeTab) return;
+    autoStartedTabRef.current = activeTab;
+    const isPlayer1White = inputColor !== "black";
+    void startGame({
+      white: isPlayer1White ? savedWhite : savedBlack,
+      black: isPlayer1White ? savedBlack : savedWhite,
+    });
+  }, [gameState, pendingGameStart, activeTab, inputColor, savedWhite, savedBlack]);
+
+  // Built-in Giveaway Chess (Antichess) engine turn loop so engines can play
+  // Giveaway Chess immediately in both desktop and browser builds.
+  useEffect(() => {
+    if (!isAntichess || gameState !== "playing" || !pos) return;
+    if (pos.isEnd()) {
+      const outcome = pos.outcome();
+      setGameState("gameOver");
+      setResult(
+        outcome?.winner === "white" ? "1-0" : outcome?.winner === "black" ? "0-1" : "1/2-1/2",
+      );
+      return;
+    }
+    const turnPlayer = pos.turn === "white" ? players.white : players.black;
+    if (turnPlayer.type !== "engine") return;
+
+    const timer = window.setTimeout(() => {
+      const best = chooseBestAntichessMove(currentEndFen);
+      if (best) {
+        appendMove({ payload: best });
+      }
+    }, 280);
+    return () => window.clearTimeout(timer);
+  }, [isAntichess, gameState, pos, currentEndFen, players, appendMove, setGameState, setResult]);
+
+  const handleHumanMove = useCallback(
+    async (uci: string) => {
+      if (!gameId || gameState !== "playing") return;
+      try {
+        await commands.makeGameMove(gameId, uci);
+      } catch (err) {
+        console.error("Failed to make move:", err);
+      }
+    },
+    [gameId, gameState],
+  );
+
+  const pendingMovesRef = useRef<{ uci: string; clock: number | null }[] | null>(null);
+  const pendingTimesRef = useRef<{
+    white: number | null;
+    black: number | null;
+  } | null>(null);
+  const throttleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const THROTTLE_MS = 150;
+
+  const syncTreeWithMovesRef = useRef(syncTreeWithMoves);
+  syncTreeWithMovesRef.current = syncTreeWithMoves;
+
+  const applyPendingUpdates = useCallback(() => {
+    if (pendingMovesRef.current) {
+      syncTreeWithMovesRef.current(pendingMovesRef.current);
+      pendingMovesRef.current = null;
+    }
+    if (pendingTimesRef.current) {
+      setWhiteTime(pendingTimesRef.current.white);
+      setBlackTime(pendingTimesRef.current.black);
+      pendingTimesRef.current = null;
+    }
+    throttleTimerRef.current = null;
+
+    setTimeout(() => {
+      cgRef.current?.playPremove();
+    }, 0);
+  }, []);
+
+  const scheduleUpdate = useCallback(() => {
+    if (!throttleTimerRef.current) {
+      throttleTimerRef.current = setTimeout(applyPendingUpdates, THROTTLE_MS);
+    }
+  }, [applyPendingUpdates]);
+
+  const onTakeBack = useCallback(async () => {
+    if (!gameId || gameState !== "playing") return;
+    const result = await commands.takeBackGameMove(gameId, null);
+  }, [gameId, gameState]);
+
+  useEffect(() => {
+    if (gameState !== "playing" || !gameId) return;
+
+    const currentGameId = gameId;
+
+    const unlistenMove = events.gameMoveEvent.listen(({ payload }) => {
+      if (payload.gameId !== currentGameId) return;
+
+      pendingMovesRef.current = mapBackendMoves(payload.moves);
+      pendingTimesRef.current = {
+        white: payload.whiteTime !== null ? Number(payload.whiteTime) : null,
+        black: payload.blackTime !== null ? Number(payload.blackTime) : null,
+      };
+      scheduleUpdate();
+    });
+
+    const unlistenClock = events.clockUpdateEvent.listen(({ payload }) => {
+      if (payload.gameId !== currentGameId) return;
+      setWhiteTime(payload.whiteTime !== null ? Number(payload.whiteTime) : null);
+      setBlackTime(payload.blackTime !== null ? Number(payload.blackTime) : null);
+    });
+
+    const unlistenGameOver = events.gameOverEvent.listen(({ payload }) => {
+      if (payload.gameId !== currentGameId) return;
+
+      if (throttleTimerRef.current) {
+        clearTimeout(throttleTimerRef.current);
+        throttleTimerRef.current = null;
+      }
+      pendingMovesRef.current = null;
+      pendingTimesRef.current = null;
+
+      syncTreeWithMovesRef.current(mapBackendMoves(payload.moves));
+
+      setGameState("gameOver");
+      setResult(gameResultToOutcome(payload.result));
+      advanceTournament(payload.result);
+    });
+
+    return () => {
+      if (throttleTimerRef.current) {
+        clearTimeout(throttleTimerRef.current);
+        throttleTimerRef.current = null;
+      }
+      unlistenMove.then((f) => f());
+      unlistenClock.then((f) => f());
+      unlistenGameOver.then((f) => f());
+    };
+  }, [advanceTournament, gameId, gameState, scheduleUpdate, setGameState, setResult]);
+
+  useEffect(() => {
+    if (gameState === "playing" && gameId) {
+      commands.getGameState(gameId).then((result) => {
+        if (result.status === "ok") {
+          const state = result.data;
+
+          syncTreeWithMovesRef.current(mapBackendMoves(state.moves));
+
+          setWhiteTime(state.whiteTime !== null ? Number(state.whiteTime) : null);
+          setBlackTime(state.blackTime !== null ? Number(state.blackTime) : null);
+
+          if (state.status !== "playing") {
+            setGameState("gameOver");
+            if (typeof state.status === "object" && "finished" in state.status) {
+              setResult(gameResultToOutcome(state.status.finished.result));
+              advanceTournament(state.status.finished.result);
+            }
+          }
+        }
+      });
+    }
+  }, [advanceTournament, gameId, gameState, setGameState, setResult]);
+
+  const movable = useMemo(() => {
+    if (players.white.type === "human" && players.black.type === "human") {
+      return "turn";
+    }
+    if (players.white.type === "human") {
+      return "white";
+    }
+    if (players.black.type === "human") {
+      return "black";
+    }
+    return "none";
+  }, [players]);
+
+  const onePlayerIsEngine = players.white.type !== players.black.type;
+  const isEngineVsEngine = players.white.type === "engine" && players.black.type === "engine";
+
+  function getResignationLosingColor(): "white" | "black" {
+    if (isPlayerVsEngine) {
+      return players.white.type === "human" ? "white" : "black";
+    }
+    return pos?.turn === "white" ? "white" : "black";
+  }
+
+  async function handleAbort() {
+    if (!gameId) return;
+    await commands.abortGame(gameId);
+    if (tournamentRun?.tabId === activeTab) {
+      setTournamentRun(null);
+      setLastAction("Tournament stopped");
+    }
+    setGameState("gameOver");
+    setResult("*");
+  }
+
+  async function handleResign() {
+    if (!gameId) return;
+    const losingColor = getResignationLosingColor();
+    await commands.resignGame(gameId, losingColor);
+  }
+
+  async function handleNewGame() {
+    if (tournamentRun?.tabId === activeTab) {
+      setTournamentRun(null);
+    }
+    setGameId(null);
+    setGameState("settingUp");
+    setWhiteTime(null);
+    setBlackTime(null);
+    resetTree();
+  }
+
+  useEffect(() => {
+    if (!gameCommand) return;
+    const command = gameCommand.command;
+    setGameCommand(null);
+    if (command === "analyze") {
+      changeToAnalysisMode();
+    } else if (command === "offer-draw" && gameState === "playing" && gameId) {
+      void commands.offerDraw(gameId).then((response) => {
+        if (response.status === "ok") setLastAction("Draw offer sent to engine");
+        else setLastAction(`Draw offer failed: ${response.error}`);
+      });
+    } else if (command === "logs") {
+      toggleLogsOpened();
+    } else if (command === "new-game") {
+      void handleNewGame();
+    } else if (command === "resign" && gameState === "playing" && gameId) {
+      if (isEngineVsEngine) void handleAbort();
+      else void handleResign();
+    }
+  }, [gameCommand, setGameCommand]);
+
+  const canEditPosition = gameState !== "playing";
+  const effectiveEditing = editingMode && canEditPosition;
+
+  return (
+    <>
+      <PrintController />
+      <LiveStateSync
+        whiteTime={whiteTime !== null ? whiteTime / 1000 : null}
+        blackTime={blackTime !== null ? blackTime / 1000 : null}
+        isPlaying={gameState === "playing"}
+      />
+      <OpeningTrainingController />
+      <CoachController />
+      <Portal target="#left" style={{ height: "100%" }}>
+        <Board
+          editingMode={effectiveEditing}
+          viewOnly={false}
+          disableVariations
+          boardRef={boardRef}
+          movable={gameState === "playing" ? movable : "turn"}
+          whiteTime={gameState === "playing" ? (whiteTime ?? undefined) : undefined}
+          blackTime={gameState === "playing" ? (blackTime ?? undefined) : undefined}
+          onMove={handleHumanMove}
+          selectedPiece={selectedPiece}
+          cgRef={cgRef}
+          enablePremoves={isPlayerVsEngine && gameState === "playing"}
+        />
+      </Portal>
+      {!fullscreenBoardMode && showGameSetupDock && (
+      <Portal target="#topRight" style={{ height: "100%", overflow: "hidden" }}>
+        <Paper style={{ height: "100%", border: 0, borderRadius: 0 }}>
+          {logsOpened ? (
+            <EngineLogsView
+              logs={engineLogs}
+              onRefresh={fetchEngineLogs}
+              additionalControls={
+                <>
+                  {isEngineVsEngine ? (
+                    <SegmentedControl
+                      value={logsColor}
+                      onChange={(value) => setLogsColor(value as "white" | "black")}
+                      data={[
+                        { value: "white", label: "White" },
+                        { value: "black", label: "Black" },
+                      ]}
+                    />
+                  ) : (
+                    <div />
+                  )}
+                  <ActionIcon flex={0} onClick={() => toggleLogsOpened()}>
+                    <IconX size="1.2rem" />
+                  </ActionIcon>
+                </>
+              }
+            />
+          ) : effectiveEditing ? (
+            <EditingCard
+              boardRef={boardRef}
+              setEditingMode={toggleEditingMode}
+              selectedPiece={selectedPiece}
+              setSelectedPiece={setSelectedPiece}
+            />
+          ) : (
+            <Tabs
+              w="100%"
+              h="100%"
+              value={activeSideTab}
+              onChange={(v) => setCurrentTabSelected(v || "notation")}
+              keepMounted={false}
+              activateTabWithKeyboard={false}
+              style={{ display: "flex", flexDirection: "column", minHeight: 0 }}
+              styles={{
+                tabLabel: { flex: 0, whiteSpace: "nowrap" },
+                tab: {
+                  display: "flex",
+                  justifyContent: "center",
+                  gap: "0.2rem",
+                  fontSize: "15px",
+                  paddingInline: "10px",
+                },
+              }}
+            >
+              <Tabs.List>
+                <Tabs.Tab value="notation">Notation</Tabs.Tab>
+                <Tabs.Tab value="scoresheet">Score sheet</Tabs.Tab>
+                <Tabs.Tab value="database">Openings Book</Tabs.Tab>
+                <Tabs.Tab value="annotate">Annotate</Tabs.Tab>
+                <Tabs.Tab value="info">Info</Tabs.Tab>
+              </Tabs.List>
+              <Tabs.Panel
+                value="notation"
+                flex={1}
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  overflow: "hidden",
+                  minHeight: 0,
+                  minWidth: 0,
+                }}
+              >
+                <Stack h="100%" gap={0} style={{ minHeight: 0 }}>
+                  <GameNotation
+                    topBar
+                    controls={
+                      <BoardControls
+                        editingMode={effectiveEditing}
+                        toggleEditingMode={toggleEditingMode}
+                        dirty={false}
+                        canTakeBack={onePlayerIsEngine && gameState === "playing"}
+                        onTakeBack={onTakeBack}
+                        disableVariations
+                        allowEditing={canEditPosition}
+                      />
+                    }
+                  />
+                  <div
+                    style={{
+                      padding: "5px 8px",
+                      borderTop: "1px solid var(--ui-border-subtle)",
+                    }}
+                  >
+                    <MoveControls />
+                  </div>
+                </Stack>
+              </Tabs.Panel>
+              <Tabs.Panel
+                value="scoresheet"
+                flex={1}
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  overflow: "hidden",
+                  minHeight: 0,
+                  minWidth: 0,
+                }}
+              >
+                <ScoreSheet />
+              </Tabs.Panel>
+              <Tabs.Panel
+                value="database"
+                flex={1}
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  overflow: "hidden",
+                  minHeight: 0,
+                  minWidth: 0,
+                }}
+              >
+                <DatabasePanel />
+              </Tabs.Panel>
+              <Tabs.Panel
+                value="annotate"
+                flex={1}
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  overflow: "hidden",
+                  minHeight: 0,
+                  minWidth: 0,
+                }}
+              >
+                <AnnotationPanel />
+              </Tabs.Panel>
+              <Tabs.Panel
+                value="info"
+                flex={1}
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  overflow: "hidden",
+                  minHeight: 0,
+                  minWidth: 0,
+                }}
+              >
+                <InfoPanel />
+              </Tabs.Panel>
+            </Tabs>
+          )}
+        </Paper>
+      </Portal>
+      )}
+      {!fullscreenBoardMode && showMoveControlsDock && (
+      <Portal target="#bottomRight" style={{ height: "100%" }}>
+        <Paper style={{ height: "100%", border: 0, borderRadius: 0 }}>
+          <AnalysisPanel />
+        </Paper>
+      </Portal>
+      )}
+    </>
+  );
+}
+
+export default BoardGame;

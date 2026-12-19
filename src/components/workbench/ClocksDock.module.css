@@ -1,0 +1,387 @@
+.clocksWrap {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  background: var(--ui-surface);
+  overflow: hidden;
+}
+
+.body {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 8px;
+  background: var(--ui-surface);
+  overflow: hidden;
+}
+
+.clocksWrap[data-clock-style="vertical"] .body {
+  align-items: stretch;
+  justify-content: center;
+  padding: 8px 5px;
+}
+
+.verticalClockColumn {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.verticalPlayerIcon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 24px;
+  flex: none;
+  color: var(--ui-ink-muted);
+}
+
+.verticalPlayerIcon[data-active] {
+  color: var(--ui-accent);
+}
+
+.verticalPreview {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  width: 100%;
+  padding: 2px 0;
+}
+
+.verticalPreviewCard {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 78%;
+  height: 20px;
+  padding: 0 7px;
+  color: #a3a3a3;
+  background: #141414;
+  border: 1px solid #0a0a0a;
+  border-radius: var(--ui-radius-xs);
+  font-family: var(--ui-mono);
+  font-size: 0.66rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.verticalPreviewCard[data-active] {
+  color: #ffffff;
+  background: #0a0a0a;
+  border-color: var(--ui-accent);
+}
+
+.verticalPreviewIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.verticalPreviewTime {
+  letter-spacing: 0.03em;
+}
+
+.verticalTime {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1 1 0;
+  width: 34px;
+  min-height: 60px;
+  max-height: 45%;
+  padding: 6px 2px;
+  color: #d8dee9;
+  background: #141414;
+  border: 1px solid #0a0a0a;
+  border-radius: var(--ui-radius-xs);
+  font-family: var(--ui-mono);
+  font-size: 0.78rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.03em;
+  line-height: 1;
+  white-space: nowrap;
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+}
+
+.verticalTime.clockActive {
+  color: #fff;
+  border-color: var(--ui-accent);
+  background: #0a0a0a;
+}
+
+/* ---- 1. Digital Single (classic row) ---- */
+
+.digitalRow {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.clockSide {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.playerIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 20px;
+  height: 22px;
+  color: var(--ui-ink-muted);
+}
+
+.clockSide[data-active] .playerIcon {
+  color: var(--ui-accent);
+}
+
+.sideMark {
+  width: 9px;
+  height: 9px;
+  flex: none;
+  border: 1px solid var(--ui-ink-muted);
+  border-radius: 1px;
+}
+
+.whiteSide {
+  background: #ffffff;
+}
+
+.blackSide {
+  background: #14181f;
+  border-color: #14181f;
+}
+
+:global([data-mantine-color-scheme="dark"]) .whiteSide {
+  border-color: #d4d4d4;
+}
+
+:global([data-mantine-color-scheme="dark"]) .blackSide {
+  background: #0a0a0a;
+  border-color: #525252;
+}
+
+.clockSide[data-active] .sideMark,
+.dualRow[data-active] .sideMark {
+  border-width: 2px;
+  border-color: var(--ui-accent);
+}
+
+.lcd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 138px;
+  height: 34px;
+  padding: 0 6px;
+  color: #a3a3a3;
+  background: #141414;
+  border: 1px solid #0a0a0a;
+  border-radius: var(--ui-radius-xs);
+  font-family: var(--ui-mono);
+  font-size: clamp(0.84rem, 1.3vw, 1.2rem);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.03em;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.clockSide[data-active] .lcd,
+.lcd[data-active] {
+  color: #ffffff;
+  background: #0a0a0a;
+  border-color: var(--ui-accent);
+}
+
+:global([data-mantine-color-scheme="dark"]) .lcd {
+  border-color: var(--ui-border);
+  background: var(--ui-input);
+}
+
+/* ---- 2. Dual Digital (Main Time + Move Time stacked) ---- */
+
+.dualWrap {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.dualRow {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.dualGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.dualLcd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  height: 22px;
+  padding: 0 5px;
+  color: #c8c8c8;
+  background: #0e0e0e;
+  border: 1px solid #050505;
+  border-radius: 1px;
+  font-family: var(--ui-mono);
+  font-size: clamp(0.72rem, 1.05vw, 0.92rem);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.03em;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.dualLcd[data-active] {
+  color: #ffffff;
+  background: #000000;
+  border-color: var(--ui-accent);
+}
+
+.dualLcdSub {
+  height: 18px;
+  color: #a8a8a8;
+  font-size: clamp(0.66rem, 0.92vw, 0.8rem);
+  font-weight: 600;
+}
+
+.dualLcdSub[data-active] {
+  color: #f0f0f0;
+  border-color: #555;
+}
+
+.dualSideMarks {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex: none;
+}
+
+/* ---- Shared Engine Badge ---- */
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0.85 1 0;
+  min-width: 58px;
+  max-width: 124px;
+  height: 34px;
+  padding: 0 8px;
+  color: var(--ui-accent-ink);
+  background: var(--ui-surface-subtle);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-xs);
+  font-family: var(--ui-serif);
+  font-size: clamp(0.82rem, 1.15vw, 1.12rem);
+  font-weight: 700;
+  font-style: italic;
+  line-height: 1;
+  overflow: hidden;
+}
+
+.badgeText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---- 4. Minimal (clean bordered side-by-side cards) ---- */
+
+.minimalGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.minimalCard {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 0;
+  padding: 6px 8px;
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-xs);
+  transition: border-color 120ms ease, background 120ms ease;
+}
+
+.minimalCard[data-active] {
+  border-color: var(--ui-accent);
+  background: var(--ui-accent-soft);
+}
+
+.minimalHeader {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--ui-ink-muted);
+  font-size: 0.625rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  line-height: 1.1;
+}
+
+.minimalCard[data-active] .minimalHeader {
+  color: var(--ui-accent-ink);
+}
+
+.minimalTime {
+  font-family: var(--ui-mono);
+  font-size: clamp(0.95rem, 1.35vw, 1.25rem);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--ui-ink);
+  line-height: 1.15;
+  white-space: nowrap;
+}

@@ -1,0 +1,245 @@
+name: Build Chess
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  source-archives:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Package source code (.zip and .tar.gz)
+        run: |
+          mkdir -p out
+          git archive --format=zip --prefix=Chess/ -o out/Chess-source.zip HEAD
+          git archive --format=tar.gz --prefix=Chess/ -o out/Chess-source.tar.gz HEAD
+
+      - name: Upload source archives to workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Chess-source
+          path: out/*
+
+      - name: Attach source archives to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            out/Chess-source.zip
+            out/Chess-source.tar.gz
+
+  build-linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libssl-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            rpm \
+            libxdo-dev \
+            flatpak \
+            flatpak-builder
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: "pnpm"
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Download Linux aixchess DuckDB extension
+        env:
+          AIX_EXTENSION_FORCE_DOWNLOAD: "1"
+          AIX_EXTENSION_TARGET: linux_amd64
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: pnpm prepare:aix-extension
+
+      - name: Build Chess (.deb, .rpm, .AppImage)
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          AIX_EXTENSION_FORCE_DOWNLOAD: "0"
+          AIX_EXTENSION_TARGET: linux_amd64
+        with:
+          args: --bundles deb,rpm,appimage
+          tagName: v__VERSION__
+          releaseName: "Chess v__VERSION__"
+          releaseBody: "Desktop builds for Chess (Linux .deb/.rpm/.AppImage/.flatpak, Windows, macOS) plus source archives (.zip & .tar.gz)."
+          releaseDraft: true
+          prerelease: false
+
+      - name: Build Linux Flatpak bundle
+        run: |
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y flathub org.gnome.Platform//47 org.gnome.Sdk//47
+          mkdir -p flatpak-build/bin flatpak-build/share/icons/hicolor/128x128/apps flatpak-build/share/applications flatpak-build/lib/chess
+          cp src-tauri/target/release/chess flatpak-build/bin/chess
+          cp aixchess.duckdb_extension flatpak-build/lib/chess/aixchess.duckdb_extension
+          cp -r sound flatpak-build/lib/chess/sound
+          cp -r src-tauri/resources/vision flatpak-build/lib/chess/vision
+          cp src-tauri/icons/128x128.png flatpak-build/share/icons/hicolor/128x128/apps/app.chess.desktop.png
+          cat > flatpak-build/share/applications/app.chess.desktop.desktop <<'EOF'
+          [Desktop Entry]
+          Name=Chess
+          Comment=Desktop chess workbench
+          Exec=chess
+          Icon=app.chess.desktop
+          Terminal=false
+          Type=Application
+          Categories=Game;BoardGame;
+          EOF
+          cat > flatpak-build/app.chess.desktop.json <<'EOF'
+          {
+            "app-id": "app.chess.desktop",
+            "runtime": "org.gnome.Platform",
+            "runtime-version": "47",
+            "sdk": "org.gnome.Sdk",
+            "command": "chess",
+            "finish-args": [
+              "--share=ipc",
+              "--share=network",
+              "--socket=fallback-x11",
+              "--socket=wayland",
+              "--socket=pulseaudio",
+              "--device=dri",
+              "--filesystem=home"
+            ],
+            "modules": [
+              {
+                "name": "chess",
+                "buildsystem": "simple",
+                "build-commands": [
+                  "install -Dm755 bin/chess /app/bin/chess",
+                  "install -Dm644 lib/chess/aixchess.duckdb_extension /app/lib/chess/aixchess.duckdb_extension",
+                  "cp -r lib/chess/sound /app/lib/chess/sound",
+                  "cp -r lib/chess/vision /app/lib/chess/vision",
+                  "install -Dm644 share/applications/app.chess.desktop.desktop /app/share/applications/app.chess.desktop.desktop",
+                  "install -Dm644 share/icons/hicolor/128x128/apps/app.chess.desktop.png /app/share/icons/hicolor/128x128/apps/app.chess.desktop.png"
+                ],
+                "sources": [
+                  { "type": "dir", "path": "." }
+                ]
+              }
+            ]
+          }
+          EOF
+          flatpak-builder --user --force-clean --repo=flatpak-repo flatpak-out flatpak-build/app.chess.desktop.json
+          mkdir -p out
+          flatpak build-bundle flatpak-repo out/Chess.flatpak app.chess.desktop
+
+      - name: Upload Flatpak artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Chess-flatpak
+          path: out/Chess.flatpak
+
+      - name: Attach Flatpak to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: out/Chess.flatpak
+
+  build-desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-latest
+            args: ""
+            aix_target: windows_amd64
+            rust_targets: ""
+          - platform: windows-latest
+            args: --target aarch64-pc-windows-msvc
+            aix_target: windows_arm64
+            rust_targets: aarch64-pc-windows-msvc
+          - platform: macos-latest
+            args: --target aarch64-apple-darwin
+            aix_target: osx_arm64
+            rust_targets: aarch64-apple-darwin
+          - platform: macos-latest
+            args: --target x86_64-apple-darwin
+            aix_target: osx_amd64
+            rust_targets: x86_64-apple-darwin
+
+    runs-on: ${{ matrix.platform }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: "pnpm"
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_targets }}
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+          key: ${{ matrix.aix_target }}
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Download platform aixchess DuckDB extension
+        env:
+          AIX_EXTENSION_FORCE_DOWNLOAD: "1"
+          AIX_EXTENSION_TARGET: ${{ matrix.aix_target }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: pnpm prepare:aix-extension
+
+      - name: Build Chess with Tauri
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          AIX_EXTENSION_FORCE_DOWNLOAD: "0"
+          AIX_EXTENSION_TARGET: ${{ matrix.aix_target }}
+        with:
+          args: ${{ matrix.args }}
+          tagName: v__VERSION__
+          releaseName: "Chess v__VERSION__"
+          releaseBody: "Desktop builds for Chess (Linux .deb/.rpm/.AppImage/.flatpak, Windows, macOS) plus source archives (.zip & .tar.gz)."
+          releaseDraft: true
+          prerelease: false

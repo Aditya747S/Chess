@@ -1,0 +1,14 @@
+.card {
+  background-color: var(--ui-surface);
+  border-color: var(--ui-border);
+}
+
+.item {
+  border-top: 1px solid var(--ui-border-subtle);
+  padding-top: var(--mantine-spacing-sm);
+  margin-top: var(--mantine-spacing-sm);
+}
+
+.title {
+  line-height: 1;
+}

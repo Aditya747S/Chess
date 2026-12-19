@@ -1,0 +1,481 @@
+import { Badge, Button, Divider, Group, Modal, Paper, SimpleGrid, Stack, Text } from "@mantine/core";
+import { IconAlertTriangle, IconArrowBackUp, IconBulb, IconEye, IconX } from "@tabler/icons-react";
+import { isNormal } from "chessops";
+import { makeSan } from "chessops/san";
+import { useAtom, useAtomValue, useSetAtom } from "jotai";
+import { useContext, useEffect, useMemo, useRef } from "react";
+import { useStore, type StoreApi } from "zustand";
+import type { BestMoves } from "@/bindings";
+import { activeTabAtom, coachAtom, engineMovesFamily, enginesAtom } from "@/state/atoms";
+import type { TreeStoreState } from "@/state/store/tree";
+import {
+  analysisBoardOpenAtom,
+  assistedCalcOpenAtom,
+  coachAlertAtom,
+  coachMessageAtom,
+  coachShapeOverrideAtom,
+  explainMovesOpenAtom,
+  lastActionAtom,
+} from "@/state/workbench";
+import { getVariationLine } from "@/utils/chess";
+import { positionFromFen } from "@/utils/chessops";
+import {
+  buildCoachHint,
+  buildPlansOverlay,
+  buildSpyOverlay,
+  evaluateCoachWatch,
+  getThreatenedSquares,
+  listAllLegalMoves,
+} from "@/utils/coach";
+import { playSound } from "@/utils/sound";
+import { TreeStateContext } from "../common/TreeStateContext";
+import { ExplainMovesModal } from "../panels/analysis/ExplainMovesModal";
+import { AssistedCalculationModal } from "../workbench/AssistedCalculationModal";
+
+export type CoachAction = "hint" | "suggestion" | "spy" | "plans" | "clear";
+
+export function dispatchCoachAction(action: CoachAction) {
+  window.dispatchEvent(new CustomEvent("ag-coach-action", { detail: { action } }));
+}
+
+export function dispatchInsertNullMove() {
+  window.dispatchEvent(new CustomEvent("ag-insert-null-move"));
+}
+
+export function CoachController() {
+  const store = useContext(TreeStateContext);
+  if (!store) return null;
+  return <CoachControllerInner store={store} />;
+}
+
+function CoachControllerInner({ store }: { store: StoreApi<TreeStoreState> }) {
+  const coachSettings = useAtomValue(coachAtom);
+  const setCoachShapes = useSetAtom(coachShapeOverrideAtom);
+  const setCoachMessage = useSetAtom(coachMessageAtom);
+  const setLastAction = useSetAtom(lastActionAtom);
+  const [coachAlert, setCoachAlert] = useAtom(coachAlertAtom);
+  const explainOpen = useAtomValue(explainMovesOpenAtom);
+  const [assistedCalcOpen, setAssistedCalcOpen] = useAtom(assistedCalcOpenAtom);
+  const [, setAnalysisBoardOpen] = useAtom(analysisBoardOpenAtom);
+
+  const root = useStore(store, (s) => s.root);
+  const position = useStore(store, (s) => s.position);
+  const currentNode = useStore(store, (s) => s.currentNode());
+  const insertNullMove = useStore(store, (s) => s.insertNullMove);
+  const fen = currentNode.fen;
+
+  const activeTab = useAtomValue(activeTabAtom);
+  const engines = useAtomValue(enginesAtom);
+  const primaryEngine = useMemo(
+    () =>
+      engines?.find((e) => e.type === "local" && e.loaded) ??
+      engines?.find((e) => e.type === "local") ??
+      null,
+    [engines],
+  );
+  const engineMovesMap = useAtomValue(
+    engineMovesFamily({
+      tab: activeTab ?? "",
+      engine: primaryEngine?.id ?? "",
+    }),
+  );
+
+  const variationMoves = useMemo(
+    () => getVariationLine(root, position),
+    [root, position],
+  );
+  const parentMoves = useMemo(
+    () => (position.length > 0 ? getVariationLine(root, position.slice(0, -1)) : []),
+    [root, position],
+  );
+  const currentEngineKey = `${root.fen}:${variationMoves.join(",")}`;
+  const parentEngineKey = `${root.fen}:${parentMoves.join(",")}`;
+
+  const bestLines: BestMoves[] = useMemo(() => {
+    return engineMovesMap.get(currentEngineKey) ?? [];
+  }, [engineMovesMap, currentEngineKey]);
+
+  // Keep continuous overlays synced when toggled on
+  useEffect(() => {
+    if (explainOpen) return;
+    if (coachSettings.showSpy) {
+      const spy = buildSpyOverlay(fen, bestLines);
+      setCoachShapes(spy?.shapes ?? []);
+      setCoachMessage(spy?.message ?? null);
+      return;
+    }
+    if (coachSettings.showPlans) {
+      const plans = buildPlansOverlay(fen, bestLines);
+      setCoachShapes(plans.shapes);
+      setCoachMessage(plans.message);
+      return;
+    }
+    if (coachSettings.dynamicHints) {
+      const hint = buildCoachHint(fen, bestLines, "subtle");
+      setCoachShapes(hint?.shapes ?? []);
+      setCoachMessage(hint?.reason ?? null);
+      return;
+    }
+    setCoachShapes([]);
+    setCoachMessage(null);
+  }, [
+    fen,
+    bestLines,
+    explainOpen,
+    coachSettings.showSpy,
+    coachSettings.showPlans,
+    coachSettings.dynamicHints,
+    setCoachShapes,
+    setCoachMessage,
+  ]);
+
+  // Listen for one-shot ribbon Coach actions (Hint / Suggestion / Spy / Plans)
+  useEffect(() => {
+    const onAction = (e: Event) => {
+      const detail = (e as CustomEvent<{ action: CoachAction }>).detail;
+      if (!detail) return;
+      if (detail.action === "clear") {
+        setCoachShapes([]);
+        setCoachMessage(null);
+        return;
+      }
+      if (detail.action === "hint") {
+        const res = buildCoachHint(fen, bestLines, "subtle");
+        if (res) {
+          setCoachShapes(res.shapes);
+          setCoachMessage(res.reason);
+          setLastAction(`Coach Hint: ${res.reason}`);
+        }
+        return;
+      }
+      if (detail.action === "suggestion") {
+        const res = buildCoachHint(fen, bestLines, "broad");
+        if (res) {
+          setCoachShapes(res.shapes);
+          setCoachMessage(res.reason);
+          setLastAction(`Coach Suggestion: ${res.reason}`);
+        }
+        return;
+      }
+      if (detail.action === "spy") {
+        const spy = buildSpyOverlay(fen, bestLines);
+        if (spy) {
+          setCoachShapes(spy.shapes);
+          setCoachMessage(spy.message);
+          setLastAction(`Spy: ${spy.message}`);
+        }
+        return;
+      }
+      if (detail.action === "plans") {
+        const plans = buildPlansOverlay(fen, bestLines);
+        setCoachShapes(plans.shapes);
+        setCoachMessage(plans.message);
+        setLastAction(plans.message);
+      }
+    };
+    window.addEventListener("ag-coach-action", onAction);
+    return () => window.removeEventListener("ag-coach-action", onAction);
+  }, [fen, bestLines, setCoachShapes, setCoachMessage, setLastAction]);
+
+  // Coach Is Watching: checks live engine evals AND real tactical threats (mate-in-1 / hanging pieces)
+  const lastAlertKeyRef = useRef<string>("");
+  useEffect(() => {
+    if (!coachSettings.enabled || !coachSettings.showPopup || position.length === 0) return;
+    if (!currentNode.san) return;
+
+    // Walk to parent node
+    let parent: typeof root = root;
+    for (let i = 0; i < position.length - 1; i++) {
+      const next = parent.children[position[i]];
+      if (!next) return;
+      parent = next;
+    }
+
+    const alertKey = `${parent.fen}:${currentNode.san}:${currentNode.halfMoves}`;
+    if (lastAlertKeyRef.current === alertKey) return;
+
+    const parentEngineLines = engineMovesMap.get(parentEngineKey) ?? [];
+    const currentEngineLines = engineMovesMap.get(currentEngineKey) ?? [];
+    const prevScore = parent.score?.value ?? parentEngineLines[0]?.score?.value ?? null;
+    const nextScore = currentNode.score?.value ?? currentEngineLines[0]?.score?.value ?? null;
+    const bestSanFromParent = parentEngineLines[0]?.sanMoves[0] ?? null;
+    const movedColor = currentNode.halfMoves % 2 === 1 ? "white" : "black";
+
+    // 1. Primary path: real engine evaluation delta
+    if (prevScore && nextScore) {
+      const result = evaluateCoachWatch(
+        prevScore,
+        nextScore,
+        movedColor,
+        currentNode.san,
+        bestSanFromParent,
+        coachSettings.level,
+      );
+      if (result.shouldAlert && result.severity) {
+        lastAlertKeyRef.current = alertKey;
+        setCoachAlert({
+          severity: result.severity,
+          playedSan: currentNode.san,
+          bestSan: bestSanFromParent,
+          cpLoss: result.cpLoss,
+          message: result.message,
+        });
+        if (coachSettings.playSound) {
+          playSound(false, result.severity === "blunder");
+        }
+      }
+      return;
+    }
+
+    // 2. Tactical fallback when no engine eval is attached yet (works in live New Game & browser)
+    const [afterPos] = positionFromFen(currentNode.fen);
+    if (!afterPos || afterPos.isEnd()) return;
+
+    // Check if the move allows an immediate mate-in-1 by the opponent
+    for (const oppMove of listAllLegalMoves(afterPos)) {
+      if (!isNormal(oppMove)) continue;
+      const test = afterPos.clone();
+      const oppSan = makeSan(test, oppMove);
+      test.play(oppMove);
+      if (test.isCheckmate()) {
+        lastAlertKeyRef.current = alertKey;
+        setCoachAlert({
+          severity: "blunder",
+          playedSan: currentNode.san,
+          bestSan: bestSanFromParent,
+          cpLoss: 999,
+          message: `${currentNode.san} allows immediate checkmate with ${oppSan}.`,
+        });
+        if (coachSettings.playSound) playSound(false, true);
+        return;
+      }
+    }
+
+    // Check if the move leaves a queen, rook, bishop, or knight hanging
+    const hanging = getThreatenedSquares(currentNode.fen)
+      .filter((t) => t.color === movedColor && t.status === "hanging")
+      .sort((a, b) => {
+        const order: Record<string, number> = { queen: 9, rook: 5, bishop: 3, knight: 3, pawn: 1 };
+        return (order[b.role] ?? 0) - (order[a.role] ?? 0);
+      });
+
+    const majorHanging = hanging.find((h) => h.role !== "pawn");
+    if (majorHanging) {
+      const severity =
+        majorHanging.role === "queen" || majorHanging.role === "rook" ? "blunder" : "mistake";
+      lastAlertKeyRef.current = alertKey;
+      setCoachAlert({
+        severity,
+        playedSan: currentNode.san,
+        bestSan: bestSanFromParent,
+        cpLoss:
+          majorHanging.role === "queen"
+            ? 900
+            : majorHanging.role === "rook"
+              ? 500
+              : 300,
+        message: `${currentNode.san} leaves your ${majorHanging.role} on ${majorHanging.square} undefended and attacked.`,
+      });
+      if (coachSettings.playSound) {
+        playSound(false, severity === "blunder");
+      }
+    }
+  }, [
+    coachSettings.enabled,
+    coachSettings.showPopup,
+    coachSettings.level,
+    coachSettings.playSound,
+    root,
+    position,
+    currentNode.fen,
+    currentNode.score,
+    currentNode.san,
+    currentNode.halfMoves,
+    engineMovesMap,
+    currentEngineKey,
+    parentEngineKey,
+    setCoachAlert,
+  ]);
+
+  // Listen for Insert Null Move ribbon action and Ctrl+Alt+A for Analysis Board
+  useEffect(() => {
+    const onNullMove = () => {
+      const [pos] = positionFromFen(fen);
+      if (!pos) return;
+      if (pos.isCheck()) {
+        setLastAction("Cannot insert null move while in check");
+        return;
+      }
+      if (insertNullMove()) setLastAction("Inserted NULL — turn switched");
+      else setLastAction("Unable to insert NULL move here");
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.altKey && e.key.toLowerCase() === "a") {
+        e.preventDefault();
+        setAnalysisBoardOpen((v) => !v);
+      }
+    };
+    window.addEventListener("ag-insert-null-move", onNullMove);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("ag-insert-null-move", onNullMove);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [fen, insertNullMove, setLastAction, setAnalysisBoardOpen]);
+
+  return (
+    <>
+      <ExplainMovesModal fen={fen} engineKey={currentEngineKey} />
+      <AssistedCalculationModal
+        opened={assistedCalcOpen}
+        fen={fen}
+        engineKey={currentEngineKey}
+        onClose={() => setAssistedCalcOpen(false)}
+      />
+      <Modal
+        opened={coachAlert !== null}
+        onClose={() => setCoachAlert(null)}
+        size="sm"
+        centered
+        title={
+          <Group gap="xs" wrap="nowrap">
+            {coachAlert?.severity === "blunder" ? (
+              <IconAlertTriangle size={16} color="var(--mantine-color-red-6)" />
+            ) : (
+              <IconBulb size={16} color="var(--ui-accent)" />
+            )}
+            <Text fw={600} size="sm">
+              Coach Is Watching
+            </Text>
+            {coachAlert && (
+              <Badge
+                size="xs"
+                variant="light"
+                color={
+                  coachAlert.severity === "blunder"
+                    ? "red"
+                    : coachAlert.severity === "mistake"
+                      ? "orange"
+                      : "yellow"
+                }
+              >
+                {coachAlert.severity.toUpperCase()}
+              </Badge>
+            )}
+          </Group>
+        }
+      >
+        {coachAlert && (
+          <Stack gap="sm">
+            <Paper
+              withBorder
+              p="xs"
+              radius="sm"
+              style={{ background: "var(--ui-surface-subtle)" }}
+            >
+              <SimpleGrid cols={coachAlert.bestSan ? 3 : 2} spacing="xs">
+                <div>
+                  <Text size="10px" c="dimmed" tt="uppercase" fw={600}>
+                    Played
+                  </Text>
+                  <Text size="sm" fw={700} ff="monospace">
+                    {coachAlert.playedSan}
+                  </Text>
+                </div>
+                <div>
+                  <Text size="10px" c="dimmed" tt="uppercase" fw={600}>
+                    Impact
+                  </Text>
+                  <Text
+                    size="sm"
+                    fw={700}
+                    ff="monospace"
+                    c={
+                      coachAlert.severity === "blunder"
+                        ? "red"
+                        : coachAlert.severity === "mistake"
+                          ? "orange"
+                          : "yellow"
+                    }
+                  >
+                    {coachAlert.cpLoss >= 999
+                      ? "Mate"
+                      : `−${(coachAlert.cpLoss / 100).toFixed(2)}`}
+                  </Text>
+                </div>
+                {coachAlert.bestSan && (
+                  <div>
+                    <Text size="10px" c="dimmed" tt="uppercase" fw={600}>
+                      Better
+                    </Text>
+                    <Text size="sm" fw={700} ff="monospace" c="teal">
+                      {coachAlert.bestSan}
+                    </Text>
+                  </div>
+                )}
+              </SimpleGrid>
+            </Paper>
+
+            <Text size="sm" lh={1.45}>
+              {coachAlert.message}
+            </Text>
+
+            <Divider />
+
+            <Group justify="flex-end" gap="xs">
+              <Button
+                size="xs"
+                variant="default"
+                leftSection={<IconX size={13} />}
+                onClick={() => setCoachAlert(null)}
+              >
+                Ignore
+              </Button>
+              {coachAlert.bestSan && (
+                <Button
+                  size="xs"
+                  variant="light"
+                  leftSection={<IconEye size={13} />}
+                  onClick={() => {
+                    let parent: typeof root = root;
+                    for (let i = 0; i < position.length - 1; i++) {
+                      const next = parent.children[position[i]];
+                      if (!next) break;
+                      parent = next;
+                    }
+                    const lines = engineMovesMap.get(parentEngineKey) ?? [];
+                    const uci = lines[0]?.uciMoves[0];
+                    if (uci && uci.length >= 4) {
+                      setCoachShapes([
+                        {
+                          orig: uci.slice(0, 2) as any,
+                          dest: uci.slice(2, 4) as any,
+                          brush: "green",
+                        },
+                      ]);
+                    }
+                    setCoachAlert(null);
+                  }}
+                >
+                  Show Move
+                </Button>
+              )}
+              <Button
+                size="xs"
+                leftSection={<IconArrowBackUp size={13} />}
+                onClick={() => {
+                  store.getState().deleteMove();
+                  setCoachShapes([]);
+                  setCoachAlert(null);
+                  setLastAction(`Coach: took back ${coachAlert.playedSan}`);
+                }}
+              >
+                Take Back
+              </Button>
+            </Group>
+          </Stack>
+        )}
+      </Modal>
+    </>
+  );
+}

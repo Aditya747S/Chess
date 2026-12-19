@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 800" shape-rendering="geometricPrecision">
+  <defs>
+    <linearGradient id="lightSq" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f3f4f6"/>
+      <stop offset="100%" stop-color="#e1e3e6"/>
+    </linearGradient>
+    <linearGradient id="darkSq" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#748ab5"/>
+      <stop offset="100%" stop-color="#6178a6"/>
+    </linearGradient>
+    <g id="pair">
+      <rect width="100" height="100" fill="url(#lightSq)"/>
+      <rect x="100" width="100" height="100" fill="url(#darkSq)"/>
+      <rect y="100" width="100" height="100" fill="url(#darkSq)"/>
+      <rect x="100" y="100" width="100" height="100" fill="url(#lightSq)"/>
+    </g>
+    <g id="band">
+      <use href="#pair" x="0"/>
+      <use href="#pair" x="200"/>
+      <use href="#pair" x="400"/>
+      <use href="#pair" x="600"/>
+    </g>
+  </defs>
+  <use href="#band" y="0"/>
+  <use href="#band" y="200"/>
+  <use href="#band" y="400"/>
+  <use href="#band" y="600"/>
+</svg>

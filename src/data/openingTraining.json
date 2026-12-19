@@ -1,0 +1,1352 @@
+[
+  {
+    "id": 1,
+    "family": "Alekhine's Defence",
+    "variation": "",
+    "displayName": "Alekhine's Defence",
+    "eco": "B02",
+    "pgn": "1. e4 Nf6",
+    "isDetailed": false
+  },
+  {
+    "id": 2,
+    "family": "Alekhine's Defence",
+    "variation": "Chase Variation",
+    "displayName": "Alekhine's Defence: Chase Variation",
+    "eco": "B02",
+    "pgn": "1. e4 Nf6 2. e5 Nd5 3. c4 Nb6 4. c5 Nd5",
+    "isDetailed": true
+  },
+  {
+    "id": 3,
+    "family": "Alekhine's Defence",
+    "variation": "Four Pawns Attack",
+    "displayName": "Alekhine's Defence: Four Pawns Attack",
+    "eco": "B03",
+    "pgn": "1. e4 Nf6 2. e5 Nd5 3. d4 d6 4. c4 Nb6 5. f4",
+    "isDetailed": true
+  },
+  {
+    "id": 4,
+    "family": "Alekhine's Defence",
+    "variation": "Modern Variation",
+    "displayName": "Alekhine's Defence: Modern Variation",
+    "eco": "B02",
+    "pgn": "1. e4 Nf6 2. e5 Ne4 3. d4 f6",
+    "isDetailed": true
+  },
+  {
+    "id": 5,
+    "family": "Benoni Defence",
+    "variation": "",
+    "displayName": "Benoni Defence",
+    "eco": "A43",
+    "pgn": "1. d4 c5",
+    "isDetailed": false
+  },
+  {
+    "id": 6,
+    "family": "Benoni Defence",
+    "variation": "Classical Variation",
+    "displayName": "Benoni Defence: Classical Variation",
+    "eco": "A70",
+    "pgn": "1. d4 Nf6 2. c4 e6 3. Nf3 c5 4. d5 exd5 5. cxd5 d6 6. Nc3 g6 7. e4",
+    "isDetailed": true
+  },
+  {
+    "id": 7,
+    "family": "Benoni Defence",
+    "variation": "Fianchetto Variation",
+    "displayName": "Benoni Defence: Fianchetto Variation",
+    "eco": "A61",
+    "pgn": "1. d4 Nf6 2. c4 e6 3. Nf3 c5 4. d5 exd5 5. cxd5 d6 6. Nc3 g6 7. g3",
+    "isDetailed": true
+  },
+  {
+    "id": 8,
+    "family": "Benoni Defence",
+    "variation": "Four Pawns Attack",
+    "displayName": "Benoni Defence: Four Pawns Attack",
+    "eco": "A68",
+    "pgn": "1. d4 Nf6 2. c4 c5 3. d5 e6 4. Nc3 exd5 5. cxd5 d6 6. e4 g6 7. f4 Bg7 8. Nf3 O-O",
+    "isDetailed": true
+  },
+  {
+    "id": 9,
+    "family": "Bird's Opening",
+    "variation": "",
+    "displayName": "Bird's Opening",
+    "eco": "A02",
+    "pgn": "1. f4",
+    "isDetailed": false
+  },
+  {
+    "id": 10,
+    "family": "Bird's Opening",
+    "variation": "From's Gambit",
+    "displayName": "Bird's Opening: From's Gambit",
+    "eco": "A02",
+    "pgn": "1. f4 e5",
+    "isDetailed": true
+  },
+  {
+    "id": 11,
+    "family": "Bishop's Opening",
+    "variation": "",
+    "displayName": "Bishop's Opening",
+    "eco": "C23",
+    "pgn": "1. e4 e5 2. Bc4",
+    "isDetailed": false
+  },
+  {
+    "id": 12,
+    "family": "Bishop's Opening",
+    "variation": "Greco's Gambit",
+    "displayName": "Bishop's Opening: Greco's Gambit",
+    "eco": "C24",
+    "pgn": "1. e4 e5 2. Bc4 Nf6 3. f4 Nxe4 4. Nc3",
+    "isDetailed": true
+  },
+  {
+    "id": 13,
+    "family": "Bishop's Opening",
+    "variation": "Lewis' Counter Gambit",
+    "displayName": "Bishop's Opening: Lewis' Counter Gambit",
+    "eco": "C23",
+    "pgn": "1. e4 e5 2. Bc4 Bc5 3. c3 d5",
+    "isDetailed": true
+  },
+  {
+    "id": 14,
+    "family": "Bishop's Opening",
+    "variation": "Lewis' Gambit",
+    "displayName": "Bishop's Opening: Lewis' Gambit",
+    "eco": "C23",
+    "pgn": "1. e4 e5 2. Bc4 Bc5 3. d4",
+    "isDetailed": true
+  },
+  {
+    "id": 15,
+    "family": "Bishop's Opening",
+    "variation": "Ponziani's Gambit",
+    "displayName": "Bishop's Opening: Ponziani's Gambit",
+    "eco": "C23",
+    "pgn": "1. e4 e5 2. Bc4 Bc5 3. b4",
+    "isDetailed": true
+  },
+  {
+    "id": 16,
+    "family": "Bishop's Opening",
+    "variation": "del Rio Variation",
+    "displayName": "Bishop's Opening: del Rio Variation",
+    "eco": "C23",
+    "pgn": "1. e4 e5 2. Bc4 Bc5 3. c3 Qg5",
+    "isDetailed": true
+  },
+  {
+    "id": 17,
+    "family": "Blumenfeld Counter Gambit",
+    "variation": "",
+    "displayName": "Blumenfeld Counter Gambit",
+    "eco": "E10",
+    "pgn": "1. d4 Nf6 2. c4 e6 3. Nf3 c5 4. d5 b5",
+    "isDetailed": false
+  },
+  {
+    "id": 18,
+    "family": "Bogo Indian Defence",
+    "variation": "",
+    "displayName": "Bogo Indian Defence",
+    "eco": "E11",
+    "pgn": "1. d4 Nf6 2. c4 e6 3. Nf3 Bb4+",
+    "isDetailed": false
+  },
+  {
+    "id": 19,
+    "family": "Budapest Defence",
+    "variation": "",
+    "displayName": "Budapest Defence",
+    "eco": "A00",
+    "pgn": "1. e4 e5",
+    "isDetailed": false
+  },
+  {
+    "id": 20,
+    "family": "Caro-Kann",
+    "variation": "",
+    "displayName": "Caro-Kann",
+    "eco": "B10",
+    "pgn": "1. e4 c6",
+    "isDetailed": false
+  },
+  {
+    "id": 21,
+    "family": "Caro-Kann",
+    "variation": "Advance Variation",
+    "displayName": "Caro-Kann: Advance Variation",
+    "eco": "B12",
+    "pgn": "1. e4 c6 2. d4 d5 3. e5",
+    "isDetailed": true
+  },
+  {
+    "id": 22,
+    "family": "Caro-Kann",
+    "variation": "Anti Caro-Kann",
+    "displayName": "Caro-Kann: Anti Caro-Kann",
+    "eco": "B10",
+    "pgn": "1. e4 c6 2. c4 d5 3. exd5 cxd5 4. cxd5",
+    "isDetailed": true
+  },
+  {
+    "id": 23,
+    "family": "Caro-Kann",
+    "variation": "Bornstein-Larsen System",
+    "displayName": "Caro-Kann: Bornstein-Larsen System",
+    "eco": "B16",
+    "pgn": "1. e4 c6 2. d4 d5 3. Nc3 dxe4 4. Nxe4 Nf6 5. Nxf6+ gxf6",
+    "isDetailed": true
+  },
+  {
+    "id": 24,
+    "family": "Caro-Kann",
+    "variation": "Classical System",
+    "displayName": "Caro-Kann: Classical System",
+    "eco": "B18",
+    "pgn": "1. e4 c6 2. d4 d5 3. Nd2 dxe4 4. Nxe4 Bf5",
+    "isDetailed": true
+  },
+  {
+    "id": 25,
+    "family": "Caro-Kann",
+    "variation": "Closed Variation",
+    "displayName": "Caro-Kann: Closed Variation",
+    "eco": "B12",
+    "pgn": "1. e4 c6 2. d4 d5 3. e5 Bf5 4. Bd3 Bxd3 5. Qxd3 e6",
+    "isDetailed": true
+  },
+  {
+    "id": 26,
+    "family": "Caro-Kann",
+    "variation": "Exchange Variation",
+    "displayName": "Caro-Kann: Exchange Variation",
+    "eco": "B13",
+    "pgn": "1. e4 c6 2. d4 d5 3. exd5",
+    "isDetailed": true
+  },
+  {
+    "id": 27,
+    "family": "Caro-Kann",
+    "variation": "Flohr's System",
+    "displayName": "Caro-Kann: Flohr's System",
+    "eco": "B17",
+    "pgn": "1. e4 c6 2. d4 d5 3. Nc3 dxe4 4. Nxe4 Nd7 5. Nf3 Ngf6 6. Ng3",
+    "isDetailed": true
+  },
+  {
+    "id": 28,
+    "family": "Caro-Kann",
+    "variation": "Gurgenidze's System",
+    "displayName": "Caro-Kann: Gurgenidze's System",
+    "eco": "B15",
+    "pgn": "1. e4 c6 2. d4 d5 3. Nc3 g6",
+    "isDetailed": true
+  },
+  {
+    "id": 29,
+    "family": "Caro-Kann",
+    "variation": "Panov's Attack",
+    "displayName": "Caro-Kann: Panov's Attack",
+    "eco": "B13",
+    "pgn": "1. e4 c6 2. d4 d5 3. exd5 cxd5 4. c4",
+    "isDetailed": true
+  },
+  {
+    "id": 30,
+    "family": "Caro-Kann",
+    "variation": "Tartakower-Nimzovich System",
+    "displayName": "Caro-Kann: Tartakower-Nimzovich System",
+    "eco": "B15",
+    "pgn": "1. e4 c6 2. d4 d5 3. Nc3 dxe4 4. Nxe4 Nf6 5. Nxf6+ exf6",
+    "isDetailed": true
+  },
+  {
+    "id": 31,
+    "family": "Catalan System",
+    "variation": "",
+    "displayName": "Catalan System",
+    "eco": "E00",
+    "pgn": "1. d4 Nf6 2. c4 e6 3. g3",
+    "isDetailed": false
+  },
+  {
+    "id": 32,
+    "family": "Centre Gambit",
+    "variation": "",
+    "displayName": "Centre Gambit",
+    "eco": "C20",
+    "pgn": "1. e4 e5 2. d4",
+    "isDetailed": false
+  },
+  {
+    "id": 33,
+    "family": "Dutch Defence",
+    "variation": "",
+    "displayName": "Dutch Defence",
+    "eco": "A80",
+    "pgn": "1. d4 f5",
+    "isDetailed": false
+  },
+  {
+    "id": 34,
+    "family": "Dutch Defence",
+    "variation": "Iljin Genevsky System",
+    "displayName": "Dutch Defence: Iljin Genevsky System",
+    "eco": "A97",
+    "pgn": "1. d4 f5 2. c4 Nf6 3. g3 e6 4. Bg2 Be7 5. Nf3 O-O 6. O-O d6",
+    "isDetailed": true
+  },
+  {
+    "id": 35,
+    "family": "Dutch Defence",
+    "variation": "Leningrad System",
+    "displayName": "Dutch Defence: Leningrad System",
+    "eco": "A80",
+    "pgn": "1. d4 f5 2. Qd3 g6 3. g4",
+    "isDetailed": true
+  },
+  {
+    "id": 36,
+    "family": "Dutch Defence",
+    "variation": "Staunton Gambit",
+    "displayName": "Dutch Defence: Staunton Gambit",
+    "eco": "A82",
+    "pgn": "1. d4 f5 2. e4",
+    "isDetailed": true
+  },
+  {
+    "id": 37,
+    "family": "Dutch Defence",
+    "variation": "Stonewall Variation",
+    "displayName": "Dutch Defence: Stonewall Variation",
+    "eco": "A80",
+    "pgn": "1. d4 f5 2. Qd3 d5 3. g4",
+    "isDetailed": true
+  },
+  {
+    "id": 38,
+    "family": "English Opening",
+    "variation": "",
+    "displayName": "English Opening",
+    "eco": "A10",
+    "pgn": "1. c4",
+    "isDetailed": false
+  },
+  {
+    "id": 39,
+    "family": "English Opening",
+    "variation": "Symmetrical Variation",
+    "displayName": "English Opening: Symmetrical Variation",
+    "eco": "A30",
+    "pgn": "1. c4 c5",
+    "isDetailed": true
+  },
+  {
+    "id": 40,
+    "family": "Four Knights' Game",
+    "variation": "",
+    "displayName": "Four Knights' Game",
+    "eco": "C47",
+    "pgn": "1. e4 e5 2. Nf3 Nc6 3. Nc3 Nf6",
+    "isDetailed": false
+  },
+  {
+    "id": 41,
+    "family": "Four Knights' Game",
+    "variation": "Scotch Variation",
+    "displayName": "Four Knights' Game: Scotch Variation",
+    "eco": "C47",
+    "pgn": "1. e4 e5 2. Nf3 Nc6 3. Nc3 Nf6 4. d4",
+    "isDetailed": true
+  },
+  {
+    "id": 42,
+    "family": "Four Knights' Game",
+    "variation": "Spanish Variation",
+    "displayName": "Four Knights' Game: Spanish Variation",
+    "eco": "C48",
+    "pgn": "1. e4 e5 2. Nf3 Nc6 3. Nc3 Nf6 4. Bb5",
+    "isDetailed": true
+  },
+  {
+    "id": 43,
+    "family": "French Defence",
+    "variation": "",
+    "displayName": "French Defence",
+    "eco": "C00",
+    "pgn": "1. e4 e6",
+    "isDetailed": false
+  },
+  {
+    "id": 44,
+    "family": "French Defence",
+    "variation": "Advance Variation",
+    "displayName": "French Defence: Advance Variation",
+    "eco": "C02",
+    "pgn": "1. e4 e6 2. d4 d5 3. e5",
+    "isDetailed": true
+  },
+  {
+    "id": 45,
+    "family": "French Defence",
+    "variation": "Classical Variation",
+    "displayName": "French Defence: Classical Variation",
+    "eco": "C11",
+    "pgn": "1. e4 e6 2. d4 d5 3. Nc3 Nf6",
+    "isDetailed": true
+  },
+  {
+    "id": 46,
+    "family": "French Defence",
+    "variation": "Exchange Variation",
+    "displayName": "French Defence: Exchange Variation",
+    "eco": "C01",
+    "pgn": "1. e4 e6 2. d4 d5 3. exd5",
+    "isDetailed": true
+  },
+  {
+    "id": 47,
+    "family": "French Defence",
+    "variation": "Rubinstein Variation",
+    "displayName": "French Defence: Rubinstein Variation",
+    "eco": "C10",
+    "pgn": "1. e4 e6 2. d4 d5 3. Nc3 dxe4",
+    "isDetailed": true
+  },
+  {
+    "id": 48,
+    "family": "French Defence",
+    "variation": "Tarrasch Variation",
+    "displayName": "French Defence: Tarrasch Variation",
+    "eco": "C03",
+    "pgn": "1. e4 e6 2. d4 d5 3. Nd2",
+    "isDetailed": true
+  },
+  {
+    "id": 49,
+    "family": "French Defence",
+    "variation": "Winawer Variation",
+    "displayName": "French Defence: Winawer Variation",
+    "eco": "C15",
+    "pgn": "1. e4 e6 2. d4 d5 3. Nc3 Bb4",
+    "isDetailed": true
+  },
+  {
+    "id": 50,
+    "family": "Giucco Piano",
+    "variation": "",
+    "displayName": "Giucco Piano",
+    "eco": "C50",
+    "pgn": "1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5",
+    "isDetailed": false
+  },
+  {
+    "id": 51,
+    "family": "Giucco Piano",
+    "variation": "Blackburne-Bird Variation",
+    "displayName": "Giucco Piano: Blackburne-Bird Variation",
+    "eco": "C53",
+    "pgn": "1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. c3 Nf6 5. b4",
+    "isDetailed": true
+  },
+  {
+    "id": 52,
+    "family": "Giucco Piano",
+    "variation": "Canal Variation",
+    "displayName": "Giucco Piano: Canal Variation",
+    "eco": "C50",
+    "pgn": "1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. d3 Nf6 5. Nc3 d6 6. Bg5",
+    "isDetailed": true
+  },
+  {
+    "id": 53,
+    "family": "Giucco Piano",
+    "variation": "Evans Gambit",
+    "displayName": "Giucco Piano: Evans Gambit",
+    "eco": "C51",
+    "pgn": "1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. b4",
+    "isDetailed": true
+  },
+  {
+    "id": 54,
+    "family": "Giucco Piano",
+    "variation": "Giucco Pianissimo",
+    "displayName": "Giucco Piano: Giucco Pianissimo",
+    "eco": "C54",
+    "pgn": "1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. d3",
+    "isDetailed": true
+  },
+  {
+    "id": 55,
+    "family": "Giucco Piano",
+    "variation": "Greco's Attack",
+    "displayName": "Giucco Piano: Greco's Attack",
+    "eco": "C54",
+    "pgn": "1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. c3 Nf6 5. d4 exd4 6. cxd4 Bb4+ 7. Nc3",
+    "isDetailed": true
+  },
+  {
+    "id": 56,
+    "family": "Giucco Piano",
+    "variation": "Möller's Attack",
+    "displayName": "Giucco Piano: Möller's Attack",
+    "eco": "C54",
+    "pgn": "1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. c3 Nf6 5. d4 exd4 6. cxd4 Bb4+ 7. Nc3 Nxe4 8. O-O Bxc3 9. d5",
+    "isDetailed": true
+  },
+  {
+    "id": 57,
+    "family": "Grünfeld Defence",
+    "variation": "",
+    "displayName": "Grünfeld Defence",
+    "eco": "D80",
+    "pgn": "1. d4 Nf6 2. c4 g6 3. Nc3 d5",
+    "isDetailed": false
+  },
+  {
+    "id": 58,
+    "family": "Grünfeld Defence",
+    "variation": "Classical Exchange Variation",
+    "displayName": "Grünfeld Defence: Classical Exchange Variation",
+    "eco": "D86",
+    "pgn": "1. d4 Nf6 2. c4 g6 3. Nc3 d5 4. cxd5 Nxd5 5. e4 Nxc3 6. bxc3 Bg7 7. Bc4",
+    "isDetailed": true
+  },
+  {
+    "id": 59,
+    "family": "Grünfeld Defence",
+    "variation": "Exchange Variation",
+    "displayName": "Grünfeld Defence: Exchange Variation",
+    "eco": "D85",
+    "pgn": "1. d4 Nf6 2. c4 g6 3. Nc3 d5 4. cxd5 Nxd5",
+    "isDetailed": true
+  },
+  {
+    "id": 60,
+    "family": "Grünfeld Defence",
+    "variation": "Modern Exchange Variation",
+    "displayName": "Grünfeld Defence: Modern Exchange Variation",
+    "eco": "D85",
+    "pgn": "1. d4 Nf6 2. c4 g6 3. Nc3 d5 4. cxd5 Nxd5 5. e4 Nxc3 6. bxc3 Bg7 7. Nf3",
+    "isDetailed": true
+  },
+  {
+    "id": 61,
+    "family": "Hungarian Defence",
+    "variation": "",
+    "displayName": "Hungarian Defence",
+    "eco": "C50",
+    "pgn": "1. e4 e5 2. Nf3 Nc6 3. Bc4 Be7",
+    "isDetailed": false
+  },
+  {
+    "id": 62,
+    "family": "King's Gambit",
+    "variation": "",
+    "displayName": "King's Gambit",
+    "eco": "C30",
+    "pgn": "1. e4 e5 2. f4",
+    "isDetailed": false
+  },
+  {
+    "id": 63,
+    "family": "King's Indian Defence",
+    "variation": "",
+    "displayName": "King's Indian Defence",
+    "eco": "E61",
+    "pgn": "1. d4 Nf6 2. c4 g6 3. Nc3",
+    "isDetailed": false
+  },
+  {
+    "id": 64,
+    "family": "King's Indian Defence",
+    "variation": "Averbach Variation",
+    "displayName": "King's Indian Defence: Averbach Variation",
+    "eco": "E73",
+    "pgn": "1. d4 Nf6 2. c4 g6 3. Nc3 Bg7 4. e4 d6 5. Be2 O-O 6. Bg5",
+    "isDetailed": true
+  },
+  {
+    "id": 65,
+    "family": "King's Indian Defence",
+    "variation": "Classical System",
+    "displayName": "King's Indian Defence: Classical System",
+    "eco": "E61",
+    "pgn": "1. d4 Nf6 2. c4 g6 3. Nc3 Bg7 4. Nf3 O-O 5. e3 d6 6. Be2",
+    "isDetailed": true
+  },
+  {
+    "id": 66,
+    "family": "King's Indian Defence",
+    "variation": "Fianchetto Variation",
+    "displayName": "King's Indian Defence: Fianchetto Variation",
+    "eco": "E60",
+    "pgn": "1. d4 Nf6 2. c4 g6 3. g3",
+    "isDetailed": true
+  },
+  {
+    "id": 67,
+    "family": "King's Indian Defence",
+    "variation": "Four Pawns Attack",
+    "displayName": "King's Indian Defence: Four Pawns Attack",
+    "eco": "E76",
+    "pgn": "1. d4 Nf6 2. c4 g6 3. Nc3 Bg7 4. e4 d6 5. f4",
+    "isDetailed": true
+  },
+  {
+    "id": 68,
+    "family": "King's Indian Defence",
+    "variation": "Panno Variation",
+    "displayName": "King's Indian Defence: Panno Variation",
+    "eco": "E63",
+    "pgn": "1. d4 Nf6 2. c4 g6 3. Nf3 Bg7 4. g3 O-O 5. Bg2 d6 6. O-O Nc6 7. Nc3 a6",
+    "isDetailed": true
+  },
+  {
+    "id": 69,
+    "family": "King's Indian Defence",
+    "variation": "Petrosian's System",
+    "displayName": "King's Indian Defence: Petrosian's System",
+    "eco": "E92",
+    "pgn": "1. d4 Nf6 2. c4 g6 3. Nc3 Bg7 4. e4 d6 5. Nf3 O-O 6. Be2 e5 7. d5",
+    "isDetailed": true
+  },
+  {
+    "id": 70,
+    "family": "King's Indian Defence",
+    "variation": "Smyslov Variation",
+    "displayName": "King's Indian Defence: Smyslov Variation",
+    "eco": "E61",
+    "pgn": "1. d4 Nf6 2. c4 g6 3. Nc3 Bg7 4. Nf3 d6 5. Bg5",
+    "isDetailed": true
+  },
+  {
+    "id": 71,
+    "family": "King's Indian Defence",
+    "variation": "Sämisch Variation",
+    "displayName": "King's Indian Defence: Sämisch Variation",
+    "eco": "E80",
+    "pgn": "1. d4 Nf6 2. c4 g6 3. Nc3 Bg7 4. e4 d6 5. f3",
+    "isDetailed": true
+  },
+  {
+    "id": 72,
+    "family": "Latvian Gambit",
+    "variation": "",
+    "displayName": "Latvian Gambit",
+    "eco": "C40",
+    "pgn": "1. e4 e5 2. Nf3 f5",
+    "isDetailed": false
+  },
+  {
+    "id": 73,
+    "family": "Nimzo Indian Defence",
+    "variation": "",
+    "displayName": "Nimzo Indian Defence",
+    "eco": "E20",
+    "pgn": "1. d4 Nf6 2. c4 e6 3. Nc3 Bb4",
+    "isDetailed": false
+  },
+  {
+    "id": 74,
+    "family": "Nimzo Indian Defence",
+    "variation": "Hübner's System",
+    "displayName": "Nimzo Indian Defence: Hübner's System",
+    "eco": "E41",
+    "pgn": "1. d4 Nf6 2. c4 e6 3. Nc3 Bb4 4. e3 c5 5. Bd3 Nc6 6. Nf3 Bxc3+ 7. bxc3 d6",
+    "isDetailed": true
+  },
+  {
+    "id": 75,
+    "family": "Nimzo Indian Defence",
+    "variation": "Leningrad System",
+    "displayName": "Nimzo Indian Defence: Leningrad System",
+    "eco": "E30",
+    "pgn": "1. d4 Nf6 2. c4 e6 3. Nc3 Bb4 4. Bg5",
+    "isDetailed": true
+  },
+  {
+    "id": 76,
+    "family": "Nimzo Indian Defence",
+    "variation": "Rubinstein Variation",
+    "displayName": "Nimzo Indian Defence: Rubinstein Variation",
+    "eco": "E40",
+    "pgn": "1. d4 Nf6 2. c4 e6 3. Nc3 Bb4 4. e3",
+    "isDetailed": true
+  },
+  {
+    "id": 77,
+    "family": "Nimzo Indian Defence",
+    "variation": "Sämisch Variation",
+    "displayName": "Nimzo Indian Defence: Sämisch Variation",
+    "eco": "E24",
+    "pgn": "1. d4 Nf6 2. c4 e6 3. Nc3 Bb4 4. a3",
+    "isDetailed": true
+  },
+  {
+    "id": 78,
+    "family": "Nimzo Indian Defence",
+    "variation": "Taimanov Variation",
+    "displayName": "Nimzo Indian Defence: Taimanov Variation",
+    "eco": "E40",
+    "pgn": "1. d4 Nf6 2. c4 e6 3. Nc3 Bb4 4. e3 Nc6",
+    "isDetailed": true
+  },
+  {
+    "id": 79,
+    "family": "Old Indian Defence",
+    "variation": "",
+    "displayName": "Old Indian Defence",
+    "eco": "A41",
+    "pgn": "1. d4 d6 2. c4",
+    "isDetailed": false
+  },
+  {
+    "id": 80,
+    "family": "Old Indian Defence",
+    "variation": "Janowski Variation",
+    "displayName": "Old Indian Defence: Janowski Variation",
+    "eco": "A53",
+    "pgn": "1. d4 Nf6 2. c4 d6 3. Nc3 Bf5",
+    "isDetailed": true
+  },
+  {
+    "id": 81,
+    "family": "Old Indian Defence",
+    "variation": "Main Variation",
+    "displayName": "Old Indian Defence: Main Variation",
+    "eco": "A53",
+    "pgn": "1. d4 Nf6 2. c4 d6 3. Nc3 Bf5 4. f3",
+    "isDetailed": true
+  },
+  {
+    "id": 82,
+    "family": "Philidor's Defence",
+    "variation": "",
+    "displayName": "Philidor's Defence",
+    "eco": "C41",
+    "pgn": "1. e4 e5 2. Nf3 d6",
+    "isDetailed": false
+  },
+  {
+    "id": 83,
+    "family": "Pirc Robatsch Defence",
+    "variation": "",
+    "displayName": "Pirc Robatsch Defence",
+    "eco": "B00",
+    "pgn": "1. e4 d6",
+    "isDetailed": false
+  },
+  {
+    "id": 84,
+    "family": "Pirc Robatsch Defence",
+    "variation": "Classical Variation",
+    "displayName": "Pirc Robatsch Defence: Classical Variation",
+    "eco": "B08",
+    "pgn": "1. e4 d6 2. d4 Nf6 3. Nc3 g6 4. Nf3",
+    "isDetailed": true
+  },
+  {
+    "id": 85,
+    "family": "Pirc Robatsch Defence",
+    "variation": "Three Pawns Attack",
+    "displayName": "Pirc Robatsch Defence: Three Pawns Attack",
+    "eco": "B06",
+    "pgn": "1. e4 g6 2. d4 Bg7 3. f4",
+    "isDetailed": true
+  },
+  {
+    "id": 86,
+    "family": "Ponziani's Opening",
+    "variation": "",
+    "displayName": "Ponziani's Opening",
+    "eco": "C44",
+    "pgn": "1. e4 e5 2. Nf3 Nc6 3. c3",
+    "isDetailed": false
+  },
+  {
+    "id": 87,
+    "family": "Queen's Gambit",
+    "variation": "",
+    "displayName": "Queen's Gambit",
+    "eco": "D06",
+    "pgn": "1. d4 d5 2. c4",
+    "isDetailed": false
+  },
+  {
+    "id": 88,
+    "family": "Queen's Gambit",
+    "variation": "Accepted",
+    "displayName": "Queen's Gambit: Accepted",
+    "eco": "D20",
+    "pgn": "1. d4 d5 2. c4 dxc4",
+    "isDetailed": true
+  },
+  {
+    "id": 89,
+    "family": "Queen's Gambit",
+    "variation": "Albin Counter Gambit",
+    "displayName": "Queen's Gambit: Albin Counter Gambit",
+    "eco": "D08",
+    "pgn": "1. d4 d5 2. c4 e5",
+    "isDetailed": true
+  },
+  {
+    "id": 90,
+    "family": "Queen's Gambit",
+    "variation": "Exchange Variation",
+    "displayName": "Queen's Gambit: Exchange Variation",
+    "eco": "D07",
+    "pgn": "1. d4 d5 2. c4 Nc6 3. cxd5 Qxd5",
+    "isDetailed": true
+  },
+  {
+    "id": 91,
+    "family": "Queen's Gambit",
+    "variation": "Orthodox Defence",
+    "displayName": "Queen's Gambit: Orthodox Defence",
+    "eco": "D54",
+    "pgn": "1. d4 Nf6 2. c4 e6 3. Nc3 d5 4. Bg5 Be7 5. e3 O-O 6. Rc1",
+    "isDetailed": true
+  },
+  {
+    "id": 92,
+    "family": "Queen's Gambit",
+    "variation": "Semi-Slav Defence",
+    "displayName": "Queen's Gambit: Semi-Slav Defence",
+    "eco": "D31",
+    "pgn": "1. d4 d5 2. c4 e6 3. Nc3 c6 4. Nf3 dxc4 5. a4 Bb4 6. e3 b5 7. Bd2 a5",
+    "isDetailed": true
+  },
+  {
+    "id": 93,
+    "family": "Queen's Gambit",
+    "variation": "Slav Defence",
+    "displayName": "Queen's Gambit: Slav Defence",
+    "eco": "D21",
+    "pgn": "1. d4 d5 2. c4 dxc4 3. Nf3 b5",
+    "isDetailed": true
+  },
+  {
+    "id": 94,
+    "family": "Queen's Gambit",
+    "variation": "Tarrasch Defence",
+    "displayName": "Queen's Gambit: Tarrasch Defence",
+    "eco": "D30",
+    "pgn": "1. d4 d5 2. c4 e6 3. Nf3 c5",
+    "isDetailed": true
+  },
+  {
+    "id": 95,
+    "family": "Queen's Gambit",
+    "variation": "Tchigorin Variation",
+    "displayName": "Queen's Gambit: Tchigorin Variation",
+    "eco": "D07",
+    "pgn": "1. d4 d5 2. c4 Nc6",
+    "isDetailed": true
+  },
+  {
+    "id": 96,
+    "family": "Queen's Indian Defence",
+    "variation": "",
+    "displayName": "Queen's Indian Defence",
+    "eco": "A47",
+    "pgn": "1. d4 Nf6 2. Nf3 b6",
+    "isDetailed": false
+  },
+  {
+    "id": 97,
+    "family": "Queen's Indian Defence",
+    "variation": "Petrosian's System",
+    "displayName": "Queen's Indian Defence: Petrosian's System",
+    "eco": "E12",
+    "pgn": "1. d4 Nf6 2. c4 e6 3. Nf3 b6 4. a3",
+    "isDetailed": true
+  },
+  {
+    "id": 98,
+    "family": "Reti Opening",
+    "variation": "",
+    "displayName": "Reti Opening",
+    "eco": "A04",
+    "pgn": "1. Nf3",
+    "isDetailed": false
+  },
+  {
+    "id": 99,
+    "family": "Russian Defence",
+    "variation": "",
+    "displayName": "Russian Defence",
+    "eco": "C42",
+    "pgn": "1. e4 e5 2. Nf3 Nf6",
+    "isDetailed": false
+  },
+  {
+    "id": 100,
+    "family": "Ruy Lopez",
+    "variation": "",
+    "displayName": "Ruy Lopez",
+    "eco": "C60",
+    "pgn": "1. e4 e5 2. Nf3 Nc6 3. Bb5",
+    "isDetailed": false
+  },
+  {
+    "id": 101,
+    "family": "Ruy Lopez",
+    "variation": "Alapin Variation",
+    "displayName": "Ruy Lopez: Alapin Variation",
+    "eco": "C60",
+    "pgn": "1. e4 e5 2. Nf3 Nc6 3. Bb5 Bb4",
+    "isDetailed": true
+  },
+  {
+    "id": 102,
+    "family": "Ruy Lopez",
+    "variation": "Berlin Defence",
+    "displayName": "Ruy Lopez: Berlin Defence",
+    "eco": "C65",
+    "pgn": "1. e4 e5 2. Nf3 Nc6 3. Bb5 Nf6",
+    "isDetailed": true
+  },
+  {
+    "id": 103,
+    "family": "Ruy Lopez",
+    "variation": "Bird's Defence",
+    "displayName": "Ruy Lopez: Bird's Defence",
+    "eco": "C70",
+    "pgn": "1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nd4",
+    "isDetailed": true
+  },
+  {
+    "id": 104,
+    "family": "Ruy Lopez",
+    "variation": "Brentano Variation",
+    "displayName": "Ruy Lopez: Brentano Variation",
+    "eco": "C60",
+    "pgn": "1. e4 e5 2. Nf3 Nc6 3. Bb5 g5",
+    "isDetailed": true
+  },
+  {
+    "id": 105,
+    "family": "Ruy Lopez",
+    "variation": "Breyer Variation",
+    "displayName": "Ruy Lopez: Breyer Variation",
+    "eco": "C94",
+    "pgn": "1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. O-O Be7 6. Re1 b5 7. Bb3 d6 8. c3 O-O 9. h3 Nb8",
+    "isDetailed": true
+  },
+  {
+    "id": 106,
+    "family": "Ruy Lopez",
+    "variation": "Classical Defence",
+    "displayName": "Ruy Lopez: Classical Defence",
+    "eco": "C64",
+    "pgn": "1. e4 e5 2. Nf3 Nc6 3. Bb5 Bc5",
+    "isDetailed": true
+  },
+  {
+    "id": 107,
+    "family": "Ruy Lopez",
+    "variation": "Cozio's Defence",
+    "displayName": "Ruy Lopez: Cozio's Defence",
+    "eco": "C60",
+    "pgn": "1. e4 e5 2. Nf3 Nc6 3. Bb5 Nge7",
+    "isDetailed": true
+  },
+  {
+    "id": 108,
+    "family": "Ruy Lopez",
+    "variation": "Delayed Exchange Variation",
+    "displayName": "Ruy Lopez: Delayed Exchange Variation",
+    "eco": "C85",
+    "pgn": "1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. O-O Be7 6. Bxc6",
+    "isDetailed": true
+  },
+  {
+    "id": 109,
+    "family": "Ruy Lopez",
+    "variation": "Exchange Variation",
+    "displayName": "Ruy Lopez: Exchange Variation",
+    "eco": "C63",
+    "pgn": "1. e4 e5 2. Nf3 Nc6 3. Bb5 f5 4. Bxc6",
+    "isDetailed": true
+  },
+  {
+    "id": 110,
+    "family": "Ruy Lopez",
+    "variation": "Marshall Attack",
+    "displayName": "Ruy Lopez: Marshall Attack",
+    "eco": "C88",
+    "pgn": "1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. O-O Be7 6. Re1 b5 7. Bb3 O-O 8. a4",
+    "isDetailed": true
+  },
+  {
+    "id": 111,
+    "family": "Ruy Lopez",
+    "variation": "Modern Steinitz Defence",
+    "displayName": "Ruy Lopez: Modern Steinitz Defence",
+    "eco": "C71",
+    "pgn": "1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 d6",
+    "isDetailed": true
+  },
+  {
+    "id": 112,
+    "family": "Ruy Lopez",
+    "variation": "Old Steinitz Defence",
+    "displayName": "Ruy Lopez: Old Steinitz Defence",
+    "eco": "C62",
+    "pgn": "1. e4 e5 2. Nf3 Nc6 3. Bb5 d6 4. d4 Bd7 5. c4",
+    "isDetailed": true
+  },
+  {
+    "id": 113,
+    "family": "Ruy Lopez",
+    "variation": "Open Defence",
+    "displayName": "Ruy Lopez: Open Defence",
+    "eco": "C80",
+    "pgn": "1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. O-O Nxe4",
+    "isDetailed": true
+  },
+  {
+    "id": 114,
+    "family": "Ruy Lopez",
+    "variation": "Saitzev Variation",
+    "displayName": "Ruy Lopez: Saitzev Variation",
+    "eco": "C92",
+    "pgn": "1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. O-O Be7 6. Re1 b5 7. Bb3 d6 8. c3 O-O 9. h3 Bb7",
+    "isDetailed": true
+  },
+  {
+    "id": 115,
+    "family": "Ruy Lopez",
+    "variation": "Schliemann Defence",
+    "displayName": "Ruy Lopez: Schliemann Defence",
+    "eco": "C63",
+    "pgn": "1. e4 e5 2. Nf3 Nc6 3. Bb5 f5",
+    "isDetailed": true
+  },
+  {
+    "id": 116,
+    "family": "Ruy Lopez",
+    "variation": "Smyslov Variation",
+    "displayName": "Ruy Lopez: Smyslov Variation",
+    "eco": "C93",
+    "pgn": "1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. O-O Be7 6. Re1 b5 7. Bb3 d6 8. c3 O-O 9. h3 h6",
+    "isDetailed": true
+  },
+  {
+    "id": 117,
+    "family": "Ruy Lopez",
+    "variation": "Symslov Variation",
+    "displayName": "Ruy Lopez: Symslov Variation",
+    "eco": "C93",
+    "pgn": "1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. O-O Be7 6. Re1 b5 7. Bb3 d6 8. c3 O-O 9. h3 h6",
+    "isDetailed": true
+  },
+  {
+    "id": 118,
+    "family": "Ruy Lopez",
+    "variation": "Tchigorin Defence",
+    "displayName": "Ruy Lopez: Tchigorin Defence",
+    "eco": "C97",
+    "pgn": "1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. O-O Be7 6. Re1 b5 7. Bb3 d6 8. c3 O-O 9. h3 Na5 10. Bc2 c5 11. d4 Qc7",
+    "isDetailed": true
+  },
+  {
+    "id": 119,
+    "family": "Scandinavian Defence",
+    "variation": "",
+    "displayName": "Scandinavian Defence",
+    "eco": "B01",
+    "pgn": "1. e4 d5",
+    "isDetailed": false
+  },
+  {
+    "id": 120,
+    "family": "Scotch Game",
+    "variation": "",
+    "displayName": "Scotch Game",
+    "eco": "C44",
+    "pgn": "1. e4 e5 2. Nf3 Nc6 3. d4",
+    "isDetailed": false
+  },
+  {
+    "id": 121,
+    "family": "Scotch Game",
+    "variation": "Mieses Variation",
+    "displayName": "Scotch Game: Mieses Variation",
+    "eco": "C45",
+    "pgn": "1. e4 e5 2. Nf3 Nc6 3. d4 exd4 4. Nxd4 Nf6 5. Nxc6 bxc6 6. e5",
+    "isDetailed": true
+  },
+  {
+    "id": 122,
+    "family": "Scotch Game",
+    "variation": "Scotch Gambit",
+    "displayName": "Scotch Game: Scotch Gambit",
+    "eco": "C44",
+    "pgn": "1. e4 e5 2. Nf3 Nc6 3. d4 exd4 4. Bc4",
+    "isDetailed": true
+  },
+  {
+    "id": 123,
+    "family": "Scotch Game",
+    "variation": "Steinitz Variation",
+    "displayName": "Scotch Game: Steinitz Variation",
+    "eco": "C45",
+    "pgn": "1. e4 e5 2. Nf3 Nc6 3. d4 exd4 4. Nxd4 Qh4",
+    "isDetailed": true
+  },
+  {
+    "id": 124,
+    "family": "Sicilian Defence",
+    "variation": "",
+    "displayName": "Sicilian Defence",
+    "eco": "B20",
+    "pgn": "1. e4 c5",
+    "isDetailed": false
+  },
+  {
+    "id": 125,
+    "family": "Sicilian Defence",
+    "variation": "Accelerated Dragon Variation",
+    "displayName": "Sicilian Defence: Accelerated Dragon Variation",
+    "eco": "B27",
+    "pgn": "1. e4 c5 2. Nf3 g6",
+    "isDetailed": true
+  },
+  {
+    "id": 126,
+    "family": "Sicilian Defence",
+    "variation": "Alapin Variation",
+    "displayName": "Sicilian Defence: Alapin Variation",
+    "eco": "B22",
+    "pgn": "1. e4 c5 2. c3",
+    "isDetailed": true
+  },
+  {
+    "id": 127,
+    "family": "Sicilian Defence",
+    "variation": "Classical Variation",
+    "displayName": "Sicilian Defence: Classical Variation",
+    "eco": "B56",
+    "pgn": "1. e4 c5 2. Nf3 d6 3. d4 cxd4 4. Nxd4 Nf6 5. Nc3 Nc6",
+    "isDetailed": true
+  },
+  {
+    "id": 128,
+    "family": "Sicilian Defence",
+    "variation": "Closed Variation",
+    "displayName": "Sicilian Defence: Closed Variation",
+    "eco": "B23",
+    "pgn": "1. e4 c5 2. Nc3",
+    "isDetailed": true
+  },
+  {
+    "id": 129,
+    "family": "Sicilian Defence",
+    "variation": "Dragon Variation",
+    "displayName": "Sicilian Defence: Dragon Variation",
+    "eco": "B27",
+    "pgn": "1. e4 c5 2. Nf3 g6",
+    "isDetailed": true
+  },
+  {
+    "id": 130,
+    "family": "Sicilian Defence",
+    "variation": "Four Knights Variation",
+    "displayName": "Sicilian Defence: Four Knights Variation",
+    "eco": "B45",
+    "pgn": "1. e4 c5 2. Nf3 e6 3. d4 cxd4 4. Nxd4 Nc6 5. Nc3 Nf6",
+    "isDetailed": true
+  },
+  {
+    "id": 131,
+    "family": "Sicilian Defence",
+    "variation": "Kalashnikov Variation",
+    "displayName": "Sicilian Defence: Kalashnikov Variation",
+    "eco": "B32",
+    "pgn": "1. e4 c5 2. Nf3 Nc6 3. d4 cxd4 4. Nxd4 e5 5. Nb5 d6",
+    "isDetailed": true
+  },
+  {
+    "id": 132,
+    "family": "Sicilian Defence",
+    "variation": "Löwenthal Variation",
+    "displayName": "Sicilian Defence: Löwenthal Variation",
+    "eco": "B32",
+    "pgn": "1. e4 c5 2. Nf3 Nc6 3. d4 cxd4 4. Nxd4 e5",
+    "isDetailed": true
+  },
+  {
+    "id": 133,
+    "family": "Sicilian Defence",
+    "variation": "Morra-Gambit",
+    "displayName": "Sicilian Defence: Morra-Gambit",
+    "eco": "B21",
+    "pgn": "1. e4 c5 2. d4",
+    "isDetailed": true
+  },
+  {
+    "id": 134,
+    "family": "Sicilian Defence",
+    "variation": "Najdorf Variation",
+    "displayName": "Sicilian Defence: Najdorf Variation",
+    "eco": "B90",
+    "pgn": "1. e4 c5 2. Nf3 d6 3. d4 cxd4 4. Nxd4 Nf6 5. Nc3 a6",
+    "isDetailed": true
+  },
+  {
+    "id": 135,
+    "family": "Sicilian Defence",
+    "variation": "Paulsen Variation",
+    "displayName": "Sicilian Defence: Paulsen Variation",
+    "eco": "B28",
+    "pgn": "1. e4 c5 2. Nf3 a6 3. c4 e6",
+    "isDetailed": true
+  },
+  {
+    "id": 136,
+    "family": "Sicilian Defence",
+    "variation": "Scheveningen Variation",
+    "displayName": "Sicilian Defence: Scheveningen Variation",
+    "eco": "B80",
+    "pgn": "1. e4 c5 2. Nf3 e6 3. d4 cxd4 4. Nxd4 Nf6 5. Nc3 d6",
+    "isDetailed": true
+  },
+  {
+    "id": 137,
+    "family": "Sicilian Defence",
+    "variation": "Sveshnikov Variation",
+    "displayName": "Sicilian Defence: Sveshnikov Variation",
+    "eco": "B30",
+    "pgn": "1. e4 c5 2. Nf3 Nc6 3. Nc3 e5 4. Bc4 Be7 5. d3 Nf6",
+    "isDetailed": true
+  },
+  {
+    "id": 138,
+    "family": "Sicilian Defence",
+    "variation": "Taimanov Variation",
+    "displayName": "Sicilian Defence: Taimanov Variation",
+    "eco": "B28",
+    "pgn": "1. e4 c5 2. Nf3 a6 3. d4 cxd4 4. Nxd4 e5",
+    "isDetailed": true
+  },
+  {
+    "id": 139,
+    "family": "Three Knights' Game",
+    "variation": "",
+    "displayName": "Three Knights' Game",
+    "eco": "C46",
+    "pgn": "1. e4 e5 2. Nf3 Nc6 3. Nc3",
+    "isDetailed": false
+  },
+  {
+    "id": 140,
+    "family": "Trompovski's Opening",
+    "variation": "",
+    "displayName": "Trompovski's Opening",
+    "eco": "A45",
+    "pgn": "1. d4 Nf6 2. Bg5",
+    "isDetailed": false
+  },
+  {
+    "id": 141,
+    "family": "Two Knights' Defence",
+    "variation": "",
+    "displayName": "Two Knights' Defence",
+    "eco": "C55",
+    "pgn": "1. e4 e5 2. Nf3 Nc6 3. Bc4 Nf6",
+    "isDetailed": false
+  },
+  {
+    "id": 142,
+    "family": "Two Knights' Defence",
+    "variation": "Polerio Variation",
+    "displayName": "Two Knights' Defence: Polerio Variation",
+    "eco": "C58",
+    "pgn": "1. e4 e5 2. Nf3 Nc6 3. Bc4 Nf6 4. Ng5 d5 5. exd5 Na5",
+    "isDetailed": true
+  },
+  {
+    "id": 143,
+    "family": "Two Knights' Defence",
+    "variation": "Traxler's Counter Gambit",
+    "displayName": "Two Knights' Defence: Traxler's Counter Gambit",
+    "eco": "C57",
+    "pgn": "1. e4 e5 2. Nf3 Nc6 3. Bc4 Nf6 4. Ng5 Bc5",
+    "isDetailed": true
+  },
+  {
+    "id": 144,
+    "family": "Vienna Game",
+    "variation": "",
+    "displayName": "Vienna Game",
+    "eco": "C25",
+    "pgn": "1. e4 e5 2. Nc3",
+    "isDetailed": false
+  },
+  {
+    "id": 145,
+    "family": "Vienna Game",
+    "variation": "Steinitz Gambit",
+    "displayName": "Vienna Game: Steinitz Gambit",
+    "eco": "C29",
+    "pgn": "1. e4 e5 2. Nc3 Nf6 3. f4 d5 4. d3",
+    "isDetailed": true
+  },
+  {
+    "id": 146,
+    "family": "Volga Gambit",
+    "variation": "",
+    "displayName": "Volga Gambit",
+    "eco": "A57",
+    "pgn": "1. d4 Nf6 2. c4 c5 3. d5 b5",
+    "isDetailed": false
+  },
+  {
+    "id": 147,
+    "family": "Volga Gambit",
+    "variation": "Accepted",
+    "displayName": "Volga Gambit: Accepted",
+    "eco": "A57",
+    "pgn": "1. d4 Nf6 2. c4 c5 3. d5 b5 4. cxb5 a6",
+    "isDetailed": true
+  },
+  {
+    "id": 148,
+    "family": "Volga Gambit",
+    "variation": "Main Variation",
+    "displayName": "Volga Gambit: Main Variation",
+    "eco": "A57",
+    "pgn": "1. d4 Nf6 2. c4 c5 3. d5 b5 4. Nf3",
+    "isDetailed": true
+  },
+  {
+    "id": 149,
+    "family": "Volga Gambit",
+    "variation": "Saitzev System",
+    "displayName": "Volga Gambit: Saitzev System",
+    "eco": "A57",
+    "pgn": "1. d4 Nf6 2. c4 c5 3. d5 b5 4. cxb5 a6 5. Nc3",
+    "isDetailed": true
+  },
+  {
+    "id": 150,
+    "family": "Vulture",
+    "variation": "",
+    "displayName": "Vulture",
+    "eco": "A43",
+    "pgn": "1. d4 c5",
+    "isDetailed": false
+  }
+]

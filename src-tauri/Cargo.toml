@@ -1,0 +1,87 @@
+[package]
+name = "chess"
+version = "0.1.0"
+description = "Chess - a desktop chess workbench for analysis, play, databases, and training"
+authors = ["Aditya Sharma"]
+license = "GPL-3.0-only"
+repository = "https://github.com/Aditya747S/Chess"
+edition = "2021"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+candle-core = "0.11.0"
+candle-nn = "0.11.0"
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "bmp"] }
+serde_json = "1.0"
+serde = { version = "1.0", features = ["derive"] }
+tauri = { version = "2.12.4", features = ["protocol-asset"] }
+zip = "9.5.0"
+tokio = { version = "1.33", features = ["full"] }
+futures-util = "0.3.24"
+flate2 = "1"
+reqwest = { version = "0.13.5", features = ["stream", "blocking", "json"] }
+shakmaty = "0.30.0"
+pgn-reader = "0.29.0"
+aix-chess-compression = { git = "https://github.com/franciscoBSalgueiro/aix", package = "aix-chess-compression" }
+csv = "1.1.6"
+lazy_static = "1.4.0"
+btoi = "0.4.2"
+rusqlite = { version = "0.41.1", features = ["bundled"] }
+bzip2 = "0.4.3"
+zstd = "0.14.3"
+rayon = "1.6.1"
+chrono = "0.4.23"
+derivative = "2.2.0"
+dashmap = "6.0.1"
+once_cell = "1.17.1"
+rand = "0.8.5"
+vampirc-uci = { git = "https://github.com/franciscoBSalgueiro/vampirc-uci", rev = "0d2b70d1e9cc6fb2159717a7252e1e080c25bd53", features = [
+  "specta",
+  "serde",
+] }
+tempfile = "3.6.0"
+specta = { version = "^2.0.0-rc.20", features = ["derive"] }
+tauri-specta = { version = "^2.0.0-rc.20", features = ["derive", "typescript"] }
+strsim = "0.11.0"
+thiserror = "2"
+log = "0.4.20"
+oauth2 = "5.0.0"
+axum = "0.6.20"
+tar = "0.4.46"
+sysinfo = "0.29.10"
+governor = "0.6.3"
+nonzero_ext = "0.3.0"
+specta-typescript = "0.0.9"
+tauri-plugin-http = "2.8.3"
+tauri-plugin-fs = "2.7.1"
+tauri-plugin-dialog = "2.8.4"
+tauri-plugin-os = "2.4.0"
+tauri-plugin-cli = "2.5.0"
+tauri-plugin-updater = "2.14.1"
+tauri-plugin-process = "2.4.0"
+tauri-plugin-log = "2.10.1"
+tauri-plugin-window-state = "2.5.0"
+tauri-plugin-opener = "2.7.2"
+tauri-plugin-deep-link = "2.6.3"
+tauri-plugin-single-instance = { version = "2.0.0", features = ["deep-link"] }
+polyglot-book-rs = "0.1.0"
+duckdb = { git = "https://github.com/duckdb/duckdb-rs", rev = "4acbea84794582c4cd962ee971a3d7a5dcb72e39", features = [
+  "bundled",
+  "r2d2",
+  "chrono",
+  "appender-arrow",
+] }
+r2d2 = "0.8.10"
+lazy-regex = "3.5"
+
+[features]
+# by default Tauri runs in production mode
+# when `tauri dev` runs it is executed with `cargo run --no-default-features` if `devPath` is an URL
+default = ["custom-protocol"]
+# this feature is used for production builds where `devPath` points to the filesystem
+# DO NOT remove this
+custom-protocol = ["tauri/custom-protocol"]

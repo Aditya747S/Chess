@@ -1,0 +1,47 @@
+.boardStack {
+  position: relative;
+  flex: none;
+}
+
+.frozenVisualLayer {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.interactiveLayer {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+}
+
+.blindInputLayer :global(.cg-wrap),
+.blindInputLayer :global(cg-board) {
+  background: transparent !important;
+  background-image: none !important;
+  box-shadow: none !important;
+}
+
+.blindInputLayer :global(cg-board)::before,
+.blindInputLayer :global(cg-board)::after {
+  background: none !important;
+  opacity: 0 !important;
+}
+
+.blindInputLayer :global(piece) {
+  opacity: 0 !important;
+}
+
+.blindInputLayer :global(square.last-move),
+.blindInputLayer :global(square.check),
+.blindInputLayer :global(square.move-dest),
+.blindInputLayer :global(square.premove-dest),
+.blindInputLayer :global(square.oc) {
+  background: transparent !important;
+  background-image: none !important;
+}
+
+.blindInputLayer :global(square.selected) {
+  background: rgba(20, 120, 220, 0.32) !important;
+}

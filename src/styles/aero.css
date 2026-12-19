@@ -1,0 +1,605 @@
+/* Chess — flat modern Light & Dark design tokens and global surface rules. */
+
+:root {
+  --ui-font: "Noto Sans", "Liberation Sans", "DejaVu Sans", sans-serif;
+  --ui-mono: "Liberation Mono", "DejaVu Sans Mono", "Noto Sans Mono", ui-monospace, monospace;
+  --ui-serif: "Noto Serif", "Liberation Serif", "DejaVu Serif", serif;
+
+  --ui-radius-xs: 3px;
+  --ui-radius-sm: 4px;
+  --ui-radius-md: 6px;
+  --ui-radius-lg: 8px;
+
+  --ui-canvas: #dce8f5;
+  --ui-chrome: #eff3f8;
+  --ui-surface: #ffffff;
+  --ui-surface-subtle: #f5f8fb;
+  --ui-input: #ffffff;
+  --ui-border: #d0d8e3;
+  --ui-border-subtle: #e1e7ef;
+
+  --ui-ink: #1e293b;
+  --ui-ink-muted: #4e5d70;
+  --ui-ink-subtle: #667589;
+
+  --ui-accent: #2563a8;
+  --ui-accent-hover: #1f5490;
+  --ui-accent-ink: #1a497f;
+  --ui-accent-soft: #e7f0fa;
+  --ui-accent-border: #b2cbe8;
+  --ui-focus-ring: rgba(37, 99, 168, 0.22);
+
+  --ui-hover: rgba(15, 23, 42, 0.055);
+  --ui-active: rgba(15, 23, 42, 0.1);
+  --ui-danger: #c53030;
+  --ui-danger-soft: rgba(197, 48, 48, 0.12);
+
+  --ui-scrollbar: rgba(30, 41, 59, 0.26);
+  --ui-scrollbar-hover: rgba(30, 41, 59, 0.44);
+
+  --ui-shadow-popover:
+    0 8px 24px rgba(15, 23, 42, 0.12),
+    0 2px 6px rgba(15, 23, 42, 0.06);
+  --ui-shadow-modal: 0 16px 40px rgba(15, 23, 42, 0.18);
+  --ui-shadow-board: 0 3px 12px rgba(15, 23, 42, 0.14);
+  --ui-board-frame: #526780;
+}
+
+:root[data-mantine-color-scheme="light"] {
+  color-scheme: light;
+  --mantine-color-body: var(--ui-surface-subtle);
+  --mantine-color-text: var(--ui-ink);
+  --mantine-color-dimmed: var(--ui-ink-muted);
+  --mantine-color-placeholder: var(--ui-ink-subtle);
+  --mantine-color-default: var(--ui-chrome);
+  --mantine-color-default-hover: #e5ebf3;
+  --mantine-color-default-color: var(--ui-ink);
+  --mantine-color-default-border: var(--ui-border);
+  --mantine-color-disabled: #eef2f7;
+  --mantine-color-disabled-color: #8290a2;
+  --mantine-color-disabled-border: var(--ui-border-subtle);
+  --mantine-color-error: var(--ui-danger);
+  --mantine-color-anchor: var(--ui-accent-ink);
+}
+
+:root[data-mantine-color-scheme="dark"] {
+  color-scheme: dark;
+
+  --ui-canvas: #0a0a0a;
+  --ui-chrome: #111111;
+  --ui-surface: #161616;
+  --ui-surface-subtle: #121212;
+  --ui-input: #0d0d0d;
+  --ui-border: #2a2a2a;
+  --ui-border-subtle: #222222;
+
+  --ui-ink: #ededed;
+  --ui-ink-muted: #a3a3a3;
+  --ui-ink-subtle: #767676;
+
+  --ui-accent: #4c93e6;
+  --ui-accent-hover: #62a3ee;
+  --ui-accent-ink: #8cc1fb;
+  --ui-accent-soft: rgba(76, 147, 230, 0.16);
+  --ui-accent-border: rgba(76, 147, 230, 0.42);
+  --ui-focus-ring: rgba(76, 147, 230, 0.28);
+
+  --ui-hover: rgba(255, 255, 255, 0.07);
+  --ui-active: rgba(255, 255, 255, 0.12);
+  --ui-danger: #e05252;
+  --ui-danger-soft: rgba(224, 82, 82, 0.2);
+
+  --ui-scrollbar: rgba(255, 255, 255, 0.18);
+  --ui-scrollbar-hover: rgba(255, 255, 255, 0.34);
+
+  --ui-shadow-popover:
+    0 10px 28px rgba(0, 0, 0, 0.65),
+    0 2px 6px rgba(0, 0, 0, 0.4);
+  --ui-shadow-modal: 0 18px 44px rgba(0, 0, 0, 0.72);
+  --ui-shadow-board: 0 4px 18px rgba(0, 0, 0, 0.6);
+  --ui-board-frame: #333333;
+
+  --mantine-color-body: var(--ui-surface-subtle);
+  --mantine-color-text: var(--ui-ink);
+  --mantine-color-dimmed: var(--ui-ink-muted);
+  --mantine-color-placeholder: var(--ui-ink-subtle);
+  --mantine-color-default: #202020;
+  --mantine-color-default-hover: #2b2b2b;
+  --mantine-color-default-color: var(--ui-ink);
+  --mantine-color-default-border: #323232;
+  --mantine-color-disabled: #191919;
+  --mantine-color-disabled-color: #626262;
+  --mantine-color-disabled-border: var(--ui-border-subtle);
+  --mantine-color-error: #f06e6e;
+  --mantine-color-anchor: var(--ui-accent-ink);
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  overflow: hidden !important;
+  background: var(--ui-canvas);
+  color: var(--ui-ink);
+  caret-color: var(--ui-accent);
+  font-family: var(--ui-font);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+::selection {
+  background: var(--ui-accent-soft);
+  color: var(--ui-ink);
+}
+
+/* ---------- Unified Focus Ring ---------- */
+
+:where(button, [role="tab"], [tabindex]):focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: -2px;
+}
+
+/* ---------- Sleek Minimal Scrollbars (never overlap content) ---------- */
+
+* {
+  scrollbar-color: var(--ui-scrollbar) transparent;
+  scrollbar-width: thin;
+}
+
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: var(--ui-scrollbar);
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--ui-scrollbar-hover);
+}
+
+/* ---------- Buttons & Controls ---------- */
+
+.mantine-Button-root {
+  border-radius: var(--ui-radius-sm);
+  font-weight: 500;
+  font-size: 0.77rem;
+  transition:
+    background 100ms ease,
+    border-color 100ms ease,
+    color 100ms ease;
+}
+
+.mantine-Button-root[data-variant="default"] {
+  color: var(--ui-ink);
+  border-color: var(--ui-border);
+  background: var(--ui-surface);
+}
+
+.mantine-Button-root[data-variant="default"]:hover:not(:disabled) {
+  border-color: var(--ui-accent-border);
+  background: var(--ui-hover);
+}
+
+.mantine-Button-root[data-variant="filled"] {
+  color: #ffffff;
+  border: 1px solid var(--ui-accent);
+  background: var(--ui-accent);
+}
+
+.mantine-Button-root[data-variant="filled"]:hover:not(:disabled) {
+  border-color: var(--ui-accent-hover);
+  background: var(--ui-accent-hover);
+}
+
+.mantine-Button-root[data-variant="light"] {
+  color: var(--ui-accent-ink);
+  border: 1px solid var(--ui-accent-border);
+  background: var(--ui-accent-soft);
+}
+
+.mantine-Button-root[data-variant="subtle"] {
+  color: var(--ui-ink-muted);
+}
+
+.mantine-Button-root[data-variant="subtle"]:hover:not(:disabled) {
+  color: var(--ui-ink);
+  background: var(--ui-hover);
+}
+
+.mantine-ActionIcon-root {
+  border-radius: var(--ui-radius-sm);
+  color: var(--ui-ink-muted);
+  transition:
+    background 100ms ease,
+    color 100ms ease;
+}
+
+.mantine-ActionIcon-root:hover:not(:disabled) {
+  color: var(--ui-ink);
+  background: var(--ui-hover);
+}
+
+.mantine-ActionIcon-root[data-variant="default"] {
+  color: var(--ui-ink);
+  border-color: var(--ui-border);
+  background: var(--ui-surface);
+}
+
+.mantine-ActionIcon-root[data-variant="default"]:hover:not(:disabled) {
+  border-color: var(--ui-accent-border);
+  background: var(--ui-hover);
+}
+
+/* ---------- Inputs ---------- */
+
+.mantine-Input-input {
+  border-radius: var(--ui-radius-sm);
+  color: var(--ui-ink);
+  border-color: var(--ui-border);
+  background: var(--ui-input);
+}
+
+.mantine-Input-input:focus,
+.mantine-Input-input:focus-within {
+  border-color: var(--ui-accent) !important;
+  box-shadow: 0 0 0 2px var(--ui-focus-ring) !important;
+}
+
+/* Keep input adornments inside their own edge even when logical properties are lowered. */
+.mantine-Input-section[data-position="right"] {
+  left: auto !important;
+  right: 1px !important;
+}
+
+.mantine-Input-section[data-position="left"] {
+  left: 1px !important;
+  right: auto !important;
+}
+
+/* ---------- Flat Modern Popovers & Menus ---------- */
+
+.mantine-Popover-dropdown,
+.mantine-Menu-dropdown,
+.mantine-Combobox-dropdown {
+  padding: 4px;
+  color: var(--ui-ink);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface) !important;
+  font-size: 0.8125rem;
+  box-shadow: var(--ui-shadow-popover);
+}
+
+.mantine-Menu-item {
+  min-height: 34px;
+  padding: 6px 10px 6px 8px;
+  color: var(--ui-ink);
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.25;
+  gap: 8px;
+}
+
+.mantine-Menu-item:hover:not([data-disabled]),
+.mantine-Menu-item:focus-visible {
+  color: var(--ui-accent-ink);
+  background: var(--ui-accent-soft);
+  outline: none;
+}
+
+.mantine-Menu-item[data-disabled] {
+  color: var(--ui-ink-subtle);
+}
+
+.mantine-Menu-itemSection {
+  width: 18px;
+  height: 18px;
+  margin-inline-end: 2px;
+  color: var(--ui-ink-muted);
+}
+
+.mantine-Menu-chevron {
+  color: var(--ui-ink-muted);
+}
+
+.mantine-Menu-label {
+  padding: 5px 8px 3px;
+  color: var(--ui-ink-subtle);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.mantine-Menu-divider {
+  margin: 4px 6px;
+  border-color: var(--ui-border-subtle);
+}
+
+.mantine-Combobox-option {
+  padding: 7px 10px;
+  border-radius: var(--ui-radius-sm);
+  font-size: 0.875rem;
+  line-height: 1.25;
+  color: var(--ui-ink);
+}
+
+.mantine-Combobox-option:hover:not([data-disabled]),
+.mantine-Combobox-option[data-combobox-selected] {
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent-ink);
+}
+
+.mantine-Tooltip-tooltip {
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-sm);
+  background: #1e293b;
+  color: #f8fafc;
+  font-size: 0.6875rem;
+  font-weight: 500;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.22);
+}
+
+:root[data-mantine-color-scheme="dark"] .mantine-Tooltip-tooltip {
+  background: #242424;
+  border-color: #383838;
+}
+
+/* ---------- Dock Pane Interior & Underline Tabs ---------- */
+
+.dockColumn {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.dockBody {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--ui-surface);
+}
+
+.dockBody > .mantine-Paper-root {
+  height: 100%;
+  border: 0 !important;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.dockBody .mantine-Tabs-list[data-orientation="horizontal"] {
+  gap: 2px;
+  padding: 0 6px;
+  background: var(--ui-surface-subtle);
+  border-bottom: 1px solid var(--ui-border-subtle);
+  box-shadow: none;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.dockBody .mantine-Tabs-list[data-orientation="horizontal"]::-webkit-scrollbar {
+  display: none;
+}
+
+.dockBody .mantine-Tabs-tab[data-orientation="horizontal"] {
+  flex: none;
+  color: var(--ui-ink-muted);
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  font-size: 0.73rem;
+  font-weight: 500;
+  padding: 6px 10px 5px;
+  white-space: nowrap;
+  transition:
+    color 100ms ease,
+    background 100ms ease,
+    border-color 100ms ease;
+}
+
+.dockBody .mantine-Tabs-tab[data-orientation="horizontal"]:hover {
+  color: var(--ui-ink);
+  background: var(--ui-hover);
+}
+
+.dockBody .mantine-Tabs-tab[data-orientation="horizontal"][data-active] {
+  position: relative;
+  margin-bottom: 0;
+  padding-bottom: 5px;
+  color: var(--ui-accent-ink);
+  font-weight: 600;
+  border-bottom: 2px solid var(--ui-accent);
+  background: transparent;
+  box-shadow: none;
+}
+
+.dockBody .mantine-Paper-root[data-with-border] {
+  border-radius: 0;
+  border-color: var(--ui-border-subtle);
+}
+
+.mantine-Paper-root {
+  color: var(--ui-ink);
+}
+
+:root[data-mantine-color-scheme="dark"] .mantine-Card-root {
+  background: var(--ui-surface-subtle);
+  border-color: var(--ui-border);
+  color: var(--ui-ink);
+}
+
+/* ---------- Modals ---------- */
+
+.mantine-Modal-overlay {
+  background: rgba(0, 0, 0, 0.56);
+}
+
+.mantine-Modal-content {
+  color: var(--ui-ink);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-lg);
+  background: var(--ui-surface) !important;
+  box-shadow: var(--ui-shadow-modal);
+  overflow: hidden;
+  max-height: calc(100vh - 48px);
+  display: flex;
+  flex-direction: column;
+}
+
+.mantine-Modal-body {
+  background: var(--ui-surface);
+  color: var(--ui-ink);
+  overflow-y: auto;
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 16px;
+}
+
+.mantine-Modal-header {
+  flex: 0 0 auto;
+  min-height: 40px;
+  padding: 8px 14px;
+  color: var(--ui-ink);
+  border-bottom: 1px solid var(--ui-border-subtle);
+  background: var(--ui-chrome);
+}
+
+.mantine-Modal-title {
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+
+/* ---------- Board Backdrop ---------- */
+
+.boardCanvas {
+  width: 100%;
+  height: 100%;
+  padding: 10px 14px;
+  color: var(--ui-ink);
+  background: var(--ui-board-backdrop, transparent);
+  box-sizing: border-box;
+}
+
+.boardCanvas .board-bar {
+  color: var(--ui-ink);
+}
+
+.boardCanvas .cg-wrap {
+  border: 1px solid var(--ui-board-frame);
+  border-radius: 2px;
+  box-shadow: var(--ui-shadow-board);
+  box-sizing: border-box;
+}
+
+.boardCanvas .is3d.cg-wrap {
+  border: 0;
+  box-shadow: none;
+}
+
+/* ---------- Mosaic Splitters ---------- */
+
+.mosaic-split {
+  z-index: 6;
+  background: transparent;
+  transition: background 120ms ease;
+}
+
+.mosaic-split:hover {
+  background: var(--ui-accent-border);
+}
+
+.mosaic-split-line {
+  box-shadow: none !important;
+}
+
+/* ---------- Switch Thumb & Track Labels ---------- */
+
+.mantine-Switch-track {
+  cursor: pointer;
+  position: relative;
+}
+
+.mantine-Switch-thumb {
+  left: var(--switch-track-label-padding, 3px) !important;
+  right: auto !important;
+  top: 50% !important;
+  transform: translateY(-50%) !important;
+  transition: left 160ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
+}
+
+.mantine-Switch-input:checked + .mantine-Switch-track > .mantine-Switch-thumb {
+  left: calc(100% - var(--switch-thumb-size) - var(--switch-track-label-padding, 3px)) !important;
+}
+
+.mantine-Switch-trackLabel {
+  width: 100%;
+  text-align: center;
+  padding-left: calc(var(--switch-thumb-size) + 4px) !important;
+  padding-right: 6px !important;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.mantine-Switch-input:checked + .mantine-Switch-track > .mantine-Switch-trackLabel {
+  padding-left: 6px !important;
+  padding-right: calc(var(--switch-thumb-size) + 4px) !important;
+}
+
+/* ---------- Slider Styling ---------- */
+
+.mantine-Slider-track {
+  cursor: pointer;
+}
+
+.mantine-Slider-track::before {
+  background-color: var(--ui-border);
+}
+
+.mantine-Slider-bar {
+  background-color: var(--ui-accent);
+}
+
+.mantine-Slider-thumb {
+  border: 2px solid var(--ui-accent);
+  background-color: var(--ui-surface);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+}
+
+.mantine-Slider-mark {
+  background-color: var(--ui-surface);
+  border-color: var(--ui-border);
+}
+
+.mantine-Slider-mark[data-filled] {
+  border-color: var(--ui-accent);
+}
+
+.mantine-Slider-markLabel {
+  margin-top: 6px;
+  font-size: 0.6875rem;
+  color: var(--ui-ink-muted);
+  font-variant-numeric: tabular-nums;
+}
