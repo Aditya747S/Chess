@@ -1,10 +1,4 @@
-import {
-  ActionIcon,
-  Menu,
-  Tooltip,
-  UnstyledButton,
-  useMantineColorScheme,
-} from "@mantine/core";
+import { ActionIcon, Menu, Tooltip, UnstyledButton, useMantineColorScheme } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import {
   IconAlertTriangle,
@@ -690,7 +684,6 @@ function Ribbon({
   const [coachSettings, setCoachSettings] = useAtom(coachAtom);
   const [explainMovesOpen, setExplainMovesOpen] = useAtom(explainMovesOpenAtom);
   const [assistedCalcOpen, setAssistedCalcOpen] = useAtom(assistedCalcOpenAtom);
-  const calculationContext = useAtomValue(calculationContextAtom);
   const [analysisBoardOpen, setAnalysisBoardOpen] = useAtom(analysisBoardOpenAtom);
   const setDeepAnalysisOpen = useSetAtom(deepAnalysisOpenAtom);
   const setDatasetAnalysisOpen = useSetAtom(datasetAnalysisOpenAtom);
@@ -1612,7 +1605,8 @@ function Ribbon({
                 } else {
                   notifications.show({
                     title: "Open a repertoire first",
-                    message: "Open a repertoire PGN from Repertoires to start spaced-repetition Practice.",
+                    message:
+                      "Open a repertoire PGN from Repertoires to start spaced-repetition Practice.",
                     color: "blue",
                   });
                   navigate({ to: "/files" });
@@ -2438,6 +2432,7 @@ function Workbench({
   const [customTimeOpen, setCustomTimeOpen] = useState(false);
   const [openingTrainingOpen, setOpeningTrainingOpen] = useState(false);
   const [calcTrainingOpen, setCalcTrainingOpen] = useState(false);
+  const calculationContext = useAtomValue(calculationContextAtom);
   const [ratedGameOpen, setRatedGameOpen] = useState(false);
   const [endgameTrainingOpen, setEndgameTrainingOpen] = useState(false);
   const [tacticalOpen, setTacticalOpen] = useState(false);
@@ -2689,144 +2684,152 @@ function Workbench({
         />
       )}
       {!fullscreenBoardMode && (
-      <Ribbon
-        onOpenFile={onOpenFile}
-        onAbout={onAbout}
-        onToggleFullscreen={toggleFullscreenBoard}
-        onNewAnalysis={onNewAnalysis}
-        onInfiniteAnalysis={onInfiniteAnalysis}
-        onNewGame={onNewGame}
-        onOpenGameSetup={openGameSetup}
-        onOpenCustomTime={() => setCustomTimeOpen(true)}
-        onOpenOpeningTraining={() => setOpeningTrainingOpen(true)}
-        onOpenEndgameTraining={() => setEndgameTrainingOpen(true)}
-        onOpenTacticalTraining={(mode) => {
-          setTacticalMode(mode);
-          setTacticalOpen(true);
-        }}
-        onOpenThemeBlitz={() => setThemeBlitzOpen(true)}
-        onOpenTrainingLevels={(mode) => {
-          setLevelsMode(mode);
-          setLevelsOpen(true);
-        }}
-        onOpenCalculationTraining={() => setCalcTrainingOpen(true)}
-        onOpenRatedGame={() => setRatedGameOpen(true)}
-        onOpenEngineEvent={(mode) => {
-          setEngineEventMode(mode);
-          setEngineEventOpen(true);
-        }}
-        onOpenTestSuite={() => setTestSuiteOpen(true)}
-        activeTimeMode={activeTimeMode}
-      />
-      )}
-      {!fullscreenBoardMode && openingTrainingSession && openingTrainingSession.tabId === activeTabId && (
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: 10,
-            padding: "5px 12px",
-            background: "var(--ui-accent-soft)",
-            borderBottom: "1px solid var(--ui-accent-border)",
-            color: "var(--ui-accent-ink)",
-            fontSize: 12,
+        <Ribbon
+          onOpenFile={onOpenFile}
+          onAbout={onAbout}
+          onToggleFullscreen={toggleFullscreenBoard}
+          onNewAnalysis={onNewAnalysis}
+          onInfiniteAnalysis={onInfiniteAnalysis}
+          onNewGame={onNewGame}
+          onOpenGameSetup={openGameSetup}
+          onOpenCustomTime={() => setCustomTimeOpen(true)}
+          onOpenOpeningTraining={() => setOpeningTrainingOpen(true)}
+          onOpenEndgameTraining={() => setEndgameTrainingOpen(true)}
+          onOpenTacticalTraining={(mode) => {
+            setTacticalMode(mode);
+            setTacticalOpen(true);
           }}
-        >
+          onOpenThemeBlitz={() => setThemeBlitzOpen(true)}
+          onOpenTrainingLevels={(mode) => {
+            setLevelsMode(mode);
+            setLevelsOpen(true);
+          }}
+          onOpenCalculationTraining={() => setCalcTrainingOpen(true)}
+          onOpenRatedGame={() => setRatedGameOpen(true)}
+          onOpenEngineEvent={(mode) => {
+            setEngineEventMode(mode);
+            setEngineEventOpen(true);
+          }}
+          onOpenTestSuite={() => setTestSuiteOpen(true)}
+          activeTimeMode={activeTimeMode}
+        />
+      )}
+      {!fullscreenBoardMode &&
+        openingTrainingSession &&
+        openingTrainingSession.tabId === activeTabId && (
           <div
-            style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0, flexWrap: "wrap" }}
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 10,
+              padding: "5px 12px",
+              background: "var(--ui-accent-soft)",
+              borderBottom: "1px solid var(--ui-accent-border)",
+              color: "var(--ui-accent-ink)",
+              fontSize: 12,
+            }}
           >
-            <strong>Opening Training:</strong>
-            <span style={{ fontWeight: 600 }}>{openingTrainingSession.name}</span>
-            <span
+            <div
               style={{
-                padding: "1px 6px",
-                borderRadius: 4,
-                border: "1px solid var(--ui-accent-border)",
-                fontFamily: "var(--ui-mono)",
-                fontSize: 11,
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
+                minWidth: 0,
+                flexWrap: "wrap",
               }}
             >
-              {openingTrainingSession.eco}
-            </span>
-            <span style={{ opacity: 0.85 }}>
-              ({openingTrainingSession.userSide === "black" ? "Black" : "White"}
-              {openingTrainingSession.learnMoves
-                ? ` • ${Math.min(openingTrainingSession.step, openingTrainingSession.sans.length)}/${openingTrainingSession.sans.length}`
-                : ""}
-              {openingTrainingSession.changeSides ? " • Auto-switch" : ""})
-            </span>
-            {openingTrainingSession.revealedMove && (
+              <strong>Opening Training:</strong>
+              <span style={{ fontWeight: 600 }}>{openingTrainingSession.name}</span>
               <span
                 style={{
-                  fontFamily: "var(--ui-mono)",
-                  padding: "1px 7px",
-                  borderRadius: 4,
-                  background: "var(--ui-accent)",
-                  color: "#ffffff",
-                  fontWeight: 700,
-                }}
-              >
-                Next: {openingTrainingSession.revealedMove}
-              </span>
-            )}
-            {openingTrainingSession.hintVisible && (
-              <span
-                style={{
-                  fontFamily: "var(--ui-mono)",
                   padding: "1px 6px",
                   borderRadius: 4,
-                  background: "var(--ui-surface)",
-                  border: "1px solid var(--ui-border)",
-                  color: "var(--ui-ink)",
+                  border: "1px solid var(--ui-accent-border)",
+                  fontFamily: "var(--ui-mono)",
+                  fontSize: 11,
                 }}
               >
-                Line: {openingTrainingSession.pgn}
+                {openingTrainingSession.eco}
               </span>
-            )}
+              <span style={{ opacity: 0.85 }}>
+                ({openingTrainingSession.userSide === "black" ? "Black" : "White"}
+                {openingTrainingSession.learnMoves
+                  ? ` • ${Math.min(openingTrainingSession.step, openingTrainingSession.sans.length)}/${openingTrainingSession.sans.length}`
+                  : ""}
+                {openingTrainingSession.changeSides ? " • Auto-switch" : ""})
+              </span>
+              {openingTrainingSession.revealedMove && (
+                <span
+                  style={{
+                    fontFamily: "var(--ui-mono)",
+                    padding: "1px 7px",
+                    borderRadius: 4,
+                    background: "var(--ui-accent)",
+                    color: "#ffffff",
+                    fontWeight: 700,
+                  }}
+                >
+                  Next: {openingTrainingSession.revealedMove}
+                </span>
+              )}
+              {openingTrainingSession.hintVisible && (
+                <span
+                  style={{
+                    fontFamily: "var(--ui-mono)",
+                    padding: "1px 6px",
+                    borderRadius: 4,
+                    background: "var(--ui-surface)",
+                    border: "1px solid var(--ui-border)",
+                    color: "var(--ui-ink)",
+                  }}
+                >
+                  Line: {openingTrainingSession.pgn}
+                </span>
+              )}
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: 6, flex: "none" }}>
+              <button
+                type="button"
+                onClick={() =>
+                  setOpeningTrainingSession((prev) =>
+                    prev ? { ...prev, hintVisible: !prev.hintVisible } : null,
+                  )
+                }
+                style={{
+                  padding: "2px 8px",
+                  borderRadius: 4,
+                  border: "1px solid var(--ui-accent-border)",
+                  background: "var(--ui-surface)",
+                  color: "var(--ui-accent-ink)",
+                  fontSize: 11,
+                  fontWeight: 600,
+                  cursor: "pointer",
+                }}
+              >
+                {openingTrainingSession.hintVisible ? "Hide Line" : "Show Line"}
+              </button>
+              <button
+                type="button"
+                aria-label="Turn off Opening Training"
+                title="Turn off Opening Training"
+                onClick={() => setOpeningTrainingSession(null)}
+                style={{
+                  padding: "2px 8px",
+                  borderRadius: 4,
+                  border: "1px solid var(--ui-accent-border)",
+                  background: "var(--ui-surface)",
+                  color: "var(--ui-accent-ink)",
+                  fontSize: 11,
+                  fontWeight: 600,
+                  cursor: "pointer",
+                }}
+              >
+                Switch Off
+              </button>
+            </div>
           </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 6, flex: "none" }}>
-            <button
-              type="button"
-              onClick={() =>
-                setOpeningTrainingSession((prev) =>
-                  prev ? { ...prev, hintVisible: !prev.hintVisible } : null,
-                )
-              }
-              style={{
-                padding: "2px 8px",
-                borderRadius: 4,
-                border: "1px solid var(--ui-accent-border)",
-                background: "var(--ui-surface)",
-                color: "var(--ui-accent-ink)",
-                fontSize: 11,
-                fontWeight: 600,
-                cursor: "pointer",
-              }}
-            >
-              {openingTrainingSession.hintVisible ? "Hide Line" : "Show Line"}
-            </button>
-            <button
-              type="button"
-              aria-label="Turn off Opening Training"
-              title="Turn off Opening Training"
-              onClick={() => setOpeningTrainingSession(null)}
-              style={{
-                padding: "2px 8px",
-                borderRadius: 4,
-                border: "1px solid var(--ui-accent-border)",
-                background: "var(--ui-surface)",
-                color: "var(--ui-accent-ink)",
-                fontSize: 11,
-                fontWeight: 600,
-                cursor: "pointer",
-              }}
-            >
-              Switch Off
-            </button>
-          </div>
-        </div>
-      )}
+        )}
       <div className={classes.workspace} data-page-open={!isBoardRoute || undefined}>
         {/* The board workspace stays mounted across routes so play state and engines survive page navigation. */}
         <div className={classes.boardPane}>

@@ -196,11 +196,16 @@ export function AssistedCalculationModal({
     if (!opened || !variantEngine) return;
     let cancelled = false;
     setEngineError(null);
-    void getBestMoves(variantEngine, engineTab, { t: "Time", c: 1200 }, {
-      fen: current.fen,
-      moves: [],
-      extraOptions: engineOptions,
-    })
+    void getBestMoves(
+      variantEngine,
+      engineTab,
+      { t: "Time", c: 1200 },
+      {
+        fen: current.fen,
+        moves: [],
+        extraOptions: engineOptions,
+      },
+    )
       .then((result) => {
         if (cancelled || !result) return;
         const [, lines] = result;
@@ -222,11 +227,16 @@ export function AssistedCalculationModal({
     if (!opened || !variantEngine) return;
     return () => {
       // Hand the shared engine session back to the game position.
-      void getBestMoves(variantEngine, engineTab, { t: "Time", c: 800 }, {
-        fen,
-        moves: [],
-        extraOptions: engineOptions,
-      }).catch(() => {});
+      void getBestMoves(
+        variantEngine,
+        engineTab,
+        { t: "Time", c: 800 },
+        {
+          fen,
+          moves: [],
+          extraOptions: engineOptions,
+        },
+      ).catch(() => {});
     };
   }, [engineOptions, engineTab, fen, opened, variantEngine]);
 
@@ -327,7 +337,7 @@ export function AssistedCalculationModal({
       const path: CalcNode[] = [];
       let id: number | null = leaf;
       while (id !== null) {
-        const node = nodes[id];
+        const node: CalcNode | undefined = nodes[id];
         if (!node) break;
         path.push(node);
         id = node.parentId;
@@ -377,9 +387,7 @@ export function AssistedCalculationModal({
       const piece = pos.board.get(from);
       const promotes =
         piece?.role === "pawn" && (Math.floor(to / 8) === 7 || Math.floor(to / 8) === 0);
-      const move: Move = promotes
-        ? { from, to, promotion: promotion ?? "queen" }
-        : { from, to };
+      const move: Move = promotes ? { from, to, promotion: promotion ?? "queen" } : { from, to };
       if (!isNormal(move) || !pos.isLegal(move)) return;
 
       const san = makeSan(pos, move);
@@ -389,7 +397,13 @@ export function AssistedCalculationModal({
       const uci = `${orig}${dest}`;
       const lineIndex = bestLines.findIndex((line) => line.uciMoves[0]?.slice(0, 4) === uci);
       const rating: MoveRating =
-        lineIndex === 0 ? "green" : lineIndex > 0 ? "yellow" : bestLines.length > 0 ? "red" : "yellow";
+        lineIndex === 0
+          ? "green"
+          : lineIndex > 0
+            ? "yellow"
+            : bestLines.length > 0
+              ? "red"
+              : "yellow";
       const reason =
         bestLines.length === 0
           ? "No engine evaluation"
@@ -435,10 +449,7 @@ export function AssistedCalculationModal({
       const to = parseSquare(dest);
       if (from === undefined || to === undefined) return;
       const piece = pos.board.get(from);
-      if (
-        piece?.role === "pawn" &&
-        (Math.floor(to / 8) === 7 || Math.floor(to / 8) === 0)
-      ) {
+      if (piece?.role === "pawn" && (Math.floor(to / 8) === 7 || Math.floor(to / 8) === 0)) {
         setPendingPromotion({ from, to });
         return;
       }
@@ -514,7 +525,7 @@ export function AssistedCalculationModal({
     const path: CalcNode[] = [];
     let id: number | null = currentId;
     while (id !== null) {
-      const node = nodes[id];
+      const node: CalcNode | undefined = nodes[id];
       if (!node) break;
       path.push(node);
       id = node.parentId;
@@ -602,10 +613,7 @@ export function AssistedCalculationModal({
             onPointerLeave={() => setPeek(false)}
             onContextMenu={(event) => event.preventDefault()}
           >
-            <div
-              className={calcClasses.boardStack}
-              style={{ width: "100%", height: "100%" }}
-            >
+            <div className={calcClasses.boardStack} style={{ width: "100%", height: "100%" }}>
               {!peek && (
                 <div className={calcClasses.frozenVisualLayer}>
                   <Chessground
@@ -639,7 +647,10 @@ export function AssistedCalculationModal({
                     select: (key) => {
                       if (!dropRole) return;
                       const square = parseSquare(key);
-                      if (square !== undefined && currentPos?.isLegal({ role: dropRole, to: square })) {
+                      if (
+                        square !== undefined &&
+                        currentPos?.isLegal({ role: dropRole, to: square })
+                      ) {
                         addDrop(dropRole, square);
                         setDropRole(null);
                       }
@@ -837,11 +848,7 @@ export function AssistedCalculationModal({
                   <Divider />
                   <Paper withBorder p="xs" radius="xs">
                     <Group gap="xs" mb={3}>
-                      <Badge
-                        size="xs"
-                        variant="light"
-                        color={RATING_META[current.rating].color}
-                      >
+                      <Badge size="xs" variant="light" color={RATING_META[current.rating].color}>
                         {current.san} · {RATING_META[current.rating].label}
                       </Badge>
                       <Text size="xs" c="dimmed">
