@@ -61,7 +61,7 @@ impl PgnParser {
 
     /// Skip n games, and return the number of bytes read
     fn skip_games(&mut self, n: usize) -> io::Result<usize> {
-        let mut new_game = false;
+        let mut started = false;
         let mut skipped = 0;
         let mut count = 0;
         let mut in_comment = false;
@@ -90,24 +90,22 @@ impl PgnParser {
                 }
             }
             if is_header {
-                if new_game {
+                if started {
                     count += 1;
                     if count == n {
                         self.reader.seek(SeekFrom::Current(-(bytes as i64)))?;
                         break;
                     }
-                    new_game = false;
                 }
-            } else {
-                new_game = true;
+                started = true;
             }
             line.clear();
         }
-        Ok(skipped)
+        Ok(if started { skipped } else { 0 })
     }
 
     fn read_game(&mut self) -> io::Result<String> {
-        let mut new_game = false;
+        let mut started = false;
         let mut in_comment = false;
         self.game.clear();
         loop {
@@ -128,11 +126,14 @@ impl PgnParser {
                 }
             }
             if is_header {
-                if new_game {
+                if started {
                     break;
                 }
-            } else {
-                new_game = true;
+                started = true;
+            } else if !started {
+                // Ignore text before the first header: tournament comments, blank lines, etc.
+                self.line.clear();
+                continue;
             }
             self.game.push_str(&self.line);
             self.line.clear();
@@ -276,4 +277,57 @@ pub async fn write_game(
     write_to_end(&mut tmpf, &mut file_w)?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_pgn(name: &str, contents: &str) -> PathBuf {
+        let path = std::env::temp_dir().join(format!("chess-{name}-{}.pgn", std::process::id()));
+        std::fs::write(&path, contents).unwrap();
+        path
+    }
+
+    const TWO_GAMES: &str = "; Engine Tournament\n; Plan: {\"format\":\"custom\"}\n\n\
+[Event \"One\"]\n[Result \"1-0\"]\n\n1. e4 e5 1-0\n\n\
+[Event \"Two\"]\n[Result \"0-1\"]\n\n1. d4 d5 0-1\n";
+
+    #[test]
+    fn reads_games_after_a_tournament_preamble() {
+        let path = temp_pgn("preamble-read", TWO_GAMES);
+        let mut parser = PgnParser::new(File::open(&path).unwrap());
+
+        let first = parser.read_game().unwrap();
+        assert!(first.starts_with("[Event \"One\"]"));
+        assert!(!first.contains("Engine Tournament"));
+
+        let second = parser.read_game().unwrap();
+        assert!(second.starts_with("[Event \"Two\"]"));
+
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn skips_to_the_next_game_after_a_tournament_preamble() {
+        let path = temp_pgn("preamble-skip", TWO_GAMES);
+        let mut parser = PgnParser::new(File::open(&path).unwrap());
+
+        assert!(parser.skip_games(1).unwrap() > 0);
+        let second = parser.read_game().unwrap();
+        assert!(second.starts_with("[Event \"Two\"]"));
+
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn a_file_with_only_a_preamble_has_no_games() {
+        let path = temp_pgn("preamble-only", "; Engine Tournament\n; Plan: {}\n");
+        let mut parser = PgnParser::new(File::open(&path).unwrap());
+
+        assert_eq!(parser.skip_games(1).unwrap(), 0);
+        assert!(parser.read_game().unwrap().is_empty());
+
+        std::fs::remove_file(path).unwrap();
+    }
 }

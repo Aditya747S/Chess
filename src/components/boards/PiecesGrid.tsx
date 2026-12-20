@@ -10,6 +10,7 @@ function PiecesGrid({
   fen,
   boardRef,
   onPut,
+  onPocketDrop,
   selectedPiece,
   onSelectPiece,
   orientation = "white",
@@ -17,6 +18,7 @@ function PiecesGrid({
   fen: string;
   boardRef: RefObject<HTMLDivElement | null>;
   onPut: (newFen: string) => void;
+  onPocketDrop?: (color: "white" | "black", role: PieceT["role"]) => void;
   selectedPiece?: PieceT | null;
   onSelectPiece?: (piece: PieceT | null) => void;
   orientation?: "white" | "black";
@@ -40,6 +42,7 @@ function PiecesGrid({
                   onPut(makeFen(setup));
                 }}
                 boardRef={boardRef}
+                onPocketDrop={onPocketDrop}
                 piece={piece}
                 orientation={orientation}
                 size="100%"

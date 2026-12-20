@@ -10,7 +10,7 @@ import { platform } from "@tauri-apps/plugin-os";
 import { exit, relaunch } from "@tauri-apps/plugin-process";
 import { openPath } from "@tauri-apps/plugin-opener";
 import { check } from "@tauri-apps/plugin-updater";
-import { useAtom, useAtomValue } from "jotai";
+import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useHotkeys } from "react-hotkeys-hook";
 import { useTranslation } from "react-i18next";
@@ -19,15 +19,11 @@ import { match } from "ts-pattern";
 import type { Dirs } from "@/App";
 import AboutModal from "@/components/About";
 import Workbench from "@/components/Workbench";
-import {
-  activeTabAtom,
-  nativeBarAtom,
-  showSidebarAtom,
-  showTabBarAtom,
-  tabsAtom,
-} from "@/state/atoms";
+import { activeTabAtom, nativeBarAtom, tabsAtom } from "@/state/atoms";
 import { keyMapAtom } from "@/state/keybinds";
+import { gameSetupRequestAtom, ribbonCollapsedAtom, showStatusBarAtom } from "@/state/workbench";
 import { openFile } from "@/utils/files";
+import { dispatchHotkey } from "@/utils/hotkeys";
 import { createTab } from "@/utils/tabs";
 
 type MenuGroup = {
@@ -186,15 +182,9 @@ function RootLayout() {
     }
   }, []);
 
-  const [, setShowSidebar] = useAtom(showSidebarAtom);
-  const toggleSidebar = useCallback(() => {
-    setShowSidebar((prev) => !prev);
-  }, [setShowSidebar]);
-
-  const [, setShowTabBar] = useAtom(showTabBarAtom);
-  const toggleTabBar = useCallback(() => {
-    setShowTabBar((prev) => !prev);
-  }, [setShowTabBar]);
+  const setGameSetupRequest = useSetAtom(gameSetupRequestAtom);
+  const [, setRibbonCollapsed] = useAtom(ribbonCollapsedAtom);
+  const [, setShowStatusBar] = useAtom(showStatusBarAtom);
 
   const [keyMap] = useAtom(keyMapAtom);
 
@@ -286,9 +276,14 @@ function RootLayout() {
         label: t("Menu.File"),
         options: [
           {
-            label: t("Menu.File.NewTab"),
-            id: "new_tab",
+            label: t("Menu.File.NewAnalysis"),
+            id: "new_analysis",
             action: createNewTab,
+          },
+          {
+            label: t("Menu.File.NewGame"),
+            id: "new_game",
+            action: () => setGameSetupRequest({ id: Date.now(), preset: null }),
           },
           {
             label: t("Menu.File.OpenFile"),
@@ -296,8 +291,43 @@ function RootLayout() {
             shortcut: keyMap.OPEN_FILE.keys,
             action: openNewFile,
           },
+          {
+            label: t("Menu.File.SaveGame"),
+            id: "save_game",
+            shortcut: keyMap.SAVE_FILE.keys,
+            action: () => window.dispatchEvent(new CustomEvent("ag-save-game")),
+          },
+          { label: "divider" },
+          {
+            label: t("Menu.File.PrintGame"),
+            id: "print_game",
+            action: () => window.dispatchEvent(new CustomEvent("ag-print", { detail: "game" })),
+          },
+          {
+            label: t("Menu.File.PrintDiagram"),
+            id: "print_diagram",
+            action: () => window.dispatchEvent(new CustomEvent("ag-print", { detail: "diagram" })),
+          },
+          {
+            label: t("Menu.File.PrintEvaluation"),
+            id: "print_evaluation",
+            action: () =>
+              window.dispatchEvent(new CustomEvent("ag-print", { detail: "evaluation" })),
+          },
+          {
+            label: t("Menu.File.PrintScoresheet"),
+            id: "print_scoresheet",
+            action: () =>
+              window.dispatchEvent(new CustomEvent("ag-print", { detail: "scoresheet" })),
+          },
           ...(!isMacOS
             ? [
+                { label: "divider" },
+                {
+                  label: t("Menu.File.Settings"),
+                  id: "settings",
+                  action: openSettings,
+                },
                 {
                   label: t("Menu.File.Exit"),
                   id: "exit",
@@ -312,19 +342,37 @@ function RootLayout() {
         label: t("Menu.View"),
         options: [
           {
-            label: t("Menu.View.ToggleSidebar", {
-              defaultValue: "Toggle Sidebar",
+            label: t("Menu.View.ToggleRibbon", {
+              defaultValue: "Toggle Ribbon",
             }),
-            id: "toggle_sidebar",
-            action: toggleSidebar,
+            id: "toggle_ribbon",
+            action: () => setRibbonCollapsed((prev) => !prev),
           },
           {
-            label: t("Menu.View.ToggleTabBar", {
-              defaultValue: "Toggle Tab Bar",
+            label: t("Menu.View.ToggleStatusBar", {
+              defaultValue: "Toggle Status Bar",
             }),
-            id: "toggle_tabbar",
-            action: toggleTabBar,
+            id: "toggle_status_bar",
+            action: () => setShowStatusBar((prev) => !prev),
           },
+          { label: "divider" },
+          {
+            label: t("Menu.View.FlipBoard", {
+              defaultValue: "Flip Board",
+            }),
+            id: "flip_board",
+            shortcut: keyMap.SWAP_ORIENTATION.keys,
+            action: () => dispatchHotkey(keyMap.SWAP_ORIENTATION.keys),
+          },
+          {
+            label: t("Menu.View.PreviousMove", {
+              defaultValue: "Previous Move",
+            }),
+            id: "previous_move",
+            shortcut: keyMap.PREVIOUS_MOVE.keys,
+            action: () => dispatchHotkey(keyMap.PREVIOUS_MOVE.keys),
+          },
+          { label: "divider" },
           {
             label: t("Menu.View.Reload"),
             id: "reload",
@@ -345,21 +393,6 @@ function RootLayout() {
         label: t("Menu.Help"),
         options: [
           {
-            label: t("Menu.Help.ClearSavedData"),
-            id: "clear_saved_data",
-            action: () => {
-              ask("Are you sure you want to clear all saved data?", {
-                title: "Clear data",
-              }).then((res) => {
-                if (res) {
-                  localStorage.clear();
-                  sessionStorage.clear();
-                  location.reload();
-                }
-              });
-            },
-          },
-          {
             label: t("Menu.Help.OpenLogs"),
             id: "logs",
             action: async () => {
@@ -371,8 +404,7 @@ function RootLayout() {
               await openPath(path);
             },
           },
-          { label: "divider" },
-          ...(!isMacOS ? [checkForUpdatesOption, aboutOption] : []),
+          ...(!isMacOS ? [{ label: "divider" }, checkForUpdatesOption, aboutOption] : []),
         ],
       },
     ],
@@ -382,9 +414,11 @@ function RootLayout() {
       createNewTab,
       keyMap,
       openNewFile,
+      openSettings,
+      setGameSetupRequest,
+      setRibbonCollapsed,
+      setShowStatusBar,
       toggleFullscreen,
-      toggleSidebar,
-      toggleTabBar,
     ],
   );
 

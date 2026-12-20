@@ -36,6 +36,7 @@
     "resources": {
       "../sound/": "sound/",
       "../aixchess.duckdb_extension": "aixchess.duckdb_extension",
+      "resources/openings/": "openings/",
       "resources/vision/": "vision/"
     },
     "targets": "all",

@@ -1,11 +1,6 @@
 import {
   ActionIcon,
-  Button,
-  Group,
   Menu,
-  Modal,
-  Stack,
-  Text,
   Tooltip,
   UnstyledButton,
   useMantineColorScheme,
@@ -91,6 +86,7 @@ import {
 import { keyMapAtom } from "@/state/keybinds";
 import {
   analysisBoardOpenAtom,
+  calculationContextAtom,
   clockStyleAtom,
   datasetAnalysisOpenAtom,
   deepAnalysisOpenAtom,
@@ -100,6 +96,7 @@ import {
   explainMovesOpenAtom,
   engineTournamentRunAtom,
   gameCommandAtom,
+  gameSetupRequestAtom,
   lastActionAtom,
   openingTrainingSessionAtom,
   pendingGameStartAtom,
@@ -126,6 +123,7 @@ import {
 } from "@/utils/tournament";
 import classes from "./Workbench.module.css";
 import type { OpponentSettings } from "./boards/OpponentForm";
+import { type TabTargetRequest, TabTargetPrompt } from "./common/TabTargetPrompt";
 import { BoardSquareGalleryButton, PieceGalleryButton } from "./workbench/BoardGalleries";
 import { dispatchCoachAction, dispatchInsertNullMove } from "./coach/CoachController";
 import { ClockStyleGalleryButton } from "./workbench/ClockStyleGallery";
@@ -692,12 +690,11 @@ function Ribbon({
   const [coachSettings, setCoachSettings] = useAtom(coachAtom);
   const [explainMovesOpen, setExplainMovesOpen] = useAtom(explainMovesOpenAtom);
   const [assistedCalcOpen, setAssistedCalcOpen] = useAtom(assistedCalcOpenAtom);
+  const calculationContext = useAtomValue(calculationContextAtom);
   const [analysisBoardOpen, setAnalysisBoardOpen] = useAtom(analysisBoardOpenAtom);
   const setDeepAnalysisOpen = useSetAtom(deepAnalysisOpenAtom);
   const setDatasetAnalysisOpen = useSetAtom(datasetAnalysisOpenAtom);
-  const [tabTargetPrompt, setTabTargetPrompt] = useState<"position-setup" | "new-analysis" | null>(
-    null,
-  );
+  const [tabTarget, setTabTarget] = useState<TabTargetRequest | null>(null);
   const [is3d, setIs3d] = useAtom(is3dAtom);
   const [showMaterial, setShowMaterial] = useAtom(showMaterialAtom);
   const [autoPromote, setAutoPromote] = useAtom(autoPromoteAtom);
@@ -743,73 +740,157 @@ function Ribbon({
     setLastAction(!allEnabled ? "Engines started" : "Engines stopped");
   }, [allEnabled, enableAll, hasLoadedEngines, setLastAction]);
 
-  const openAnalysisPanel = useCallback(async () => {
-    setShowMoveControlsDock(true);
-    const current = openTabs.find((t) => t.value === activeTabId);
-    if (current && current.type === "analysis") {
-      setCurrentAnalysisTab("engines");
-    } else {
+  // Opens the analysis tab a feature needs, asking first when one would have to
+  // be created. Reuses the current or an existing analysis tab otherwise.
+  const openAnalysisTarget = useCallback(
+    (title: string, question: string, onReady: (tabId: string) => void) => {
+      const current = openTabs.find((t) => t.value === activeTabId);
+      if (current && current.type === "analysis") {
+        onReady(current.value);
+        return;
+      }
       const existingAnalysis = openTabs.find((t) => t.type === "analysis");
       if (existingAnalysis) {
         setActiveTabId(existingAnalysis.value);
-        queueMicrotask(() => setCurrentAnalysisTab("engines"));
-      } else {
-        await createTab({
-          tab: { name: "Analysis", type: "analysis" },
-          setTabs: setOpenTabs,
-          setActiveTab: setActiveTabId,
-        });
-        queueMicrotask(() => setCurrentAnalysisTab("engines"));
+        queueMicrotask(() => onReady(existingAnalysis.value));
+        return;
       }
-    }
-    navigate({ to: "/" });
-    setLastAction("Done - Analysis Tab");
-  }, [
-    activeTabId,
-    navigate,
-    openTabs,
-    setActiveTabId,
-    setCurrentAnalysisTab,
-    setLastAction,
-    setOpenTabs,
-    setShowMoveControlsDock,
-  ]);
-
-  const openDockTab = useCallback(
-    (tabValue: "database" | "info" | "annotate" | "notation", label: string) => async () => {
-      setShowGameSetupDock(true);
-      const current = openTabs.find((t) => t.value === activeTabId);
-      if (current && current.type === "analysis") {
-        setCurrentTabSelected(tabValue);
-      } else {
-        const existingAnalysis = openTabs.find((t) => t.type === "analysis");
-        if (existingAnalysis) {
-          setActiveTabId(existingAnalysis.value);
-          // Switch tab after active tab updates
-          queueMicrotask(() => setCurrentTabSelected(tabValue));
-        } else {
-          await createTab({
+      setTabTarget({
+        title,
+        question,
+        onCurrentTab: async () => {
+          if (activeTabId) {
+            setOpenTabs((prev) =>
+              prev.map((tab) =>
+                tab.value === activeTabId
+                  ? {
+                      ...tab,
+                      type: "analysis",
+                      name: tab.type === "new" ? "Analysis" : tab.name,
+                    }
+                  : tab,
+              ),
+            );
+            onReady(activeTabId);
+          } else {
+            const tabId = await createTab({
+              tab: { name: "Analysis", type: "analysis" },
+              setTabs: setOpenTabs,
+              setActiveTab: setActiveTabId,
+            });
+            onReady(tabId);
+          }
+        },
+        onNewTab: async () => {
+          const tabId = await createTab({
             tab: { name: "Analysis", type: "analysis" },
             setTabs: setOpenTabs,
             setActiveTab: setActiveTabId,
           });
-          queueMicrotask(() => setCurrentTabSelected(tabValue));
-        }
-      }
-      navigate({ to: "/" });
-      setLastAction(`Done - ${label}`);
+          onReady(tabId);
+        },
+      });
     },
-    [
-      activeTabId,
-      navigate,
-      openTabs,
-      setActiveTabId,
-      setCurrentTabSelected,
-      setLastAction,
-      setOpenTabs,
-      setShowGameSetupDock,
-    ],
+    [activeTabId, openTabs, setActiveTabId, setOpenTabs],
   );
+
+  const openAnalysisPanel = useCallback(() => {
+    setShowMoveControlsDock(true);
+    openAnalysisTarget("Analysis Tab", "Where would you like to open the Analysis tab?", () => {
+      setCurrentAnalysisTab("engines");
+      navigate({ to: "/" });
+      setLastAction("Done - Analysis Tab");
+    });
+  }, [navigate, openAnalysisTarget, setCurrentAnalysisTab, setLastAction, setShowMoveControlsDock]);
+
+  const openDockTab = useCallback(
+    (tabValue: "database" | "info" | "annotate" | "notation", label: string) => () => {
+      setShowGameSetupDock(true);
+      openAnalysisTarget(label, `Where would you like to open ${label}?`, () => {
+        setCurrentTabSelected(tabValue);
+        navigate({ to: "/" });
+        setLastAction(`Done - ${label}`);
+      });
+    },
+    [navigate, openAnalysisTarget, setCurrentTabSelected, setLastAction, setShowGameSetupDock],
+  );
+
+  const requestPositionSetup = useCallback(() => {
+    setTabTarget({
+      title: "Position Setup",
+      question: "Where would you like to set up the position?",
+      onCurrentTab: async () => {
+        setShowGameSetupDock(true);
+        if (activeTabId) {
+          jotaiStore.set(boardEditingFamily(activeTabId), true);
+        } else {
+          const tabId = await createTab({
+            tab: { name: "Position Setup", type: "analysis" },
+            setTabs: setOpenTabs,
+            setActiveTab: setActiveTabId,
+          });
+          jotaiStore.set(boardEditingFamily(tabId), true);
+        }
+        navigate({ to: "/" });
+        setLastAction("Position Setup (current tab)");
+      },
+      onNewTab: async () => {
+        setShowGameSetupDock(true);
+        const tabId = await createTab({
+          tab: { name: "Position Setup", type: "analysis" },
+          setTabs: setOpenTabs,
+          setActiveTab: setActiveTabId,
+        });
+        jotaiStore.set(boardEditingFamily(tabId), true);
+        navigate({ to: "/" });
+        setLastAction("Position Setup (new tab)");
+      },
+    });
+  }, [
+    activeTabId,
+    jotaiStore,
+    navigate,
+    setLastAction,
+    setOpenTabs,
+    setActiveTabId,
+    setShowGameSetupDock,
+  ]);
+
+  const requestNewAnalysis = useCallback(() => {
+    setTabTarget({
+      title: "New Analysis",
+      question: "Where would you like to open New Analysis?",
+      onCurrentTab: () => {
+        setShowGameSetupDock(true);
+        if (activeTabId) {
+          setOpenTabs((prev) =>
+            prev.map((tab) =>
+              tab.value === activeTabId ? { ...tab, name: "Analysis", type: "analysis" } : tab,
+            ),
+          );
+          jotaiStore.set(boardEditingFamily(activeTabId), false);
+          navigate({ to: "/" });
+          setLastAction("New Analysis (current tab)");
+        } else {
+          onNewAnalysis();
+          setLastAction("New Analysis");
+        }
+      },
+      onNewTab: () => {
+        setShowGameSetupDock(true);
+        onNewAnalysis();
+        setLastAction("New Analysis (new tab)");
+      },
+    });
+  }, [
+    activeTabId,
+    jotaiStore,
+    navigate,
+    onNewAnalysis,
+    setLastAction,
+    setOpenTabs,
+    setShowGameSetupDock,
+  ]);
 
   const isPlayTab = openTabs.find((item) => item.value === activeTabId)?.type === "play";
   const sendGameCommand = useCallback(
@@ -983,7 +1064,7 @@ function Ribbon({
               label: "Position Setup",
               icon: IconTargetArrow,
               customIcon: FiGameSetup,
-              onClick: () => setTabTargetPrompt("position-setup"),
+              onClick: requestPositionSetup,
             },
             {
               label: "Cancel Move",
@@ -1157,7 +1238,7 @@ function Ribbon({
               label: "New Analysis",
               icon: IconZoomCheck,
               customIcon: FiInfiniteAnalysis,
-              onClick: report("New Analysis", onNewAnalysis),
+              onClick: requestNewAnalysis,
             },
             {
               label: "Open PGN",
@@ -1748,7 +1829,7 @@ function Ribbon({
             {
               label: "New Analysis",
               icon: IconZoomCheck,
-              onClick: () => setTabTargetPrompt("new-analysis"),
+              onClick: requestNewAnalysis,
             },
             {
               label: "Puzzle Collections",
@@ -1987,89 +2068,7 @@ function Ribbon({
 
   return (
     <section className={classes.ribbon} aria-label="Ribbon">
-      <Modal
-        opened={tabTargetPrompt !== null}
-        onClose={() => setTabTargetPrompt(null)}
-        title={tabTargetPrompt === "position-setup" ? "Position Setup" : "New Analysis"}
-        size="sm"
-        centered
-      >
-        <Stack gap="md">
-          <Text size="sm">
-            {tabTargetPrompt === "position-setup"
-              ? "Where would you like to set up the position?"
-              : "Where would you like to open New Analysis?"}
-          </Text>
-          <Group justify="flex-end" gap="xs">
-            <Button variant="default" onClick={() => setTabTargetPrompt(null)}>
-              Cancel
-            </Button>
-            <Button
-              variant="light"
-              onClick={async () => {
-                const mode = tabTargetPrompt;
-                setTabTargetPrompt(null);
-                setShowGameSetupDock(true);
-                if (mode === "position-setup") {
-                  const targetId = activeTabId;
-                  if (targetId) {
-                    jotaiStore.set(boardEditingFamily(targetId), true);
-                  } else {
-                    const tabId = await createTab({
-                      tab: { name: "Position Setup", type: "analysis" },
-                      setTabs: setOpenTabs,
-                      setActiveTab: setActiveTabId,
-                    });
-                    jotaiStore.set(boardEditingFamily(tabId), true);
-                  }
-                  navigate({ to: "/" });
-                  setLastAction("Position Setup (current tab)");
-                } else {
-                  if (activeTabId) {
-                    setOpenTabs((prev) =>
-                      prev.map((tab) =>
-                        tab.value === activeTabId
-                          ? { ...tab, name: "Analysis", type: "analysis" }
-                          : tab,
-                      ),
-                    );
-                    jotaiStore.set(boardEditingFamily(activeTabId), false);
-                    navigate({ to: "/" });
-                    setLastAction("New Analysis (current tab)");
-                  } else {
-                    onNewAnalysis();
-                    setLastAction("New Analysis");
-                  }
-                }
-              }}
-            >
-              Current Tab
-            </Button>
-            <Button
-              onClick={async () => {
-                const mode = tabTargetPrompt;
-                setTabTargetPrompt(null);
-                setShowGameSetupDock(true);
-                if (mode === "position-setup") {
-                  const tabId = await createTab({
-                    tab: { name: "Position Setup", type: "analysis" },
-                    setTabs: setOpenTabs,
-                    setActiveTab: setActiveTabId,
-                  });
-                  jotaiStore.set(boardEditingFamily(tabId), true);
-                  navigate({ to: "/" });
-                  setLastAction("Position Setup (new tab)");
-                } else {
-                  onNewAnalysis();
-                  setLastAction("New Analysis (new tab)");
-                }
-              }}
-            >
-              New Tab
-            </Button>
-          </Group>
-        </Stack>
-      </Modal>
+      <TabTargetPrompt request={tabTarget} onClose={() => setTabTarget(null)} />
       <AccentColorSync />
       <div className={classes.ribbonTabs}>
         {tabs.map((tab) => (
@@ -2130,7 +2129,7 @@ function Ribbon({
             <Menu.Item
               closeMenuOnClick
               leftSection={<IconFilePlus size={14} />}
-              onClick={report("New Analysis", onNewAnalysis)}
+              onClick={requestNewAnalysis}
             >
               New Analysis Tab
             </Menu.Item>
@@ -2435,6 +2434,7 @@ function Workbench({
 
   const [setupOpen, setSetupOpen] = useState(false);
   const [setupPreset, setSetupPreset] = useState<"blitz" | "long" | null>(null);
+  const [setupVariant, setSetupVariant] = useState<VariantKey | undefined>();
   const [customTimeOpen, setCustomTimeOpen] = useState(false);
   const [openingTrainingOpen, setOpeningTrainingOpen] = useState(false);
   const [calcTrainingOpen, setCalcTrainingOpen] = useState(false);
@@ -2457,10 +2457,10 @@ function Workbench({
   >("analysis");
   const setPendingGameStart = useSetAtom(pendingGameStartAtom);
   const startTournament = useCallback(
-    (plan: TournamentPlan) => {
+    (plan: TournamentPlan, filePath: string | null = null) => {
       const tabId = crypto.randomUUID();
       const gameId = `${tabId}-tournament-1`;
-      const run = createTournamentRun(plan, tabId, gameId, crypto.randomUUID());
+      const run = createTournamentRun(plan, tabId, gameId, crypto.randomUUID(), filePath);
       const firstGame = getCurrentTournamentGame(run);
       if (!firstGame) {
         throw new Error("The tournament schedule has no playable first game.");
@@ -2568,26 +2568,39 @@ function Workbench({
     // Enable loaded engines on the next tick so BoardAnalysis is mounted if switching modes.
     setTimeout(() => setEnableAll(true), 0);
   }, [activeTabId, navigate, newTab, setEnableAll, setTabs, tabs]);
-  const [lastPlayedGame, setLastPlayedGame] = useState<{
+  // Only standard games are remembered: "New Game" means a standard game.
+  const [lastStandardGame, setLastStandardGame] = useState<{
     players: { white: OpponentSettings; black: OpponentSettings };
     mode: "blitz" | "long" | "custom";
-    variant: VariantKey;
   } | null>(null);
-  const openGameSetup = useCallback((preset: "blitz" | "long" | null = null) => {
-    setSetupPreset(preset);
-    setSetupOpen(true);
-  }, []);
+  const openGameSetup = useCallback(
+    (preset: "blitz" | "long" | null = null, variant?: VariantKey) => {
+      setSetupPreset(preset);
+      setSetupVariant(variant);
+      setSetupOpen(true);
+    },
+    [],
+  );
   const closeGameSetup = useCallback(() => {
     setSetupOpen(false);
     setSetupPreset(null);
+    setSetupVariant(undefined);
   }, []);
+  const [gameSetupRequest, setGameSetupRequest] = useAtom(gameSetupRequestAtom);
+  useEffect(() => {
+    if (!gameSetupRequest) return;
+    setGameSetupRequest(null);
+    openGameSetup(gameSetupRequest.preset, gameSetupRequest.variant);
+  }, [gameSetupRequest, openGameSetup, setGameSetupRequest]);
   const startGameWithPlayers = useCallback(
     (
       players: { white: OpponentSettings; black: OpponentSettings },
       mode: "blitz" | "long" | "custom",
       variant: VariantKey = "standard",
     ) => {
-      setLastPlayedGame({ players, mode, variant });
+      if (variant === "standard") {
+        setLastStandardGame({ players, mode });
+      }
       const info = variantInfo(variant);
       const variantStartFen = variant === "standard" ? undefined : info.startFen();
       // Reserve the new tab id so only that play tab consumes the setup, never an old one.
@@ -2631,12 +2644,12 @@ function Workbench({
     [startGameWithPlayers],
   );
   const onNewGame = useCallback(() => {
-    if (lastPlayedGame) {
-      startGameWithPlayers(lastPlayedGame.players, lastPlayedGame.mode, lastPlayedGame.variant);
+    if (lastStandardGame) {
+      startGameWithPlayers(lastStandardGame.players, lastStandardGame.mode);
       return;
     }
     void newTab("play", "New Game");
-  }, [lastPlayedGame, newTab, startGameWithPlayers]);
+  }, [lastStandardGame, newTab, startGameWithPlayers]);
 
   const PAGE_TABS: { path: string; label: string }[] = [
     { path: "/accounts", label: "Accounts" },
@@ -2904,6 +2917,7 @@ function Workbench({
       <GameSetupModal
         opened={setupOpen}
         preset={setupPreset}
+        initialVariant={setupVariant}
         onClose={closeGameSetup}
         onStart={onGameSetupStart}
       />
@@ -3184,6 +3198,8 @@ function Workbench({
       <DatasetAnalysisModal />
       <CalculationTrainingWindow
         opened={calcTrainingOpen}
+        initialFen={calculationContext.fen}
+        variant={calculationContext.variant}
         onClose={() => setCalcTrainingOpen(false)}
       />
       <RatedGameWindow opened={ratedGameOpen} onClose={() => setRatedGameOpen(false)} />

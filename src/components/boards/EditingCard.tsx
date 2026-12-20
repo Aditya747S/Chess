@@ -6,6 +6,7 @@ import { TreeStateContext } from "../common/TreeStateContext";
 import FenInput from "../panels/info/FenInput";
 import classes from "./EditingCard.module.css";
 import PiecesGrid from "./PiecesGrid";
+import { addPocketPiece } from "@/utils/chessops";
 import { headerName, variantInfo, variantKey, VARIANTS } from "@/utils/variants";
 
 function EditingCard({
@@ -63,6 +64,9 @@ function EditingCard({
         boardRef={boardRef}
         onPut={(newFen) => {
           setFen(newFen);
+        }}
+        onPocketDrop={(color, role) => {
+          if (role !== "king") setFen(addPocketPiece(fen, color, role));
         }}
         selectedPiece={selectedPiece}
         onSelectPiece={setSelectedPiece}

@@ -14,11 +14,13 @@ import {
 } from "@tabler/icons-react";
 import { Chessground } from "@/chessground/Chessground";
 import type { Key } from "@lichess-org/chessground/types";
-import { isNormal, parseSquare } from "chessops";
+import { makeUci, parseSquare, type Move, type NormalMove, type Role } from "chessops";
 import { INITIAL_FEN, makeFen } from "chessops/fen";
 import { makeSan } from "chessops/san";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { positionFromFen } from "@/utils/chessops";
+import PromotionModal from "../boards/PromotionModal";
+import { PocketRail, type PocketMaterial } from "../boards/PocketRail";
 import classes from "../Workbench.module.css";
 import calcClasses from "./CalculationTrainingWindow.module.css";
 
@@ -32,8 +34,10 @@ interface CalcMoveEntry {
   resultingFen: string;
 }
 
-function evaluateCalculatedLine(startFen: string, rawMoves: { from: string; to: string }[]) {
-  const [pos, err] = positionFromFen(startFen);
+type RawMove = { from: string; to: string; promotion?: Role; role?: Role };
+
+function evaluateCalculatedLine(startFen: string, rawMoves: RawMove[], variant?: string | null) {
+  const [pos, err] = positionFromFen(startFen, variant);
   if (!pos || err) {
     return {
       entries: [] as CalcMoveEntry[],
@@ -49,17 +53,15 @@ function evaluateCalculatedLine(startFen: string, rawMoves: { from: string; to: 
   let illegalCount = 0;
 
   for (const raw of rawMoves) {
-    const fromSq = parseSquare(raw.from);
     const toSq = parseSquare(raw.to);
-    const uci = `${raw.from}${raw.to}`;
     const currentFen = makeFen(pos.toSetup());
-    if (fromSq === undefined || toSq === undefined || broken) {
+    if (toSq === undefined || broken) {
       illegalCount += 1;
       entries.push({
         from: raw.from,
         to: raw.to,
-        uci,
-        san: uci,
+        uci: `${raw.from}${raw.to}`,
+        san: `${raw.from}${raw.to}`,
         legal: false,
         error: broken ? "Earlier move in line was illegal" : "Invalid square",
         resultingFen: currentFen,
@@ -67,41 +69,44 @@ function evaluateCalculatedLine(startFen: string, rawMoves: { from: string; to: 
       continue;
     }
 
-    const legalMoves = pos.allDests();
-    const dests = legalMoves.get(fromSq);
-    if (!dests || !dests.has(toSq)) {
+    let move: Move;
+    if (raw.role) {
+      move = { role: raw.role, to: toSq };
+    } else {
+      const fromSq = parseSquare(raw.from);
+      if (fromSq === undefined) {
+        illegalCount += 1;
+        entries.push({
+          from: raw.from,
+          to: raw.to,
+          uci: `${raw.from}${raw.to}`,
+          san: `${raw.from}${raw.to}`,
+          legal: false,
+          error: "Invalid square",
+          resultingFen: currentFen,
+        });
+        continue;
+      }
+      const piece = pos.board.get(fromSq);
+      const needsPromo =
+        piece?.role === "pawn" && (Math.floor(toSq / 8) === 7 || Math.floor(toSq / 8) === 0);
+      move = {
+        from: fromSq,
+        to: toSq,
+        ...(needsPromo ? { promotion: raw.promotion ?? "queen" } : {}),
+      };
+    }
+
+    if (!pos.isLegal(move)) {
       broken = true;
       illegalCount += 1;
       entries.push({
         from: raw.from,
         to: raw.to,
-        uci,
+        uci: makeUci(move),
         san: `${raw.from}-${raw.to}?`,
         legal: false,
         error: "Illegal move from visualized position",
-        resultingFen: currentFen,
-      });
-      continue;
-    }
-
-    const piece = pos.board.get(fromSq);
-    const needsPromo =
-      piece?.role === "pawn" && (Math.floor(toSq / 8) === 7 || Math.floor(toSq / 8) === 0);
-    const move = {
-      from: fromSq,
-      to: toSq,
-      ...(needsPromo ? { promotion: "queen" as const } : {}),
-    };
-    if (!isNormal(move)) {
-      broken = true;
-      illegalCount += 1;
-      entries.push({
-        from: raw.from,
-        to: raw.to,
-        uci,
-        san: uci,
-        legal: false,
-        error: "Invalid move",
         resultingFen: currentFen,
       });
       continue;
@@ -112,7 +117,7 @@ function evaluateCalculatedLine(startFen: string, rawMoves: { from: string; to: 
     entries.push({
       from: raw.from,
       to: raw.to,
-      uci: `${raw.from}${raw.to}${needsPromo ? "q" : ""}`,
+      uci: makeUci(move),
       san,
       legal: true,
       resultingFen: makeFen(pos.toSetup()),
@@ -131,18 +136,22 @@ function evaluateCalculatedLine(startFen: string, rawMoves: { from: string; to: 
 export function CalculationTrainingWindow({
   opened,
   initialFen,
+  variant,
   onClose,
 }: {
   opened: boolean;
   initialFen?: string;
+  variant?: string | null;
   onClose: () => void;
 }) {
   const startFen = initialFen || INITIAL_FEN;
-  const [rawMoves, setRawMoves] = useState<{ from: string; to: string }[]>([]);
+  const [rawMoves, setRawMoves] = useState<RawMove[]>([]);
   const [cursor, setCursor] = useState<number>(0);
   const [checked, setChecked] = useState<boolean>(false);
   const [peekBoard, setPeekBoard] = useState<boolean>(false);
   const [collapsed, setCollapsed] = useState<boolean>(false);
+  const [dropRole, setDropRole] = useState<Role | null>(null);
+  const [pendingPromotion, setPendingPromotion] = useState<NormalMove | null>(null);
   const [statusMsg, setStatusMsg] = useState(
     "Ready — pieces move mentally while board stays frozen (use Peek Result to reveal)",
   );
@@ -170,12 +179,14 @@ export function CalculationTrainingWindow({
     setCursor(0);
     setChecked(false);
     setPeekBoard(false);
+    setDropRole(null);
+    setPendingPromotion(null);
     setStatusMsg("Ready — pieces move mentally while board stays frozen (use Peek Result to reveal)");
   }, [opened, startFen]);
 
   const evaluated = useMemo(
-    () => evaluateCalculatedLine(startFen, rawMoves),
-    [startFen, rawMoves],
+    () => evaluateCalculatedLine(startFen, rawMoves, variant),
+    [startFen, rawMoves, variant],
   );
 
   // The REAL underlying position at the current cursor (advances with every move!).
@@ -184,8 +195,24 @@ export function CalculationTrainingWindow({
     return evaluated.entries[cursor - 1]?.resultingFen ?? startFen;
   }, [cursor, evaluated.entries, startFen]);
 
-  const [currentPos] = useMemo(() => positionFromFen(currentRealFen), [currentRealFen]);
+  const [currentPos] = useMemo(
+    () => positionFromFen(currentRealFen, variant),
+    [currentRealFen, variant],
+  );
   const currentTurn = currentPos?.turn ?? "white";
+  const pocketPieces = useMemo<PocketMaterial>(() => {
+    const result: PocketMaterial = {};
+    if (!currentPos?.pockets) return result;
+    for (const color of ["white", "black"] as const) {
+      const side = currentPos.pockets[color];
+      const entries: Record<string, number> = {};
+      for (const role of ["queen", "rook", "bishop", "knight", "pawn"] as const) {
+        if (side[role] > 0) entries[role] = side[role];
+      }
+      result[color] = entries;
+    }
+    return result;
+  }, [currentPos]);
 
   const legalDests = useMemo(() => {
     const map = new Map<Key, Key[]>();
@@ -200,6 +227,19 @@ export function CalculationTrainingWindow({
     }
     return map;
   }, [currentPos]);
+
+  const pushRawMove = useCallback(
+    (move: RawMove) => {
+      setRawMoves((prev) => {
+        const truncated = prev.slice(0, cursor);
+        const next = [...truncated, move];
+        setCursor(next.length);
+        return next;
+      });
+      setChecked(false);
+    },
+    [cursor],
+  );
 
   const handleStepBack = useCallback(() => {
     setCursor((c) => Math.max(0, c - 1));
@@ -526,13 +566,19 @@ export function CalculationTrainingWindow({
                     showDests: peekBoard,
                     events: {
                       after: (orig, dest) => {
-                        setRawMoves((prev) => {
-                          const truncated = prev.slice(0, cursor);
-                          const next = [...truncated, { from: orig, to: dest }];
-                          setCursor(next.length);
-                          return next;
-                        });
-                        setChecked(false);
+                        const from = parseSquare(orig);
+                        const to = parseSquare(dest);
+                        if (from !== undefined && to !== undefined) {
+                          const piece = currentPos?.board.get(from);
+                          if (
+                            piece?.role === "pawn" &&
+                            (Math.floor(to / 8) === 7 || Math.floor(to / 8) === 0)
+                          ) {
+                            setPendingPromotion({ from, to });
+                            return;
+                          }
+                        }
+                        pushRawMove({ from: orig, to: dest });
                         setStatusMsg(
                           peekBoard
                             ? `Played ${orig}-${dest}`
@@ -541,9 +587,45 @@ export function CalculationTrainingWindow({
                       },
                     },
                   }}
+                  events={{
+                    select: (key) => {
+                      if (!dropRole) return;
+                      const square = parseSquare(key);
+                      if (square !== undefined && currentPos?.isLegal({ role: dropRole, to: square })) {
+                        pushRawMove({ from: `@${dropRole}`, to: key, role: dropRole });
+                        setDropRole(null);
+                      }
+                    },
+                  }}
                 />
               </div>
+              <PromotionModal
+                pendingMove={pendingPromotion}
+                cancelMove={() => setPendingPromotion(null)}
+                confirmMove={(role) => {
+                  if (!pendingPromotion) return;
+                  pushRawMove({
+                    from: String.fromCharCode(97 + (pendingPromotion.from % 8)) +
+                      String(Math.floor(pendingPromotion.from / 8) + 1),
+                    to: String.fromCharCode(97 + (pendingPromotion.to % 8)) +
+                      String(Math.floor(pendingPromotion.to / 8) + 1),
+                    promotion: role,
+                  });
+                  setPendingPromotion(null);
+                }}
+                turn={currentTurn}
+                orientation="white"
+              />
             </div>
+            {currentPos?.pockets && (
+              <PocketRail
+                pockets={pocketPieces}
+                turn={currentTurn}
+                orientation="white"
+                dropRole={dropRole}
+                onSelect={setDropRole}
+              />
+            )}
           </div>
 
           <Paper

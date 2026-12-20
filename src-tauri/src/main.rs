@@ -12,6 +12,8 @@ mod game;
 mod vision;
 
 mod fs;
+#[cfg(target_os = "linux")]
+mod linux_app;
 mod lexer;
 mod oauth;
 mod opening;
@@ -123,65 +125,9 @@ pub fn file_from_args(args: &[String], cwd: &str) -> Option<String> {
     )
 }
 
-/// WebKitGTK draws cursors at its own default size unless `XCURSOR_SIZE` is
-/// set, even when the desktop's GTK/KDE cursor is larger. Mirror the desktop
-/// setting into the environment before the window is created.
-#[cfg(target_os = "linux")]
-fn inherit_desktop_cursor_size() {
-    if std::env::var_os("XCURSOR_SIZE").is_some() {
-        return;
-    }
-
-    // Wayland compositors expose the cursor size under their own variable.
-    for key in ["HYPRCURSOR_SIZE", "QT_CURSOR_SIZE"] {
-        if let Some(value) = std::env::var_os(key) {
-            if value
-                .to_string_lossy()
-                .parse::<u32>()
-                .is_ok_and(|size| size > 0)
-            {
-                std::env::set_var("XCURSOR_SIZE", value);
-                return;
-            }
-        }
-    }
-
-    let Some(home) = std::env::var_os("HOME") else {
-        return;
-    };
-    let home = PathBuf::from(home);
-
-    // GTK and KDE store the size in config files that WebKitGTK's cursor
-    // loader does not always consult.
-    for (relative, key) in [
-        (".config/gtk-3.0/settings.ini", "gtk-cursor-theme-size"),
-        (".config/gtk-4.0/settings.ini", "gtk-cursor-theme-size"),
-        (".gtkrc-2.0", "gtk-cursor-theme-size"),
-        (".config/kcminputrc", "cursorSize"),
-    ] {
-        let Ok(contents) = std::fs::read_to_string(home.join(relative)) else {
-            continue;
-        };
-        for line in contents.lines() {
-            let Some(rest) = line.trim().strip_prefix(key) else {
-                continue;
-            };
-            let value = rest.trim_start_matches([' ', '=', ':']).trim();
-            if let Ok(size) = value.parse::<u32>() {
-                if size > 0 {
-                    std::env::set_var("XCURSOR_SIZE", size.to_string());
-                    return;
-                }
-            }
-        }
-    }
-}
-
-#[cfg(not(target_os = "linux"))]
-fn inherit_desktop_cursor_size() {}
-
 fn main() {
-    inherit_desktop_cursor_size();
+    #[cfg(target_os = "linux")]
+    linux_app::configure();
 
     let specta_builder = tauri_specta::Builder::new()
         .commands(tauri_specta::collect_commands!(

@@ -339,7 +339,6 @@ function CoachControllerInner({ store }: { store: StoreApi<TreeStoreState> }) {
       <AssistedCalculationModal
         opened={assistedCalcOpen}
         fen={fen}
-        engineKey={currentEngineKey}
         variant={variant}
         onClose={() => setAssistedCalcOpen(false)}
       />

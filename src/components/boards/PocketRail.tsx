@@ -16,12 +16,18 @@ export function PocketRail({
   orientation,
   dropRole,
   onSelect,
+  onDropFromBoard,
+  onRemove,
 }: {
   pockets: PocketMaterial;
   turn: "white" | "black";
   orientation: "white" | "black";
   dropRole: Role | null;
   onSelect: (role: Role | null) => void;
+  /** Position setup: a board piece was dragged onto a pocket side. */
+  onDropFromBoard?: (color: "white" | "black", role: Role, from: string) => void;
+  /** Position setup: clicking a hand piece removes one (for mistaken drops). */
+  onRemove?: (color: "white" | "black", role: Role) => void;
 }) {
   const sides: Array<"white" | "black"> =
     orientation === "white" ? ["black", "white"] : ["white", "black"];
@@ -36,7 +42,20 @@ export function PocketRail({
         })).filter((entry) => entry.count > 0);
 
         return (
-          <div key={color} className={classes.pocketSide} data-active={active || undefined}>
+          <div
+            key={color}
+            className={classes.pocketSide}
+            data-active={active || undefined}
+            data-pocket-color={color}
+            onPointerUp={() => {
+              if (!onDropFromBoard) return;
+              const dragging = document.querySelector<HTMLElement>("piece.dragging");
+              if (!dragging) return;
+              const role = POCKET_ROLES.find((item) => dragging.classList.contains(item));
+              const from = (dragging as HTMLElement & { cgKey?: string }).cgKey;
+              if (role && from) onDropFromBoard(color, role, from);
+            }}
+          >
             <span className={classes.pocketSideLabel}>{color === "white" ? "W" : "B"}</span>
             <div className={classes.pocketPieces}>
               {entries.length === 0 ? (
@@ -49,15 +68,25 @@ export function PocketRail({
                     className={classes.pocketPiece}
                     data-droppable={active || undefined}
                     data-selected={(active && dropRole === role) || undefined}
-                    disabled={!active}
+                    disabled={!active && !onRemove}
                     draggable={active}
                     onDragStart={(event) => {
                       event.dataTransfer.setData("text/plain", role);
                       event.dataTransfer.effectAllowed = "move";
                     }}
-                    onClick={() => active && onSelect(dropRole === role ? null : role)}
+                    onClick={() => {
+                      if (onRemove) {
+                        onRemove(color, role);
+                        return;
+                      }
+                      if (active) onSelect(dropRole === role ? null : role);
+                    }}
                     title={`${count} ${role} in hand${
-                      active ? " — drag onto the board or click, then choose a square" : ""
+                      onRemove
+                        ? " — click to remove one"
+                        : active
+                          ? " — drag onto the board or click, then choose a square"
+                          : ""
                     }`}
                     aria-label={`${count} ${role} in hand`}
                   >

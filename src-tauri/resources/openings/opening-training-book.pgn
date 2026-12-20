@@ -1,0 +1,1349 @@
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "1"]
+[ECO "B02"]
+[Opening "Alekhine's Defence"]
+[Result "*"]
+
+1. e4 Nf6 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "2"]
+[ECO "B02"]
+[Opening "Alekhine's Defence: Chase Variation"]
+[Result "*"]
+
+1. e4 Nf6 2. e5 Nd5 3. c4 Nb6 4. c5 Nd5 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "3"]
+[ECO "B03"]
+[Opening "Alekhine's Defence: Four Pawns Attack"]
+[Result "*"]
+
+1. e4 Nf6 2. e5 Nd5 3. d4 d6 4. c4 Nb6 5. f4 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "4"]
+[ECO "B02"]
+[Opening "Alekhine's Defence: Modern Variation"]
+[Result "*"]
+
+1. e4 Nf6 2. e5 Ne4 3. d4 f6 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "5"]
+[ECO "A43"]
+[Opening "Benoni Defence"]
+[Result "*"]
+
+1. d4 c5 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "6"]
+[ECO "A70"]
+[Opening "Benoni Defence: Classical Variation"]
+[Result "*"]
+
+1. d4 Nf6 2. c4 e6 3. Nf3 c5 4. d5 exd5 5. cxd5 d6 6. Nc3 g6 7. e4 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "7"]
+[ECO "A61"]
+[Opening "Benoni Defence: Fianchetto Variation"]
+[Result "*"]
+
+1. d4 Nf6 2. c4 e6 3. Nf3 c5 4. d5 exd5 5. cxd5 d6 6. Nc3 g6 7. g3 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "8"]
+[ECO "A68"]
+[Opening "Benoni Defence: Four Pawns Attack"]
+[Result "*"]
+
+1. d4 Nf6 2. c4 c5 3. d5 e6 4. Nc3 exd5 5. cxd5 d6 6. e4 g6 7. f4 Bg7 8. Nf3 O-O *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "9"]
+[ECO "A02"]
+[Opening "Bird's Opening"]
+[Result "*"]
+
+1. f4 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "10"]
+[ECO "A02"]
+[Opening "Bird's Opening: From's Gambit"]
+[Result "*"]
+
+1. f4 e5 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "11"]
+[ECO "C23"]
+[Opening "Bishop's Opening"]
+[Result "*"]
+
+1. e4 e5 2. Bc4 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "12"]
+[ECO "C24"]
+[Opening "Bishop's Opening: Greco's Gambit"]
+[Result "*"]
+
+1. e4 e5 2. Bc4 Nf6 3. f4 Nxe4 4. Nc3 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "13"]
+[ECO "C23"]
+[Opening "Bishop's Opening: Lewis' Counter Gambit"]
+[Result "*"]
+
+1. e4 e5 2. Bc4 Bc5 3. c3 d5 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "14"]
+[ECO "C23"]
+[Opening "Bishop's Opening: Lewis' Gambit"]
+[Result "*"]
+
+1. e4 e5 2. Bc4 Bc5 3. d4 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "15"]
+[ECO "C23"]
+[Opening "Bishop's Opening: Ponziani's Gambit"]
+[Result "*"]
+
+1. e4 e5 2. Bc4 Bc5 3. b4 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "16"]
+[ECO "C23"]
+[Opening "Bishop's Opening: del Rio Variation"]
+[Result "*"]
+
+1. e4 e5 2. Bc4 Bc5 3. c3 Qg5 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "17"]
+[ECO "E10"]
+[Opening "Blumenfeld Counter Gambit"]
+[Result "*"]
+
+1. d4 Nf6 2. c4 e6 3. Nf3 c5 4. d5 b5 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "18"]
+[ECO "E11"]
+[Opening "Bogo Indian Defence"]
+[Result "*"]
+
+1. d4 Nf6 2. c4 e6 3. Nf3 Bb4+ *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "19"]
+[ECO "A00"]
+[Opening "Budapest Defence"]
+[Result "*"]
+
+1. e4 e5 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "20"]
+[ECO "B10"]
+[Opening "Caro-Kann"]
+[Result "*"]
+
+1. e4 c6 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "21"]
+[ECO "B12"]
+[Opening "Caro-Kann: Advance Variation"]
+[Result "*"]
+
+1. e4 c6 2. d4 d5 3. e5 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "22"]
+[ECO "B10"]
+[Opening "Caro-Kann: Anti Caro-Kann"]
+[Result "*"]
+
+1. e4 c6 2. c4 d5 3. exd5 cxd5 4. cxd5 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "23"]
+[ECO "B16"]
+[Opening "Caro-Kann: Bornstein-Larsen System"]
+[Result "*"]
+
+1. e4 c6 2. d4 d5 3. Nc3 dxe4 4. Nxe4 Nf6 5. Nxf6+ gxf6 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "24"]
+[ECO "B18"]
+[Opening "Caro-Kann: Classical System"]
+[Result "*"]
+
+1. e4 c6 2. d4 d5 3. Nd2 dxe4 4. Nxe4 Bf5 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "25"]
+[ECO "B12"]
+[Opening "Caro-Kann: Closed Variation"]
+[Result "*"]
+
+1. e4 c6 2. d4 d5 3. e5 Bf5 4. Bd3 Bxd3 5. Qxd3 e6 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "26"]
+[ECO "B13"]
+[Opening "Caro-Kann: Exchange Variation"]
+[Result "*"]
+
+1. e4 c6 2. d4 d5 3. exd5 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "27"]
+[ECO "B17"]
+[Opening "Caro-Kann: Flohr's System"]
+[Result "*"]
+
+1. e4 c6 2. d4 d5 3. Nc3 dxe4 4. Nxe4 Nd7 5. Nf3 Ngf6 6. Ng3 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "28"]
+[ECO "B15"]
+[Opening "Caro-Kann: Gurgenidze's System"]
+[Result "*"]
+
+1. e4 c6 2. d4 d5 3. Nc3 g6 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "29"]
+[ECO "B13"]
+[Opening "Caro-Kann: Panov's Attack"]
+[Result "*"]
+
+1. e4 c6 2. d4 d5 3. exd5 cxd5 4. c4 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "30"]
+[ECO "B15"]
+[Opening "Caro-Kann: Tartakower-Nimzovich System"]
+[Result "*"]
+
+1. e4 c6 2. d4 d5 3. Nc3 dxe4 4. Nxe4 Nf6 5. Nxf6+ exf6 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "31"]
+[ECO "E00"]
+[Opening "Catalan System"]
+[Result "*"]
+
+1. d4 Nf6 2. c4 e6 3. g3 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "32"]
+[ECO "C20"]
+[Opening "Centre Gambit"]
+[Result "*"]
+
+1. e4 e5 2. d4 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "33"]
+[ECO "A80"]
+[Opening "Dutch Defence"]
+[Result "*"]
+
+1. d4 f5 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "34"]
+[ECO "A97"]
+[Opening "Dutch Defence: Iljin Genevsky System"]
+[Result "*"]
+
+1. d4 f5 2. c4 Nf6 3. g3 e6 4. Bg2 Be7 5. Nf3 O-O 6. O-O d6 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "35"]
+[ECO "A80"]
+[Opening "Dutch Defence: Leningrad System"]
+[Result "*"]
+
+1. d4 f5 2. Qd3 g6 3. g4 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "36"]
+[ECO "A82"]
+[Opening "Dutch Defence: Staunton Gambit"]
+[Result "*"]
+
+1. d4 f5 2. e4 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "37"]
+[ECO "A80"]
+[Opening "Dutch Defence: Stonewall Variation"]
+[Result "*"]
+
+1. d4 f5 2. Qd3 d5 3. g4 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "38"]
+[ECO "A10"]
+[Opening "English Opening"]
+[Result "*"]
+
+1. c4 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "39"]
+[ECO "A30"]
+[Opening "English Opening: Symmetrical Variation"]
+[Result "*"]
+
+1. c4 c5 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "40"]
+[ECO "C47"]
+[Opening "Four Knights' Game"]
+[Result "*"]
+
+1. e4 e5 2. Nf3 Nc6 3. Nc3 Nf6 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "41"]
+[ECO "C47"]
+[Opening "Four Knights' Game: Scotch Variation"]
+[Result "*"]
+
+1. e4 e5 2. Nf3 Nc6 3. Nc3 Nf6 4. d4 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "42"]
+[ECO "C48"]
+[Opening "Four Knights' Game: Spanish Variation"]
+[Result "*"]
+
+1. e4 e5 2. Nf3 Nc6 3. Nc3 Nf6 4. Bb5 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "43"]
+[ECO "C00"]
+[Opening "French Defence"]
+[Result "*"]
+
+1. e4 e6 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "44"]
+[ECO "C02"]
+[Opening "French Defence: Advance Variation"]
+[Result "*"]
+
+1. e4 e6 2. d4 d5 3. e5 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "45"]
+[ECO "C11"]
+[Opening "French Defence: Classical Variation"]
+[Result "*"]
+
+1. e4 e6 2. d4 d5 3. Nc3 Nf6 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "46"]
+[ECO "C01"]
+[Opening "French Defence: Exchange Variation"]
+[Result "*"]
+
+1. e4 e6 2. d4 d5 3. exd5 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "47"]
+[ECO "C10"]
+[Opening "French Defence: Rubinstein Variation"]
+[Result "*"]
+
+1. e4 e6 2. d4 d5 3. Nc3 dxe4 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "48"]
+[ECO "C03"]
+[Opening "French Defence: Tarrasch Variation"]
+[Result "*"]
+
+1. e4 e6 2. d4 d5 3. Nd2 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "49"]
+[ECO "C15"]
+[Opening "French Defence: Winawer Variation"]
+[Result "*"]
+
+1. e4 e6 2. d4 d5 3. Nc3 Bb4 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "50"]
+[ECO "C50"]
+[Opening "Giucco Piano"]
+[Result "*"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "51"]
+[ECO "C53"]
+[Opening "Giucco Piano: Blackburne-Bird Variation"]
+[Result "*"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. c3 Nf6 5. b4 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "52"]
+[ECO "C50"]
+[Opening "Giucco Piano: Canal Variation"]
+[Result "*"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. d3 Nf6 5. Nc3 d6 6. Bg5 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "53"]
+[ECO "C51"]
+[Opening "Giucco Piano: Evans Gambit"]
+[Result "*"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. b4 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "54"]
+[ECO "C54"]
+[Opening "Giucco Piano: Giucco Pianissimo"]
+[Result "*"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. d3 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "55"]
+[ECO "C54"]
+[Opening "Giucco Piano: Greco's Attack"]
+[Result "*"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. c3 Nf6 5. d4 exd4 6. cxd4 Bb4+ 7. Nc3 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "56"]
+[ECO "C54"]
+[Opening "Giucco Piano: Möller's Attack"]
+[Result "*"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. c3 Nf6 5. d4 exd4 6. cxd4 Bb4+ 7. Nc3 Nxe4 8. O-O Bxc3 9. d5 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "57"]
+[ECO "D80"]
+[Opening "Grünfeld Defence"]
+[Result "*"]
+
+1. d4 Nf6 2. c4 g6 3. Nc3 d5 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "58"]
+[ECO "D86"]
+[Opening "Grünfeld Defence: Classical Exchange Variation"]
+[Result "*"]
+
+1. d4 Nf6 2. c4 g6 3. Nc3 d5 4. cxd5 Nxd5 5. e4 Nxc3 6. bxc3 Bg7 7. Bc4 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "59"]
+[ECO "D85"]
+[Opening "Grünfeld Defence: Exchange Variation"]
+[Result "*"]
+
+1. d4 Nf6 2. c4 g6 3. Nc3 d5 4. cxd5 Nxd5 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "60"]
+[ECO "D85"]
+[Opening "Grünfeld Defence: Modern Exchange Variation"]
+[Result "*"]
+
+1. d4 Nf6 2. c4 g6 3. Nc3 d5 4. cxd5 Nxd5 5. e4 Nxc3 6. bxc3 Bg7 7. Nf3 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "61"]
+[ECO "C50"]
+[Opening "Hungarian Defence"]
+[Result "*"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bc4 Be7 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "62"]
+[ECO "C30"]
+[Opening "King's Gambit"]
+[Result "*"]
+
+1. e4 e5 2. f4 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "63"]
+[ECO "E61"]
+[Opening "King's Indian Defence"]
+[Result "*"]
+
+1. d4 Nf6 2. c4 g6 3. Nc3 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "64"]
+[ECO "E73"]
+[Opening "King's Indian Defence: Averbach Variation"]
+[Result "*"]
+
+1. d4 Nf6 2. c4 g6 3. Nc3 Bg7 4. e4 d6 5. Be2 O-O 6. Bg5 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "65"]
+[ECO "E61"]
+[Opening "King's Indian Defence: Classical System"]
+[Result "*"]
+
+1. d4 Nf6 2. c4 g6 3. Nc3 Bg7 4. Nf3 O-O 5. e3 d6 6. Be2 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "66"]
+[ECO "E60"]
+[Opening "King's Indian Defence: Fianchetto Variation"]
+[Result "*"]
+
+1. d4 Nf6 2. c4 g6 3. g3 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "67"]
+[ECO "E76"]
+[Opening "King's Indian Defence: Four Pawns Attack"]
+[Result "*"]
+
+1. d4 Nf6 2. c4 g6 3. Nc3 Bg7 4. e4 d6 5. f4 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "68"]
+[ECO "E63"]
+[Opening "King's Indian Defence: Panno Variation"]
+[Result "*"]
+
+1. d4 Nf6 2. c4 g6 3. Nf3 Bg7 4. g3 O-O 5. Bg2 d6 6. O-O Nc6 7. Nc3 a6 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "69"]
+[ECO "E92"]
+[Opening "King's Indian Defence: Petrosian's System"]
+[Result "*"]
+
+1. d4 Nf6 2. c4 g6 3. Nc3 Bg7 4. e4 d6 5. Nf3 O-O 6. Be2 e5 7. d5 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "70"]
+[ECO "E61"]
+[Opening "King's Indian Defence: Smyslov Variation"]
+[Result "*"]
+
+1. d4 Nf6 2. c4 g6 3. Nc3 Bg7 4. Nf3 d6 5. Bg5 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "71"]
+[ECO "E80"]
+[Opening "King's Indian Defence: Sämisch Variation"]
+[Result "*"]
+
+1. d4 Nf6 2. c4 g6 3. Nc3 Bg7 4. e4 d6 5. f3 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "72"]
+[ECO "C40"]
+[Opening "Latvian Gambit"]
+[Result "*"]
+
+1. e4 e5 2. Nf3 f5 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "73"]
+[ECO "E20"]
+[Opening "Nimzo Indian Defence"]
+[Result "*"]
+
+1. d4 Nf6 2. c4 e6 3. Nc3 Bb4 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "74"]
+[ECO "E41"]
+[Opening "Nimzo Indian Defence: Hübner's System"]
+[Result "*"]
+
+1. d4 Nf6 2. c4 e6 3. Nc3 Bb4 4. e3 c5 5. Bd3 Nc6 6. Nf3 Bxc3+ 7. bxc3 d6 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "75"]
+[ECO "E30"]
+[Opening "Nimzo Indian Defence: Leningrad System"]
+[Result "*"]
+
+1. d4 Nf6 2. c4 e6 3. Nc3 Bb4 4. Bg5 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "76"]
+[ECO "E40"]
+[Opening "Nimzo Indian Defence: Rubinstein Variation"]
+[Result "*"]
+
+1. d4 Nf6 2. c4 e6 3. Nc3 Bb4 4. e3 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "77"]
+[ECO "E24"]
+[Opening "Nimzo Indian Defence: Sämisch Variation"]
+[Result "*"]
+
+1. d4 Nf6 2. c4 e6 3. Nc3 Bb4 4. a3 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "78"]
+[ECO "E40"]
+[Opening "Nimzo Indian Defence: Taimanov Variation"]
+[Result "*"]
+
+1. d4 Nf6 2. c4 e6 3. Nc3 Bb4 4. e3 Nc6 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "79"]
+[ECO "A41"]
+[Opening "Old Indian Defence"]
+[Result "*"]
+
+1. d4 d6 2. c4 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "80"]
+[ECO "A53"]
+[Opening "Old Indian Defence: Janowski Variation"]
+[Result "*"]
+
+1. d4 Nf6 2. c4 d6 3. Nc3 Bf5 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "81"]
+[ECO "A53"]
+[Opening "Old Indian Defence: Main Variation"]
+[Result "*"]
+
+1. d4 Nf6 2. c4 d6 3. Nc3 Bf5 4. f3 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "82"]
+[ECO "C41"]
+[Opening "Philidor's Defence"]
+[Result "*"]
+
+1. e4 e5 2. Nf3 d6 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "83"]
+[ECO "B00"]
+[Opening "Pirc Robatsch Defence"]
+[Result "*"]
+
+1. e4 d6 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "84"]
+[ECO "B08"]
+[Opening "Pirc Robatsch Defence: Classical Variation"]
+[Result "*"]
+
+1. e4 d6 2. d4 Nf6 3. Nc3 g6 4. Nf3 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "85"]
+[ECO "B06"]
+[Opening "Pirc Robatsch Defence: Three Pawns Attack"]
+[Result "*"]
+
+1. e4 g6 2. d4 Bg7 3. f4 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "86"]
+[ECO "C44"]
+[Opening "Ponziani's Opening"]
+[Result "*"]
+
+1. e4 e5 2. Nf3 Nc6 3. c3 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "87"]
+[ECO "D06"]
+[Opening "Queen's Gambit"]
+[Result "*"]
+
+1. d4 d5 2. c4 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "88"]
+[ECO "D20"]
+[Opening "Queen's Gambit: Accepted"]
+[Result "*"]
+
+1. d4 d5 2. c4 dxc4 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "89"]
+[ECO "D08"]
+[Opening "Queen's Gambit: Albin Counter Gambit"]
+[Result "*"]
+
+1. d4 d5 2. c4 e5 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "90"]
+[ECO "D07"]
+[Opening "Queen's Gambit: Exchange Variation"]
+[Result "*"]
+
+1. d4 d5 2. c4 Nc6 3. cxd5 Qxd5 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "91"]
+[ECO "D54"]
+[Opening "Queen's Gambit: Orthodox Defence"]
+[Result "*"]
+
+1. d4 Nf6 2. c4 e6 3. Nc3 d5 4. Bg5 Be7 5. e3 O-O 6. Rc1 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "92"]
+[ECO "D31"]
+[Opening "Queen's Gambit: Semi-Slav Defence"]
+[Result "*"]
+
+1. d4 d5 2. c4 e6 3. Nc3 c6 4. Nf3 dxc4 5. a4 Bb4 6. e3 b5 7. Bd2 a5 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "93"]
+[ECO "D21"]
+[Opening "Queen's Gambit: Slav Defence"]
+[Result "*"]
+
+1. d4 d5 2. c4 dxc4 3. Nf3 b5 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "94"]
+[ECO "D30"]
+[Opening "Queen's Gambit: Tarrasch Defence"]
+[Result "*"]
+
+1. d4 d5 2. c4 e6 3. Nf3 c5 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "95"]
+[ECO "D07"]
+[Opening "Queen's Gambit: Tchigorin Variation"]
+[Result "*"]
+
+1. d4 d5 2. c4 Nc6 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "96"]
+[ECO "A47"]
+[Opening "Queen's Indian Defence"]
+[Result "*"]
+
+1. d4 Nf6 2. Nf3 b6 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "97"]
+[ECO "E12"]
+[Opening "Queen's Indian Defence: Petrosian's System"]
+[Result "*"]
+
+1. d4 Nf6 2. c4 e6 3. Nf3 b6 4. a3 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "98"]
+[ECO "A04"]
+[Opening "Reti Opening"]
+[Result "*"]
+
+1. Nf3 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "99"]
+[ECO "C42"]
+[Opening "Russian Defence"]
+[Result "*"]
+
+1. e4 e5 2. Nf3 Nf6 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "100"]
+[ECO "C60"]
+[Opening "Ruy Lopez"]
+[Result "*"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bb5 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "101"]
+[ECO "C60"]
+[Opening "Ruy Lopez: Alapin Variation"]
+[Result "*"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bb5 Bb4 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "102"]
+[ECO "C65"]
+[Opening "Ruy Lopez: Berlin Defence"]
+[Result "*"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bb5 Nf6 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "103"]
+[ECO "C70"]
+[Opening "Ruy Lopez: Bird's Defence"]
+[Result "*"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nd4 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "104"]
+[ECO "C60"]
+[Opening "Ruy Lopez: Brentano Variation"]
+[Result "*"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bb5 g5 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "105"]
+[ECO "C94"]
+[Opening "Ruy Lopez: Breyer Variation"]
+[Result "*"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. O-O Be7 6. Re1 b5 7. Bb3 d6 8. c3 O-O 9. h3 Nb8 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "106"]
+[ECO "C64"]
+[Opening "Ruy Lopez: Classical Defence"]
+[Result "*"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bb5 Bc5 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "107"]
+[ECO "C60"]
+[Opening "Ruy Lopez: Cozio's Defence"]
+[Result "*"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bb5 Nge7 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "108"]
+[ECO "C85"]
+[Opening "Ruy Lopez: Delayed Exchange Variation"]
+[Result "*"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. O-O Be7 6. Bxc6 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "109"]
+[ECO "C63"]
+[Opening "Ruy Lopez: Exchange Variation"]
+[Result "*"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bb5 f5 4. Bxc6 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "110"]
+[ECO "C88"]
+[Opening "Ruy Lopez: Marshall Attack"]
+[Result "*"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. O-O Be7 6. Re1 b5 7. Bb3 O-O 8. a4 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "111"]
+[ECO "C71"]
+[Opening "Ruy Lopez: Modern Steinitz Defence"]
+[Result "*"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 d6 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "112"]
+[ECO "C62"]
+[Opening "Ruy Lopez: Old Steinitz Defence"]
+[Result "*"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bb5 d6 4. d4 Bd7 5. c4 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "113"]
+[ECO "C80"]
+[Opening "Ruy Lopez: Open Defence"]
+[Result "*"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. O-O Nxe4 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "114"]
+[ECO "C92"]
+[Opening "Ruy Lopez: Saitzev Variation"]
+[Result "*"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. O-O Be7 6. Re1 b5 7. Bb3 d6 8. c3 O-O 9. h3 Bb7 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "115"]
+[ECO "C63"]
+[Opening "Ruy Lopez: Schliemann Defence"]
+[Result "*"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bb5 f5 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "116"]
+[ECO "C93"]
+[Opening "Ruy Lopez: Smyslov Variation"]
+[Result "*"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. O-O Be7 6. Re1 b5 7. Bb3 d6 8. c3 O-O 9. h3 h6 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "117"]
+[ECO "C93"]
+[Opening "Ruy Lopez: Symslov Variation"]
+[Result "*"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. O-O Be7 6. Re1 b5 7. Bb3 d6 8. c3 O-O 9. h3 h6 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "118"]
+[ECO "C97"]
+[Opening "Ruy Lopez: Tchigorin Defence"]
+[Result "*"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. O-O Be7 6. Re1 b5 7. Bb3 d6 8. c3 O-O 9. h3 Na5 10. Bc2 c5 11. d4 Qc7 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "119"]
+[ECO "B01"]
+[Opening "Scandinavian Defence"]
+[Result "*"]
+
+1. e4 d5 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "120"]
+[ECO "C44"]
+[Opening "Scotch Game"]
+[Result "*"]
+
+1. e4 e5 2. Nf3 Nc6 3. d4 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "121"]
+[ECO "C45"]
+[Opening "Scotch Game: Mieses Variation"]
+[Result "*"]
+
+1. e4 e5 2. Nf3 Nc6 3. d4 exd4 4. Nxd4 Nf6 5. Nxc6 bxc6 6. e5 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "122"]
+[ECO "C44"]
+[Opening "Scotch Game: Scotch Gambit"]
+[Result "*"]
+
+1. e4 e5 2. Nf3 Nc6 3. d4 exd4 4. Bc4 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "123"]
+[ECO "C45"]
+[Opening "Scotch Game: Steinitz Variation"]
+[Result "*"]
+
+1. e4 e5 2. Nf3 Nc6 3. d4 exd4 4. Nxd4 Qh4 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "124"]
+[ECO "B20"]
+[Opening "Sicilian Defence"]
+[Result "*"]
+
+1. e4 c5 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "125"]
+[ECO "B27"]
+[Opening "Sicilian Defence: Accelerated Dragon Variation"]
+[Result "*"]
+
+1. e4 c5 2. Nf3 g6 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "126"]
+[ECO "B22"]
+[Opening "Sicilian Defence: Alapin Variation"]
+[Result "*"]
+
+1. e4 c5 2. c3 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "127"]
+[ECO "B56"]
+[Opening "Sicilian Defence: Classical Variation"]
+[Result "*"]
+
+1. e4 c5 2. Nf3 d6 3. d4 cxd4 4. Nxd4 Nf6 5. Nc3 Nc6 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "128"]
+[ECO "B23"]
+[Opening "Sicilian Defence: Closed Variation"]
+[Result "*"]
+
+1. e4 c5 2. Nc3 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "129"]
+[ECO "B27"]
+[Opening "Sicilian Defence: Dragon Variation"]
+[Result "*"]
+
+1. e4 c5 2. Nf3 g6 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "130"]
+[ECO "B45"]
+[Opening "Sicilian Defence: Four Knights Variation"]
+[Result "*"]
+
+1. e4 c5 2. Nf3 e6 3. d4 cxd4 4. Nxd4 Nc6 5. Nc3 Nf6 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "131"]
+[ECO "B32"]
+[Opening "Sicilian Defence: Kalashnikov Variation"]
+[Result "*"]
+
+1. e4 c5 2. Nf3 Nc6 3. d4 cxd4 4. Nxd4 e5 5. Nb5 d6 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "132"]
+[ECO "B32"]
+[Opening "Sicilian Defence: Löwenthal Variation"]
+[Result "*"]
+
+1. e4 c5 2. Nf3 Nc6 3. d4 cxd4 4. Nxd4 e5 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "133"]
+[ECO "B21"]
+[Opening "Sicilian Defence: Morra-Gambit"]
+[Result "*"]
+
+1. e4 c5 2. d4 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "134"]
+[ECO "B90"]
+[Opening "Sicilian Defence: Najdorf Variation"]
+[Result "*"]
+
+1. e4 c5 2. Nf3 d6 3. d4 cxd4 4. Nxd4 Nf6 5. Nc3 a6 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "135"]
+[ECO "B28"]
+[Opening "Sicilian Defence: Paulsen Variation"]
+[Result "*"]
+
+1. e4 c5 2. Nf3 a6 3. c4 e6 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "136"]
+[ECO "B80"]
+[Opening "Sicilian Defence: Scheveningen Variation"]
+[Result "*"]
+
+1. e4 c5 2. Nf3 e6 3. d4 cxd4 4. Nxd4 Nf6 5. Nc3 d6 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "137"]
+[ECO "B30"]
+[Opening "Sicilian Defence: Sveshnikov Variation"]
+[Result "*"]
+
+1. e4 c5 2. Nf3 Nc6 3. Nc3 e5 4. Bc4 Be7 5. d3 Nf6 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "138"]
+[ECO "B28"]
+[Opening "Sicilian Defence: Taimanov Variation"]
+[Result "*"]
+
+1. e4 c5 2. Nf3 a6 3. d4 cxd4 4. Nxd4 e5 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "139"]
+[ECO "C46"]
+[Opening "Three Knights' Game"]
+[Result "*"]
+
+1. e4 e5 2. Nf3 Nc6 3. Nc3 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "140"]
+[ECO "A45"]
+[Opening "Trompovski's Opening"]
+[Result "*"]
+
+1. d4 Nf6 2. Bg5 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "141"]
+[ECO "C55"]
+[Opening "Two Knights' Defence"]
+[Result "*"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bc4 Nf6 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "142"]
+[ECO "C58"]
+[Opening "Two Knights' Defence: Polerio Variation"]
+[Result "*"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bc4 Nf6 4. Ng5 d5 5. exd5 Na5 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "143"]
+[ECO "C57"]
+[Opening "Two Knights' Defence: Traxler's Counter Gambit"]
+[Result "*"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bc4 Nf6 4. Ng5 Bc5 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "144"]
+[ECO "C25"]
+[Opening "Vienna Game"]
+[Result "*"]
+
+1. e4 e5 2. Nc3 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "145"]
+[ECO "C29"]
+[Opening "Vienna Game: Steinitz Gambit"]
+[Result "*"]
+
+1. e4 e5 2. Nc3 Nf6 3. f4 d5 4. d3 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "146"]
+[ECO "A57"]
+[Opening "Volga Gambit"]
+[Result "*"]
+
+1. d4 Nf6 2. c4 c5 3. d5 b5 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "147"]
+[ECO "A57"]
+[Opening "Volga Gambit: Accepted"]
+[Result "*"]
+
+1. d4 Nf6 2. c4 c5 3. d5 b5 4. cxb5 a6 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "148"]
+[ECO "A57"]
+[Opening "Volga Gambit: Main Variation"]
+[Result "*"]
+
+1. d4 Nf6 2. c4 c5 3. d5 b5 4. Nf3 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "149"]
+[ECO "A57"]
+[Opening "Volga Gambit: Saitzev System"]
+[Result "*"]
+
+1. d4 Nf6 2. c4 c5 3. d5 b5 4. cxb5 a6 5. Nc3 *
+
+[Event "Opening Training Book"]
+[Site "Chess"]
+[Game "150"]
+[ECO "A43"]
+[Opening "Vulture"]
+[Result "*"]
+
+1. d4 c5 *

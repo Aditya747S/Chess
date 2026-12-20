@@ -21,6 +21,8 @@ import { useDebouncedValue } from "@mantine/hooks";
 import { IconAlertTriangle, IconInfoCircle } from "@tabler/icons-react";
 import { useContext, useEffect, useMemo, useState } from "react";
 import {
+  Bar,
+  BarChart,
   CartesianGrid,
   Line,
   LineChart,
@@ -33,9 +35,16 @@ import useSWR from "swr";
 import { useStore } from "zustand";
 import type { NormalizedGame } from "@/bindings";
 import {
+  buildInsightChart,
   computePlayerInsights,
   detectAccountPlayer,
   formatInsightsDate,
+  INSIGHT_AGGREGATIONS,
+  INSIGHT_DIMENSIONS,
+  INSIGHT_METRICS,
+  type InsightAggregation,
+  type InsightDimensionKey,
+  type InsightMetricKey,
   listPlayersFromGames,
   parseInsightsDate,
   type OpeningPerformance,
@@ -76,6 +85,10 @@ function formatClock(totalSeconds: number): string {
   const minutes = Math.floor(totalSeconds / 60);
   const seconds = Math.round(totalSeconds % 60);
   return `${minutes}:${String(seconds).padStart(2, "0")}`;
+}
+
+function truncate(value: string, max = 18): string {
+  return value.length > max ? `${value.slice(0, max - 1)}…` : value;
 }
 
 function scorePctOf(record: { wins: number; draws: number; losses: number }): number {
@@ -340,6 +353,50 @@ function DatabaseInsightsPanel() {
     if (!activePlayer || filteredGames.length === 0) return null;
     return computePlayerInsights(filteredGames, activePlayer);
   }, [filteredGames, activePlayer]);
+
+  const [chartMetric, setChartMetric] = useState<InsightMetricKey>("accuracy");
+  const [chartDimension, setChartDimension] = useState<InsightDimensionKey>("opening");
+  const [chartAggregation, setChartAggregation] = useState<InsightAggregation>("average");
+  const chartMetricInfo =
+    INSIGHT_METRICS.find((item) => item.key === chartMetric) ?? INSIGHT_METRICS[0];
+  const chartData = useMemo(
+    () =>
+      insights
+        ? buildInsightChart(insights.samples, chartMetric, chartDimension, chartAggregation)
+        : [],
+    [insights, chartMetric, chartDimension, chartAggregation],
+  );
+  const chartIsOrdered =
+    chartDimension === "phase" ||
+    chartDimension === "opponentRating" ||
+    chartDimension === "form" ||
+    chartDimension === "month";
+  const chartDimensionInfo =
+    INSIGHT_DIMENSIONS.find((item) => item.key === chartDimension) ?? INSIGHT_DIMENSIONS[0];
+  const chartFormat =
+    chartAggregation === "games"
+      ? (value: number) => `${Math.round(value)}`
+      : chartMetricInfo.format;
+  const chartTitle =
+    chartAggregation === "games"
+      ? `Games by ${chartDimensionInfo.label.toLowerCase()}`
+      : `${chartMetricInfo.label} by ${chartDimensionInfo.label.toLowerCase()}`;
+
+  const squareIndex = useMemo(
+    () => new Map((insights?.squareErrors ?? []).map((item) => [item.square, item])),
+    [insights],
+  );
+  const maxSquareLoss = useMemo(
+    () => Math.max(1, ...(insights?.squareErrors ?? []).map((item) => item.avgLossCp)),
+    [insights],
+  );
+  const heatSquares = useMemo(() => {
+    const files = ["a", "b", "c", "d", "e", "f", "g", "h"];
+    return Array.from({ length: 64 }, (_, index) => {
+      const rank = 8 - Math.floor(index / 8);
+      return `${files[index % 8]}${rank}`;
+    });
+  }, []);
 
   const formatDay = (offset: number, start: number) =>
     new Date(start + offset * DAY_MS).toLocaleDateString(undefined, {
@@ -743,6 +800,449 @@ function DatabaseInsightsPanel() {
                 </div>
               )}
 
+              {insights.ratingCurve.length >= 2 && (
+                <div className={classes.section}>
+                  <div className={classes.sectionHeader}>
+                    <span className={classes.sectionTitle}>Rating performance</span>
+                    <span className={classes.meta}>
+                      {insights.estimatedRating !== null
+                        ? `estimated Elo ${insights.estimatedRating}`
+                        : ""}
+                    </span>
+                  </div>
+                  <div style={{ width: "100%", height: 180 }}>
+                    <ResponsiveContainer width="100%" height="100%">
+                      <LineChart
+                        data={insights.ratingCurve}
+                        margin={{ top: 6, right: 12, bottom: 2, left: -12 }}
+                      >
+                        <CartesianGrid
+                          strokeDasharray="3 3"
+                          stroke="var(--ui-border-subtle)"
+                          vertical={false}
+                        />
+                        <XAxis
+                          dataKey="index"
+                          tick={{ fontSize: 11, fill: "var(--ui-ink-subtle)" }}
+                          tickLine={false}
+                          axisLine={false}
+                        />
+                        <YAxis
+                          tick={{ fontSize: 11, fill: "var(--ui-ink-subtle)" }}
+                          tickLine={false}
+                          axisLine={false}
+                        />
+                        <RechartsTooltip
+                          contentStyle={{
+                            background: "var(--ui-surface)",
+                            border: "1px solid var(--ui-border)",
+                            borderRadius: "var(--ui-radius-sm)",
+                            fontSize: 12,
+                          }}
+                          labelFormatter={(idx) => {
+                            const row = insights.ratingCurve[Number(idx) - 1];
+                            return row ? `#${idx} ${row.date}` : `#${idx}`;
+                          }}
+                        />
+                        <Line
+                          type="monotone"
+                          dataKey="rollingPerformance"
+                          name="Rolling performance"
+                          stroke="var(--ui-accent)"
+                          strokeWidth={1.75}
+                          dot={false}
+                          activeDot={{ r: 4 }}
+                        />
+                        <Line
+                          type="monotone"
+                          dataKey="opponentElo"
+                          name="Opponent Elo"
+                          stroke="var(--ui-ink-subtle)"
+                          strokeWidth={1.25}
+                          strokeDasharray="4 3"
+                          dot={false}
+                        />
+                      </LineChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+              )}
+
+              <div className={classes.section}>
+                <div className={classes.sectionHeader}>
+                  <span className={classes.sectionTitle}>Chart builder</span>
+                  <span className={classes.meta}>{chartTitle}</span>
+                </div>
+                <Group gap="xs" mb="sm" wrap="wrap">
+                  <Select
+                    size="xs"
+                    w={190}
+                    aria-label="Chart metric"
+                    data={INSIGHT_METRICS.map((item) => ({ value: item.key, label: item.label }))}
+                    value={chartMetric}
+                    allowDeselect={false}
+                    onChange={(value) => {
+                      if (!value) return;
+                      const next = value as InsightMetricKey;
+                      setChartMetric(next);
+                      const info = INSIGHT_METRICS.find((item) => item.key === next);
+                      if (chartDimension === "phase" && !info?.supportsPhase) {
+                        setChartDimension("opening");
+                      }
+                    }}
+                  />
+                  <Select
+                    size="xs"
+                    w={190}
+                    aria-label="Chart dimension"
+                    data={INSIGHT_DIMENSIONS.map((item) => ({
+                      value: item.key,
+                      label: item.label,
+                      disabled:
+                        item.key === "phase" &&
+                        (!chartMetricInfo.supportsPhase || chartAggregation === "games"),
+                    }))}
+                    value={chartDimension}
+                    allowDeselect={false}
+                    onChange={(value) => value && setChartDimension(value as InsightDimensionKey)}
+                  />
+                  <Select
+                    size="xs"
+                    w={130}
+                    aria-label="Chart aggregation"
+                    data={INSIGHT_AGGREGATIONS.map((item) => ({
+                      value: item.key,
+                      label: item.label,
+                    }))}
+                    value={chartAggregation}
+                    allowDeselect={false}
+                    onChange={(value) => {
+                      if (!value) return;
+                      const next = value as InsightAggregation;
+                      setChartAggregation(next);
+                      if (next === "games" && chartDimension === "phase") {
+                        setChartDimension("opening");
+                      }
+                    }}
+                  />
+                </Group>
+                {chartData.length === 0 ? (
+                  <Text size="xs" c="dimmed">
+                    No analyzed games for this metric and dimension yet.
+                  </Text>
+                ) : chartIsOrdered ? (
+                  <div style={{ width: "100%", height: 220 }}>
+                    <ResponsiveContainer width="100%" height="100%">
+                      <LineChart
+                        data={chartData}
+                        margin={{ top: 6, right: 12, bottom: 2, left: -12 }}
+                      >
+                        <CartesianGrid
+                          strokeDasharray="3 3"
+                          stroke="var(--ui-border-subtle)"
+                          vertical={false}
+                        />
+                        <XAxis
+                          dataKey="label"
+                          interval={0}
+                          tick={{ fontSize: 11, fill: "var(--ui-ink-subtle)" }}
+                          tickLine={false}
+                          axisLine={false}
+                        />
+                        <YAxis
+                          tickFormatter={(value) => chartFormat(Number(value))}
+                          tick={{ fontSize: 11, fill: "var(--ui-ink-subtle)" }}
+                          tickLine={false}
+                          axisLine={false}
+                        />
+                        <RechartsTooltip
+                          contentStyle={{
+                            background: "var(--ui-surface)",
+                            border: "1px solid var(--ui-border)",
+                            borderRadius: "var(--ui-radius-sm)",
+                            fontSize: 12,
+                          }}
+                          formatter={(value: unknown) => [
+                            chartFormat(Number(value)),
+                            chartMetricInfo.label,
+                          ]}
+                        />
+                        <Line
+                          type="monotone"
+                          dataKey="value"
+                          stroke="var(--ui-accent)"
+                          strokeWidth={2}
+                          dot={{ r: 3 }}
+                          activeDot={{ r: 5 }}
+                        />
+                      </LineChart>
+                    </ResponsiveContainer>
+                  </div>
+                ) : (
+                  <div style={{ width: "100%", height: Math.max(180, chartData.length * 26 + 40) }}>
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart
+                        data={chartData}
+                        layout="vertical"
+                        margin={{ top: 4, right: 20, bottom: 4, left: 8 }}
+                        barCategoryGap={6}
+                      >
+                        <CartesianGrid
+                          strokeDasharray="3 3"
+                          stroke="var(--ui-border-subtle)"
+                          horizontal={false}
+                        />
+                        <XAxis
+                          type="number"
+                          tickFormatter={(value) => chartFormat(Number(value))}
+                          tick={{ fontSize: 11, fill: "var(--ui-ink-subtle)" }}
+                          tickLine={false}
+                          axisLine={false}
+                        />
+                        <YAxis
+                          type="category"
+                          dataKey="label"
+                          width={140}
+                          tickFormatter={(value) => truncate(String(value))}
+                          tick={{ fontSize: 11, fill: "var(--ui-ink-subtle)" }}
+                          tickLine={false}
+                          axisLine={false}
+                        />
+                        <RechartsTooltip
+                          contentStyle={{
+                            background: "var(--ui-surface)",
+                            border: "1px solid var(--ui-border)",
+                            borderRadius: "var(--ui-radius-sm)",
+                            fontSize: 12,
+                          }}
+                          formatter={(value: unknown, _name: unknown, item: { payload?: { games?: number } }) => [
+                            `${chartFormat(Number(value))} · ${item?.payload?.games ?? 0} games`,
+                            chartMetricInfo.label,
+                          ]}
+                        />
+                        <Bar
+                          dataKey="value"
+                          fill="var(--ui-accent)"
+                          radius={[0, 4, 4, 0]}
+                          maxBarSize={18}
+                        />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                )}
+              </div>
+
+              {insights.trends.length > 0 && (
+                <div className={classes.section}>
+                  <div className={classes.sectionHeader}>
+                    <span className={classes.sectionTitle}>Trends</span>
+                    <span className={classes.meta}>least squares over your games</span>
+                  </div>
+                  <Table
+                    highlightOnHover
+                    horizontalSpacing="sm"
+                    verticalSpacing={6}
+                    className={classes.table}
+                  >
+                    <Table.Thead>
+                      <Table.Tr>
+                        <Table.Th>Measure</Table.Th>
+                        <Table.Th>Slope</Table.Th>
+                        <Table.Th>R²</Table.Th>
+                        <Table.Th>t</Table.Th>
+                        <Table.Th>Games</Table.Th>
+                      </Table.Tr>
+                    </Table.Thead>
+                    <Table.Tbody>
+                      {insights.trends.map((trend) => (
+                        <Table.Tr key={trend.label}>
+                          <Table.Td>{trend.label}</Table.Td>
+                          <Table.Td>
+                            <Text size="xs" ff="monospace" fw={600}>
+                              {trend.slope > 0 ? "+" : ""}
+                              {trend.slope} {trend.unit}
+                            </Text>
+                          </Table.Td>
+                          <Table.Td>{trend.r2.toFixed(2)}</Table.Td>
+                          <Table.Td>{trend.t.toFixed(2)}</Table.Td>
+                          <Table.Td>{trend.samples}</Table.Td>
+                        </Table.Tr>
+                      ))}
+                    </Table.Tbody>
+                  </Table>
+                </div>
+              )}
+
+              <SimpleGrid cols={{ base: 1, md: 2 }} spacing="sm">
+                {insights.pieceErrors.length > 0 && (
+                  <div className={classes.section}>
+                    <div className={classes.sectionHeader}>
+                      <span className={classes.sectionTitle}>Errors by piece</span>
+                      <span className={classes.meta}>
+                        {insights.pieceErrors.reduce((sum, piece) => sum + piece.moves, 0)} moves
+                      </span>
+                    </div>
+                    <Table
+                      highlightOnHover
+                      horizontalSpacing="sm"
+                      verticalSpacing={6}
+                      className={classes.table}
+                    >
+                      <Table.Thead>
+                        <Table.Tr>
+                          <Table.Th>Piece</Table.Th>
+                          <Table.Th>Moves</Table.Th>
+                          <Table.Th>?!</Table.Th>
+                          <Table.Th>?</Table.Th>
+                          <Table.Th>??</Table.Th>
+                          <Table.Th>Avg loss</Table.Th>
+                        </Table.Tr>
+                      </Table.Thead>
+                      <Table.Tbody>
+                        {insights.pieceErrors.map((piece) => (
+                          <Table.Tr key={piece.role}>
+                            <Table.Td style={{ textTransform: "capitalize" }}>{piece.role}</Table.Td>
+                            <Table.Td>{piece.moves}</Table.Td>
+                            <Table.Td>{piece.inaccuracies}</Table.Td>
+                            <Table.Td>{piece.mistakes}</Table.Td>
+                            <Table.Td>{piece.blunders}</Table.Td>
+                            <Table.Td>{piece.avgLossCp.toFixed(1)}</Table.Td>
+                          </Table.Tr>
+                        ))}
+                      </Table.Tbody>
+                    </Table>
+                  </div>
+                )}
+
+                {insights.timePressure.length > 0 && (
+                  <div className={classes.section}>
+                    <div className={classes.sectionHeader}>
+                      <span className={classes.sectionTitle}>Time pressure</span>
+                      <span className={classes.meta}>by your own clock</span>
+                    </div>
+                    <Table
+                      highlightOnHover
+                      horizontalSpacing="sm"
+                      verticalSpacing={6}
+                      className={classes.table}
+                    >
+                      <Table.Thead>
+                        <Table.Tr>
+                          <Table.Th>Clock</Table.Th>
+                          <Table.Th>Moves</Table.Th>
+                          <Table.Th>Avg loss</Table.Th>
+                          <Table.Th>Error rate</Table.Th>
+                        </Table.Tr>
+                      </Table.Thead>
+                      <Table.Tbody>
+                        {insights.timePressure.map((bucket) => (
+                          <Table.Tr key={bucket.bucket}>
+                            <Table.Td>
+                              {bucket.bucket.replace(" quartile", "")}
+                              <div className={classes.meta}>
+                                up to {formatClock(bucket.maxClockSec)}
+                              </div>
+                            </Table.Td>
+                            <Table.Td>{bucket.moves}</Table.Td>
+                            <Table.Td>{bucket.avgLossCp.toFixed(1)}</Table.Td>
+                            <Table.Td>{bucket.errorRate.toFixed(0)}%</Table.Td>
+                          </Table.Tr>
+                        ))}
+                      </Table.Tbody>
+                    </Table>
+                  </div>
+                )}
+              </SimpleGrid>
+
+              {insights.squareErrors.length > 0 && (
+                <div className={classes.section}>
+                  <div className={classes.sectionHeader}>
+                    <span className={classes.sectionTitle}>Error heatmap</span>
+                    <span className={classes.meta}>average loss by destination square</span>
+                  </div>
+                  <div className={classes.heatmap}>
+                    {heatSquares.map((square) => {
+                      const stat = squareIndex.get(square);
+                      const ratio = stat ? Math.min(1, stat.avgLossCp / maxSquareLoss) : 0;
+                      return (
+                        <div
+                          key={square}
+                          className={classes.heatCell}
+                          data-empty={!stat || undefined}
+                          title={
+                            stat
+                              ? `${square}: ${stat.avgLossCp} avg loss · ${stat.errors} errors in ${stat.moves} moves`
+                              : square
+                          }
+                        >
+                          {stat && (
+                            <div
+                              className={classes.heatFill}
+                              style={{ opacity: 0.08 + ratio * 0.72 }}
+                            />
+                          )}
+                          <span>{square}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {insights.moveTimeline.length > 0 && (
+                <div className={classes.section}>
+                  <div className={classes.sectionHeader}>
+                    <span className={classes.sectionTitle}>Error timeline</span>
+                    <span className={classes.meta}>average loss by move range</span>
+                  </div>
+                  <div style={{ width: "100%", height: 200 }}>
+                    <ResponsiveContainer width="100%" height="100%">
+                      <LineChart
+                        data={insights.moveTimeline}
+                        margin={{ top: 6, right: 12, bottom: 2, left: -12 }}
+                      >
+                        <CartesianGrid
+                          strokeDasharray="3 3"
+                          stroke="var(--ui-border-subtle)"
+                          vertical={false}
+                        />
+                        <XAxis
+                          dataKey="bucket"
+                          tick={{ fontSize: 11, fill: "var(--ui-ink-subtle)" }}
+                          tickLine={false}
+                          axisLine={false}
+                        />
+                        <YAxis
+                          tick={{ fontSize: 11, fill: "var(--ui-ink-subtle)" }}
+                          tickLine={false}
+                          axisLine={false}
+                        />
+                        <RechartsTooltip
+                          contentStyle={{
+                            background: "var(--ui-surface)",
+                            border: "1px solid var(--ui-border)",
+                            borderRadius: "var(--ui-radius-sm)",
+                            fontSize: 12,
+                          }}
+                          formatter={(value: unknown, _name: unknown, item: { payload?: { errorRate?: number } }) => [
+                            `${Number(value).toFixed(1)} cp · ${item?.payload?.errorRate ?? 0}% errors`,
+                            "Average loss",
+                          ]}
+                        />
+                        <Line
+                          type="monotone"
+                          dataKey="avgLossCp"
+                          stroke="var(--ui-accent)"
+                          strokeWidth={1.75}
+                          dot={{ r: 3 }}
+                          activeDot={{ r: 5 }}
+                        />
+                      </LineChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+              )}
+
               <div className={classes.section}>
                 <div className={classes.sectionHeader}>
                   <span className={classes.sectionTitle}>Phase accuracy</span>
@@ -1034,6 +1534,38 @@ function DatabaseInsightsPanel() {
                               {op.avgAccuracy !== null ? `${op.avgAccuracy.toFixed(1)}%` : "—"}
                             </Text>
                           </Table.Td>
+                        </Table.Tr>
+                      ))}
+                    </Table.Tbody>
+                  </Table>
+                </div>
+              )}
+
+              {insights.transpositions.length > 0 && (
+                <div className={classes.section}>
+                  <div className={classes.sectionHeader}>
+                    <span className={classes.sectionTitle}>Transposition clusters</span>
+                    <span className={classes.meta}>same position after 8 plies</span>
+                  </div>
+                  <Table
+                    highlightOnHover
+                    horizontalSpacing="sm"
+                    verticalSpacing={6}
+                    className={classes.table}
+                  >
+                    <Table.Thead>
+                      <Table.Tr>
+                        <Table.Th>Openings sharing a position</Table.Th>
+                        <Table.Th>Games</Table.Th>
+                        <Table.Th>Score</Table.Th>
+                      </Table.Tr>
+                    </Table.Thead>
+                    <Table.Tbody>
+                      {insights.transpositions.map((cluster) => (
+                        <Table.Tr key={cluster.key}>
+                          <Table.Td>{cluster.openings.join(" · ")}</Table.Td>
+                          <Table.Td>{cluster.games}</Table.Td>
+                          <Table.Td>{cluster.scorePct.toFixed(0)}%</Table.Td>
                         </Table.Tr>
                       ))}
                     </Table.Tbody>

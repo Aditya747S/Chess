@@ -301,8 +301,9 @@ function MaterialBalancePanel() {
 function EvalHistoryPanel() {
   const treeStore = useContext(TreeStateContext)!;
   const root = useZustandStore(treeStore, (state) => state.root);
+  const variant = useZustandStore(treeStore, (state) => state.headers.variant);
   const engines = useAtomValue(enginesAtom) ?? EMPTY_ENGINES;
-  return <EvalHistoryChart root={root} engines={engines} />;
+  return <EvalHistoryChart root={root} engines={engines} variant={variant} />;
 }
 
 const treeStorage = createDebouncedSessionStorage<TreeState>();

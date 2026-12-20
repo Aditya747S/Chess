@@ -28,6 +28,35 @@ export interface TournamentPlan {
     drawPath: TournamentDrawPath;
 }
 
+/**
+ * PGN files allow free text between games. The full plan is kept as a comment
+ * so custom pairings, rules and draw paths survive even before any game ends.
+ */
+export function createTournamentPgnHeader(plan: TournamentPlan): string {
+    const rules = plan.gameRules.map(
+        (rule, index) =>
+            `; Game ${index + 1}: ${rule.variant === "chess960" ? "Chess960" : "Standard"}, handicap ${rule.remove}, ${rule.whiteMinutes}+${rule.blackMinutes} min, +${rule.increment}s`,
+    );
+    const pairings =
+        plan.format === "custom"
+            ? plan.pairings.map(
+                  (pairing) =>
+                      `; Pairing ${pairing.round}/${pairing.board}: ${pairing.white} vs ${pairing.black}`,
+              )
+            : [];
+    return [
+        "; Engine Tournament",
+        `; Format: ${plan.format}${plan.doubleRound ? " (double round)" : ""}`,
+        `; Engines: ${plan.engines.join(", ")}`,
+        ...rules,
+        `; Draw path: ${plan.drawPath}`,
+        ...pairings,
+        `; Plan: ${JSON.stringify(plan)}`,
+        "",
+        "",
+    ].join("\n");
+}
+
 export interface TournamentScheduledGame {
     pairing: TournamentPairing;
     rule: TournamentGameRule;
@@ -40,6 +69,7 @@ export interface TournamentRun {
     id: string;
     tabId: string;
     activeGameId: string;
+    filePath: string | null;
     plan: TournamentPlan;
     ruleFens: string[];
     pairings: TournamentPairing[];
@@ -112,6 +142,7 @@ export function createTournamentRun(
     tabId: string,
     activeGameId: string,
     id: string,
+    filePath: string | null = null,
 ): TournamentRun {
     if (plan.engines.length < 2) throw new Error("A tournament needs at least two engines.");
     if (plan.gameRules.length === 0) throw new Error("A tournament needs at least one game rule.");
@@ -135,6 +166,7 @@ export function createTournamentRun(
         id,
         tabId,
         activeGameId,
+        filePath,
         plan,
         ruleFens: plan.gameRules.map(createTournamentInitialFen),
         pairings,

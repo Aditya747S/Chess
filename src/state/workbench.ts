@@ -3,6 +3,7 @@ import { atom } from "jotai";
 import { atomWithStorage } from "jotai/utils";
 import type { OpponentSettings } from "@/components/boards/OpponentForm";
 import type { TournamentRun } from "@/utils/tournament";
+import type { VariantKey } from "@/utils/variants";
 
 export type ClockStyle = "digital" | "dual-digital" | "vertical" | "minimal";
 
@@ -82,6 +83,12 @@ export const pendingGameStartAtom = atom<{
     players: { white: OpponentSettings; black: OpponentSettings };
 } | null>(null);
 export const engineTournamentRunAtom = atom<TournamentRun | null>(null);
+/** One-shot request from the board to open the Game Setup dialog. */
+export const gameSetupRequestAtom = atom<{
+    id: number;
+    preset: "blitz" | "long" | null;
+    variant?: VariantKey;
+} | null>(null);
 export const gameCommandAtom = atom<{
     id: number;
     command: "resign" | "offer-draw" | "analyze" | "logs" | "new-game";
@@ -114,6 +121,11 @@ export const explainMovesOpenAtom = atomWithStorage<boolean>(
     undefined,
     STORAGE_OPTS,
 );
+export const calculationContextAtom = atom<{ fen: string; variant: string | null }>({
+  fen: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+  variant: null,
+});
+
 export const assistedCalcOpenAtom = atomWithStorage<boolean>(
     "wb-assisted-calc-open",
     false,

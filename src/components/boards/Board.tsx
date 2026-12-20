@@ -55,7 +55,14 @@ import classes from "@/styles/Chessboard.module.css";
 import { ANNOTATION_INFO, isBasicAnnotation } from "@/utils/annotation";
 import { isAntichessVariant } from "@/utils/antichess";import { getMoveDestination, getVariationLine } from "@/utils/chess";
 import { coachShapeOverrideAtom } from "@/state/workbench";
-import { chessopsError, forceEnPassant, positionFromFen, squareFromBoardPoint } from "@/utils/chessops";
+import {
+  addPocketPiece,
+  chessopsError,
+  forceEnPassant,
+  positionFromFen,
+  removePocketPiece,
+  squareFromBoardPoint,
+} from "@/utils/chessops";
 import { buildThreatenedSquareShapes } from "@/utils/coach";
 import { getTabFile, getTabGameNumber } from "@/utils/tabs";
 import { variantInfo } from "@/utils/variants";
@@ -656,7 +663,8 @@ function Board({
                 }}
                 draggable={{
                   enabled: true,
-                  deleteOnDropOff: editingMode,
+                  // Crazyhouse setup handles off-board drops itself (pocket rail).
+                  deleteOnDropOff: editingMode && !isCrazyhouse,
                 }}
                 drawable={{
                   enabled: true,
@@ -677,13 +685,28 @@ function Board({
                 }}
               />
             </Box>
-            {isCrazyhouse && pocketPieces && (
+            {isCrazyhouse && (pocketPieces || editingMode) && (
               <PocketRail
-                pockets={pocketPieces}
+                pockets={pocketPieces ?? {}}
                 turn={turn}
                 orientation={orientation}
                 dropRole={dropRole}
                 onSelect={setDropRole}
+                onDropFromBoard={
+                  editingMode
+                    ? (color, role, from) => {
+                        const square = parseSquare(from);
+                        if (square !== undefined) {
+                          setFen(addPocketPiece(currentNode.fen, color, role, square));
+                        }
+                      }
+                    : undefined
+                }
+                onRemove={
+                  editingMode
+                    ? (color, role) => setFen(removePocketPiece(currentNode.fen, color, role))
+                    : undefined
+                }
               />
             )}
           </Group>

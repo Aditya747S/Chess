@@ -1,4 +1,4 @@
-import type { Color, Piece } from "@lichess-org/chessground/types";
+import type { Color, Piece, Role } from "@lichess-org/chessground/types";
 import type { Square } from "chessops";
 import { squareFromCoords } from "chessops/util";
 import { type RefObject, useRef } from "react";
@@ -8,6 +8,7 @@ export default function PieceComponent({
   piece,
   boardRef,
   putPiece,
+  onPocketDrop,
   size,
   orientation,
   selected,
@@ -16,6 +17,7 @@ export default function PieceComponent({
   piece: Piece;
   boardRef?: RefObject<HTMLDivElement | null>;
   putPiece?: (square: Square, piece: Piece) => void;
+  onPocketDrop?: (color: Color, role: Role) => void;
   size?: number | string;
   orientation?: Color;
   selected?: boolean;
@@ -45,6 +47,18 @@ export default function PieceComponent({
 
       if (Math.sqrt(dx * dx + dy * dy) < 5) {
         onClick?.();
+        return;
+      }
+    }
+
+    if (onPocketDrop) {
+      const pocket = document
+        .elementsFromPoint(position.x, position.y)
+        .map((element) => element.closest("[data-pocket-color]"))
+        .find((element): element is HTMLElement => element instanceof HTMLElement);
+      const color = pocket?.dataset.pocketColor;
+      if (color === "white" || color === "black") {
+        onPocketDrop(color, piece.role);
         return;
       }
     }

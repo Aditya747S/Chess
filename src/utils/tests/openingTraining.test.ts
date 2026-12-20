@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import { Chess } from "chessops";
 import { parseSan } from "chessops/san";
 import openingTrainingData from "@/data/openingTraining.json";
+import openingBookPgn from "../../../src-tauri/resources/openings/opening-training-book.pgn?raw";
 
 describe("Opening Training dataset integrity", () => {
   test("contains all 39 main openings and 111 detailed variations (150 total)", () => {
@@ -21,6 +22,13 @@ describe("Opening Training dataset integrity", () => {
       (e) => e.isDetailed && e.pgn === mainByFamily.get(e.family),
     );
     expect(fallbacks).toHaveLength(0);
+  });
+
+  test("generated PGN opening book matches the training data", () => {
+    expect(openingBookPgn.match(/^\[Event /gm)).toHaveLength(openingTrainingData.length);
+    for (const entry of openingTrainingData) {
+      expect(openingBookPgn).toContain(`${entry.pgn} *`);
+    }
   });
 
   test("all 150 opening lines contain 100% legal chess moves", () => {

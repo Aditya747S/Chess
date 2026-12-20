@@ -3,23 +3,47 @@ import { ScatterChart, Scatter, XAxis, YAxis, ZAxis, CartesianGrid, ReferenceLin
 import { makeUci } from "chessops";
 import { useAtomValue } from "jotai";
 import { useMemo } from "react";
+import type { BestMoves } from "@/bindings";
 import { activeTabAtom, engineMovesFamily } from "@/state/atoms";
+import { uciNormalize } from "@/utils/chess";
+import { positionFromFen } from "@/utils/chessops";
 import type { Engine } from "@/utils/engines";
 import { normalizeScore } from "@/utils/score";
-import { positionFromFen } from "@/utils/chessops";
 import type { TreeNode } from "@/utils/treeReducer";
 
 type PositionPoint = { ply: number; move: string; fen: string; moves: string[] };
 type EvalPoint = PositionPoint & { score: number; scoreText: string };
 
-function mainlinePositions(root: TreeNode): PositionPoint[] {
+export function evalPoint(
+  point: PositionPoint,
+  best: BestMoves | undefined,
+): EvalPoint | undefined {
+  if (!best) return undefined;
+  // Engine scores are already from White's point of view; normalizeScore with
+  // "white" only clamps centipawns and maps mate distances to the axis limit.
+  const whiteScore = normalizeScore(best.score.value, "white");
+  return {
+    ...point,
+    score: whiteScore / 100,
+    scoreText:
+      best.score.value.type === "mate"
+        ? `${whiteScore >= 0 ? "+" : "-"}M${Math.abs(best.score.value.value)}`
+        : `${(whiteScore / 100).toFixed(2)}`,
+  };
+}
+
+export function mainlinePositions(root: TreeNode, variant?: string | null): PositionPoint[] {
   const result: PositionPoint[] = [];
   const moves: string[] = [];
   let node: TreeNode | undefined = root;
   let ply = 0;
+  const [position] = positionFromFen(root.fen, variant);
   while (node) {
     if (node.move) {
-      moves.push(makeUci(node.move));
+      // Engine results are keyed by normalized UCI (castling as king-takes-rook),
+      // so the chart has to build the same keys.
+      moves.push(position ? uciNormalize(position, node.move) : makeUci(node.move));
+      position?.play(node.move);
       ply += 1;
       result.push({ ply, move: node.san ?? "", fen: node.fen, moves: [...moves] });
     }
@@ -37,21 +61,17 @@ function EngineSeries({ engine, positions, rootFen, color }: {
   const tab = useAtomValue(activeTabAtom);
   const evals = useAtomValue(engineMovesFamily({ engine: engine.id, tab: tab ?? "" }));
   const data = useMemo(() => positions.flatMap((point) => {
-    const best = evals.get(`${rootFen}:${point.moves.join(",")}`)?.[0];
-    if (!best) return [];
-    const [position] = positionFromFen(point.fen);
-    if (!position) return [];
-    const whiteScore = normalizeScore(best.score.value, position.turn);
-    return [{ ...point, score: Math.max(-1000, Math.min(1000, whiteScore)) / 100, scoreText: best.score.value.type === "mate" ? `${whiteScore >= 0 ? "+" : "-"}M${Math.abs(best.score.value.value)}` : `${(whiteScore / 100).toFixed(2)}` }];
+    const mapped = evalPoint(point, evals.get(`${rootFen}:${point.moves.join(",")}`)?.[0]);
+    return mapped ? [mapped] : [];
   }), [evals, positions, rootFen]);
 
   if (!tab) return null;
   return <Scatter name={engine.name} data={data} fill={color} isAnimationActive={false} />;
 }
 
-export function EvalHistoryChart({ root, engines }: { root: TreeNode; engines: Engine[] }) {
+export function EvalHistoryChart({ root, engines, variant }: { root: TreeNode; engines: Engine[]; variant?: string | null }) {
   const theme = useMantineTheme();
-  const positions = useMemo(() => mainlinePositions(root), [root]);
+  const positions = useMemo(() => mainlinePositions(root, variant), [root, variant]);
   const loadedEngines = engines.filter((engine) => engine.loaded).slice(0, 4);
   const seriesColors = [theme.colors.blue[6], theme.colors.orange[6], theme.colors.teal[6], theme.colors.grape[6]];
 

@@ -201,3 +201,41 @@
   color: var(--ui-ink);
   border-color: var(--ui-border-subtle);
 }
+
+.heatmap {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 2px;
+  width: 100%;
+  max-width: 320px;
+}
+
+.heatCell {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 1;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--ui-surface-subtle);
+  color: var(--ui-ink-subtle);
+  font-size: 0.5rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.heatCell span {
+  position: relative;
+  z-index: 1;
+}
+
+.heatCell[data-empty] {
+  opacity: 0.35;
+}
+
+.heatFill {
+  position: absolute;
+  inset: 0;
+  background: var(--mantine-color-red-6);
+  pointer-events: none;
+}

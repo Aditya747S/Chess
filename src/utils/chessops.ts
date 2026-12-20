@@ -2,10 +2,12 @@ import {
     Chess,
     type Color,
     IllegalSetup,
+    Material,
     type Move,
     makeSquare,
     type PositionError,
     parseUci,
+    type Role,
     type Setup,
     type Square,
     type SquareName,
@@ -72,6 +74,30 @@ export function squareToCoordinates(square: Square, orientation: "white" | "blac
         rank = 9 - rank;
     }
     return { file, rank };
+}
+
+/** Adds a piece to a pocket (crazyhouse hand), optionally removing it from a board square first. */
+export function addPocketPiece(fen: string, color: Color, role: Role, from?: Square): string {
+    const setup = parseFen(fen).unwrap();
+    if (from !== undefined) {
+        setup.board.take(from);
+    }
+    const pockets = setup.pockets ?? Material.empty();
+    pockets[color][role] += 1;
+    setup.pockets = pockets;
+    return makeFen(setup);
+}
+
+/** Removes one piece from a pocket (crazyhouse hand); drops the pocket part when empty. */
+export function removePocketPiece(fen: string, color: Color, role: Role): string {
+    const setup = parseFen(fen).unwrap();
+    const pockets = setup.pockets;
+    if (!pockets || pockets[color][role] <= 0) {
+        return fen;
+    }
+    pockets[color][role] -= 1;
+    setup.pockets = pockets.isEmpty() ? undefined : pockets;
+    return makeFen(setup);
 }
 
 export function chessopsError(error: PositionError | FenError) {

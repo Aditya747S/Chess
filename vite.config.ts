@@ -35,6 +35,20 @@ export default defineConfig({
         minify: isDebug ? false : "esbuild",
         sourcemap: isDebug ? "inline" : false,
         target: process.env.TAURI_ENV_PLATFORM == "windows" ? "chrome105" : "safari13",
+        // Desktop app loads from disk, so one big vendor chunk is fine.
+        chunkSizeWarningLimit: 6000,
+        rolldownOptions: {
+            onLog(level, log, defaultHandler) {
+                // Empty-string directives inside mdast-util-to-hast are harmless.
+                if (
+                    log.code === "MODULE_LEVEL_DIRECTIVE" &&
+                    log.id?.includes("mdast-util-to-hast")
+                ) {
+                    return;
+                }
+                defaultHandler(level, log);
+            },
+        },
     },
     resolve: {
         alias: {

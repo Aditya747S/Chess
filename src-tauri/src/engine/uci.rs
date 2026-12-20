@@ -18,6 +18,7 @@ pub struct GamePosition {
 }
 
 impl GamePosition {
+    #[cfg(test)]
     pub fn parse_fen(fen: &str, antichess: bool) -> Result<Self, Error> {
         Self::parse_fen_with_variant(
             fen,
@@ -170,6 +171,7 @@ pub fn variant_from_options(options: &[EngineOption]) -> Variant {
         .unwrap_or(Variant::Chess)
 }
 
+#[cfg(test)]
 pub fn is_antichess_option_value(name: &str, value: &str) -> bool {
     name.eq_ignore_ascii_case("UCI_Variant")
         && variant_from_name(value) == Some(Variant::Antichess)
@@ -183,21 +185,6 @@ pub fn parse_fen_to_position(fen: &str) -> Result<shakmaty::Chess, Error> {
         Ok(p) => Ok(p),
         Err(e) => Ok(e.ignore_too_much_material()?),
     }
-}
-
-pub fn apply_uci_moves(pos: &mut shakmaty::Chess, moves: &[String]) -> Result<(), Error> {
-    for m in moves {
-        let uci = UciMove::from_ascii(m.as_bytes())?;
-        let mv = uci.to_move(pos)?;
-        pos.play_unchecked(mv);
-    }
-    Ok(())
-}
-
-pub fn parse_fen_and_apply_moves(fen: &str, moves: &[String]) -> Result<shakmaty::Chess, Error> {
-    let mut pos = parse_fen_to_position(fen)?;
-    apply_uci_moves(&mut pos, moves)?;
-    Ok(pos)
 }
 
 pub fn parse_game_position_and_apply_moves(

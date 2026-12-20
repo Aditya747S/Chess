@@ -1,5 +1,7 @@
-import type { Color } from "chessops";
+import { type Color, makeSquare } from "chessops";
+import { makeFen } from "chessops/fen";
 import type { NormalizedGame, ScoreValue } from "@/bindings";
+import { parseSanOrUci, positionFromFen } from "@/utils/chessops";
 import { type GameSpeed, gameSpeed } from "@/utils/datasetAnalysis";
 import { getAccuracy, getCPLoss, getWinChance, INITIAL_SCORE, normalizeScore } from "@/utils/score";
 
@@ -146,6 +148,21 @@ export interface PlayerInsights {
   openings: OpeningPerformance[];
   bestOpenings: OpeningPerformance[];
   worstOpenings: OpeningPerformance[];
+  /** Chronological performance against the field, with an Elo fit of the player. */
+  ratingCurve: RatingPoint[];
+  estimatedRating: number | null;
+  pieceErrors: PieceErrorStat[];
+  timePressure: TimePressureBucket[];
+  /** Average loss and error rate by move-number range. */
+  moveTimeline: MoveTimelinePoint[];
+  /** Destination squares of the player's moves, ranked by average loss. */
+  squareErrors: SquareErrorStat[];
+  /** Positions reached after 8 plies that different opening labels share. */
+  transpositions: TranspositionCluster[];
+  /** Least-squares trends over games, opponent rating and clock. */
+  trends: TrendStat[];
+  /** Per-game rows that back the dynamic chart builder. */
+  samples: InsightSample[];
   strengths: string[];
   weaknesses: string[];
 }
@@ -153,6 +170,56 @@ export interface PlayerInsights {
 export interface DetectedAccount {
   player: string;
   platform: "lichess" | "chesscom";
+}
+
+export interface RatingPoint {
+  index: number;
+  date: string;
+  opponentElo: number;
+  score: number;
+  expected: number;
+  performance: number;
+  rollingScore: number;
+  rollingExpected: number;
+  rollingPerformance: number;
+}
+
+export interface PieceErrorStat {
+  role: string;
+  moves: number;
+  inaccuracies: number;
+  mistakes: number;
+  blunders: number;
+  avgLossCp: number;
+}
+
+export interface TimePressureBucket {
+  bucket: string;
+  maxClockSec: number;
+  moves: number;
+  avgLossCp: number;
+  errorRate: number;
+}
+
+export interface MoveTimelinePoint {
+  bucket: string;
+  moves: number;
+  avgLossCp: number;
+  errorRate: number;
+}
+
+export interface SquareErrorStat {
+  square: string;
+  moves: number;
+  errors: number;
+  avgLossCp: number;
+}
+
+export interface TranspositionCluster {
+  key: string;
+  games: number;
+  openings: string[];
+  scorePct: number;
 }
 
 export function parseInsightsDate(date: string | null | undefined): number | null {
@@ -227,6 +294,282 @@ function finalizePhase(acc: PhaseAccumulator): PhaseAccuracy {
 
 function round1(value: number): number {
   return Math.round(value * 10) / 10;
+}
+
+function mean(values: number[]): number {
+  return values.reduce((sum, value) => sum + value, 0) / values.length;
+}
+
+function sampleVariance(values: number[], average = mean(values)): number {
+  if (values.length < 2) return 0;
+  return values.reduce((sum, value) => sum + (value - average) ** 2, 0) / (values.length - 1);
+}
+
+/** Minimum games before a slice is compared with the rest. */
+const MIN_CONTRAST_SAMPLES = 3;
+const MAX_OBSERVATIONS_PER_SIDE = 3;
+
+interface Observation {
+  text: string;
+  /** Signed effect size (standard deviations); positive is favorable. */
+  effect: number;
+  /** Effect weighted by sample size (t-like); used for ranking. */
+  significance: number;
+  /** 95% bootstrap interval of the raw mean difference, in metric units. */
+  ciLow: number;
+  ciHigh: number;
+}
+
+/** Small deterministic PRNG so bootstrapped intervals are stable across renders. */
+function mulberry32(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function resampleMean(values: number[], random: () => number): number {
+  let sum = 0;
+  for (let i = 0; i < values.length; i += 1) {
+    sum += values[Math.floor(random() * values.length)];
+  }
+  return sum / values.length;
+}
+
+const BOOTSTRAP_ITERATIONS = 120;
+
+function bootstrapDifference(slice: number[], rest: number[]): [number, number] {
+  const random = mulberry32(0x5eed);
+  const diffs: number[] = [];
+  for (let i = 0; i < BOOTSTRAP_ITERATIONS; i += 1) {
+    diffs.push(resampleMean(slice, random) - resampleMean(rest, random));
+  }
+  diffs.sort((a, b) => a - b);
+  return [
+    diffs[Math.floor(0.025 * BOOTSTRAP_ITERATIONS)],
+    diffs[Math.floor(0.975 * BOOTSTRAP_ITERATIONS) - 1],
+  ];
+}
+
+const PIECE_ROLE_BY_LETTER: Record<string, string> = {
+  K: "king",
+  Q: "queen",
+  R: "rook",
+  B: "bishop",
+  N: "knight",
+};
+
+function pieceRoleFromSan(san: string): string {
+  if (san.startsWith("O-O")) return "king";
+  return PIECE_ROLE_BY_LETTER[san[0]] ?? "pawn";
+}
+
+interface RatingGame {
+  index: number;
+  date: string;
+  opponentElo: number;
+  score: number;
+}
+
+const ROLLING_WINDOW = 10;
+
+/** Elo fit by matching total expected score, plus a rolling performance curve. */
+function buildRatingCurve(games: RatingGame[]): {
+  curve: RatingPoint[];
+  estimatedRating: number | null;
+} {
+  if (games.length === 0) return { curve: [], estimatedRating: null };
+
+  const totalScore = games.reduce((sum, game) => sum + game.score, 0);
+  const expectedTotal = (rating: number) =>
+    games.reduce((sum, game) => sum + 1 / (1 + 10 ** ((game.opponentElo - rating) / 400)), 0);
+  let lo = Math.min(...games.map((game) => game.opponentElo)) - 1000;
+  let hi = Math.max(...games.map((game) => game.opponentElo)) + 1000;
+  for (let i = 0; i < 100; i += 1) {
+    const mid = (lo + hi) / 2;
+    if (expectedTotal(mid) < totalScore) lo = mid;
+    else hi = mid;
+  }
+  const estimatedRating = Math.round((lo + hi) / 2);
+
+  const expected = (opponentElo: number) =>
+    1 / (1 + 10 ** ((opponentElo - estimatedRating) / 400));
+  const performance = (game: RatingGame) => {
+    const clamped = Math.min(0.99, Math.max(0.01, game.score));
+    return game.opponentElo + 400 * Math.log10(clamped / (1 - clamped));
+  };
+  const round3 = (value: number) => Math.round(value * 1000) / 1000;
+
+  const curve = games.map((game, index) => {
+    const window = games.slice(Math.max(0, index - ROLLING_WINDOW + 1), index + 1);
+    const average = (pick: (item: RatingGame) => number) =>
+      window.reduce((sum, item) => sum + pick(item), 0) / window.length;
+    return {
+      index: index + 1,
+      date: game.date,
+      opponentElo: game.opponentElo,
+      score: game.score,
+      expected: round3(expected(game.opponentElo)),
+      performance: Math.round(performance(game)),
+      rollingScore: round3(average((item) => item.score)),
+      rollingExpected: round3(average((item) => expected(item.opponentElo))),
+      rollingPerformance: Math.round(average(performance)),
+    };
+  });
+
+  return { curve, estimatedRating };
+}
+
+interface MoveSample {
+  gameIndex: number;
+  moveNumber: number;
+  phase: keyof GamePhaseAccuracy;
+  cpLoss: number;
+  clockSec: number | null;
+  piece: string;
+  error: boolean;
+}
+
+function buildMoveTimeline(samples: MoveSample[]): MoveTimelinePoint[] {
+  const buckets = new Map<number, MoveSample[]>();
+  for (const sample of samples) {
+    const start = Math.floor((sample.moveNumber - 1) / 10) * 10 + 1;
+    const items = buckets.get(start) ?? [];
+    items.push(sample);
+    buckets.set(start, items);
+  }
+  return [...buckets.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([start, items]) => ({
+      bucket: `${start}-${start + 9}`,
+      moves: items.length,
+      avgLossCp: round1(mean(items.map((item) => item.cpLoss))),
+      errorRate: round1((items.filter((item) => item.error).length / items.length) * 100),
+    }));
+}
+
+interface ClockSample {
+  clockSec: number;
+  cpLoss: number;
+  error: boolean;
+}
+
+/** Clock quartiles are derived from the player's own moves, not fixed seconds. */
+function buildTimePressure(samples: ClockSample[]): {
+  buckets: TimePressureBucket[];
+  lowestLosses: number[];
+  restLosses: number[];
+} {
+  if (samples.length < MIN_CONTRAST_SAMPLES * 2) {
+    return { buckets: [], lowestLosses: [], restLosses: [] };
+  }
+  const sorted = [...samples].sort((a, b) => a.clockSec - b.clockSec);
+  const quantile = (q: number) =>
+    sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * q))].clockSec;
+  const edges = [quantile(0.25), quantile(0.5), quantile(0.75)];
+  const names = [
+    "Lowest clock quartile",
+    "Low clock quartile",
+    "Medium clock quartile",
+    "High clock quartile",
+  ];
+
+  const buckets: TimePressureBucket[] = [];
+  const lowestLosses: number[] = [];
+  const restLosses: number[] = [];
+  let min = -Infinity;
+  for (const [index, max] of [...edges, Infinity].entries()) {
+    const items = samples.filter((sample) => sample.clockSec > min && sample.clockSec <= max);
+    min = max;
+    if (items.length === 0) continue;
+    if (index === 0) lowestLosses.push(...items.map((item) => item.cpLoss));
+    else restLosses.push(...items.map((item) => item.cpLoss));
+    buckets.push({
+      bucket: names[index],
+      maxClockSec: Math.round(Number.isFinite(max) ? max : sorted[sorted.length - 1].clockSec),
+      moves: items.length,
+      avgLossCp: round1(items.reduce((sum, item) => sum + item.cpLoss, 0) / items.length),
+      errorRate: round1((items.filter((item) => item.error).length / items.length) * 100),
+    });
+  }
+  return { buckets, lowestLosses, restLosses };
+}
+
+/**
+ * Compares one slice of games with the remaining games using a pooled
+ * standardized difference, so no metric-specific cutoffs are needed.
+ */
+function contrastObservation(
+  label: string,
+  slice: number[],
+  rest: number[],
+  format: (value: number) => string,
+  higherIsBetter = true,
+): Observation | null {
+  if (slice.length < MIN_CONTRAST_SAMPLES || rest.length < MIN_CONTRAST_SAMPLES) return null;
+  const sliceMean = mean(slice);
+  const restMean = mean(rest);
+  const pooled = Math.sqrt(
+    ((slice.length - 1) * sampleVariance(slice, sliceMean) +
+      (rest.length - 1) * sampleVariance(rest, restMean)) /
+      (slice.length + rest.length - 2),
+  );
+  if (!(pooled > 0)) return null;
+  const effect = ((sliceMean - restMean) / pooled) * (higherIsBetter ? 1 : -1);
+  // Weight the effect by the effective sample size so small groups rank lower.
+  const significance =
+    effect * Math.sqrt((slice.length * rest.length) / (slice.length + rest.length));
+  const [ciLow, ciHigh] = bootstrapDifference(slice, rest);
+  return {
+    text: `${label}: ${format(sliceMean)} vs ${format(restMean)} in your other games · 95% CI ${format(ciLow)}…${format(ciHigh)}`,
+    effect,
+    significance,
+    ciLow,
+    ciHigh,
+  };
+}
+
+export interface TrendStat {
+  label: string;
+  /** Change in the metric per step (per game, per 100 Elo or per minute). */
+  slope: number;
+  unit: string;
+  r2: number;
+  /** Slope over its standard error. */
+  t: number;
+  samples: number;
+}
+
+/** Ordinary least squares with a t-statistic for the slope. */
+function linearTrend(
+  label: string,
+  unit: string,
+  points: { x: number; y: number }[],
+): TrendStat | null {
+  const n = points.length;
+  if (n < MIN_CONTRAST_SAMPLES) return null;
+  const meanX = mean(points.map((point) => point.x));
+  const meanY = mean(points.map((point) => point.y));
+  const sxx = points.reduce((sum, point) => sum + (point.x - meanX) ** 2, 0);
+  const sxy = points.reduce((sum, point) => sum + (point.x - meanX) * (point.y - meanY), 0);
+  const syy = points.reduce((sum, point) => sum + (point.y - meanY) ** 2, 0);
+  if (!(sxx > 0)) return null;
+  const slope = sxy / sxx;
+  const r2 = syy > 0 ? (sxy * sxy) / (sxx * syy) : 0;
+  const residual = Math.max(0, syy - slope * sxy);
+  const se = n > 2 ? Math.sqrt(residual / (n - 2) / sxx) : 0;
+  return {
+    label,
+    unit,
+    slope: Math.round(slope * 1000) / 1000,
+    r2: Math.round(r2 * 1000) / 1000,
+    t: se > 0 ? Math.round((slope / se) * 100) / 100 : 0,
+    samples: n,
+  };
 }
 
 function nagToQuality(token: string): MoveQualityKey | null {
@@ -731,6 +1074,31 @@ function summarizeClockUsage(plies: ParsedPly[]): {
   return { spentSum, spentCount, fastMoves, finalWhiteSec, finalBlackSec };
 }
 
+/** One game from the player's perspective, used for observations and charts. */
+export interface InsightSample {
+  index: number;
+  date: string;
+  color: Color;
+  speed: GameSpeed;
+  termination: string;
+  opening: string | null;
+  firstMove: string | null;
+  opponentElo: number | null;
+  outcome: "win" | "draw" | "loss" | null;
+  accuracy: number | null;
+  acpl: number | null;
+  blunders: number;
+  mistakes: number;
+  misses: number;
+  fastShare: number | null;
+  /** Best and last win chance reached by this player, and their worst single loss. */
+  peakWinChance: number | null;
+  finalWinChance: number | null;
+  worstLossCp: number;
+  phaseAccuracy: Record<keyof GamePhaseAccuracy, number | null>;
+  phaseAcpl: Record<keyof GamePhaseAccuracy, number | null>;
+}
+
 export function computePlayerInsights(
   games: NormalizedGame[],
   playerName: string,
@@ -753,6 +1121,26 @@ export function computePlayerInsights(
   let blackAccSum = 0;
   let whiteAcplSum = 0;
   let blackAcplSum = 0;
+  const gameSamples: InsightSample[] = [];
+  const ratingGames: RatingGame[] = [];
+  const pieceAcc = new Map<
+    string,
+    {
+      moves: number;
+      cpLossSum: number;
+      losses: number[];
+      inaccuracies: number;
+      mistakes: number;
+      blunders: number;
+    }
+  >();
+  const clockSamples: ClockSample[] = [];
+  const moveSamples: MoveSample[] = [];
+  const squareAcc = new Map<string, { moves: number; errors: number; lossSum: number }>();
+  const transpositionMap = new Map<
+    string,
+    { games: number; openings: Set<string>; wins: number; draws: number; losses: number }
+  >();
 
   const whiteRecord = emptySideRecord();
   const blackRecord = emptySideRecord();
@@ -812,6 +1200,7 @@ export function computePlayerInsights(
     if (isWhite && isBlack) continue;
 
     const color: Color = isWhite ? "white" : "black";
+    const speed = gameSpeed(game);
     totalGames += 1;
     if (isWhite) whiteGames += 1;
     else blackGames += 1;
@@ -832,7 +1221,6 @@ export function computePlayerInsights(
       else if (outcome === "draw") record.draws += 1;
       else record.losses += 1;
 
-      const speed = gameSpeed(game);
       let speedRecord = speedMap.get(speed);
       if (!speedRecord) {
         speedRecord = emptySideRecord();
@@ -844,6 +1232,16 @@ export function computePlayerInsights(
     }
 
     const opponentElo = isWhite ? game.black_elo : game.white_elo;
+    const gameScore =
+      outcome === "win" ? 1 : outcome === "draw" ? 0.5 : outcome === "loss" ? 0 : null;
+    if (gameScore !== null && opponentElo && opponentElo > 0) {
+      ratingGames.push({
+        index: ratingGames.length,
+        date: game.date ?? "",
+        opponentElo,
+        score: gameScore,
+      });
+    }
     if (opponentElo && opponentElo > 0) {
       opponentEloSum += opponentElo;
       opponentEloCount += 1;
@@ -908,6 +1306,75 @@ export function computePlayerInsights(
       else if (san.endsWith("+")) movePatterns.checks += 1;
       if (san.startsWith("O-O")) movePatterns.castles += 1;
       if (san.includes("=")) movePatterns.promotions += 1;
+    }
+
+    // Per-move samples for piece attribution, time pressure, squares and transpositions.
+    const [replayStart] = positionFromFen(
+      game.fen,
+      game.other?.Variant ?? game.other?.variant ?? null,
+    );
+    let replay = replayStart;
+    let positionKeyAtPly8: string | null = null;
+    let prevEval: ScoreValue | null = null;
+    let peakWinChance: number | null = null;
+    let finalWinChance: number | null = null;
+    let worstLossCp = 0;
+    for (const ply of plies) {
+      const played = replay ? parseSanOrUci(replay, ply.san) : null;
+      if (replay && played) {
+        replay.play(played);
+        if (ply.ply === 8) {
+          positionKeyAtPly8 = makeFen(replay.toSetup()).split(" ").slice(0, 4).join(" ");
+        }
+      }
+      const evalAfter = ply.evalAfter ? resolveMateZero(ply.evalAfter, ply.color) : null;
+      if (ply.color === color && prevEval && evalAfter) {
+        const cpLoss = getCPLoss(prevEval, evalAfter, color);
+        const quality = classifyByWinChanceDrop(prevEval, evalAfter, color);
+        const winChance = getWinChance(normalizeScore(evalAfter, color));
+        peakWinChance =
+          peakWinChance === null ? winChance : Math.max(peakWinChance, winChance);
+        finalWinChance = winChance;
+        worstLossCp = Math.max(worstLossCp, cpLoss);
+        const role = pieceRoleFromSan(ply.san);
+        const entry = pieceAcc.get(role) ?? {
+          moves: 0,
+          cpLossSum: 0,
+          losses: [],
+          inaccuracies: 0,
+          mistakes: 0,
+          blunders: 0,
+        };
+        entry.moves += 1;
+        entry.cpLossSum += cpLoss;
+        entry.losses.push(cpLoss);
+        if (quality === "inaccuracy") entry.inaccuracies += 1;
+        else if (quality === "mistake") entry.mistakes += 1;
+        else if (quality === "blunder") entry.blunders += 1;
+        pieceAcc.set(role, entry);
+        const isError = quality === "mistake" || quality === "blunder";
+        moveSamples.push({
+          gameIndex: gameSamples.length,
+          moveNumber: Math.ceil(ply.ply / 2),
+          phase: phaseKeyForPly(ply.ply),
+          cpLoss,
+          clockSec: ply.clockSec,
+          piece: role,
+          error: isError,
+        });
+        if (played) {
+          const square = makeSquare(played.to);
+          const stat = squareAcc.get(square) ?? { moves: 0, errors: 0, lossSum: 0 };
+          stat.moves += 1;
+          stat.lossSum += cpLoss;
+          if (isError) stat.errors += 1;
+          squareAcc.set(square, stat);
+        }
+        if (ply.clockSec !== null) {
+          clockSamples.push({ clockSec: ply.clockSec, cpLoss, error: isError });
+        }
+      }
+      prevEval = evalAfter;
     }
 
     const firstPly = plies.find((ply) => ply.color === color);
@@ -976,6 +1443,53 @@ export function computePlayerInsights(
         acc.accSum += sideAccuracy;
       }
     }
+
+    if (positionKeyAtPly8) {
+      const cluster = transpositionMap.get(positionKeyAtPly8) ?? {
+        games: 0,
+        openings: new Set<string>(),
+        wins: 0,
+        draws: 0,
+        losses: 0,
+      };
+      cluster.games += 1;
+      cluster.openings.add(opening?.key ?? "Unlabeled");
+      if (outcome === "win") cluster.wins += 1;
+      else if (outcome === "draw") cluster.draws += 1;
+      else if (outcome === "loss") cluster.losses += 1;
+      transpositionMap.set(positionKeyAtPly8, cluster);
+    }
+
+    gameSamples.push({
+      index: gameSamples.length,
+      date: game.date ?? "",
+      color,
+      speed,
+      termination,
+      opening: opening?.key ?? null,
+      firstMove: firstPly?.san ?? null,
+      opponentElo: opponentElo && opponentElo > 0 ? opponentElo : null,
+      outcome,
+      accuracy: isAnalyzed ? sideAccuracy : null,
+      acpl: isAnalyzed ? sideAcpl : null,
+      blunders: sideCounts.blunder,
+      mistakes: sideCounts.mistake,
+      misses: sideCounts.miss,
+      fastShare: clock.spentCount > 0 ? clock.fastMoves / clock.spentCount : null,
+      peakWinChance: peakWinChance === null ? null : round1(peakWinChance),
+      finalWinChance: finalWinChance === null ? null : round1(finalWinChance),
+      worstLossCp: round1(worstLossCp),
+      phaseAccuracy: {
+        opening: sidePhases.opening.accuracy,
+        middlegame: sidePhases.middlegame.accuracy,
+        endgame: sidePhases.endgame.accuracy,
+      },
+      phaseAcpl: {
+        opening: sidePhases.opening.acpl,
+        middlegame: sidePhases.middlegame.acpl,
+        endgame: sidePhases.endgame.acpl,
+      },
+    });
   }
 
   const decided = wins + draws + losses;
@@ -1133,90 +1647,241 @@ export function computePlayerInsights(
     })
     .slice(0, 3);
 
-  const strengths: string[] = [];
-  const weaknesses: string[] = [];
+  const accuracyFormat = (value: number) => `${round1(value)}%`;
+  const numberFormat = (value: number) => `${round1(value)}`;
+  const shareFormat = (value: number) => `${Math.round(value * 100)}%`;
+  const phaseLabels: Record<keyof GamePhaseAccuracy, string> = {
+    opening: "Opening",
+    middlegame: "Middlegame",
+    endgame: "Endgame",
+  };
+  const phaseKeys = Object.keys(phaseLabels) as (keyof GamePhaseAccuracy)[];
 
-  if (avgAccuracy !== null) {
-    if (avgAccuracy >= 85) {
-      strengths.push(`High overall accuracy (${avgAccuracy}% across ${analyzedGames} analyzed games).`);
-    } else if (avgAccuracy < 72) {
-      weaknesses.push(`Low overall accuracy (${avgAccuracy}% across ${analyzedGames} analyzed games).`);
+  const { curve: ratingCurve, estimatedRating } = buildRatingCurve(ratingGames);
+  const analyzedSamples = gameSamples.filter(
+    (sample): sample is InsightSample & { accuracy: number } => sample.accuracy !== null,
+  );
+  const trends = [
+    linearTrend(
+      "Accuracy over games",
+      "pts/game",
+      analyzedSamples.map((sample) => ({ x: sample.index, y: sample.accuracy })),
+    ),
+    linearTrend(
+      "Accuracy vs opponent rating",
+      "pts/100 Elo",
+      analyzedSamples
+        .filter((sample) => sample.opponentElo !== null)
+        .map((sample) => ({ x: sample.opponentElo! / 100, y: sample.accuracy })),
+    ),
+    linearTrend(
+      "Centipawn loss vs clock",
+      "cp/min",
+      clockSamples.map((sample) => ({ x: sample.clockSec / 60, y: sample.cpLoss })),
+    ),
+    linearTrend(
+      "Score vs opponent rating",
+      "score/100 Elo",
+      gameSamples
+        .filter((sample) => sample.outcome !== null && sample.opponentElo !== null)
+        .map((sample) => ({
+          x: sample.opponentElo! / 100,
+          y: sample.outcome === "win" ? 1 : sample.outcome === "draw" ? 0.5 : 0,
+        })),
+    ),
+  ]
+    .filter((trend): trend is TrendStat => trend !== null)
+    .sort((a, b) => Math.abs(b.t) - Math.abs(a.t));
+  const pieceErrors: PieceErrorStat[] = Array.from(pieceAcc.entries())
+    .map(([role, entry]) => ({
+      role,
+      moves: entry.moves,
+      inaccuracies: entry.inaccuracies,
+      mistakes: entry.mistakes,
+      blunders: entry.blunders,
+      avgLossCp: round1(entry.cpLossSum / entry.moves),
+    }))
+    .sort((a, b) => b.moves - a.moves);
+  const {
+    buckets: timePressure,
+    lowestLosses,
+    restLosses,
+  } = buildTimePressure(clockSamples);
+  const moveTimeline = buildMoveTimeline(moveSamples);
+  const squareErrors: SquareErrorStat[] = [...squareAcc.entries()]
+    .map(([square, stat]) => ({
+      square,
+      moves: stat.moves,
+      errors: stat.errors,
+      avgLossCp: round1(stat.lossSum / stat.moves),
+    }))
+    .sort((a, b) => b.avgLossCp - a.avgLossCp || b.errors - a.errors);
+  const transpositions: TranspositionCluster[] = [...transpositionMap.entries()]
+    .filter(([, cluster]) => cluster.openings.size > 1 && cluster.games > 1)
+    .sort((a, b) => b[1].games - a[1].games)
+    .slice(0, 10)
+    .map(([key, cluster]) => {
+      const decided = cluster.wins + cluster.draws + cluster.losses;
+      return {
+        key,
+        games: cluster.games,
+        openings: [...cluster.openings].slice(0, 5),
+        scorePct:
+          decided > 0 ? round1(((cluster.wins + cluster.draws * 0.5) / decided) * 100) : 0,
+      };
+    });
+
+  interface ObservationMetric {
+    label: string;
+    value: (sample: InsightSample) => number | null;
+    format: (value: number) => string;
+    higherIsBetter?: boolean;
+  }
+  const metrics: ObservationMetric[] = [
+    { label: "Accuracy", value: (s) => s.accuracy, format: accuracyFormat },
+    {
+      label: "Average centipawn loss",
+      value: (s) => s.acpl,
+      format: numberFormat,
+      higherIsBetter: false,
+    },
+    {
+      label: "Blunders per game",
+      value: (s) => s.blunders,
+      format: numberFormat,
+      higherIsBetter: false,
+    },
+    {
+      label: "Mistakes per game",
+      value: (s) => s.mistakes,
+      format: numberFormat,
+      higherIsBetter: false,
+    },
+    {
+      label: "Missed wins per game",
+      value: (s) => s.misses,
+      format: numberFormat,
+      higherIsBetter: false,
+    },
+    {
+      label: "Fast-move share",
+      value: (s) => s.fastShare,
+      format: shareFormat,
+      higherIsBetter: false,
+    },
+    {
+      label: "Score",
+      value: (s) => (s.outcome === null ? null : s.outcome === "win" ? 1 : s.outcome === "draw" ? 0.5 : 0),
+      format: shareFormat,
+    },
+  ];
+
+  const eloValues = gameSamples
+    .map((sample) => sample.opponentElo)
+    .filter((elo): elo is number => elo !== null)
+    .sort((a, b) => a - b);
+  const medianElo = eloValues.length > 0 ? eloValues[Math.floor(eloValues.length / 2)] : null;
+  const midpoint = Math.ceil(gameSamples.length / 2);
+
+  const groupings: { group: (sample: InsightSample) => string | null }[] = [
+    { group: (s) => (s.color === "white" ? "White" : "Black") },
+    { group: (s) => (s.speed !== "unknown" ? s.speed : null) },
+    { group: (s) => s.termination },
+    { group: (s) => s.opening },
+    { group: (s) => s.firstMove },
+    {
+      group: (s) =>
+        medianElo === null || s.opponentElo === null
+          ? null
+          : s.opponentElo >= medianElo
+            ? "Stronger opponents"
+            : "Weaker opponents",
+    },
+    {
+      group: (s) =>
+        gameSamples.length < 6 ? null : s.index < midpoint ? "Earlier games" : "Recent games",
+    },
+  ];
+
+  const observations: Observation[] = [];
+  for (const grouping of groupings) {
+    const groups = new Map<string, InsightSample[]>();
+    for (const sample of gameSamples) {
+      const key = grouping.group(sample);
+      if (!key) continue;
+      const items = groups.get(key) ?? [];
+      items.push(sample);
+      groups.set(key, items);
+    }
+    if (groups.size < 2) continue;
+    for (const [name, members] of groups) {
+      for (const metric of metrics) {
+        const slice = members
+          .map(metric.value)
+          .filter((value): value is number => value !== null);
+        const rest = [...groups.entries()]
+          .filter(([other]) => other !== name)
+          .flatMap(([, items]) => items.map(metric.value))
+          .filter((value): value is number => value !== null);
+        const observation = contrastObservation(
+          `${metric.label} (${name})`,
+          slice,
+          rest,
+          metric.format,
+          metric.higherIsBetter ?? true,
+        );
+        if (observation) observations.push(observation);
+      }
     }
   }
 
-  if (whiteAccuracy !== null && blackAccuracy !== null) {
-    const gap = round1(whiteAccuracy - blackAccuracy);
-    if (gap >= 4) {
-      strengths.push(`Stronger with White (${whiteAccuracy}% vs ${blackAccuracy}% with Black).`);
-      weaknesses.push(`Black accuracy trails White by ${gap} points.`);
-    } else if (gap <= -4) {
-      strengths.push(`Stronger with Black (${blackAccuracy}% vs ${whiteAccuracy}% with White).`);
-      weaknesses.push(`White accuracy trails Black by ${Math.abs(gap)} points.`);
-    }
-  }
-
-  const phaseEntries: { label: string; data: PhaseAccuracy }[] = [
-    { label: "Opening", data: phases.opening },
-    { label: "Middlegame", data: phases.middlegame },
-    { label: "Endgame", data: phases.endgame },
-  ].filter((p) => p.data.accuracy !== null && p.data.moveCount >= 10);
-
-  if (phaseEntries.length >= 2) {
-    const sorted = [...phaseEntries].sort((a, b) => b.data.accuracy! - a.data.accuracy!);
-    const bestPhase = sorted[0];
-    const worstPhase = sorted[sorted.length - 1];
-    if (bestPhase.data.accuracy! - worstPhase.data.accuracy! >= 3) {
-      strengths.push(
-        `Best phase: ${bestPhase.label} (${bestPhase.data.accuracy}% avg accuracy, ${bestPhase.data.acpl} ACPL).`,
-      );
-      weaknesses.push(
-        `Needs work in ${worstPhase.label} (${worstPhase.data.accuracy}% avg accuracy, ${worstPhase.data.acpl} ACPL).`,
-      );
-    }
-  }
-
-  if (analyzedGames > 0) {
-    const blundersPerGame = round1(moveCounts.blunder / analyzedGames);
-    const mistakesPerGame = round1(moveCounts.mistake / analyzedGames);
-    if (blundersPerGame >= 1.5) {
-      weaknesses.push(`Frequent blunders (${blundersPerGame} per analyzed game, ${moveCounts.blunder} total).`);
-    } else if (blundersPerGame <= 0.5) {
-      strengths.push(`Very few blunders (${blundersPerGame} per analyzed game).`);
-    }
-    if (mistakesPerGame >= 2.5) {
-      weaknesses.push(`High mistake rate (${mistakesPerGame} per analyzed game, ${moveCounts.mistake} total).`);
-    }
-    const missesPerGame = round1(moveCounts.miss / analyzedGames);
-    if (missesPerGame >= 0.5) {
-      weaknesses.push(
-        `Missed winning chances (${missesPerGame} per analyzed game, ${moveCounts.miss} total).`,
-      );
-    }
-  }
-
-  if (timeManagement && timeManagement.moves > 0) {
-    const fastShare = timeManagement.fastMoves / timeManagement.moves;
-    if (fastShare > 0.1) {
-      weaknesses.push(
-        `Often short on time (${timeManagement.fastMoves} moves played under 10 seconds).`,
-      );
-    }
-  }
-
-  if (moveCounts.brilliant > 0) {
-    strengths.push(`Found ${moveCounts.brilliant} brilliant move${moveCounts.brilliant === 1 ? "" : "s"} (!!).`);
-  }
-
-  if (bestOpenings.length > 0 && bestOpenings[0].scorePct >= 60) {
-    strengths.push(
-      `Strongest opening: ${bestOpenings[0].key} (${bestOpenings[0].scorePct}% in ${bestOpenings[0].games} game${bestOpenings[0].games === 1 ? "" : "s"}).`,
+  for (const phase of phaseKeys) {
+    const values = (key: keyof GamePhaseAccuracy) =>
+      gameSamples
+        .map((sample) => sample.phaseAccuracy[key])
+        .filter((value): value is number => value !== null);
+    const observation = contrastObservation(
+      `${phaseLabels[phase]} accuracy`,
+      values(phase),
+      phaseKeys.filter((item) => item !== phase).flatMap(values),
+      accuracyFormat,
     );
+    if (observation) observations.push(observation);
   }
-  if (worstOpenings.length > 0 && worstOpenings[0].scorePct <= 40 && worstOpenings[0].key !== bestOpenings[0]?.key) {
-    weaknesses.push(
-      `Struggles in ${worstOpenings[0].key} (${worstOpenings[0].scorePct}% in ${worstOpenings[0].games} game${worstOpenings[0].games === 1 ? "" : "s"}).`,
+
+  for (const [role, entry] of pieceAcc) {
+    const rest = [...pieceAcc.entries()]
+      .filter(([other]) => other !== role)
+      .flatMap(([, item]) => item.losses);
+    const observation = contrastObservation(
+      `Average centipawn loss (${role})`,
+      entry.losses,
+      rest,
+      numberFormat,
+      false,
     );
+    if (observation) observations.push(observation);
   }
+
+  const timePressureObservation = contrastObservation(
+    "Average centipawn loss (Lowest clock quartile)",
+    lowestLosses,
+    restLosses,
+    numberFormat,
+    false,
+  );
+  if (timePressureObservation) observations.push(timePressureObservation);
+
+  const strengths = observations
+    .filter((observation) => observation.effect > 0)
+    .sort((a, b) => b.significance - a.significance)
+    .slice(0, MAX_OBSERVATIONS_PER_SIDE)
+    .map((observation) => observation.text);
+  const weaknesses = observations
+    .filter((observation) => observation.effect < 0)
+    .sort((a, b) => a.significance - b.significance)
+    .slice(0, MAX_OBSERVATIONS_PER_SIDE)
+    .map((observation) => observation.text);
 
   return {
     player: playerName,
@@ -1257,7 +1922,269 @@ export function computePlayerInsights(
     openings,
     bestOpenings,
     worstOpenings,
+    ratingCurve,
+    estimatedRating,
+    pieceErrors,
+    timePressure,
+    moveTimeline,
+    squareErrors,
+    transpositions,
+    trends,
+    samples: gameSamples,
     strengths,
     weaknesses,
   };
+}
+
+export type InsightMetricKey =
+  | "accuracy"
+  | "acpl"
+  | "score"
+  | "blunders"
+  | "mistakes"
+  | "misses"
+  | "fastShare"
+  | "peakWinChance"
+  | "finalWinChance"
+  | "worstLoss";
+
+export type InsightDimensionKey =
+  | "opening"
+  | "phase"
+  | "opponentRating"
+  | "speed"
+  | "color"
+  | "termination"
+  | "firstMove"
+  | "form"
+  | "result"
+  | "month";
+
+export type InsightAggregation = "average" | "median" | "games";
+
+export const INSIGHT_AGGREGATIONS: { key: InsightAggregation; label: string }[] = [
+  { key: "average", label: "Average" },
+  { key: "median", label: "Median" },
+  { key: "games", label: "Games" },
+];
+
+export interface InsightMetricInfo {
+  key: InsightMetricKey;
+  label: string;
+  format: (value: number) => string;
+  supportsPhase: boolean;
+}
+
+export const INSIGHT_METRICS: InsightMetricInfo[] = [
+  { key: "accuracy", label: "Accuracy", format: (v) => `${round1(v)}%`, supportsPhase: true },
+  { key: "acpl", label: "Avg centipawn loss", format: (v) => `${round1(v)}`, supportsPhase: true },
+  { key: "score", label: "Score", format: (v) => `${Math.round(v * 100)}%`, supportsPhase: false },
+  { key: "blunders", label: "Blunders per game", format: (v) => `${round1(v)}`, supportsPhase: false },
+  { key: "mistakes", label: "Mistakes per game", format: (v) => `${round1(v)}`, supportsPhase: false },
+  { key: "misses", label: "Missed wins per game", format: (v) => `${round1(v)}`, supportsPhase: false },
+  { key: "fastShare", label: "Fast-move share", format: (v) => `${Math.round(v * 100)}%`, supportsPhase: false },
+  { key: "peakWinChance", label: "Peak win chance", format: (v) => `${round1(v)}%`, supportsPhase: false },
+  { key: "finalWinChance", label: "Final win chance", format: (v) => `${round1(v)}%`, supportsPhase: false },
+  { key: "worstLoss", label: "Worst loss (cp)", format: (v) => `${round1(v)}`, supportsPhase: false },
+];
+
+export const INSIGHT_DIMENSIONS: { key: InsightDimensionKey; label: string }[] = [
+  { key: "opening", label: "Opening" },
+  { key: "phase", label: "Game phase" },
+  { key: "opponentRating", label: "Opponent rating" },
+  { key: "speed", label: "Time control" },
+  { key: "color", label: "Color" },
+  { key: "termination", label: "Termination" },
+  { key: "firstMove", label: "First move" },
+  { key: "form", label: "Recent form" },
+  { key: "result", label: "Result" },
+  { key: "month", label: "Month" },
+];
+
+export interface InsightChartPoint {
+  label: string;
+  value: number;
+  games: number;
+}
+
+const sampleMetricValue = (sample: InsightSample, metric: InsightMetricKey): number | null => {
+  switch (metric) {
+    case "accuracy":
+      return sample.accuracy;
+    case "acpl":
+      return sample.acpl;
+    case "score":
+      return sample.outcome === null
+        ? null
+        : sample.outcome === "win"
+          ? 1
+          : sample.outcome === "draw"
+            ? 0.5
+            : 0;
+    case "blunders":
+      return sample.blunders;
+    case "mistakes":
+      return sample.mistakes;
+    case "misses":
+      return sample.misses;
+    case "fastShare":
+      return sample.fastShare;
+    case "peakWinChance":
+      return sample.peakWinChance;
+    case "finalWinChance":
+      return sample.finalWinChance;
+    case "worstLoss":
+      return sample.worstLossCp;
+  }
+};
+
+/** Splits opponents into up to four equally populated rating bands. */
+function ratingSlotResolver(samples: InsightSample[]): (elo: number | null) => string | null {
+  const sorted = samples
+    .map((sample) => sample.opponentElo)
+    .filter((elo): elo is number => elo !== null)
+    .sort((a, b) => a - b);
+  if (sorted.length === 0) return () => null;
+
+  const count = Math.min(4, sorted.length);
+  const edges = Array.from({ length: count + 1 }, (_, i) =>
+    sorted[Math.min(sorted.length - 1, Math.floor((sorted.length * i) / count))],
+  );
+  const ranges: { label: string; max: number }[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const min = edges[i];
+    const max = edges[i + 1];
+    const label = min === max ? `${min}` : `${min}–${max}`;
+    if (ranges[ranges.length - 1]?.label === label) continue;
+    ranges.push({ label, max });
+  }
+
+  return (elo) => {
+    if (elo === null) return null;
+    return ranges.find((range) => elo <= range.max)?.label ?? ranges[ranges.length - 1].label;
+  };
+}
+
+/**
+ * Groups per-game samples by a dimension and aggregates one metric
+ * (average, median, or just the number of games).
+ * Ordered dimensions keep their natural order; unordered ones rank by value.
+ */
+export function buildInsightChart(
+  samples: InsightSample[],
+  metric: InsightMetricKey,
+  dimension: InsightDimensionKey,
+  aggregation: InsightAggregation = "average",
+): InsightChartPoint[] {
+  const metricInfo = INSIGHT_METRICS.find((item) => item.key === metric);
+  if (!metricInfo || (dimension === "phase" && !metricInfo.supportsPhase)) return [];
+  if (dimension === "phase" && aggregation === "games") return [];
+
+  const groups = new Map<string, number[]>();
+  const add = (label: string | null, value: number | null) => {
+    if (!label) return;
+    if (aggregation !== "games" && (value === null || !Number.isFinite(value))) return;
+    const values = groups.get(label) ?? [];
+    values.push(aggregation === "games" ? 1 : (value as number));
+    groups.set(label, values);
+  };
+
+  if (dimension === "phase") {
+    const phaseLabels: Record<keyof GamePhaseAccuracy, string> = {
+      opening: "Opening",
+      middlegame: "Middlegame",
+      endgame: "Endgame",
+    };
+    for (const sample of samples) {
+      for (const phase of ["opening", "middlegame", "endgame"] as const) {
+        add(
+          phaseLabels[phase],
+          metric === "accuracy" ? sample.phaseAccuracy[phase] : sample.phaseAcpl[phase],
+        );
+      }
+    }
+  } else {
+    const ratingSlot = dimension === "opponentRating" ? ratingSlotResolver(samples) : null;
+    const half = Math.ceil(samples.length / 2);
+    for (const sample of samples) {
+      const value = sampleMetricValue(sample, metric);
+      switch (dimension) {
+        case "opening":
+          add(sample.opening, value);
+          break;
+        case "opponentRating":
+          add(ratingSlot?.(sample.opponentElo) ?? null, value);
+          break;
+        case "speed":
+          add(sample.speed === "unknown" ? null : sample.speed, value);
+          break;
+        case "color":
+          add(sample.color === "white" ? "White" : "Black", value);
+          break;
+        case "termination":
+          add(sample.termination, value);
+          break;
+        case "firstMove":
+          add(sample.firstMove, value);
+          break;
+        case "form":
+          add(samples.length < 6 ? null : sample.index < half ? "Earlier games" : "Recent games", value);
+          break;
+        case "result":
+          add(
+            sample.outcome === "win"
+              ? "Win"
+              : sample.outcome === "draw"
+                ? "Draw"
+                : sample.outcome === "loss"
+                  ? "Loss"
+                  : null,
+            value,
+          );
+          break;
+        case "month": {
+          const ms = parseInsightsDate(sample.date);
+          add(
+            ms === null
+              ? null
+              : `${new Date(ms).getUTCFullYear()}.${String(new Date(ms).getUTCMonth() + 1).padStart(2, "0")}`,
+            value,
+          );
+          break;
+        }
+      }
+    }
+  }
+
+  const points = [...groups.entries()].map(([label, values]) => {
+    const sorted = [...values].sort((a, b) => a - b);
+    const value =
+      aggregation === "median"
+        ? (sorted[Math.floor((sorted.length - 1) / 2)] + sorted[Math.ceil((sorted.length - 1) / 2)]) / 2
+        : aggregation === "games"
+          ? values.length
+          : values.reduce((sum, item) => sum + item, 0) / values.length;
+    return { label, value: Math.round(value * 1000) / 1000, games: values.length };
+  });
+
+  if (dimension === "phase") return points;
+  if (dimension === "form") {
+    return points.sort(
+      (a, b) =>
+        (a.label === "Earlier games" ? 0 : 1) - (b.label === "Earlier games" ? 0 : 1),
+    );
+  }
+  if (dimension === "opponentRating") {
+    return points.sort(
+      (a, b) => Number(a.label.split("–")[0]) - Number(b.label.split("–")[0]),
+    );
+  }
+  if (dimension === "month") {
+    return points.sort((a, b) => a.label.localeCompare(b.label));
+  }
+  if (dimension === "result") {
+    const order = ["Win", "Draw", "Loss"];
+    return points.sort((a, b) => order.indexOf(a.label) - order.indexOf(b.label));
+  }
+  return points.sort((a, b) => b.value - a.value || b.games - a.games);
 }

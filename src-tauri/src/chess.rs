@@ -15,7 +15,7 @@ use log::{info, warn};
 use nonzero_ext::*;
 use serde::{Deserialize, Serialize};
 use shakmaty::{
-    fen::Fen, san::SanPlus, uci::UciMove, variant::Variant, ByColor, CastlingMode, Chess, Color,
+    fen::Fen, uci::UciMove, variant::Variant, ByColor, CastlingMode, Chess, Color,
     Position, Role,
 };
 use specta::Type;

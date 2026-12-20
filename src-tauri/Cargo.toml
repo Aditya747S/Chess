@@ -1,6 +1,6 @@
 [package]
 name = "chess"
-version = "0.2.0"
+version = "0.2.1"
 description = "Chess - a desktop chess workbench for analysis, play, databases, and training"
 authors = ["Aditya Sharma"]
 license = "GPL-3.0-only"
@@ -77,6 +77,9 @@ duckdb = { git = "https://github.com/duckdb/duckdb-rs", rev = "4acbea84794582c4c
 ] }
 r2d2 = "0.8.10"
 lazy-regex = "3.5"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+glib = "0.18"
 
 [features]
 # by default Tauri runs in production mode

@@ -1,7 +1,34 @@
 import { parseSquare } from "chessops";
 import { parseFen } from "chessops/fen";
 import { expect, test } from "vitest";
-import { getCastlingSquare, squareFromBoardPoint } from "../chessops";
+import {
+    addPocketPiece,
+    getCastlingSquare,
+    removePocketPiece,
+    squareFromBoardPoint,
+} from "../chessops";
+
+test("addPocketPiece adds to the hand and can remove the piece from the board", () => {
+    const fen = "r3k2r/8/8/8/8/8/8/R3K2R w - - 0 1";
+    expect(addPocketPiece(fen, "white", "queen")).toBe(
+        "r3k2r/8/8/8/8/8/8/R3K2R[Q] w - - 0 1",
+    );
+    // a8 holds the black rook; moving it to White's hand leaves the square empty.
+    expect(addPocketPiece(fen, "white", "rook", parseSquare("a8")!)).toBe(
+        "4k2r/8/8/8/8/8/8/R3K2R[R] w - - 0 1",
+    );
+});
+
+test("removePocketPiece removes one piece and drops an empty pocket", () => {
+    expect(removePocketPiece("r3k2r/8/8/8/8/8/8/R3K2R[Q] w - - 0 1", "white", "queen")).toBe(
+        "r3k2r/8/8/8/8/8/8/R3K2R w - - 0 1",
+    );
+    expect(removePocketPiece("4k3/8/8/8/8/8/8/4K3[QQq] w - - 0 1", "white", "queen")).toBe(
+        "4k3/8/8/8/8/8/8/4K3[Qq] w - - 0 1",
+    );
+    const noPocket = "4k3/8/8/8/8/8/8/4K3 w - - 0 1";
+    expect(removePocketPiece(noPocket, "white", "queen")).toBe(noPocket);
+});
 
 test("should get the correct castling square in the starting position", () => {
     const setup = parseFen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1").unwrap();

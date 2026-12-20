@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { NormalizedGame } from "@/bindings";
 import {
+  buildInsightChart,
   classifyTermination,
   computeGameAccuracy,
   computePerformanceRating,
@@ -192,7 +193,138 @@ describe("computePlayerInsights", () => {
     expect(insights.firstMoves[0]).toMatchObject({ move: "e4", games: 2 });
     expect(insights.gameLength?.avgPlies).toBe(6);
     expect(insights.bestOpenings[0].key).toBe("B20: Sicilian Defense");
-    expect(insights.strengths.some((s) => s.includes("brilliant"))).toBe(true);
+    // Observations are data-driven and capped; tiny samples yield none.
+    expect(insights.strengths.length).toBeLessThanOrEqual(3);
+    expect(insights.weaknesses.length).toBeLessThanOrEqual(3);
+    // Rating curve is fitted from the results, piece errors from the moves.
+    expect(insights.ratingCurve).toHaveLength(3);
+    expect(insights.estimatedRating).not.toBeNull();
+    expect(insights.ratingCurve[2].rollingScore).toBeCloseTo(2 / 3, 2);
+    expect(insights.pieceErrors.length).toBeGreaterThan(0);
+    expect(insights.timePressure).toEqual([]);
+    expect(insights.trends.length).toBeGreaterThan(0);
+    expect(insights.trends.every((trend) => trend.samples >= 3)).toBe(true);
+  });
+
+  it("ranks strengths and weaknesses from measured contrasts, not fixed cutoffs", () => {
+    const strongMoves = [
+      "1. e4 {[%eval 0.20]} e5 {[%eval 0.20]} 2. Nf3 {[%eval 0.25]} Nc6 {[%eval 0.30]} 1-0",
+      "1. e4 {[%eval 0.20]} e5 {[%eval 0.22]} 2. Nf3 {[%eval 0.28]} Nc6 {[%eval 0.34]} 1-0",
+      "1. e4 {[%eval 0.20]} e5 {[%eval 0.24]} 2. Nf3 {[%eval 0.30]} Nc6 {[%eval 0.38]} 1-0",
+      "1. e4 {[%eval 0.20]} e5 {[%eval 0.26]} 2. Nf3 {[%eval 0.32]} Nc6 {[%eval 0.42]} 1-0",
+    ];
+    const weakMoves = [
+      "1. e4 {[%eval 0.20]} e5 {[%eval 0.20]} 2. Nf3 {[%eval 0.25]} Nc6?? {[%eval -5.00]} 1-0",
+      "1. e4 {[%eval 0.20]} e5 {[%eval 0.22]} 2. Nf3 {[%eval 0.28]} Nc6?? {[%eval -6.00]} 1-0",
+      "1. e4 {[%eval 0.20]} e5 {[%eval 0.24]} 2. Nf3 {[%eval 0.30]} Nc6?? {[%eval -7.00]} 1-0",
+      "1. e4 {[%eval 0.20]} e5 {[%eval 0.26]} 2. Nf3 {[%eval 0.32]} Nc6?? {[%eval -8.00]} 1-0",
+    ];
+    const games = [
+      ...strongMoves.map((moves, index) =>
+        makeGame({ id: index + 1, white: "Alice", black: `Opp${index}`, result: "1-0", moves }),
+      ),
+      ...weakMoves.map((moves, index) =>
+        makeGame({ id: index + 10, white: `Opp${index}`, black: "Alice", result: "1-0", moves }),
+      ),
+    ];
+
+    const insights = computePlayerInsights(games, "Alice");
+    expect(insights.strengths.length).toBeGreaterThan(0);
+    expect(insights.weaknesses.length).toBeGreaterThan(0);
+    expect(insights.strengths.length).toBeLessThanOrEqual(3);
+    expect(insights.weaknesses.length).toBeLessThanOrEqual(3);
+    for (const item of [...insights.strengths, ...insights.weaknesses]) {
+      expect(item).toContain(" vs ");
+      expect(item).toContain("in your other games");
+      expect(item).toContain("95% CI");
+    }
+    expect(insights.squareErrors.length).toBeGreaterThan(0);
+    expect(insights.moveTimeline.length).toBeGreaterThan(0);
+  });
+
+  it("builds dynamic charts for any metric and dimension", () => {
+    const games = [
+      makeGame({
+        id: 1,
+        white: "Alice",
+        black: "Bob",
+        result: "1-0",
+        other: { ECO: "B20", Opening: "Sicilian Defense" },
+        moves: "1. e4 {[%eval 0.20]} c5 {[%eval 0.25]} 1-0",
+      }),
+      makeGame({
+        id: 2,
+        white: "Carol",
+        black: "Alice",
+        result: "1-0",
+        other: { ECO: "D06", Opening: "Queen's Gambit" },
+        moves: "1. d4 {[%eval 0.20]} d5 {[%eval 0.30]} 1-0",
+      }),
+      makeGame({
+        id: 3,
+        white: "Alice",
+        black: "Dave",
+        result: "1/2-1/2",
+        other: { ECO: "B20", Opening: "Sicilian Defense" },
+        moves: "1. e4 {[%eval 0.10]} c5 {[%eval 0.10]} 1/2-1/2",
+      }),
+    ];
+    const insights = computePlayerInsights(games, "Alice");
+
+    const byOpening = buildInsightChart(insights.samples, "accuracy", "opening");
+    expect(byOpening.map((point) => point.label)).toContain("B20: Sicilian Defense");
+    expect(byOpening.reduce((sum, point) => sum + point.games, 0)).toBe(3);
+
+    const byPhase = buildInsightChart(insights.samples, "accuracy", "phase");
+    expect(byPhase[0]?.label).toBe("Opening");
+    expect(byPhase.every((point) => ["Opening", "Middlegame", "Endgame"].includes(point.label))).toBe(
+      true,
+    );
+
+    const byRating = buildInsightChart(insights.samples, "score", "opponentRating");
+    expect(byRating.length).toBeGreaterThan(0);
+    expect(byRating.every((point) => point.value >= 0 && point.value <= 1)).toBe(true);
+
+    expect(buildInsightChart(insights.samples, "blunders", "phase")).toEqual([]);
+
+    const counts = buildInsightChart(insights.samples, "accuracy", "opening", "games");
+    expect(counts.reduce((sum, point) => sum + point.value, 0)).toBe(3);
+    expect(buildInsightChart(insights.samples, "accuracy", "phase", "games")).toEqual([]);
+
+    const median = buildInsightChart(insights.samples, "accuracy", "opening", "median");
+    expect(median.find((point) => point.label === "B20: Sicilian Defense")?.games).toBe(2);
+
+    expect(buildInsightChart(insights.samples, "score", "result").length).toBeGreaterThan(0);
+    expect(buildInsightChart(insights.samples, "score", "month").length).toBeGreaterThan(0);
+  });
+
+  it("clusters transpositions reached by differently labelled openings", () => {
+    const moves = "1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6";
+    const games = [
+      makeGame({
+        id: 1,
+        white: "Alice",
+        black: "Bob",
+        result: "1-0",
+        other: { ECO: "C60", Opening: "Ruy Lopez" },
+        moves,
+      }),
+      makeGame({
+        id: 2,
+        white: "Alice",
+        black: "Carol",
+        result: "1/2-1/2",
+        other: { ECO: "C20", Opening: "King's Pawn Game" },
+        moves,
+      }),
+    ];
+    const insights = computePlayerInsights(games, "Alice");
+    expect(insights.transpositions).toHaveLength(1);
+    expect(insights.transpositions[0].games).toBe(2);
+    expect(insights.transpositions[0].openings).toEqual(
+      expect.arrayContaining(["C60: Ruy Lopez", "C20: King's Pawn Game"]),
+    );
+    expect(insights.transpositions[0].scorePct).toBe(75);
   });
 
   it("counts captures, mates and first moves from the SAN mainline", () => {
@@ -208,6 +340,26 @@ describe("computePlayerInsights", () => {
     expect(insights.movePatterns.captures).toBe(1);
     expect(insights.movePatterns.mates).toBe(1);
     expect(insights.firstMoves[0].move).toBe("e4");
+  });
+
+  it("buckets time pressure by the player's own clock quartiles", () => {
+    const moves =
+      "1. e4 {[%eval 0.20] [%clk 0:04:50]} e5 {[%eval 0.20] [%clk 0:04:55]} " +
+      "2. Nf3 {[%eval 0.25] [%clk 0:04:30]} Nc6 {[%eval 0.25] [%clk 0:04:40]} " +
+      "3. Bb5 {[%eval 0.30] [%clk 0:04:00]} a6 {[%eval 0.30] [%clk 0:04:20]} " +
+      "4. Ba4 {[%eval 0.35] [%clk 0:03:20]} Nf6 {[%eval 0.35] [%clk 0:04:00]} " +
+      "5. O-O {[%eval 0.40] [%clk 0:02:30]} Be7 {[%eval 0.40] [%clk 0:03:30]} " +
+      "6. Re1 {[%eval 0.45] [%clk 0:01:40]} b5 {[%eval 0.45] [%clk 0:03:00]} " +
+      "7. Bb3 {[%eval 0.50] [%clk 0:00:50]} d6 {[%eval 0.50] [%clk 0:02:30]} " +
+      "8. c3 {[%eval 0.55] [%clk 0:00:15]} O-O {[%eval 0.55] [%clk 0:02:00]} 1-0";
+    const insights = computePlayerInsights(
+      [makeGame({ white: "Alice", black: "Bob", result: "1-0", moves })],
+      "Alice",
+    );
+    expect(insights.timePressure.length).toBeGreaterThan(0);
+    expect(insights.timePressure[0].bucket).toBe("Lowest clock quartile");
+    expect(insights.timePressure[0].moves).toBeGreaterThan(0);
+    expect(insights.pieceErrors.some((piece) => piece.role === "pawn")).toBe(true);
   });
 
   it("aggregates clock usage when PGNs carry [%clk] comments", () => {

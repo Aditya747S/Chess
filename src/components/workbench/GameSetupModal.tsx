@@ -12,6 +12,7 @@ import {
   Stack,
   Text,
 } from "@mantine/core";
+import { resolveResource } from "@tauri-apps/api/path";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useAtom, useAtomValue } from "jotai";
 import { useEffect, useState } from "react";
@@ -28,13 +29,7 @@ import {
 } from "@/state/atoms";
 import { speedFromSeconds } from "@/utils/datasetAnalysis";
 import { engineSupportsVariant, type LocalEngine } from "@/utils/engines";
-import {
-  headerName,
-  type VariantKey,
-  variantInfo,
-  variantKey,
-  VARIANTS,
-} from "@/utils/variants";
+import { type VariantKey, variantInfo, variantKey, VARIANTS } from "@/utils/variants";
 import { DEFAULT_TIME_CONTROL, OpponentForm, type OpponentSettings } from "../boards/OpponentForm";
 
 const IS_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -53,11 +48,13 @@ const named = (settings: OpponentSettings, fallback: string): OpponentSettings =
 export function GameSetupModal({
   opened,
   preset,
+  initialVariant,
   onClose,
   onStart,
 }: {
   opened: boolean;
   preset: "blitz" | "long" | null;
+  initialVariant?: VariantKey;
   onClose: () => void;
   onStart: (
     players: { white: OpponentSettings; black: OpponentSettings },
@@ -79,6 +76,10 @@ export function GameSetupModal({
   const [sameTime, setSameTime] = useState(savedSameTime);
 
   useEffect(() => {
+    if (opened && initialVariant) setVariant(initialVariant);
+  }, [opened, initialVariant]);
+
+  useEffect(() => {
     if (!opened) return;
     const timeControl = preset ? PRESET_TIME[preset] : undefined;
     setWhite(named(timeControl ? { ...savedWhite, timeControl } : savedWhite, "White"));
@@ -98,9 +99,19 @@ export function GameSetupModal({
       (item): item is LocalEngine => item.type === "local" && item.id === engineId,
     );
     if (!engine) return;
-    setWhite((prev) => (prev.type === "engine" && !prev.engine ? { ...prev, engine } : prev));
-    setBlack((prev) => (prev.type === "engine" && !prev.engine ? { ...prev, engine } : prev));
+    const needsEngine = (player: OpponentSettings) =>
+      player.type === "engine" && !engineSupportsVariant(player.engine, variant);
+    setWhite((prev) => (needsEngine(prev) ? { ...prev, engine } : prev));
+    setBlack((prev) => (needsEngine(prev) ? { ...prev, engine } : prev));
   }, [opened, variant, defaultEngines, engines]);
+
+  // Default the opening book to the bundled book generated from opening training.
+  useEffect(() => {
+    if (!opened || !IS_TAURI || openingBookPath) return;
+    void resolveResource("openings/opening-training-book.pgn")
+      .then(setOpeningBookPath)
+      .catch(() => {});
+  }, [opened, openingBookPath, setOpeningBookPath]);
 
   async function selectOpeningBook() {
     if (!IS_TAURI) return;

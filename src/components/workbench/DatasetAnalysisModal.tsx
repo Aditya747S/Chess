@@ -10,6 +10,7 @@ import {
   Select,
   SimpleGrid,
   Stack,
+  Switch,
   Text,
 } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
@@ -23,8 +24,8 @@ import {
 import { useAtom, useAtomValue } from "jotai";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { mutate } from "swr";
-import { commands, events } from "@/bindings";
-import { enginesAtom } from "@/state/atoms";
+import { commands, events, type NormalizedGame } from "@/bindings";
+import { defaultEngineMatrixAtom, enginesAtom } from "@/state/atoms";
 import { datasetAnalysisOpenAtom } from "@/state/workbench";
 import { parsePGN } from "@/utils/chess";
 import {
@@ -40,6 +41,7 @@ import {
   formatDuration,
   formatRam,
   type GameSpeed,
+  gameSpeed,
   gameVariantName,
   GAME_SPEEDS,
   injectAnalysisIntoGamePgn,
@@ -51,8 +53,9 @@ import {
   validateAnalysisResources,
 } from "@/utils/datasetAnalysis";
 import { getDatabases } from "@/utils/db";
+import { getDefaultEngine } from "@/utils/defaultEngines";
 import { engineSupportsVariants, type LocalEngine } from "@/utils/engines";
-import { rulesFromVariant } from "@/utils/variants";
+import { rulesFromVariant, variantKey } from "@/utils/variants";
 import classes from "./DatasetAnalysisModal.module.css";
 
 interface ScannedDataset {
@@ -113,6 +116,7 @@ export function DatasetAnalysisModal() {
     () => (engines ?? []).filter((e): e is LocalEngine => e.type === "local"),
     [engines],
   );
+  const defaultEngines = useAtomValue(defaultEngineMatrixAtom);
 
   const [resources, setResources] = useState<SystemResources>({
     cpuCores:
@@ -132,6 +136,8 @@ export function DatasetAnalysisModal() {
   const [scanProgress, setScanProgress] = useState(0);
 
   const [engineId, setEngineId] = useState<string>("");
+  const [variantEngineId, setVariantEngineId] = useState<string>("");
+  const [useDefaultEngines, setUseDefaultEngines] = useState<boolean>(false);
   const [goType, setGoType] = useState<"Time" | "Depth">("Time");
   const [goValue, setGoValue] = useState<number>(300);
   const [coresPerAnalysis, setCoresPerAnalysis] = useState<number>(1);
@@ -198,9 +204,14 @@ export function DatasetAnalysisModal() {
   }, [opened]);
 
   useEffect(() => {
-    if (localEngines.length > 0 && !localEngines.some((e) => e.id === engineId)) {
+    if (localEngines.length === 0) return;
+    if (!localEngines.some((e) => e.id === engineId)) {
       setEngineId(localEngines[0].id);
     }
+    setVariantEngineId((prev) => {
+      if (prev !== engineId && localEngines.some((e) => e.id === prev)) return prev;
+      return localEngines.find((e) => e.id !== engineId)?.id ?? localEngines[0].id;
+    });
   }, [localEngines, engineId]);
 
   useEffect(() => {
@@ -297,20 +308,47 @@ export function DatasetAnalysisModal() {
   );
 
   const selectedEngine = localEngines.find((e) => e.id === engineId);
+  const selectedVariantEngine = localEngines.find((e) => e.id === variantEngineId);
+  const splitEngines = variantScope === "all";
+  const usingDefaultEngines = !splitEngines && useDefaultEngines;
+  const enginesConflict = splitEngines && Boolean(engineId) && engineId === variantEngineId;
   const needsVariantEngine = useMemo(
     () => (scanned ? datasetBucketsIncludeVariants(scanned.buckets, filters) : false),
     [scanned, filters],
   );
+  // Which engine actually handles variant games in the current mode, if known.
+  const variantCapableEngine = splitEngines
+    ? selectedVariantEngine
+    : usingDefaultEngines
+      ? null
+      : selectedEngine;
   const engineCannotAnalyzeVariants =
-    needsVariantEngine && Boolean(selectedEngine) && !engineSupportsVariants(selectedEngine);
+    needsVariantEngine &&
+    Boolean(variantCapableEngine) &&
+    !engineSupportsVariants(variantCapableEngine);
   const canStart =
     !running &&
     !scanning &&
     Boolean(scanned) &&
     gamesToAnalyzeCount > 0 &&
     Boolean(selectedEngine) &&
+    (!splitEngines || Boolean(selectedVariantEngine)) &&
+    !enginesConflict &&
     !engineCannotAnalyzeVariants &&
     feasibility.ok;
+
+  const engineForGame = (game: NormalizedGame): LocalEngine | undefined => {
+    const variant = variantKey(gameVariantName(game));
+    if (splitEngines) {
+      return variant === "standard" ? selectedEngine : selectedVariantEngine;
+    }
+    if (usingDefaultEngines) {
+      const defaultId = getDefaultEngine(defaultEngines, variant, gameSpeed(game));
+      const fromDefaults = localEngines.find((e) => e.id === defaultId);
+      if (fromDefaults) return fromDefaults;
+    }
+    return selectedEngine;
+  };
 
   const stopAnalysis = () => {
     cancelRef.current = true;
@@ -342,6 +380,7 @@ export function DatasetAnalysisModal() {
 
   const startBatchAnalysis = async () => {
     if (!scanned || !selectedEngine || !feasibility.ok || engineCannotAnalyzeVariants) return;
+    if (splitEngines && (!selectedVariantEngine || enginesConflict)) return;
 
     cancelRef.current = false;
     activeJobIdsRef.current.clear();
@@ -362,11 +401,14 @@ export function DatasetAnalysisModal() {
       setProgress((prev) => ({ ...prev, elapsedSec: Math.floor((Date.now() - startMs) / 1000) }));
     }, 1000);
 
-    const uciOptions = buildEngineUciOptions(
-      selectedEngine.settings,
-      coresPerAnalysis,
-      ramPerAnalysisMb,
-    );
+    const uciOptionsByEngine = new Map<string, ReturnType<typeof buildEngineUciOptions>>();
+    const uciOptionsFor = (engine: LocalEngine) => {
+      const cached = uciOptionsByEngine.get(engine.id);
+      if (cached) return cached;
+      const built = buildEngineUciOptions(engine.settings, coresPerAnalysis, ramPerAnalysisMb);
+      uciOptionsByEngine.set(engine.id, built);
+      return built;
+    };
 
     let completed = 0;
     let skipped = 0;
@@ -399,6 +441,13 @@ export function DatasetAnalysisModal() {
           continue;
         }
 
+        const engine = engineForGame(game);
+        if (!engine) {
+          failed += 1;
+          setProgress((prev) => ({ ...prev, failed }));
+          continue;
+        }
+
         const jobId = `dataset_${workerId}_${game.id}_${Date.now()}`;
         const label = `${game.white || "?"} vs ${game.black || "?"}`;
 
@@ -415,7 +464,7 @@ export function DatasetAnalysisModal() {
 
           const res = await commands.analyzeGame(
             jobId,
-            selectedEngine.path,
+            engine.path,
             goMode,
             {
               annotateNovelties: false,
@@ -427,7 +476,7 @@ export function DatasetAnalysisModal() {
             (() => {
               const rules = rulesFromVariant(gameVariantName(game));
               return [
-                ...uciOptions.filter((o) => o.name.toLowerCase() !== "uci_variant"),
+                ...uciOptionsFor(engine).filter((o) => o.name.toLowerCase() !== "uci_variant"),
                 ...(rules === "chess" ? [] : [{ name: "UCI_Variant", value: rules }]),
               ];
             })(),
@@ -558,7 +607,13 @@ export function DatasetAnalysisModal() {
               radius="xs"
             />
             <Select
-              label="Analysis engine"
+              label={
+                splitEngines
+                  ? "Standard chess engine"
+                  : usingDefaultEngines
+                    ? "Fallback engine"
+                    : "Analysis engine"
+              }
               placeholder={
                 localEngines.length === 0 ? "Add a local engine first" : "Select engine"
               }
@@ -569,7 +624,31 @@ export function DatasetAnalysisModal() {
               size="xs"
               radius="xs"
             />
+            {splitEngines && (
+              <Select
+                label="Variant engine"
+                placeholder={
+                  localEngines.length === 0 ? "Add a local engine first" : "Select engine"
+                }
+                data={localEngines.map((e) => ({ value: e.id, label: e.name }))}
+                value={variantEngineId || null}
+                onChange={(v) => setVariantEngineId(v ?? "")}
+                disabled={running}
+                size="xs"
+                radius="xs"
+              />
+            )}
           </SimpleGrid>
+          {!splitEngines && (
+            <Switch
+              size="xs"
+              checked={useDefaultEngines}
+              onChange={(e) => setUseDefaultEngines(e.currentTarget.checked)}
+              disabled={running}
+              label="Use default engines"
+              description="Pick the engine from Settings → Default Engines by variant and time control. Games without a match use the engine above."
+            />
+          )}
           <div className={classes.summaryLine}>
             {scanned && filtered ? (
               <>
@@ -600,12 +679,21 @@ export function DatasetAnalysisModal() {
               </span>
             )}
           </div>
+          {enginesConflict && (
+            <div className={classes.issue} data-tone="error">
+              <IconAlertTriangle size={13} />
+              <span>
+                Choose two different engines: one for standard chess and one for variants.
+              </span>
+            </div>
+          )}
           {engineCannotAnalyzeVariants && (
             <div className={classes.issue} data-tone="error">
               <IconAlertTriangle size={13} />
               <span>
                 The selected games include variants. Choose Fairy-Stockfish (or another engine
-                with UCI_Variant support) to analyze them.
+                with UCI_Variant support)
+                {splitEngines ? " as the variant engine" : ""} to analyze them.
               </span>
             </div>
           )}

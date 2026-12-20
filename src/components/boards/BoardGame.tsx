@@ -5,6 +5,7 @@ import { IconX } from "@tabler/icons-react";
 import type { Piece } from "chessops";
 import { makeUci, parseUci } from "chessops";
 import { INITIAL_FEN } from "chessops/fen";
+import { exists, readTextFile, writeTextFile } from "@tauri-apps/plugin-fs";
 import { getDefaultStore, useAtom, useAtomValue, useSetAtom } from "jotai";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "zustand";
@@ -24,6 +25,7 @@ import {
   currentGameStateAtom,
   currentTabSelectedAtom,
   currentPlayersAtom,
+  defaultEngineMatrixAtom,
   enginesAtom,
   flipBoardAfterMoveAtom,
   gameInputColorAtom,
@@ -32,22 +34,25 @@ import {
   gameOpeningBookPathAtom,
   gamePlayer1SettingsAtom,
   gamePlayer2SettingsAtom,
-  tabEngineSettingsFamily,
   tabsAtom,
 } from "@/state/atoms";
 import {
+  calculationContextAtom,
   engineTournamentRunAtom,
   fullscreenBoardModeAtom,
   gameCommandAtom,
+  gameSetupRequestAtom,
   lastActionAtom,
   pendingGameStartAtom,
   showGameSetupDockAtom,
   showMoveControlsDockAtom,
   workbenchLiveClocksAtom,
 } from "@/state/workbench";
-import { chooseBestAntichessMove, isAntichessVariant } from "@/utils/antichess";
+import { isAntichessVariant } from "@/utils/antichess";
 import { getPGN } from "@/utils/chess";
 import { positionFromFen } from "@/utils/chessops";
+import { speedFromSeconds } from "@/utils/datasetAnalysis";
+import { getDefaultEngine } from "@/utils/defaultEngines";
 import { useDocumentDir } from "@/utils/directories";
 import { createTab, saveToFile } from "@/utils/tabs";
 import { type LocalEngine, engineSupportsVariant } from "@/utils/engines";
@@ -57,7 +62,7 @@ import {
   getCurrentTournamentGame,
 } from "@/utils/tournament";
 import { defaultTree, type GameHeaders } from "@/utils/treeReducer";
-import { isVariantEngineRequired, variantInfo } from "@/utils/variants";
+import { isVariantEngineRequired, variantInfo, variantKey } from "@/utils/variants";
 import { unwrap } from "@/utils/unwrap";
 import EngineLogsView from "../common/EngineLogsView";
 import { LiveStateSync } from "../workbench/LiveStateSync";
@@ -72,7 +77,7 @@ import DatabasePanel from "../panels/database/DatabasePanel";
 import InfoPanel from "../panels/info/InfoPanel";
 import { ScoreSheet } from "../workbench/ScoreSheet";
 import PrintController from "../workbench/PrintController";
-import type { OpponentSettings } from "./OpponentForm";
+import { DEFAULT_TIME_CONTROL, type OpponentSettings } from "./OpponentForm";
 import Board from "./Board";
 import BoardControls from "./BoardControls";
 import EditingCard from "./EditingCard";
@@ -95,6 +100,12 @@ function mapBackendMoves(moves: { uci: string; clock: bigint | null }[]): Backen
   }));
 }
 
+async function appendTournamentPgn(filePath: string, pgn: string) {
+  const existing = (await exists(filePath)) ? await readTextFile(filePath) : "";
+  const separator = existing.trim().length > 0 ? "\n\n" : "";
+  await writeTextFile(filePath, `${existing.trimEnd()}${separator}${pgn.trim()}\n`);
+}
+
 function BoardGame() {
   const [activeTab, setActiveTab] = useAtom(activeTabAtom);
   const documentDir = useDocumentDir();
@@ -104,6 +115,7 @@ function BoardGame() {
 
   const store = useContext(TreeStateContext)!;
   const root = useStore(store, (s) => s.root);
+  const position = useStore(store, (s) => s.position);
   const headers = useStore(store, (s) => s.headers);
   const setFen = useStore(store, (s) => s.setFen);
   const setHeaders = useStore(store, (s) => s.setHeaders);
@@ -113,6 +125,12 @@ function BoardGame() {
 
   const [tabs, setTabs] = useAtom(tabsAtom);
   const autoFlipBoard = useAtomValue(flipBoardAfterMoveAtom);
+  const setCalculationContext = useSetAtom(calculationContextAtom);
+
+  useEffect(() => {
+    const node = store.getState().currentNode();
+    setCalculationContext({ fen: node.fen, variant: headers.variant ?? null });
+  }, [headers.variant, position, root, setCalculationContext, store]);
 
   useEffect(() => {
     const onCopyGame = () => {
@@ -203,6 +221,7 @@ function BoardGame() {
   const showGameSetupDock = useAtomValue(showGameSetupDockAtom);
   const showMoveControlsDock = useAtomValue(showMoveControlsDockAtom);
   const [gameCommand, setGameCommand] = useAtom(gameCommandAtom);
+  const setGameSetupRequest = useSetAtom(gameSetupRequestAtom);
   const setLastAction = useSetAtom(lastActionAtom);
   const handledPendingRef = useRef<number | null>(null);
   const handledTournamentGameRef = useRef<string | null>(null);
@@ -297,8 +316,6 @@ function BoardGame() {
     );
   }
 
-  const isAntichess = isAntichessVariant(headers.variant);
-
   const [pos] = useMemo(() => {
     let node = root;
     while (node.children.length > 0) {
@@ -306,14 +323,6 @@ function BoardGame() {
     }
     return positionFromFen(node.fen, headers.variant);
   }, [root, headers.variant]);
-
-  const currentEndFen = useMemo(() => {
-    let node = root;
-    while (node.children.length > 0) {
-      node = node.children[0];
-    }
-    return node.fen;
-  }, [root]);
 
   turnRef.current = pos?.turn ?? "white";
 
@@ -460,23 +469,10 @@ function BoardGame() {
     playerSettings: { white: OpponentSettings; black: OpponentSettings },
     options: { gameId?: string; initialFen?: string; variant?: string } = {},
   ) {
-    setPlayers(playerSettings);
     setGameId(null);
     updateClocks(null, null, false);
 
-    // Start live analysis for the engines taking part in the game.
     const jotaiStore = getDefaultStore();
-    for (const player of [playerSettings.white, playerSettings.black]) {
-      if (!activeTab || player.type !== "engine" || !player.engine) continue;
-      const settingsAtom = tabEngineSettingsFamily({
-        tab: activeTab,
-        engineId: player.engine.id,
-        defaultSettings: player.engine.settings ?? undefined,
-        defaultGo: player.engine.go ?? undefined,
-      });
-      jotaiStore.set(settingsAtom, { ...jotaiStore.get(settingsAtom), enabled: true });
-    }
-
     const startTree = store.getState();
     const startFen = options.initialFen ?? startTree.root.fen;
     const startHeaders = startTree.headers;
@@ -505,6 +501,35 @@ function BoardGame() {
     };
 
     const activeVariant = options.variant ?? startHeaders.variant;
+
+    // If the chosen engine can't play this variant, swap in the variant's default engine.
+    const defaultEngines = jotaiStore.get(defaultEngineMatrixAtom);
+    const resolveEngine = (player: OpponentSettings): OpponentSettings => {
+      if (player.type !== "engine" || engineSupportsVariant(player.engine, activeVariant)) {
+        return player;
+      }
+      const timeControl = player.timeControl ?? DEFAULT_TIME_CONTROL;
+      const speed = speedFromSeconds(
+        timeControl.seconds / 1000,
+        (timeControl.increment ?? 0) / 1000,
+      );
+      const defaultId = getDefaultEngine(defaultEngines, variantKey(activeVariant), speed);
+      const fallback = (engines ?? []).find(
+        (item): item is LocalEngine =>
+          item.type === "local" &&
+          item.id === defaultId &&
+          engineSupportsVariant(item, activeVariant),
+      );
+      return fallback
+        ? { ...player, engine: fallback, engineSettings: fallback.settings ?? undefined }
+        : player;
+    };
+    playerSettings = {
+      white: resolveEngine(playerSettings.white),
+      black: resolveEngine(playerSettings.black),
+    };
+    setPlayers(playerSettings);
+
     const startingAntichess = isAntichessVariant(activeVariant);
     const enginePlayers = [playerSettings.white, playerSettings.black].filter(
       (p) => p.type === "engine",
@@ -513,19 +538,19 @@ function BoardGame() {
       (p) => p.type === "engine" && engineSupportsVariant(p.engine, activeVariant),
     );
 
-    // Browser preview, or Giveaway/Antichess with no variant-capable engine:
-    // fall back cleanly to the built-in JS Antichess engine.
-    if (!IS_TAURI || (startingAntichess && !canUseBackendVariant)) {
+    // Browser preview has no backend engine.
+    if (!IS_TAURI) {
       startLocal();
       return;
     }
 
     if (isVariantEngineRequired(activeVariant) && !canUseBackendVariant) {
       notifications.show({
-        title: "Engine does not support this variant",
-        message: `Install Fairy-Stockfish to play ${variantInfo(activeVariant).label} against an engine.`,
-        color: "red",
+        title: "Choose an engine for this variant",
+        message: `No engine that can play ${variantInfo(activeVariant).label} is set up. Pick one in Game Setup.`,
+        color: "orange",
       });
+      setGameSetupRequest({ id: Date.now(), preset: null, variant: variantKey(activeVariant) });
       return;
     }
 
@@ -624,6 +649,38 @@ function BoardGame() {
       }
 
       handledTournamentGameRef.current = gameId;
+      const finishedPairing = tournamentRun.pairings[tournamentRun.pairingIndex];
+      if (tournamentRun.filePath && finishedPairing) {
+        const { root, headers } = store.getState();
+        const pgn = getPGN(root, {
+          headers: {
+            ...headers,
+            event: "Engine Tournament",
+            round: String(finishedPairing.round),
+            white: finishedPairing.white,
+            black: finishedPairing.black,
+            result: gameResultToOutcome(result),
+            other: {
+              ...headers.other,
+              Board: String(finishedPairing.board),
+              TournamentFormat: tournamentRun.plan.format,
+              TournamentGame: String(tournamentRun.completedGames.length + 1),
+              ...(tournamentRun.isTiebreak ? { Tiebreak: "1" } : {}),
+            },
+          },
+          comments: true,
+          extraMarkups: true,
+          glyphs: true,
+          variations: false,
+        });
+        void appendTournamentPgn(tournamentRun.filePath, pgn).catch((err) => {
+          notifications.show({
+            title: "Tournament save failed",
+            message: err instanceof Error ? err.message : String(err),
+            color: "red",
+          });
+        });
+      }
       const nextRun = advanceTournamentRun(tournamentRun, result);
       setTournamentRun(nextRun);
       if (nextRun.completed) {
@@ -735,30 +792,6 @@ function BoardGame() {
       black: isPlayer1White ? savedBlack : savedWhite,
     });
   }, [gameState, pendingGameStart, activeTab, inputColor, savedWhite, savedBlack]);
-
-  // Built-in Giveaway Chess (Antichess) engine turn loop used only when no
-  // backend variant-capable UCI engine (e.g. Fairy-Stockfish) is running the game.
-  useEffect(() => {
-    if (!isAntichess || gameState !== "playing" || !pos || gameId) return;
-    if (pos.isEnd()) {
-      const outcome = pos.outcome();
-      setGameState("gameOver");
-      setResult(
-        outcome?.winner === "white" ? "1-0" : outcome?.winner === "black" ? "0-1" : "1/2-1/2",
-      );
-      return;
-    }
-    const turnPlayer = pos.turn === "white" ? players.white : players.black;
-    if (turnPlayer.type !== "engine") return;
-
-    const timer = window.setTimeout(() => {
-      const best = chooseBestAntichessMove(currentEndFen);
-      if (best) {
-        appendMove({ payload: best });
-      }
-    }, 280);
-    return () => window.clearTimeout(timer);
-  }, [isAntichess, gameState, pos, gameId, currentEndFen, players, appendMove, setGameState, setResult]);
 
   const handleHumanMove = useCallback(
     async (uci: string) => {

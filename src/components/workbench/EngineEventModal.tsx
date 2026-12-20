@@ -14,14 +14,20 @@ import {
   Stack,
   Table,
   Text,
+  TextInput,
 } from "@mantine/core";
 import { IconAlertCircle } from "@tabler/icons-react";
+import { isAbsolute, resolve } from "@tauri-apps/api/path";
+import { save } from "@tauri-apps/plugin-dialog";
+import { exists, readTextFile, writeTextFile } from "@tauri-apps/plugin-fs";
 import { useAtomValue } from "jotai";
 import { useEffect, useMemo, useState } from "react";
 import { enginesAtom } from "@/state/atoms";
+import { useDocumentDir } from "@/utils/directories";
 import type { LocalEngine } from "@/utils/engines";
 import {
   computeStandings,
+  createTournamentPgnHeader,
   generateKnockoutRound,
   generateRoundRobinSchedule,
   type TournamentPairing,
@@ -56,7 +62,7 @@ export function EngineEventModal({
     label: string;
     gameRule?: TournamentGameRule;
   }) => void;
-  onStartTournament: (plan: TournamentPlan) => void;
+  onStartTournament: (plan: TournamentPlan, filePath?: string | null) => void;
 }) {
   const engines = useAtomValue(enginesAtom);
   const localEngines = useMemo(
@@ -75,6 +81,20 @@ export function EngineEventModal({
   const [format, setFormat] = useState<TournamentPlan["format"]>("roundRobin");
   const [gameRules, setGameRules] = useState<TournamentGameRule[]>([defaultGameRule()]);
   const [drawPath, setDrawPath] = useState<"nextGame" | "armageddon" | "draw">("armageddon");
+  const [pendingPlan, setPendingPlan] = useState<TournamentPlan | null>(null);
+  const [saveStep, setSaveStep] = useState<"ask" | "path">("ask");
+  const [savePath, setSavePath] = useState("");
+  const [saveError, setSaveError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const documentDir = useDocumentDir();
+
+  useEffect(() => {
+    if (opened) {
+      setPendingPlan(null);
+      setSaveStep("ask");
+      setSaveError("");
+    }
+  }, [opened]);
 
   useEffect(() => {
     setMode(initialMode);
@@ -115,6 +135,51 @@ export function EngineEventModal({
     gameRules.length > 0 &&
     baseSchedule.length > 0 &&
     !invalidCustomPairings;
+
+  const startPendingPlan = (plan: TournamentPlan, filePath: string | null = null) => {
+    onStartTournament(plan, filePath);
+    setPendingPlan(null);
+  };
+
+  const resolveSaveTarget = async (path: string) => {
+    if (await isAbsolute(path)) return path;
+    if (!documentDir) throw new Error("Enter an absolute file path.");
+    return resolve(documentDir, path);
+  };
+
+  const saveAndStart = async () => {
+    if (!pendingPlan) return;
+    const path = savePath.trim();
+    if (!path) {
+      setSaveError("Choose a file location first.");
+      return;
+    }
+    setSaving(true);
+    setSaveError("");
+    try {
+      const target = await resolveSaveTarget(path);
+      const header = createTournamentPgnHeader(pendingPlan);
+      const existing = (await exists(target)) ? await readTextFile(target) : "";
+      await writeTextFile(
+        target,
+        existing.trim() ? `${existing.trimEnd()}\n\n${header}` : header,
+      );
+      startPendingPlan(pendingPlan, target);
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const browseSavePath = async () => {
+    try {
+      const selected = await save({ defaultPath: savePath || "engine-tournament.pgn" });
+      if (selected) setSavePath(selected);
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : String(err));
+    }
+  };
 
   const standings = useMemo(
     () => computeStandings(selectedNames, schedule),
@@ -579,6 +644,82 @@ export function EngineEventModal({
           </Stack>
         )}
 
+        {pendingPlan && (
+          <Paper withBorder p="sm" radius="sm">
+            <Stack gap="xs">
+              {saveStep === "ask" ? (
+                <>
+                  <Text size="sm" fw={600}>
+                    Save this tournament?
+                  </Text>
+                  <Text size="xs" c="dimmed">
+                    A PGN file that keeps the full plan and receives every finished game.
+                  </Text>
+                  <Group justify="flex-end">
+                    <Button
+                      size="xs"
+                      variant="default"
+                      onClick={() => startPendingPlan(pendingPlan)}
+                    >
+                      No, start now
+                    </Button>
+                    <Button size="xs" onClick={() => setSaveStep("path")}>
+                      Yes, choose file
+                    </Button>
+                  </Group>
+                </>
+              ) : (
+                <>
+                  <Text size="sm" fw={600}>
+                    Tournament file
+                  </Text>
+                  <Group align="flex-end" wrap="nowrap">
+                    <TextInput
+                      size="xs"
+                      style={{ flex: 1 }}
+                      label="Location"
+                      placeholder={
+                        documentDir
+                          ? `${documentDir}/engine-tournament.pgn`
+                          : "/path/to/engine-tournament.pgn"
+                      }
+                      value={savePath}
+                      error={saveError || undefined}
+                      onChange={(event) => {
+                        setSavePath(event.currentTarget.value);
+                        setSaveError("");
+                      }}
+                    />
+                    <Button size="xs" variant="light" onClick={() => void browseSavePath()}>
+                      Browse…
+                    </Button>
+                  </Group>
+                  <Group justify="space-between">
+                    <Button
+                      size="xs"
+                      variant="default"
+                      onClick={() => {
+                        setSaveStep("ask");
+                        setSaveError("");
+                      }}
+                    >
+                      Back
+                    </Button>
+                    <Group gap="xs">
+                      <Button size="xs" variant="subtle" onClick={() => setPendingPlan(null)}>
+                        Cancel
+                      </Button>
+                      <Button size="xs" loading={saving} onClick={() => void saveAndStart()}>
+                        Save &amp; Start
+                      </Button>
+                    </Group>
+                  </Group>
+                </>
+              )}
+            </Stack>
+          </Paper>
+        )}
+
         <Group justify="flex-end">
           <Button variant="default" size="sm" onClick={onClose}>
             Close
@@ -599,17 +740,19 @@ export function EngineEventModal({
           {mode === "tournament" && (
             <Button
               size="sm"
-              disabled={!canStartTournament || localEngines.length < 2}
-              onClick={() =>
-                onStartTournament({
+              disabled={!canStartTournament || localEngines.length < 2 || pendingPlan !== null}
+              onClick={() => {
+                setPendingPlan({
                   format,
                   engines: selectedNames,
                   doubleRound,
                   pairings: baseSchedule,
                   gameRules,
                   drawPath,
-                })
-              }
+                });
+                setSaveStep("ask");
+                setSaveError("");
+              }}
             >
               Start Tournament
             </Button>
