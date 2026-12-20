@@ -22,11 +22,13 @@ import { positionFromFen, swapMove } from "@/utils/chessops";
 import {
   type Engine,
   type LocalEngine,
+  engineSupportsVariant,
   getBestMoves as localGetBestMoves,
   stopEngine,
 } from "@/utils/engines";
 import { getBestMoves as lichessGetBestMoves } from "@/utils/lichess/api";
 import { useThrottledEffect } from "@/utils/misc";
+import { rulesFromVariant } from "@/utils/variants";
 import { TreeStateContext } from "../common/TreeStateContext";
 
 function EvalListener() {
@@ -34,13 +36,16 @@ function EvalListener() {
   const threat = useAtomValue(currentThreatAtom);
   const store = useContext(TreeStateContext)!;
   const fen = useStore(store, (s) => s.root.fen);
+  const variant = useStore(store, (s) => s.headers.variant);
+  const variantRules = rulesFromVariant(variant);
+  const isVariantPosition = variantRules !== "chess";
 
   const moves = useStore(
     store,
-    useShallow((s) => getVariationLine(s.root, s.position)),
+    useShallow((s) => getVariationLine(s.root, s.position, false, s.headers.variant)),
   );
 
-  const [pos, error] = positionFromFen(fen);
+  const [pos] = positionFromFen(fen, variant);
   if (pos) {
     for (const uci of moves) {
       const move = parseUci(uci);
@@ -76,6 +81,7 @@ function EvalListener() {
     firstEngineWithLinesFamily({
       fen: searchingFen,
       gameMoves: searchingMoves,
+      variant,
     }),
   );
 
@@ -94,6 +100,8 @@ function EvalListener() {
         moves={moves}
         threat={effectiveThreat}
         isCheck={isCheck}
+        isAntichess={isVariantPosition}
+        variant={variant}
       />
     ));
 }
@@ -109,6 +117,8 @@ function EngineListener({
   fen,
   moves,
   threat,
+  isAntichess,
+  variant,
 }: {
   engine: Engine;
   firstEngineWithLines: string | null;
@@ -120,10 +130,13 @@ function EngineListener({
   fen: string;
   moves: string[];
   threat: boolean;
+  isAntichess: boolean;
+  variant?: string | null;
 }) {
   const store = useContext(TreeStateContext)!;
   const setScore = useStore(store, (s) => s.setScore);
   const activeTab = useAtomValue(activeTabAtom);
+  const variantRules = rulesFromVariant(variant);
 
   const [, setProgress] = useAtom(engineProgressFamily({ engine: engine.id, tab: activeTab! }));
 
@@ -157,9 +170,7 @@ function EngineListener({
           setEngineVariation((prev) => {
             const newMap = new Map(prev);
             newMap.set(`${searchingFen}:${searchingMoves.join(",")}`, ev);
-            if (threat) {
-              newMap.delete(`${fen}:${moves.join(",")}`);
-            } else if (finalFen && !isCheck) {
+            if (!threat && finalFen && !isCheck) {
               newMap.delete(`${swapMove(finalFen)}:`);
             }
             return newMap;
@@ -209,16 +220,28 @@ function EngineListener({
   useThrottledEffect(
     () => {
       if (settings.enabled) {
+        if (isAntichess && !engineSupportsVariant(engine, variant)) {
+          if (engine.type === "local") {
+            stopEngine(engine, activeTab!);
+          }
+          return;
+        }
         if (isGameOver) {
           if (engine.type === "local") {
             stopEngine(engine, activeTab!);
           }
         } else {
-          const options =
+          const baseOptions =
             settings.settings?.map((s) => ({
               name: s.name,
               value: s.value?.toString() || "",
             })) ?? [];
+          const options = isAntichess
+            ? [
+                ...baseOptions.filter((o) => o.name.toLowerCase() !== "uci_variant"),
+                { name: "UCI_Variant", value: variantRules },
+              ]
+            : baseOptions;
           getBestMoves(activeTab!, settings.go, {
             moves: searchingMoves,
             fen: searchingFen,
@@ -249,6 +272,8 @@ function EngineListener({
       searchingFen,
       JSON.stringify(searchingMoves),
       isGameOver,
+      isAntichess,
+      variant,
       activeTab,
       getBestMoves,
       setEngineVariation,

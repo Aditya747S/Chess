@@ -15,7 +15,8 @@ use polyglot_book_rs::PolyglotBook;
 use rand::{seq::IteratorRandom, Rng};
 use serde::{Deserialize, Serialize};
 use shakmaty::{
-    fen::Fen, san::SanPlus, uci::UciMove, CastlingMode, Chess, Color, EnPassantMode, Position,
+    fen::Fen, san::SanPlus, uci::UciMove, variant::Variant, CastlingMode, Chess, Color,
+    EnPassantMode, Position,
 };
 use specta::Type;
 use tauri::AppHandle;
@@ -26,9 +27,29 @@ use tokio::{
 };
 
 use crate::{
-    engine::{parse_fen_to_position, BaseEngine, EngineLog, EngineOption, GoMode, PlayersTime},
+    engine::{
+        parse_fen_to_position, variant_from_name, variant_from_options, BaseEngine, EngineLog,
+        EngineOption, GamePosition, GoMode, PlayersTime,
+    },
     error::Error,
 };
+
+fn config_variant(config: &GameConfig) -> Variant {
+    if let Some(name) = &config.variant {
+        if let Some(variant) = variant_from_name(name) {
+            return variant;
+        }
+    }
+    for player in [&config.white, &config.black] {
+        if let PlayerConfig::Engine { options, .. } = player {
+            let variant = variant_from_options(options);
+            if variant != Variant::Chess {
+                return variant;
+            }
+        }
+    }
+    Variant::Chess
+}
 
 pub type GameId = String;
 
@@ -64,6 +85,8 @@ pub struct GameConfig {
     pub initial_fen: Option<String>,
     #[serde(default)]
     pub initial_moves: Vec<String>,
+    #[serde(default)]
+    pub variant: Option<String>,
     pub opening_book: Option<OpeningBookConfig>,
 }
 
@@ -179,7 +202,7 @@ struct GameController {
     config: GameConfig,
     initial_fen: String,
     moves: Vec<GameMove>,
-    position: Chess,
+    position: GamePosition,
     position_history: HashMap<String, u32>,
     status: GameStatus,
     clock: Option<ClockState>,
@@ -199,7 +222,8 @@ impl GameController {
             "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1".to_string()
         });
 
-        let position = parse_fen_to_position(&initial_fen)?;
+        let variant = config_variant(&config);
+        let position = GamePosition::parse_fen_with_variant(&initial_fen, variant)?;
 
         let clock = if config.white_time_control.is_some() || config.black_time_control.is_some() {
             Some(ClockState {
@@ -277,7 +301,7 @@ impl GameController {
             status: self.status.clone(),
             initial_fen: self.initial_fen.clone(),
             moves: self.moves.clone(),
-            current_fen: Fen::from_position(&self.position, EnPassantMode::Legal).to_string(),
+            current_fen: self.position.to_fen_string(),
             ply: self.moves.len() as u32,
             turn: turn.to_string(),
             white_time,
@@ -287,9 +311,8 @@ impl GameController {
         }
     }
 
-    fn position_key(position: &Chess) -> String {
-        let fen = Fen::from_position(position, EnPassantMode::Legal).to_string();
-        fen.split_whitespace().take(4).collect::<Vec<_>>().join(" ")
+    fn position_key(position: &GamePosition) -> String {
+        position.position_key()
     }
 
     fn current_turn_player(&self) -> &PlayerConfig {
@@ -310,9 +333,7 @@ impl GameController {
         }
 
         let uci = UciMove::from_ascii(uci_str.as_bytes())?;
-        let mv = uci.to_move(&self.position)?;
-
-        let san = SanPlus::from_move_and_play_unchecked(&mut self.position.clone(), mv);
+        let san = self.position.uci_to_san_preview(&uci)?;
 
         let clock = self.clock.as_ref().and_then(|c| {
             if self.position.turn() == Color::White {
@@ -322,7 +343,7 @@ impl GameController {
             }
         });
 
-        self.position.play_unchecked(mv);
+        self.position.play_uci(&uci)?;
 
         let pos_key = Self::position_key(&self.position);
         *self.position_history.entry(pos_key).or_insert(0) += 1;
@@ -349,7 +370,7 @@ impl GameController {
             .map(|c| (c.white_time, c.black_time))
             .unwrap_or((None, None));
 
-        let fen_after = Fen::from_position(&self.position, EnPassantMode::Legal).to_string();
+        let fen_after = self.position.to_fen_string();
 
         let game_move = GameMove {
             uci: uci_str.to_string(),
@@ -368,11 +389,9 @@ impl GameController {
 
     fn apply_move_no_clock(&mut self, uci_str: &str) -> Result<GameMove, Error> {
         let uci = UciMove::from_ascii(uci_str.as_bytes())?;
-        let mv = uci.to_move(&self.position)?;
+        let san = self.position.uci_to_san_preview(&uci)?;
 
-        let san = SanPlus::from_move_and_play_unchecked(&mut self.position.clone(), mv);
-
-        self.position.play_unchecked(mv);
+        self.position.play_uci(&uci)?;
 
         let pos_key = Self::position_key(&self.position);
         *self.position_history.entry(pos_key).or_insert(0) += 1;
@@ -383,7 +402,7 @@ impl GameController {
             .map(|c| (c.white_time, c.black_time))
             .unwrap_or((None, None));
 
-        let fen_after = Fen::from_position(&self.position, EnPassantMode::Legal).to_string();
+        let fen_after = self.position.to_fen_string();
 
         let game_move = GameMove {
             uci: uci_str.to_string(),
@@ -433,7 +452,8 @@ impl GameController {
     }
 
     fn rebuild_position_from_moves(&mut self) -> Result<(), Error> {
-        self.position = parse_fen_to_position(&self.initial_fen)?;
+        self.position =
+            GamePosition::parse_fen_with_variant(&self.initial_fen, self.position.variant())?;
 
         self.position_history.clear();
         let initial_key = Self::position_key(&self.position);
@@ -441,8 +461,7 @@ impl GameController {
 
         for m in &self.moves {
             let uci = UciMove::from_ascii(m.uci.as_bytes())?;
-            let mv = uci.to_move(&self.position)?;
-            self.position.play_unchecked(mv);
+            self.position.play_uci(&uci)?;
             let pos_key = Self::position_key(&self.position);
             *self.position_history.entry(pos_key).or_insert(0) += 1;
         }
@@ -473,36 +492,58 @@ impl GameController {
     }
 
     fn check_game_end(&mut self) {
-        if self.position.is_checkmate() {
-            let result = if self.position.turn() == Color::White {
-                GameResult::BlackWins {
-                    reason: GameEndReason::Checkmate,
-                }
-            } else {
-                GameResult::WhiteWins {
-                    reason: GameEndReason::Checkmate,
-                }
-            };
-            self.status = GameStatus::Finished { result };
-            return;
-        }
+        if self.position.variant() != Variant::Chess {
+            if let Some(outcome) = self.position.variant_outcome() {
+                let result = match outcome {
+                    shakmaty::KnownOutcome::Decisive {
+                        winner: Color::White,
+                    } => GameResult::WhiteWins {
+                        reason: GameEndReason::Checkmate,
+                    },
+                    shakmaty::KnownOutcome::Decisive {
+                        winner: Color::Black,
+                    } => GameResult::BlackWins {
+                        reason: GameEndReason::Checkmate,
+                    },
+                    shakmaty::KnownOutcome::Draw => GameResult::Draw {
+                        reason: DrawReason::InsufficientMaterial,
+                    },
+                };
+                self.status = GameStatus::Finished { result };
+                return;
+            }
+        } else {
+            if self.position.is_checkmate() {
+                let result = if self.position.turn() == Color::White {
+                    GameResult::BlackWins {
+                        reason: GameEndReason::Checkmate,
+                    }
+                } else {
+                    GameResult::WhiteWins {
+                        reason: GameEndReason::Checkmate,
+                    }
+                };
+                self.status = GameStatus::Finished { result };
+                return;
+            }
 
-        if self.position.is_stalemate() {
-            self.status = GameStatus::Finished {
-                result: GameResult::Draw {
-                    reason: DrawReason::Stalemate,
-                },
-            };
-            return;
-        }
+            if self.position.is_stalemate() {
+                self.status = GameStatus::Finished {
+                    result: GameResult::Draw {
+                        reason: DrawReason::Stalemate,
+                    },
+                };
+                return;
+            }
 
-        if self.position.is_insufficient_material() {
-            self.status = GameStatus::Finished {
-                result: GameResult::Draw {
-                    reason: DrawReason::InsufficientMaterial,
-                },
-            };
-            return;
+            if self.position.is_insufficient_material() {
+                self.status = GameStatus::Finished {
+                    result: GameResult::Draw {
+                        reason: DrawReason::InsufficientMaterial,
+                    },
+                };
+                return;
+            }
         }
 
         if self.position.halfmoves() >= 100 {
@@ -628,19 +669,26 @@ impl GameManager {
         controller.polyglot_book = polyglot_book;
         controller.polyglot_max_ply = polyglot_max_ply;
 
+        let variant = config_variant(&config);
         if let PlayerConfig::Engine { path, options, .. } = &config.white {
             let mut engine = BaseEngine::spawn(PathBuf::from(path)).await?;
             engine.init_uci().await?;
+            if variant != Variant::Chess {
+                engine.set_option("UCI_Variant", variant.uci()).await?;
+                engine.set_option("UCI_Chess960", "false").await?;
+            }
             for opt in options {
-                if opt.name == "UCI_Chess960" {
+                if opt.name == "UCI_Chess960" || opt.name.eq_ignore_ascii_case("UCI_Variant") {
                     continue;
                 }
                 engine.set_option(&opt.name, &opt.value).await?;
             }
-            if castling_mode.is_chess960() {
-                engine.set_option("UCI_Chess960", "true").await?;
-            } else {
-                engine.set_option("UCI_Chess960", "false").await?;
+            if variant == Variant::Chess {
+                if castling_mode.is_chess960() {
+                    engine.set_option("UCI_Chess960", "true").await?;
+                } else {
+                    engine.set_option("UCI_Chess960", "false").await?;
+                }
             }
             controller.white_engine = Some(Arc::new(Mutex::new(engine)));
         }
@@ -648,16 +696,22 @@ impl GameManager {
         if let PlayerConfig::Engine { path, options, .. } = &config.black {
             let mut engine = BaseEngine::spawn(PathBuf::from(path)).await?;
             engine.init_uci().await?;
+            if variant != Variant::Chess {
+                engine.set_option("UCI_Variant", variant.uci()).await?;
+                engine.set_option("UCI_Chess960", "false").await?;
+            }
             for opt in options {
-                if opt.name == "UCI_Chess960" {
+                if opt.name == "UCI_Chess960" || opt.name.eq_ignore_ascii_case("UCI_Variant") {
                     continue;
                 }
                 engine.set_option(&opt.name, &opt.value).await?;
             }
-            if castling_mode.is_chess960() {
-                engine.set_option("UCI_Chess960", "true").await?;
-            } else {
-                engine.set_option("UCI_Chess960", "false").await?;
+            if variant == Variant::Chess {
+                if castling_mode.is_chess960() {
+                    engine.set_option("UCI_Chess960", "true").await?;
+                } else {
+                    engine.set_option("UCI_Chess960", "false").await?;
+                }
             }
             controller.black_engine = Some(Arc::new(Mutex::new(engine)));
         }
@@ -768,7 +822,7 @@ impl GameManager {
         controller.take_back_move(ply)?;
 
         let (white_time, black_time) = controller.get_current_times();
-        let fen = Fen::from_position(&controller.position, EnPassantMode::Legal).to_string();
+        let fen = controller.position.to_fen_string();
 
         GameMoveEvent {
             game_id: game_id.to_string(),
@@ -1381,7 +1435,11 @@ fn try_polyglot_book_move(controller: &GameController) -> Option<String> {
         return None;
     }
 
-    let fen = Fen::from_position(&controller.position, EnPassantMode::Legal).to_string();
+    if controller.position.variant() != Variant::Chess {
+        return None;
+    }
+
+    let fen = controller.position.to_fen_string();
     let entries = book.get_all_moves_from_fen(&fen);
 
     if entries.is_empty() {
@@ -1394,7 +1452,9 @@ fn try_polyglot_book_move(controller: &GameController) -> Option<String> {
         .filter_map(|entry| {
             let uci = normalize_polyglot_uci(&entry.move_string);
             let parsed = UciMove::from_ascii(uci.as_bytes()).ok()?;
-            parsed.to_move(&controller.position).ok()?;
+            if !controller.position.is_valid_uci(&parsed) {
+                return None;
+            }
             Some((uci, entry.weight))
         })
         .collect::<Vec<_>>();
@@ -1453,7 +1513,7 @@ async fn request_engine_move(
         }
     }
 
-    let (engine_arc, go_mode, initial_fen, moves, turn) = {
+    let (engine_arc, go_mode, initial_fen, moves, turn, variant) = {
         let ctrl = controller.read().await;
 
         if ctrl.status != GameStatus::Playing {
@@ -1461,6 +1521,7 @@ async fn request_engine_move(
         }
 
         let turn = ctrl.position.turn();
+        let variant = ctrl.position.variant();
         let (engine_arc, player_config) = if turn == Color::White {
             (ctrl.white_engine.clone(), ctrl.config.white.clone())
         } else {
@@ -1501,12 +1562,12 @@ async fn request_engine_move(
             go.unwrap_or(GoMode::Depth(20))
         };
 
-        (engine, go_mode, initial_fen, moves, turn)
+        (engine, go_mode, initial_fen, moves, turn, variant)
     };
 
     let (best_move, engine_score_cp) = {
         let mut engine = engine_arc.lock().await;
-        engine.set_position(&initial_fen, &moves).await?;
+        engine.set_position(&initial_fen, &moves, variant).await?;
         engine.go(&go_mode).await?;
         engine.wait_for_bestmove_with_score().await?
     };

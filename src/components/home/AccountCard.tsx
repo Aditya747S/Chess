@@ -27,9 +27,10 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { DatabaseInfo } from "@/bindings";
 import { commands, events } from "@/bindings";
-import { databaseConversionStateAtom, storedDatabasesDirAtom } from "@/state/atoms";
+import { databaseConversionStateAtom } from "@/state/atoms";
 import { downloadChessCom } from "@/utils/chess.com/api";
 import { getDatabases, query_games } from "@/utils/db";
+import { getDatabasesDir } from "@/utils/directories";
 import { capitalize } from "@/utils/format";
 import { downloadLichess } from "@/utils/lichess/api";
 import { unwrap } from "@/utils/unwrap";
@@ -98,14 +99,13 @@ export function AccountCard({
   });
   const [loading, setLoading] = useState(false);
   const [progress, setProgress] = useState<number | null>(null);
-  const [databaseDir] = useAtom(storedDatabasesDirAtom);
   const [, setConversionState] = useAtom(databaseConversionStateAtom);
 
   async function convert(filepath: string, timestamp: number | null) {
     info(`converting ${filepath} ${timestamp}`);
     const filename = title + (type === "lichess" ? " Lichess" : " Chess.com");
     const dbPath = await resolve(
-      databaseDir,
+      await getDatabasesDir(),
       `${filepath
         .split(/(\\|\/)/g)
         .pop()
@@ -212,37 +212,42 @@ export function AccountCard({
                 disabled={loading}
                 onClick={async () => {
                   setLoading(true);
-                  const lastGameDate = database ? await getLastGameDate({ database }) : null;
-                  if (type === "lichess") {
-                    await downloadLichess(
-                      title,
-                      lastGameDate,
-                      total - downloadedGames,
-                      setProgress,
-                      token,
-                    );
-                  } else {
-                    await downloadChessCom(title, lastGameDate);
-                  }
-                  const p = await resolve(databaseDir, `${title}_${type}.pgn`);
                   try {
-                    await convert(p, lastGameDate);
-                    const dbPath = p.replace(".pgn", ".duckdb");
-                    await commands.deleteEmptyGames(dbPath);
-                  } catch (e) {
-                    console.error(e);
+                    const lastGameDate = database
+                      ? await getLastGameDate({ database })
+                      : null;
+                    if (type === "lichess") {
+                      await downloadLichess(
+                        title,
+                        lastGameDate,
+                        total - downloadedGames,
+                        setProgress,
+                        token,
+                      );
+                    } else {
+                      await downloadChessCom(title, lastGameDate);
+                    }
+                    const p = await resolve(await getDatabasesDir(), `${title}_${type}.pgn`);
+                    try {
+                      await convert(p, lastGameDate);
+                      const dbPath = p.replace(".pgn", ".duckdb");
+                      await commands.deleteEmptyGames(dbPath);
+                    } catch (e) {
+                      console.error(e);
+                    } finally {
+                      setConversionState((prev) => ({
+                        ...prev,
+                        inProgress: false,
+                        totalGames: 0,
+                        elapsedSeconds: 0,
+                        targetDatabasePath: null,
+                        targetDatabaseTitle: null,
+                        sourceFileName: null,
+                      }));
+                    }
                   } finally {
-                    setConversionState((prev) => ({
-                      ...prev,
-                      inProgress: false,
-                      totalGames: 0,
-                      elapsedSeconds: 0,
-                      targetDatabasePath: null,
-                      targetDatabaseTitle: null,
-                      sourceFileName: null,
-                    }));
+                    setLoading(false);
                   }
-                  setLoading(false);
                 }}
               >
                 <IconDownload size="1rem" />

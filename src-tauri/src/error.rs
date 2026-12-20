@@ -66,6 +66,9 @@ pub enum Error {
     #[error("No puzzles")]
     NoPuzzles,
 
+    #[error("Engine timeout: {0}")]
+    EngineTimeout(String),
+
     #[error("Game not found: {0}")]
     GameNotFound(String),
 

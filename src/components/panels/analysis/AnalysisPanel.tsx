@@ -59,7 +59,7 @@ function AnalysisPanel() {
   );
   const moves = useStore(
     store,
-    useShallow((s) => getVariationLine(s.root, s.position)),
+    useShallow((s) => getVariationLine(s.root, s.position, false, s.headers.variant)),
   );
   const currentNodeHalfMoves = useStore(
     store,
@@ -83,7 +83,7 @@ function AnalysisPanel() {
   const [tab, setTab] = useAtom(currentAnalysisTabAtom);
   const [expanded, setExpanded] = useAtom(currentExpandedEnginesAtom);
 
-  const [pos] = positionFromFen(currentNodeFen);
+  const [pos] = positionFromFen(currentNodeFen, headers.variant);
   const navigate = useNavigate();
 
   return (
@@ -250,6 +250,7 @@ function AnalysisPanel() {
                                       fen={rootFen}
                                       moves={moves}
                                       halfMoves={currentNodeHalfMoves}
+                                      variant={headers.variant}
                                       dragHandleProps={provided.dragHandleProps}
                                       orientation={headers.orientation || "white"}
                                     />

@@ -1,5 +1,6 @@
 import {
   Button,
+  Checkbox,
   Divider,
   Group,
   Modal,
@@ -10,9 +11,181 @@ import {
   Stack,
   Text,
 } from "@mantine/core";
-import { useEffect, useState } from "react";
+import { useAtom, useAtomValue } from "jotai";
+import { useEffect, useMemo, useState } from "react";
+import { enginesAtom, flipBoardAfterMoveAtom } from "@/state/atoms";
+import type { LocalEngine } from "@/utils/engines";
 
 export type TrainingLevelMode = "sparring" | "friend" | "handicap";
+export type TrainingSide = "white" | "black" | "random";
+export type TrainingOpponentType = "engine" | "human";
+
+interface MaterialHandicapOption {
+  value: string;
+  label: string;
+  group: string;
+  /** Squares removed from Black's starting side; automatically mirrored for White */
+  blackSquares: string[];
+}
+
+const MATERIAL_HANDICAPS: MaterialHandicapOption[] = [
+  { value: "none", label: "No material handicap", group: "Standard", blackSquares: [] },
+  { value: "pawn-f", label: "Pawn odds (f-pawn)", group: "Pawn Odds", blackSquares: ["f7"] },
+  {
+    value: "pawns-fg",
+    label: "Two pawns (f + g)",
+    group: "Pawn Odds",
+    blackSquares: ["f7", "g7"],
+  },
+  {
+    value: "pawns-ah",
+    label: "Wing pawns (a + h)",
+    group: "Pawn Odds",
+    blackSquares: ["a7", "h7"],
+  },
+  {
+    value: "no-pawns",
+    label: "No pawns",
+    group: "Pawn Odds",
+    blackSquares: ["a7", "b7", "c7", "d7", "e7", "f7", "g7", "h7"],
+  },
+  {
+    value: "knight-b",
+    label: "Knight odds (b-file)",
+    group: "Minor Piece Odds",
+    blackSquares: ["b8"],
+  },
+  {
+    value: "knight-g",
+    label: "Knight odds (g-file)",
+    group: "Minor Piece Odds",
+    blackSquares: ["g8"],
+  },
+  {
+    value: "bishop-c",
+    label: "Bishop odds (c-file)",
+    group: "Minor Piece Odds",
+    blackSquares: ["c8"],
+  },
+  {
+    value: "bishop-f",
+    label: "Bishop odds (f-file)",
+    group: "Minor Piece Odds",
+    blackSquares: ["f8"],
+  },
+  {
+    value: "two-knights",
+    label: "Two knights (b + g)",
+    group: "Minor Piece Odds",
+    blackSquares: ["b8", "g8"],
+  },
+  {
+    value: "no-minors",
+    label: "No minor pieces",
+    group: "Minor Piece Odds",
+    blackSquares: ["b8", "c8", "f8", "g8"],
+  },
+  {
+    value: "rook-a",
+    label: "Rook odds (a-file)",
+    group: "Major Piece Odds",
+    blackSquares: ["a8"],
+  },
+  {
+    value: "rook-h",
+    label: "Rook odds (h-file)",
+    group: "Major Piece Odds",
+    blackSquares: ["h8"],
+  },
+  {
+    value: "rook-pawn",
+    label: "Rook + pawn (a + f)",
+    group: "Major Piece Odds",
+    blackSquares: ["a8", "f7"],
+  },
+  {
+    value: "rook-knight",
+    label: "Rook + knight (a + b)",
+    group: "Major Piece Odds",
+    blackSquares: ["a8", "b8"],
+  },
+  {
+    value: "two-rooks",
+    label: "Two rooks (a + h)",
+    group: "Major Piece Odds",
+    blackSquares: ["a8", "h8"],
+  },
+  { value: "queen", label: "Queen odds (d-file)", group: "Major Piece Odds", blackSquares: ["d8"] },
+  {
+    value: "queen-rook",
+    label: "Queen + rook (d + a)",
+    group: "Major Piece Odds",
+    blackSquares: ["d8", "a8"],
+  },
+];
+
+function toWhiteSquare(blackSq: string): string {
+  const file = blackSq[0];
+  const rank = blackSq[1];
+  if (rank === "8") return `${file}1`;
+  if (rank === "7") return `${file}2`;
+  return blackSq;
+}
+
+function buildCombinedHandicapFen(whiteOdds: string, blackOdds: string): string | undefined {
+  if (whiteOdds === "none" && blackOdds === "none") return undefined;
+
+  const whiteOpt = MATERIAL_HANDICAPS.find((o) => o.value === whiteOdds);
+  const blackOpt = MATERIAL_HANDICAPS.find((o) => o.value === blackOdds);
+
+  const removed = new Set<string>([
+    ...(whiteOpt?.blackSquares.map(toWhiteSquare) ?? []),
+    ...(blackOpt?.blackSquares ?? []),
+  ]);
+
+  const initialRanks = [
+    ["r", "n", "b", "q", "k", "b", "n", "r"], // rank 8
+    ["p", "p", "p", "p", "p", "p", "p", "p"], // rank 7
+    ["", "", "", "", "", "", "", ""], // rank 6
+    ["", "", "", "", "", "", "", ""], // rank 5
+    ["", "", "", "", "", "", "", ""], // rank 4
+    ["", "", "", "", "", "", "", ""], // rank 3
+    ["P", "P", "P", "P", "P", "P", "P", "P"], // rank 2
+    ["R", "N", "B", "Q", "K", "B", "N", "R"], // rank 1
+  ];
+
+  const files = "abcdefgh";
+  const fenRanks = initialRanks.map((rank, rIdx) => {
+    const rankNum = 8 - rIdx;
+    let empty = 0;
+    let out = "";
+    for (let fIdx = 0; fIdx < 8; fIdx++) {
+      const sq = `${files[fIdx]}${rankNum}`;
+      const piece = removed.has(sq) ? "" : rank[fIdx];
+      if (!piece) {
+        empty += 1;
+      } else {
+        if (empty > 0) {
+          out += String(empty);
+          empty = 0;
+        }
+        out += piece;
+      }
+    }
+    if (empty > 0) out += String(empty);
+    return out;
+  });
+
+  const castling =
+    [
+      !removed.has("h1") ? "K" : "",
+      !removed.has("a1") ? "Q" : "",
+      !removed.has("h8") ? "k" : "",
+      !removed.has("a8") ? "q" : "",
+    ].join("") || "-";
+
+  return `${fenRanks.join("/")} w ${castling} - 0 1`;
+}
 
 const MODE_LABELS: Record<TrainingLevelMode, { title: string; desc: string }> = {
   sparring: {
@@ -29,161 +202,6 @@ const MODE_LABELS: Record<TrainingLevelMode, { title: string; desc: string }> = 
   },
 };
 
-const HANDICAP_PRESETS: {
-  value: string;
-  label: string;
-  group: string;
-  desc: string;
-  fen?: string;
-}[] = [
-  {
-    value: "none",
-    label: "No material odds",
-    group: "Standard",
-    desc: "Equal starting position — adjust Elo and search depth only.",
-  },
-  {
-    value: "pawn-f7",
-    label: "Pawn odds (f7)",
-    group: "Pawn Odds",
-    desc: "Black starts without the f7 pawn.",
-    fen: "rnbqkbnr/ppppp1pp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
-  },
-  {
-    value: "pawn-move-f7",
-    label: "Pawn and move (f7 + e4)",
-    group: "Pawn Odds",
-    desc: "Black drops f7 and White starts with e4 already played (White to move).",
-    fen: "rnbqkbnr/ppppp1pp/8/8/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 1",
-  },
-  {
-    value: "pawns-fg",
-    label: "Two pawns (f7 + g7)",
-    group: "Pawn Odds",
-    desc: "Black starts without both kingside pawns f7 and g7.",
-    fen: "rnbqkbnr/ppppp2p/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
-  },
-  {
-    value: "pawns-ah",
-    label: "Wing pawns (a7 + h7)",
-    group: "Pawn Odds",
-    desc: "Black starts without the a7 and h7 rook pawns.",
-    fen: "rnbqkbnr/1pppppp1/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
-  },
-  {
-    value: "knight-b8",
-    label: "Knight odds (b8)",
-    group: "Minor Piece Odds",
-    desc: "Black starts without the queenside knight.",
-    fen: "r1bqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
-  },
-  {
-    value: "knight-g8",
-    label: "Knight odds (g8)",
-    group: "Minor Piece Odds",
-    desc: "Black starts without the kingside knight.",
-    fen: "rnbqkb1r/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
-  },
-  {
-    value: "bishop-c8",
-    label: "Bishop odds (c8)",
-    group: "Minor Piece Odds",
-    desc: "Black starts without the light-squared bishop.",
-    fen: "rn1qkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
-  },
-  {
-    value: "bishop-f8",
-    label: "Bishop odds (f8)",
-    group: "Minor Piece Odds",
-    desc: "Black starts without the dark-squared bishop.",
-    fen: "rnbqk1nr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
-  },
-  {
-    value: "two-knights",
-    label: "Two knights (b8 + g8)",
-    group: "Minor Piece Odds",
-    desc: "Black starts without either knight.",
-    fen: "r1bqkb1r/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
-  },
-  {
-    value: "rook-a8",
-    label: "Rook odds (a8)",
-    group: "Major Piece Odds",
-    desc: "Black starts without the queenside rook (no queenside castling).",
-    fen: "1nbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQk - 0 1",
-  },
-  {
-    value: "rook-h8",
-    label: "Rook odds (h8)",
-    group: "Major Piece Odds",
-    desc: "Black starts without the kingside rook (no kingside castling).",
-    fen: "rnbqkbn1/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQq - 0 1",
-  },
-  {
-    value: "rook-pawn",
-    label: "Rook + pawn (a8 + f7)",
-    group: "Major Piece Odds",
-    desc: "Black drops the a8 rook and the f7 pawn.",
-    fen: "1nbqkbnr/ppppp1pp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQk - 0 1",
-  },
-  {
-    value: "rook-knight",
-    label: "Rook + knight (a8 + b8)",
-    group: "Major Piece Odds",
-    desc: "Black starts without the queenside rook and knight.",
-    fen: "2bqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQk - 0 1",
-  },
-  {
-    value: "two-rooks",
-    label: "Two rooks (a8 + h8)",
-    group: "Major Piece Odds",
-    desc: "Black starts without both rooks.",
-    fen: "1nbqkbn1/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQ - 0 1",
-  },
-  {
-    value: "queen",
-    label: "Queen odds (d8)",
-    group: "Major Piece Odds",
-    desc: "Black starts without the queen.",
-    fen: "rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
-  },
-  {
-    value: "queen-rook",
-    label: "Queen + rook (d8 + a8)",
-    group: "Major Piece Odds",
-    desc: "Black starts without the queen and queenside rook.",
-    fen: "1nb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQk - 0 1",
-  },
-  {
-    value: "extra-move",
-    label: "Extra move (e4, White to move)",
-    group: "Fun Challenges",
-    desc: "White opens with e4 already on the board and keeps the move.",
-    fen: "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 1",
-  },
-  {
-    value: "no-black-minors",
-    label: "No minor pieces for Black",
-    group: "Fun Challenges",
-    desc: "Black plays without bishops or knights.",
-    fen: "r2qk2r/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
-  },
-  {
-    value: "no-black-pawns",
-    label: "No pawns for Black",
-    group: "Fun Challenges",
-    desc: "Black starts with pieces only and zero pawns.",
-    fen: "rnbqkbnr/8/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
-  },
-  {
-    value: "pawns-vs-queen",
-    label: "8 pawns vs Queen & King",
-    group: "Fun Challenges",
-    desc: "White has a King and 8 pawns against Black's King and Queen.",
-    fen: "3qk3/8/8/8/8/8/PPPPPPPP/4K3 w - - 0 1",
-  },
-];
-
 export function TrainingLevelsModal({
   opened,
   initialMode = "sparring",
@@ -199,35 +217,71 @@ export function TrainingLevelsModal({
     depth: number;
     oddsFen?: string;
     label: string;
+    side: TrainingSide;
+    opponentType: TrainingOpponentType;
+    engine: LocalEngine | null;
   }) => void;
 }) {
+  const engines = useAtomValue(enginesAtom);
+  const [flipBoardAfterMove, setFlipBoardAfterMove] = useAtom(flipBoardAfterMoveAtom);
+  const localEngines = useMemo(
+    () => (engines ?? []).filter((e): e is LocalEngine => e.type === "local"),
+    [engines],
+  );
   const [mode, setMode] = useState<TrainingLevelMode>(initialMode);
   const [elo, setElo] = useState(1400);
   const [depth, setDepth] = useState(4);
-  const [odds, setOdds] = useState<string>("none");
+  const [whiteHandicap, setWhiteHandicap] = useState<string>("none");
+  const [blackHandicap, setBlackHandicap] = useState<string>("none");
+  const [side, setSide] = useState<TrainingSide>("white");
+  const [opponentType, setOpponentType] = useState<TrainingOpponentType>("engine");
+  const [engineId, setEngineId] = useState<string | null>(null);
 
   useEffect(() => {
     setMode(initialMode);
   }, [initialMode, opened]);
 
-  const selectedPreset =
-    HANDICAP_PRESETS.find((p) => p.value === odds) ?? HANDICAP_PRESETS[0];
+  useEffect(() => {
+    if (!opened) return;
+    if (engineId && localEngines.some((e) => e.id === engineId)) return;
+    const preferred = localEngines.find((e) => e.loaded) ?? localEngines[0] ?? null;
+    setEngineId(preferred?.id ?? null);
+  }, [opened, engineId, localEngines]);
 
-  const groupedSelectData = [
-    "Standard",
-    "Pawn Odds",
-    "Minor Piece Odds",
-    "Major Piece Odds",
-    "Fun Challenges",
-  ].map((group) => ({
-    group,
-    items: HANDICAP_PRESETS.filter((p) => p.group === group).map((p) => ({
-      value: p.value,
-      label: p.label,
-    })),
-  }));
+  const selectedEngine = localEngines.find((e) => e.id === engineId) ?? null;
+
+  const whiteHandicapOption =
+    MATERIAL_HANDICAPS.find((p) => p.value === whiteHandicap) ?? MATERIAL_HANDICAPS[0];
+  const blackHandicapOption =
+    MATERIAL_HANDICAPS.find((p) => p.value === blackHandicap) ?? MATERIAL_HANDICAPS[0];
+
+  const groupedSelectData = useMemo(
+    () =>
+      ["Standard", "Pawn Odds", "Minor Piece Odds", "Major Piece Odds"].map((group) => ({
+        group,
+        items: MATERIAL_HANDICAPS.filter((p) => p.group === group).map((p) => ({
+          value: p.value,
+          label: p.label,
+        })),
+      })),
+    [],
+  );
 
   const info = MODE_LABELS[mode];
+
+  const resolvedOddsFen =
+    mode === "handicap" ? buildCombinedHandicapFen(whiteHandicap, blackHandicap) : undefined;
+
+  const hasAnyHandicap = whiteHandicap !== "none" || blackHandicap !== "none";
+  const handicapSummary =
+    whiteHandicap === "none" && blackHandicap === "none"
+      ? "Equal starting position — adjust material odds for White, Black, or both."
+      : [
+          whiteHandicap !== "none" ? `White drops: ${whiteHandicapOption.label}` : null,
+          blackHandicap !== "none" ? `Black drops: ${blackHandicapOption.label}` : null,
+        ]
+          .filter(Boolean)
+          .join(" · ");
 
   return (
     <Modal
@@ -268,61 +322,139 @@ export function TrainingLevelsModal({
           style={{ background: "var(--ui-surface-subtle)" }}
         >
           <Stack gap="md">
-            <Stack gap={6}>
-              <Group justify="space-between" align="baseline">
+            <Group grow align="flex-end" gap="sm">
+              <Stack gap={4}>
                 <Text size="xs" fw={600}>
-                  Target Strength (UCI Elo)
+                  Play as
                 </Text>
-                <Text size="xs" fw={700} ff="monospace">
-                  {elo} Elo
+                <SegmentedControl
+                  fullWidth
+                  size="xs"
+                  radius="xs"
+                  value={side}
+                  onChange={(v) => setSide(v as TrainingSide)}
+                  data={[
+                    { label: "White", value: "white" },
+                    { label: "Black", value: "black" },
+                    { label: "Random", value: "random" },
+                  ]}
+                />
+              </Stack>
+              <Stack gap={4}>
+                <Text size="xs" fw={600}>
+                  Opponent
                 </Text>
-              </Group>
-              <Slider
-                size="sm"
-                min={800}
-                max={2600}
-                step={50}
-                value={elo}
-                onChange={setElo}
-                marks={[
-                  { value: 800, label: "800" },
-                  { value: 1400, label: "1400" },
-                  { value: 2000, label: "2000" },
-                  { value: 2600, label: "2600" },
-                ]}
-                styles={{ markLabel: { fontSize: 10, fontFamily: "var(--ui-mono)" } }}
+                <SegmentedControl
+                  fullWidth
+                  size="xs"
+                  radius="xs"
+                  value={opponentType}
+                  onChange={(v) => setOpponentType(v as TrainingOpponentType)}
+                  data={[
+                    { label: "Engine", value: "engine" },
+                    { label: "Human", value: "human" },
+                  ]}
+                />
+              </Stack>
+            </Group>
+
+            {opponentType === "engine" ? (
+              <>
+                <Select
+                  label="Opponent Engine"
+                  placeholder={localEngines.length > 0 ? "Select engine" : "No local engine"}
+                  size="xs"
+                  radius="xs"
+                  disabled={localEngines.length === 0}
+                  data={localEngines.map((e) => ({ value: e.id, label: e.name }))}
+                  value={engineId}
+                  onChange={setEngineId}
+                  nothingFoundMessage="No engines found"
+                />
+
+                {localEngines.length === 0 && (
+                  <Text size="11px" c="dimmed" mt={-6}>
+                    No local UCI engine configured yet. Add one in Engines to play against it.
+                  </Text>
+                )}
+
+                <Divider color="var(--ui-border-subtle)" />
+
+                <Stack gap={6}>
+                  <Group justify="space-between" align="baseline">
+                    <Text size="xs" fw={600}>
+                      Target Strength (UCI Elo)
+                    </Text>
+                    <Text size="xs" fw={700} ff="monospace">
+                      {elo} Elo
+                    </Text>
+                  </Group>
+                  <Slider
+                    size="sm"
+                    min={800}
+                    max={2600}
+                    step={50}
+                    value={elo}
+                    onChange={setElo}
+                    marks={[
+                      { value: 800, label: "800" },
+                      { value: 1400, label: "1400" },
+                      { value: 2000, label: "2000" },
+                      { value: 2600, label: "2600" },
+                    ]}
+                    styles={{ markLabel: { fontSize: 10, fontFamily: "var(--ui-mono)" } }}
+                  />
+                </Stack>
+
+                <Divider color="var(--ui-border-subtle)" mt={4} />
+
+                <Stack gap={6}>
+                  <Group justify="space-between" align="baseline">
+                    <Text size="xs" fw={600}>
+                      Search Depth Cap
+                    </Text>
+                    <Text size="xs" fw={700} ff="monospace">
+                      Depth {depth}
+                    </Text>
+                  </Group>
+                  <Slider size="sm" min={1} max={14} step={1} value={depth} onChange={setDepth} />
+                </Stack>
+              </>
+            ) : (
+              <Checkbox
+                size="xs"
+                label="Automatically flip the board after each turn in player vs. player games"
+                checked={flipBoardAfterMove}
+                onChange={(event) => setFlipBoardAfterMove(event.currentTarget.checked)}
               />
-            </Stack>
-
-            <Divider color="var(--ui-border-subtle)" mt={4} />
-
-            <Stack gap={6}>
-              <Group justify="space-between" align="baseline">
-                <Text size="xs" fw={600}>
-                  Search Depth Cap
-                </Text>
-                <Text size="xs" fw={700} ff="monospace">
-                  Depth {depth}
-                </Text>
-              </Group>
-              <Slider size="sm" min={1} max={14} step={1} value={depth} onChange={setDepth} />
-            </Stack>
+            )}
 
             {mode === "handicap" && (
               <>
                 <Divider color="var(--ui-border-subtle)" />
-                <Stack gap={4}>
-                  <Select
-                    label="Handicap / Material Odds Preset"
-                    size="xs"
-                    radius="xs"
-                    searchable
-                    data={groupedSelectData}
-                    value={odds}
-                    onChange={(v) => setOdds(v ?? "none")}
-                  />
+                <Stack gap={6}>
+                  <Group grow align="flex-start" gap="sm">
+                    <Select
+                      label="Material handicap for White"
+                      size="xs"
+                      radius="xs"
+                      searchable
+                      data={groupedSelectData}
+                      value={whiteHandicap}
+                      onChange={(v) => setWhiteHandicap(v ?? "none")}
+                    />
+                    <Select
+                      label="Material handicap for Black"
+                      size="xs"
+                      radius="xs"
+                      searchable
+                      data={groupedSelectData}
+                      value={blackHandicap}
+                      onChange={(v) => setBlackHandicap(v ?? "none")}
+                    />
+                  </Group>
                   <Text size="11px" c="dimmed">
-                    {selectedPreset.desc}
+                    {handicapSummary}
                   </Text>
                 </Stack>
               </>
@@ -338,15 +470,19 @@ export function TrainingLevelsModal({
             size="xs"
             radius="xs"
             onClick={() => {
+              const strengthSuffix = opponentType === "engine" ? ` (${elo})` : " (Human)";
               onStart({
                 mode,
                 elo,
                 depth,
-                oddsFen: mode === "handicap" ? selectedPreset.fen : undefined,
+                oddsFen: resolvedOddsFen,
+                side,
+                opponentType,
+                engine: opponentType === "engine" ? selectedEngine : null,
                 label:
-                  mode === "handicap" && selectedPreset.value !== "none"
-                    ? `${info.title}: ${selectedPreset.label} (${elo})`
-                    : `${info.title} (${elo})`,
+                  mode === "handicap" && hasAnyHandicap
+                    ? `${info.title}: W(${whiteHandicapOption.label}) / B(${blackHandicapOption.label})${strengthSuffix}`
+                    : `${info.title}${strengthSuffix}`,
               });
               onClose();
             }}

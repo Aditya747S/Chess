@@ -1,5 +1,6 @@
 import type { Color } from "chessops";
 import type { NormalizedGame, ScoreValue } from "@/bindings";
+import { type GameSpeed, gameSpeed } from "@/utils/datasetAnalysis";
 import { getAccuracy, getCPLoss, getWinChance, INITIAL_SCORE, normalizeScore } from "@/utils/score";
 
 export interface MoveQualityCounts {
@@ -9,6 +10,54 @@ export interface MoveQualityCounts {
   inaccuracy: number;
   mistake: number;
   blunder: number;
+  miss: number;
+}
+
+export interface SideRecord {
+  wins: number;
+  draws: number;
+  losses: number;
+}
+
+export interface TerminationStat {
+  key: string;
+  count: number;
+}
+
+export interface TimeManagementStats {
+  moves: number;
+  avgMoveSeconds: number;
+  fastMoves: number;
+  finalWhiteSec: number | null;
+  finalBlackSec: number | null;
+}
+
+export interface SpeedPerformance {
+  speed: GameSpeed;
+  record: SideRecord;
+}
+
+export interface MovePatterns {
+  captures: number;
+  checks: number;
+  mates: number;
+  castles: number;
+  promotions: number;
+}
+
+export interface FirstMoveStat {
+  move: string;
+  games: number;
+  wins: number;
+  draws: number;
+  losses: number;
+  scorePct: number;
+}
+
+export interface GameLengthStats {
+  avgPlies: number;
+  avgWinPlies: number | null;
+  avgLossPlies: number | null;
 }
 
 export type MoveQualityKey = keyof MoveQualityCounts;
@@ -78,6 +127,22 @@ export interface PlayerInsights {
   blackAcpl: number | null;
   moveCounts: MoveQualityCounts;
   phases: GamePhaseAccuracy;
+  whiteRecord: SideRecord;
+  blackRecord: SideRecord;
+  avgOpponentElo: number | null;
+  performanceRating: number | null;
+  longestWinStreak: number;
+  longestLossStreak: number;
+  /** Positive = current win streak, negative = current loss streak, 0 = draw or none. */
+  currentStreak: number;
+  terminations: TerminationStat[];
+  timeManagement: TimeManagementStats | null;
+  whitePerformance: number | null;
+  blackPerformance: number | null;
+  speedRecords: SpeedPerformance[];
+  movePatterns: MovePatterns;
+  firstMoves: FirstMoveStat[];
+  gameLength: GameLengthStats | null;
   openings: OpeningPerformance[];
   bestOpenings: OpeningPerformance[];
   worstOpenings: OpeningPerformance[];
@@ -90,11 +155,37 @@ export interface DetectedAccount {
   platform: "lichess" | "chesscom";
 }
 
+export function parseInsightsDate(date: string | null | undefined): number | null {
+  const match = date?.match(/^(\d{4})\.(\d{2})\.(\d{2})$/);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const ms = Date.UTC(year, month - 1, day);
+  const check = new Date(ms);
+  if (
+    check.getUTCFullYear() !== year ||
+    check.getUTCMonth() !== month - 1 ||
+    check.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return ms;
+}
+
+export function formatInsightsDate(ms: number): string {
+  const date = new Date(ms);
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getUTCFullYear()}.${pad(date.getUTCMonth() + 1)}.${pad(date.getUTCDate())}`;
+}
+
 interface ParsedPly {
   ply: number;
   color: Color;
+  san: string;
   evalAfter: ScoreValue | null;
   quality: MoveQualityKey | null;
+  clockSec: number | null;
 }
 
 interface PhaseAccumulator {
@@ -111,6 +202,7 @@ function emptyCounts(): MoveQualityCounts {
     inaccuracy: 0,
     mistake: 0,
     blunder: 0,
+    miss: 0,
   };
 }
 
@@ -182,6 +274,13 @@ function parseEvalTag(comment: string): ScoreValue | null {
   return { type: "cp", value: Math.round(pawns * 100) };
 }
 
+function parseClockTag(comment: string): number | null {
+  const match = comment.match(/\[%clk\s+(\d+):(\d{1,2}):(\d{1,2}(?:\.\d+)?)\]/i);
+  if (!match) return null;
+  const seconds = Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3]);
+  return Number.isFinite(seconds) ? seconds : null;
+}
+
 function isResultToken(token: string): boolean {
   return token === "1-0" || token === "0-1" || token === "1/2-1/2" || token === "*";
 }
@@ -223,6 +322,10 @@ export function parseMainlineAnnotations(movesPgn: string): ParsedPly[] {
         const parsedEval = parseEvalTag(comment);
         if (parsedEval) {
           lastMovePly.evalAfter = parsedEval;
+        }
+        const parsedClock = parseClockTag(comment);
+        if (parsedClock !== null) {
+          lastMovePly.clockSec = parsedClock;
         }
       }
       i = end === -1 ? len : end + 1;
@@ -303,12 +406,14 @@ export function parseMainlineAnnotations(movesPgn: string): ParsedPly[] {
 
     if (isResultToken(moveToken) || moveToken === "...") continue;
 
-    const { quality } = splitSanQuality(moveToken);
+    const { quality, san } = splitSanQuality(moveToken);
     const plyObj: ParsedPly = {
       ply: plies.length + 1,
       color: nextColor,
+      san,
       evalAfter: null,
       quality,
+      clockSec: null,
     };
     plies.push(plyObj);
     lastMovePly = plyObj;
@@ -350,7 +455,10 @@ function classifyByWinChanceDrop(
  * for both sides using real [%eval ...] tags and NAG annotations stored in `movesPgn`.
  */
 export function computeGameAccuracy(movesPgn: string): GameAccuracySummary {
-  const plies = parseMainlineAnnotations(movesPgn);
+  return computeGameAccuracyFromPlies(parseMainlineAnnotations(movesPgn));
+}
+
+function computeGameAccuracyFromPlies(plies: ParsedPly[]): GameAccuracySummary {
   const whiteCounts = emptyCounts();
   const blackCounts = emptyCounts();
   const whitePhasesAcc = emptyPhaseAccumulators();
@@ -401,7 +509,17 @@ export function computeGameAccuracy(movesPgn: string): GameAccuracySummary {
       phaseAcc.acplSum += cpLoss;
       phaseAcc.count += 1;
 
-      if (!moveQuality) {
+      const beforeWinChance = getWinChance(normalizeScore(evalBefore, ply.color));
+      const afterWinChance = getWinChance(normalizeScore(evalAfter, ply.color));
+      const canRelabel =
+        !moveQuality ||
+        moveQuality === "inaccuracy" ||
+        moveQuality === "mistake" ||
+        moveQuality === "blunder";
+      if (canRelabel && beforeWinChance >= 70 && afterWinChance < 50) {
+        // Chess.com-style "Miss": a winning position was thrown away.
+        moveQuality = "miss";
+      } else if (!moveQuality) {
         moveQuality = classifyByWinChanceDrop(evalBefore, evalAfter, ply.color);
       }
     }
@@ -530,6 +648,89 @@ function addPhaseSummary(target: PhaseAccumulator, source: PhaseAccuracy) {
   }
 }
 
+function emptySideRecord(): SideRecord {
+  return { wins: 0, draws: 0, losses: 0 };
+}
+
+function recordScorePct(record: SideRecord): number {
+  const decided = record.wins + record.draws + record.losses;
+  return decided > 0 ? round1(((record.wins + record.draws * 0.5) / decided) * 100) : 0;
+}
+
+/**
+ * Maps a platform termination string (Lichess `Termination`, Chess.com `Termination`,
+ * or Lichess `Status`) to a stable human-readable bucket.
+ */
+export function classifyTermination(game: NormalizedGame): string {
+  const raw = (
+    game.other?.Termination ??
+    game.other?.termination ??
+    game.other?.Status ??
+    ""
+  ).trim();
+  const text = raw.toLowerCase();
+  if (text.includes("time") || text.includes("forfeit")) return "Time forfeit";
+  if (text.includes("resign")) return "Resignation";
+  if (text.includes("mate")) return "Checkmate";
+  if (text.includes("abandon")) return "Abandoned";
+  if (text.includes("stalemate")) return "Stalemate";
+  if (text.includes("insufficient")) return "Insufficient material";
+  if (text.includes("repetition")) return "Repetition";
+  if (text.includes("agreement")) return "Draw agreement";
+  if (text.includes("fifty") || text.includes("50-move")) return "50-move rule";
+  if (text.includes("draw")) return "Draw";
+  if (text.includes("normal")) return "Normal finish";
+  if (game.result === "1/2-1/2") return "Draw";
+  if (game.result === "1-0" || game.result === "0-1") return "Decisive (unknown)";
+  return "Unknown";
+}
+
+/** FIDE-style performance rating from the opponent average and the player's score percentage. */
+export function computePerformanceRating(opponentAvgElo: number, scorePct: number): number {
+  const p = Math.min(0.999, Math.max(0.001, scorePct / 100));
+  const dp = Math.max(-800, Math.min(800, 400 * Math.log10(p / (1 - p))));
+  return Math.round(opponentAvgElo + dp);
+}
+
+function summarizeClockUsage(plies: ParsedPly[]): {
+  spentSum: number;
+  spentCount: number;
+  fastMoves: number;
+  finalWhiteSec: number | null;
+  finalBlackSec: number | null;
+} {
+  let whitePrev: number | null = null;
+  let blackPrev: number | null = null;
+  let finalWhiteSec: number | null = null;
+  let finalBlackSec: number | null = null;
+  let spentSum = 0;
+  let spentCount = 0;
+  let fastMoves = 0;
+
+  for (const ply of plies) {
+    if (ply.clockSec === null) continue;
+    if (ply.clockSec < 10) fastMoves += 1;
+    const prev = ply.color === "white" ? whitePrev : blackPrev;
+    if (prev !== null) {
+      // Increment is unknown, so a clock that grew is dropped rather than counted as negative.
+      const spent = prev - ply.clockSec;
+      if (spent >= 0 && spent < 600) {
+        spentSum += spent;
+        spentCount += 1;
+      }
+    }
+    if (ply.color === "white") {
+      whitePrev = ply.clockSec;
+      finalWhiteSec = ply.clockSec;
+    } else {
+      blackPrev = ply.clockSec;
+      finalBlackSec = ply.clockSec;
+    }
+  }
+
+  return { spentSum, spentCount, fastMoves, finalWhiteSec, finalBlackSec };
+}
+
 export function computePlayerInsights(
   games: NormalizedGame[],
   playerName: string,
@@ -552,6 +753,42 @@ export function computePlayerInsights(
   let blackAccSum = 0;
   let whiteAcplSum = 0;
   let blackAcplSum = 0;
+
+  const whiteRecord = emptySideRecord();
+  const blackRecord = emptySideRecord();
+  const outcomesChronological: ("win" | "draw" | "loss")[] = [];
+  const terminationMap = new Map<string, number>();
+  let opponentEloSum = 0;
+  let opponentEloCount = 0;
+  let timeSpentSum = 0;
+  let timeMoveCount = 0;
+  let timeFastMoves = 0;
+  let finalWhiteSum = 0;
+  let finalWhiteCount = 0;
+  let finalBlackSum = 0;
+  let finalBlackCount = 0;
+  const speedMap = new Map<GameSpeed, SideRecord>();
+  const firstMoveMap = new Map<
+    string,
+    { games: number; wins: number; draws: number; losses: number }
+  >();
+  const movePatterns: MovePatterns = {
+    captures: 0,
+    checks: 0,
+    mates: 0,
+    castles: 0,
+    promotions: 0,
+  };
+  let lengthSum = 0;
+  let lengthCount = 0;
+  let winPlySum = 0;
+  let winPlyCount = 0;
+  let lossPlySum = 0;
+  let lossPlyCount = 0;
+  let whiteOppSum = 0;
+  let whiteOppCount = 0;
+  let blackOppSum = 0;
+  let blackOppCount = 0;
 
   interface OpeningAcc {
     key: string;
@@ -588,7 +825,42 @@ export function computePlayerInsights(
     else if (outcome === "draw") draws += 1;
     else if (outcome === "loss") losses += 1;
 
-    const summary = computeGameAccuracy(game.moves);
+    if (outcome) {
+      outcomesChronological.push(outcome);
+      const record = isWhite ? whiteRecord : blackRecord;
+      if (outcome === "win") record.wins += 1;
+      else if (outcome === "draw") record.draws += 1;
+      else record.losses += 1;
+
+      const speed = gameSpeed(game);
+      let speedRecord = speedMap.get(speed);
+      if (!speedRecord) {
+        speedRecord = emptySideRecord();
+        speedMap.set(speed, speedRecord);
+      }
+      if (outcome === "win") speedRecord.wins += 1;
+      else if (outcome === "draw") speedRecord.draws += 1;
+      else speedRecord.losses += 1;
+    }
+
+    const opponentElo = isWhite ? game.black_elo : game.white_elo;
+    if (opponentElo && opponentElo > 0) {
+      opponentEloSum += opponentElo;
+      opponentEloCount += 1;
+      if (isWhite) {
+        whiteOppSum += opponentElo;
+        whiteOppCount += 1;
+      } else {
+        blackOppSum += opponentElo;
+        blackOppCount += 1;
+      }
+    }
+
+    const termination = classifyTermination(game);
+    terminationMap.set(termination, (terminationMap.get(termination) ?? 0) + 1);
+
+    const plies = parseMainlineAnnotations(game.moves);
+    const summary = computeGameAccuracyFromPlies(plies);
     const sideAccuracy = color === "white" ? summary.whiteAccuracy : summary.blackAccuracy;
     const sideAcpl = color === "white" ? summary.whiteAcpl : summary.blackAcpl;
     const sideCounts = color === "white" ? summary.whiteCounts : summary.blackCounts;
@@ -600,6 +872,58 @@ export function computePlayerInsights(
     moveCounts.inaccuracy += sideCounts.inaccuracy;
     moveCounts.mistake += sideCounts.mistake;
     moveCounts.blunder += sideCounts.blunder;
+    moveCounts.miss += sideCounts.miss;
+
+    const clock = summarizeClockUsage(plies);
+    timeSpentSum += clock.spentSum;
+    timeMoveCount += clock.spentCount;
+    timeFastMoves += clock.fastMoves;
+    if (clock.finalWhiteSec !== null) {
+      finalWhiteSum += clock.finalWhiteSec;
+      finalWhiteCount += 1;
+    }
+    if (clock.finalBlackSec !== null) {
+      finalBlackSum += clock.finalBlackSec;
+      finalBlackCount += 1;
+    }
+
+    const gameLength = game.ply_count ?? plies.length;
+    if (gameLength > 0) {
+      lengthSum += gameLength;
+      lengthCount += 1;
+      if (outcome === "win") {
+        winPlySum += gameLength;
+        winPlyCount += 1;
+      } else if (outcome === "loss") {
+        lossPlySum += gameLength;
+        lossPlyCount += 1;
+      }
+    }
+
+    for (const ply of plies) {
+      if (ply.color !== color) continue;
+      const san = ply.san;
+      if (san.includes("x")) movePatterns.captures += 1;
+      if (san.endsWith("#")) movePatterns.mates += 1;
+      else if (san.endsWith("+")) movePatterns.checks += 1;
+      if (san.startsWith("O-O")) movePatterns.castles += 1;
+      if (san.includes("=")) movePatterns.promotions += 1;
+    }
+
+    const firstPly = plies.find((ply) => ply.color === color);
+    if (firstPly) {
+      const entry = firstMoveMap.get(firstPly.san) ?? {
+        games: 0,
+        wins: 0,
+        draws: 0,
+        losses: 0,
+      };
+      entry.games += 1;
+      if (outcome === "win") entry.wins += 1;
+      else if (outcome === "draw") entry.draws += 1;
+      else if (outcome === "loss") entry.losses += 1;
+      firstMoveMap.set(firstPly.san, entry);
+    }
 
     const isAnalyzed = sideAccuracy !== null && sideAcpl !== null;
     if (isAnalyzed) {
@@ -669,6 +993,100 @@ export function computePlayerInsights(
     whiteAnalyzedGames > 0 ? round1(whiteAcplSum / whiteAnalyzedGames) : null;
   const blackAcpl =
     blackAnalyzedGames > 0 ? round1(blackAcplSum / blackAnalyzedGames) : null;
+
+  const avgOpponentElo =
+    opponentEloCount > 0 ? Math.round(opponentEloSum / opponentEloCount) : null;
+  const performanceRating =
+    avgOpponentElo !== null && decided > 0
+      ? computePerformanceRating(avgOpponentElo, scorePct)
+      : null;
+
+  let longestWinStreak = 0;
+  let longestLossStreak = 0;
+  let streakRun = 0;
+  for (const outcome of [...outcomesChronological].reverse()) {
+    if (outcome === "win") {
+      streakRun = streakRun > 0 ? streakRun + 1 : 1;
+      longestWinStreak = Math.max(longestWinStreak, streakRun);
+    } else if (outcome === "loss") {
+      streakRun = streakRun < 0 ? streakRun - 1 : -1;
+      longestLossStreak = Math.max(longestLossStreak, -streakRun);
+    } else {
+      streakRun = 0;
+    }
+  }
+  let currentStreak = 0;
+  for (let i = outcomesChronological.length - 1; i >= 0; i -= 1) {
+    const outcome = outcomesChronological[i];
+    if (outcome === "draw") break;
+    if (currentStreak === 0) currentStreak = outcome === "win" ? 1 : -1;
+    else if (currentStreak > 0 && outcome === "win") currentStreak += 1;
+    else if (currentStreak < 0 && outcome === "loss") currentStreak -= 1;
+    else break;
+  }
+
+  const terminations: TerminationStat[] = Array.from(terminationMap.entries())
+    .map(([key, count]) => ({ key, count }))
+    .sort((a, b) => b.count - a.count || a.key.localeCompare(b.key));
+
+  const timeManagement: TimeManagementStats | null =
+    timeMoveCount > 0
+      ? {
+          moves: timeMoveCount,
+          avgMoveSeconds: round1(timeSpentSum / timeMoveCount),
+          fastMoves: timeFastMoves,
+          finalWhiteSec: finalWhiteCount > 0 ? Math.round(finalWhiteSum / finalWhiteCount) : null,
+          finalBlackSec: finalBlackCount > 0 ? Math.round(finalBlackSum / finalBlackCount) : null,
+        }
+      : null;
+
+  const whitePerformance =
+    whiteOppCount > 0 && whiteRecord.wins + whiteRecord.draws + whiteRecord.losses > 0
+      ? computePerformanceRating(
+          Math.round(whiteOppSum / whiteOppCount),
+          recordScorePct(whiteRecord),
+        )
+      : null;
+  const blackPerformance =
+    blackOppCount > 0 && blackRecord.wins + blackRecord.draws + blackRecord.losses > 0
+      ? computePerformanceRating(
+          Math.round(blackOppSum / blackOppCount),
+          recordScorePct(blackRecord),
+        )
+      : null;
+
+  const speedRecords: SpeedPerformance[] = Array.from(speedMap.entries())
+    .map(([speed, record]) => ({ speed, record }))
+    .sort(
+      (a, b) =>
+        b.record.wins +
+          b.record.draws +
+          b.record.losses -
+          (a.record.wins + a.record.draws + a.record.losses) || a.speed.localeCompare(b.speed),
+    );
+
+  const firstMoves: FirstMoveStat[] = Array.from(firstMoveMap.entries())
+    .map(([move, entry]) => {
+      const decided = entry.wins + entry.draws + entry.losses;
+      return {
+        move,
+        games: entry.games,
+        wins: entry.wins,
+        draws: entry.draws,
+        losses: entry.losses,
+        scorePct: decided > 0 ? round1(((entry.wins + entry.draws * 0.5) / decided) * 100) : 0,
+      };
+    })
+    .sort((a, b) => b.games - a.games || b.scorePct - a.scorePct);
+
+  const lengthStats: GameLengthStats | null =
+    lengthCount > 0
+      ? {
+          avgPlies: Math.round(lengthSum / lengthCount),
+          avgWinPlies: winPlyCount > 0 ? Math.round(winPlySum / winPlyCount) : null,
+          avgLossPlies: lossPlyCount > 0 ? Math.round(lossPlySum / lossPlyCount) : null,
+        }
+      : null;
 
   const phases: GamePhaseAccuracy = {
     opening: finalizePhase(phaseAcc.opening),
@@ -768,6 +1186,21 @@ export function computePlayerInsights(
     if (mistakesPerGame >= 2.5) {
       weaknesses.push(`High mistake rate (${mistakesPerGame} per analyzed game, ${moveCounts.mistake} total).`);
     }
+    const missesPerGame = round1(moveCounts.miss / analyzedGames);
+    if (missesPerGame >= 0.5) {
+      weaknesses.push(
+        `Missed winning chances (${missesPerGame} per analyzed game, ${moveCounts.miss} total).`,
+      );
+    }
+  }
+
+  if (timeManagement && timeManagement.moves > 0) {
+    const fastShare = timeManagement.fastMoves / timeManagement.moves;
+    if (fastShare > 0.1) {
+      weaknesses.push(
+        `Often short on time (${timeManagement.fastMoves} moves played under 10 seconds).`,
+      );
+    }
   }
 
   if (moveCounts.brilliant > 0) {
@@ -806,6 +1239,21 @@ export function computePlayerInsights(
     blackAcpl,
     moveCounts,
     phases,
+    whiteRecord,
+    blackRecord,
+    avgOpponentElo,
+    performanceRating,
+    longestWinStreak,
+    longestLossStreak,
+    currentStreak,
+    terminations,
+    timeManagement,
+    whitePerformance,
+    blackPerformance,
+    speedRecords,
+    movePatterns,
+    firstMoves,
+    gameLength: lengthStats,
     openings,
     bestOpenings,
     worstOpenings,

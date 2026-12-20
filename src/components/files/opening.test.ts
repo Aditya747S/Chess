@@ -60,4 +60,18 @@ describe("opening repertoire deck builder", () => {
     expect(synced.removed).toBe(0);
     expect(synced.positions.length).toBe(initial.length);
   });
+
+  test("drills only positions at or below the Start path", () => {
+    const tree = makeNode("start-fen", 0, null, [
+      makeNode("after-e4", 1, "e4", [
+        makeNode("after-e5", 2, "e5", [makeNode("after-nf3", 3, "Nf3")]),
+      ]),
+      makeNode("after-d4", 1, "d4", [
+        makeNode("after-d5", 2, "d5", [makeNode("after-nc3", 3, "Nc3")]),
+      ]),
+    ]);
+
+    const cards = buildFromTree(tree, "both", [1]);
+    expect(cards.map((c) => c.fen)).toEqual(["after-d5"]);
+  });
 });

@@ -2,8 +2,8 @@ import { Group, Center, Text } from "@mantine/core";
 import { useDebouncedValue, useHotkeys } from "@mantine/hooks";
 import { useNavigate } from "@tanstack/react-router";
 import { useAtom, useSetAtom } from "jotai";
-import { DataTable } from "mantine-datatable";
-import { useContext } from "react";
+import { DataTable, type DataTableColumn } from "mantine-datatable";
+import { useContext, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import useSWR from "swr";
 import { useStore } from "zustand";
@@ -45,6 +45,104 @@ function GameTable() {
 
   const games = data?.data ?? [];
   const count = data?.count;
+  const accuracyByGame = useMemo(() => {
+    const accuracies = new Map<number, ReturnType<typeof computeGameAccuracy>>();
+    for (const game of games) {
+      accuracies.set(game.id, computeGameAccuracy(game.moves));
+    }
+    return accuracies;
+  }, [games]);
+  const columns = useMemo<DataTableColumn<NormalizedGame>[]>(
+    () => [
+      {
+        accessor: "white",
+        noWrap: true,
+        render: ({ white, white_elo }) => (
+          <div>
+            <Text size="sm" fw={500}>
+              {white}
+            </Text>
+            <Text size="xs" c="dimmed">
+              {white_elo === 0 ? "Unrated" : white_elo}
+            </Text>
+          </div>
+        ),
+      },
+      {
+        accessor: "black",
+        noWrap: true,
+        render: ({ black, black_elo }) => (
+          <div>
+            <Text size="sm" fw={500}>
+              {black}
+            </Text>
+            <Text size="xs" c="dimmed">
+              {black_elo === 0 ? "Unrated" : black_elo}
+            </Text>
+          </div>
+        ),
+      },
+      { accessor: "date", sortable: true },
+      {
+        accessor: "result",
+        render: ({ result }) => result?.replaceAll("1/2", "½"),
+      },
+      {
+        accessor: "accuracy",
+        title: "Accuracy",
+        noWrap: true,
+        render: (game) => {
+          const acc = accuracyByGame.get(game.id);
+          if (!acc || (acc.whiteAccuracy === null && acc.blackAccuracy === null)) {
+            return (
+              <Text size="xs" c="dimmed">
+                —
+              </Text>
+            );
+          }
+          const colorFor = (v: number | null) =>
+            v === null
+              ? "dimmed"
+              : v >= 85
+                ? "teal"
+                : v >= 75
+                  ? "blue"
+                  : v >= 60
+                    ? "orange"
+                    : "red";
+          return (
+            <Group gap={6} wrap="nowrap">
+              <Text
+                size="xs"
+                fw={600}
+                ff="monospace"
+                c={colorFor(acc.whiteAccuracy)}
+                style={{ fontVariantNumeric: "tabular-nums" }}
+              >
+                W {acc.whiteAccuracy !== null ? `${acc.whiteAccuracy.toFixed(1)}%` : "—"}
+              </Text>
+              <Text size="xs" c="dimmed">
+                /
+              </Text>
+              <Text
+                size="xs"
+                fw={600}
+                ff="monospace"
+                c={colorFor(acc.blackAccuracy)}
+                style={{ fontVariantNumeric: "tabular-nums" }}
+              >
+                B {acc.blackAccuracy !== null ? `${acc.blackAccuracy.toFixed(1)}%` : "—"}
+              </Text>
+            </Group>
+          );
+        },
+      },
+      { accessor: "event", noWrap: true },
+      { accessor: "ply_count", title: "Plies", sortable: true },
+      { accessor: "site", noWrap: true },
+    ],
+    [accuracyByGame],
+  );
   const collection = useGameCollection(
     file,
     query,
@@ -123,94 +221,7 @@ function GameTable() {
             });
             void navigate({ to: "/" });
           }}
-          columns={[
-            {
-              accessor: "white",
-              noWrap: true,
-              render: ({ white, white_elo }) => (
-                <div>
-                  <Text size="sm" fw={500}>
-                    {white}
-                  </Text>
-                  <Text size="xs" c="dimmed">
-                    {white_elo === 0 ? "Unrated" : white_elo}
-                  </Text>
-                </div>
-              ),
-            },
-            {
-              accessor: "black",
-              noWrap: true,
-              render: ({ black, black_elo }) => (
-                <div>
-                  <Text size="sm" fw={500}>
-                    {black}
-                  </Text>
-                  <Text size="xs" c="dimmed">
-                    {black_elo === 0 ? "Unrated" : black_elo}
-                  </Text>
-                </div>
-              ),
-            },
-            { accessor: "date", sortable: true },
-            {
-              accessor: "result",
-              render: ({ result }) => result?.replaceAll("1/2", "½"),
-            },
-            {
-              accessor: "accuracy",
-              title: "Accuracy",
-              noWrap: true,
-              render: ({ moves }) => {
-                const acc = computeGameAccuracy(moves);
-                if (acc.whiteAccuracy === null && acc.blackAccuracy === null) {
-                  return (
-                    <Text size="xs" c="dimmed">
-                      —
-                    </Text>
-                  );
-                }
-                const colorFor = (v: number | null) =>
-                  v === null
-                    ? "dimmed"
-                    : v >= 85
-                      ? "teal"
-                      : v >= 75
-                        ? "blue"
-                        : v >= 60
-                          ? "orange"
-                          : "red";
-                return (
-                  <Group gap={6} wrap="nowrap">
-                    <Text
-                      size="xs"
-                      fw={600}
-                      ff="monospace"
-                      c={colorFor(acc.whiteAccuracy)}
-                      style={{ fontVariantNumeric: "tabular-nums" }}
-                    >
-                      W {acc.whiteAccuracy !== null ? `${acc.whiteAccuracy.toFixed(1)}%` : "—"}
-                    </Text>
-                    <Text size="xs" c="dimmed">
-                      /
-                    </Text>
-                    <Text
-                      size="xs"
-                      fw={600}
-                      ff="monospace"
-                      c={colorFor(acc.blackAccuracy)}
-                      style={{ fontVariantNumeric: "tabular-nums" }}
-                    >
-                      B {acc.blackAccuracy !== null ? `${acc.blackAccuracy.toFixed(1)}%` : "—"}
-                    </Text>
-                  </Group>
-                );
-              },
-            },
-            { accessor: "event", noWrap: true },
-            { accessor: "ply_count", title: "Plies", sortable: true },
-            { accessor: "site", noWrap: true },
-          ]}
+          columns={columns}
           rowClassName={(_, i) => (i === selectedGame ? classes.selected : "")}
           noRecordsText={
             error

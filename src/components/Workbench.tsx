@@ -115,11 +115,10 @@ import {
 } from "@/state/workbench";
 import { commands } from "@/bindings";
 import BoardsPage from "@/components/tabs/BoardsPage";
-import { ANTICHESS_INITIAL_FEN } from "@/utils/antichess";
-import { generateChess960Fen } from "@/utils/chess960";
 import { dispatchHotkey } from "@/utils/hotkeys";
 import { createTab, genID } from "@/utils/tabs";
 import { defaultTree } from "@/utils/treeReducer";
+import { headerName, type VariantKey, variantInfo, VARIANTS } from "@/utils/variants";
 import {
   createTournamentRun,
   getCurrentTournamentGame,
@@ -396,23 +395,6 @@ function TitleBar({
                   }
                 >
                   Print Scoresheet
-                </Menu.Item>
-                <Menu.Divider />
-                <Menu.Item
-                  leftSection={<IconSettings size={15} />}
-                  onClick={() =>
-                    window.dispatchEvent(new CustomEvent("ag-print", { detail: "pageSetup" }))
-                  }
-                >
-                  Page Setup
-                </Menu.Item>
-                <Menu.Item
-                  leftSection={<IconPrinter size={15} />}
-                  onClick={() =>
-                    window.dispatchEvent(new CustomEvent("ag-print", { detail: "printerSetup" }))
-                  }
-                >
-                  Printer Setup
                 </Menu.Item>
               </Menu.Sub.Dropdown>
             </Menu.Sub>
@@ -972,48 +954,29 @@ function Ribbon({
                   icon: IconSettings,
                   onClick: report("Game Setup", () => onOpenGameSetup(null)),
                 },
-                {
-                  label: "Chess 960",
-                  icon: IconArrowsExchange,
+                ...VARIANTS.filter((variant) => variant.key !== "standard").map((variant) => ({
+                  label: variant.label,
+                  icon: IconChess,
                   onClick: async () => {
-                    const fen = generateChess960Fen();
-                    const id = genID();
-                    sessionStorage.setItem(
-                      id,
-                      JSON.stringify({ version: 0, state: defaultTree(fen, "Chess960") }),
-                    );
-                    await createTab({
-                      id,
-                      tab: { name: "Chess 960", type: "play" },
-                      setTabs: setOpenTabs,
-                      setActiveTab: setActiveTabId,
-                    });
-                    navigate({ to: "/" });
-                    setLastAction("New Chess 960 game (UCI_Chess960 enabled)");
-                  },
-                },
-                {
-                  label: "Giveaway Chess",
-                  icon: IconPuzzle,
-                  onClick: async () => {
+                    const fen = variant.startFen();
                     const id = genID();
                     sessionStorage.setItem(
                       id,
                       JSON.stringify({
                         version: 0,
-                        state: defaultTree(ANTICHESS_INITIAL_FEN, "Antichess"),
+                        state: defaultTree(fen, headerName(variant)),
                       }),
                     );
                     await createTab({
                       id,
-                      tab: { name: "Giveaway Chess", type: "play" },
+                      tab: { name: variant.label, type: "play" },
                       setTabs: setOpenTabs,
                       setActiveTab: setActiveTabId,
                     });
                     navigate({ to: "/" });
-                    setLastAction("New Giveaway Chess (Antichess) game");
+                    setLastAction(`New ${variant.label} game`);
                   },
-                },
+                })),
               ],
             },
             {
@@ -1516,7 +1479,7 @@ function Ribbon({
               onClick: () => setExplainMovesOpen((v) => !v),
             },
             {
-              label: "Assisted Calc",
+              label: "Assisted Calculation",
               icon: IconTargetArrow,
               iconColor: "#15803d",
               active: assistedCalcOpen,
@@ -2350,7 +2313,7 @@ function Workbench({
   showTitleBar,
   onOpenFile,
   onAbout,
-  onToggleFullscreen,
+  onToggleFullscreen: _onToggleFullscreen,
 }: {
   children: ReactNode;
   showTitleBar: boolean;
@@ -2370,31 +2333,47 @@ function Workbench({
     setClockStyle("vertical");
     setFullscreenBoardMode(true);
     navigate({ to: "/" });
+    if (IS_TAURI) {
+      try {
+        void getCurrentWindow()
+          .setFullscreen(true)
+          .catch(() => {});
+      } catch {
+        // ignore if compositor rejects fullscreen
+      }
+      return;
+    }
     try {
       if (typeof document !== "undefined" && !document.fullscreenElement) {
         void document.documentElement.requestFullscreen?.().catch(() => {});
-      } else {
-        onToggleFullscreen();
       }
     } catch {
-      onToggleFullscreen();
+      // ignore if fullscreen API is unavailable
     }
-  }, [clockStyle, navigate, onToggleFullscreen, setClockStyle, setFullscreenBoardMode, setSavedClockStyle]);
+  }, [clockStyle, navigate, setClockStyle, setFullscreenBoardMode, setSavedClockStyle]);
 
   const exitFullscreenBoard = useCallback(() => {
     setFullscreenBoardMode(false);
     setClockStyle((current) => savedClockStyle ?? current);
     setSavedClockStyle(null);
+    if (IS_TAURI) {
+      try {
+        void getCurrentWindow()
+          .setFullscreen(false)
+          .catch(() => {});
+      } catch {
+        // ignore if compositor rejects exiting fullscreen
+      }
+      return;
+    }
     try {
       if (typeof document !== "undefined" && document.fullscreenElement) {
         void document.exitFullscreen?.().catch(() => {});
-      } else {
-        onToggleFullscreen();
       }
     } catch {
-      // ignore if native fullscreen wasn't active
+      // ignore if browser fullscreen wasn't active
     }
-  }, [onToggleFullscreen, savedClockStyle, setClockStyle, setFullscreenBoardMode, setSavedClockStyle]);
+  }, [savedClockStyle, setClockStyle, setFullscreenBoardMode, setSavedClockStyle]);
 
   const toggleFullscreenBoard = useCallback(() => {
     if (fullscreenBoardMode) exitFullscreenBoard();
@@ -2412,17 +2391,21 @@ function Workbench({
       }
     };
     const onFsChange = () => {
-      if (fullscreenBoardMode && !document.fullscreenElement) {
+      if (!IS_TAURI && fullscreenBoardMode && !document.fullscreenElement) {
         setFullscreenBoardMode(false);
         setClockStyle((current) => savedClockStyle ?? current);
         setSavedClockStyle(null);
       }
     };
     window.addEventListener("keydown", onKeyDown);
-    document.addEventListener("fullscreenchange", onFsChange);
+    if (!IS_TAURI) {
+      document.addEventListener("fullscreenchange", onFsChange);
+    }
     return () => {
       window.removeEventListener("keydown", onKeyDown);
-      document.removeEventListener("fullscreenchange", onFsChange);
+      if (!IS_TAURI) {
+        document.removeEventListener("fullscreenchange", onFsChange);
+      }
     };
   }, [
     exitFullscreenBoard,
@@ -2588,6 +2571,7 @@ function Workbench({
   const [lastPlayedGame, setLastPlayedGame] = useState<{
     players: { white: OpponentSettings; black: OpponentSettings };
     mode: "blitz" | "long" | "custom";
+    variant: VariantKey;
   } | null>(null);
   const openGameSetup = useCallback((preset: "blitz" | "long" | null = null) => {
     setSetupPreset(preset);
@@ -2601,18 +2585,27 @@ function Workbench({
     (
       players: { white: OpponentSettings; black: OpponentSettings },
       mode: "blitz" | "long" | "custom",
+      variant: VariantKey = "standard",
     ) => {
-      setLastPlayedGame({ players, mode });
+      setLastPlayedGame({ players, mode, variant });
+      const info = variantInfo(variant);
+      const variantStartFen = variant === "standard" ? undefined : info.startFen();
       // Reserve the new tab id so only that play tab consumes the setup, never an old one.
       const tabId = crypto.randomUUID();
       setSelectedTimeMode(mode);
-      setPendingGameStart({ id: Date.now(), tab: tabId, players });
+      setPendingGameStart({
+        id: Date.now(),
+        tab: tabId,
+        players,
+        initialFen: variantStartFen,
+        variant: variant === "standard" ? undefined : headerName(info),
+      });
       closeGameSetup();
       setCustomTimeOpen(false);
       void (async () => {
         await createTab({
           id: tabId,
-          tab: { name: "New Game", type: "play" },
+          tab: { name: variant === "standard" ? "New Game" : info.label, type: "play" },
           setTabs,
           setActiveTab,
         });
@@ -2622,10 +2615,11 @@ function Workbench({
     [closeGameSetup, navigate, setActiveTab, setPendingGameStart, setTabs],
   );
   const onGameSetupStart = useCallback(
-    (players: { white: OpponentSettings; black: OpponentSettings }) => {
+    (players: { white: OpponentSettings; black: OpponentSettings }, variant: VariantKey) => {
       startGameWithPlayers(
         players,
         setupPreset === "long" ? "long" : setupPreset === "blitz" ? "blitz" : "custom",
+        variant,
       );
     },
     [setupPreset, startGameWithPlayers],
@@ -2638,7 +2632,7 @@ function Workbench({
   );
   const onNewGame = useCallback(() => {
     if (lastPlayedGame) {
-      startGameWithPlayers(lastPlayedGame.players, lastPlayedGame.mode);
+      startGameWithPlayers(lastPlayedGame.players, lastPlayedGame.mode, lastPlayedGame.variant);
       return;
     }
     void newTab("play", "New Game");
@@ -3056,12 +3050,32 @@ function Workbench({
         opened={levelsOpen}
         initialMode={levelsMode}
         onClose={() => setLevelsOpen(false)}
-        onStart={async ({ label, oddsFen }) => {
+        onStart={async ({ label, oddsFen, side, opponentType, engine, depth, elo }) => {
           const id = genID();
           const tree = defaultTree(oddsFen);
+          const resolvedSide: "white" | "black" =
+            side === "random" ? (Math.random() < 0.5 ? "white" : "black") : side;
+          const isHumanOpponent = opponentType === "human";
           tree.headers = {
             ...tree.headers,
             event: label,
+            white:
+              resolvedSide === "white"
+                ? isHumanOpponent
+                  ? "White"
+                  : "You"
+                : isHumanOpponent
+                  ? "White"
+                  : (engine?.name ?? "Engine"),
+            black:
+              resolvedSide === "black"
+                ? isHumanOpponent
+                  ? "Black"
+                  : "You"
+                : isHumanOpponent
+                  ? "Black"
+                  : (engine?.name ?? "Engine"),
+            orientation: resolvedSide,
           };
           sessionStorage.setItem(id, JSON.stringify({ version: 0, state: tree }));
           await createTab({
@@ -3070,7 +3084,58 @@ function Workbench({
             setTabs,
             setActiveTab,
           });
-          setStatusAction(`Started ${label}`);
+          if (isHumanOpponent) {
+            setPendingGameStart({
+              id: Date.now() + Math.random(),
+              tab: id,
+              initialFen: oddsFen,
+              players: {
+                white: { type: "human", name: "White" },
+                black: { type: "human", name: "Black" },
+              },
+            });
+          } else if (engine) {
+            const baseOptions = engine.settings ? [...engine.settings] : [];
+            const hasLimitStrength = baseOptions.some((o) => o.name === "UCI_LimitStrength");
+            const hasElo = baseOptions.some((o) => o.name === "UCI_Elo");
+            const engineSettings = baseOptions.map((o) => {
+              if (o.name === "UCI_LimitStrength") return { ...o, value: true };
+              if (o.name === "UCI_Elo") return { ...o, value: elo };
+              return o;
+            });
+            if (!hasLimitStrength) {
+              engineSettings.push({ name: "UCI_LimitStrength", value: true });
+            }
+            if (!hasElo) {
+              engineSettings.push({ name: "UCI_Elo", value: elo });
+            }
+            const humanPlayer = {
+              type: "human" as const,
+              name: "You",
+            };
+            const enginePlayer = {
+              type: "engine" as const,
+              engine,
+              go: { t: "Depth" as const, c: depth },
+              engineSettings,
+            };
+            setPendingGameStart({
+              id: Date.now() + Math.random(),
+              tab: id,
+              initialFen: oddsFen,
+              players:
+                resolvedSide === "white"
+                  ? { white: humanPlayer, black: enginePlayer }
+                  : { white: enginePlayer, black: humanPlayer },
+            });
+          }
+          setStatusAction(
+            isHumanOpponent
+              ? `Started ${label}`
+              : engine
+                ? `Started ${label} vs ${engine.name} as ${resolvedSide}`
+                : `Started ${label}`,
+          );
           navigate({ to: "/" });
         }}
       />

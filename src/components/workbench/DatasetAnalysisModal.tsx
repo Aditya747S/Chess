@@ -1,13 +1,10 @@
 import {
-  Alert,
-  Badge,
   Button,
   Checkbox,
-  Divider,
   Group,
+  Loader,
   Modal,
   NumberInput,
-  Paper,
   Progress,
   SegmentedControl,
   Select,
@@ -19,42 +16,94 @@ import { notifications } from "@mantine/notifications";
 import {
   IconAlertTriangle,
   IconClock,
-  IconCpu,
   IconDatabase,
   IconPlayerPlay,
   IconPlayerStop,
-  IconShieldCheck,
 } from "@tabler/icons-react";
 import { useAtom, useAtomValue } from "jotai";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { mutate } from "swr";
-import { commands, type NormalizedGame } from "@/bindings";
+import { commands, events } from "@/bindings";
 import { enginesAtom } from "@/state/atoms";
 import { datasetAnalysisOpenAtom } from "@/state/workbench";
 import { parsePGN } from "@/utils/chess";
 import {
   buildEngineUciOptions,
+  type DatasetBucket,
+  type DatasetFilters,
   type DatasetGoMode,
+  datasetBucketKey,
+  datasetBucketsIncludeVariants,
   detectSystemResources,
   estimateDatasetAnalysisTime,
   extractMainlineUcisFromRoot,
   formatDuration,
   formatRam,
+  type GameSpeed,
+  gameVariantName,
+  GAME_SPEEDS,
   injectAnalysisIntoGamePgn,
   isGameAnalyzed,
+  matchesDatasetFilters,
+  streamDatasetGames,
+  summarizeDatasetBuckets,
   type SystemResources,
   validateAnalysisResources,
 } from "@/utils/datasetAnalysis";
-import { getDatabases, query_games } from "@/utils/db";
-import type { LocalEngine } from "@/utils/engines";
+import { getDatabases } from "@/utils/db";
+import { engineSupportsVariants, type LocalEngine } from "@/utils/engines";
+import { rulesFromVariant } from "@/utils/variants";
+import classes from "./DatasetAnalysisModal.module.css";
 
 interface ScannedDataset {
   file: string;
   title: string;
-  totalGames: number;
-  alreadyAnalyzed: number;
-  avgPlies: number;
-  games: NormalizedGame[];
+  buckets: Map<string, DatasetBucket>;
+}
+
+function Section({
+  title,
+  aside,
+  children,
+}: {
+  title: string;
+  aside?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <section className={classes.section}>
+      <div className={classes.sectionHead}>
+        <h3 className={classes.sectionTitle}>{title}</h3>
+        {aside}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function Meter({
+  label,
+  value,
+  detail,
+  tone,
+}: {
+  label: string;
+  value: number;
+  detail: string;
+  tone: "ok" | "warn" | "danger";
+}) {
+  const color = tone === "danger" ? "red" : tone === "warn" ? "orange" : "blue";
+  return (
+    <div className={classes.meter}>
+      <div className={classes.meterHead}>
+        <span className={classes.meterLabel}>{label}</span>
+        <span className={classes.meterDetail} data-tone={tone}>
+          {detail}
+        </span>
+      </div>
+      <Progress value={Math.min(100, value)} color={color} size="xs" />
+    </div>
+  );
 }
 
 export function DatasetAnalysisModal() {
@@ -80,6 +129,7 @@ export function DatasetAnalysisModal() {
   const [selectedDb, setSelectedDb] = useState<string>("");
   const [scanned, setScanned] = useState<ScannedDataset | null>(null);
   const [scanning, setScanning] = useState(false);
+  const [scanProgress, setScanProgress] = useState(0);
 
   const [engineId, setEngineId] = useState<string>("");
   const [goType, setGoType] = useState<"Time" | "Depth">("Time");
@@ -89,8 +139,19 @@ export function DatasetAnalysisModal() {
   const [parallelAnalyses, setParallelAnalyses] = useState<number>(2);
   const [skipAlreadyAnalyzed, setSkipAlreadyAnalyzed] = useState<boolean>(true);
   const [annotateVariations, setAnnotateVariations] = useState<boolean>(true);
+  const [variantScope, setVariantScope] = useState<DatasetFilters["variants"]>("all");
+  const [speedFilters, setSpeedFilters] = useState<GameSpeed[]>([]);
+  const filters = useMemo<DatasetFilters>(
+    () => ({ variants: variantScope, speeds: speedFilters }),
+    [variantScope, speedFilters],
+  );
+  const filtered = useMemo(
+    () => (scanned ? summarizeDatasetBuckets(scanned.buckets, filters) : null),
+    [scanned, filters],
+  );
 
   const [running, setRunning] = useState(false);
+  const [activeWork, setActiveWork] = useState(0);
   const [progress, setProgress] = useState({
     total: 0,
     completed: 0,
@@ -101,7 +162,14 @@ export function DatasetAnalysisModal() {
   });
   const cancelRef = useRef(false);
   const activeJobIdsRef = useRef<Set<string>>(new Set());
+  const activeProgressRef = useRef<Map<string, number>>(new Map());
   const timerRef = useRef<number | null>(null);
+
+  const sumActiveProgress = () => {
+    let sum = 0;
+    for (const value of activeProgressRef.current.values()) sum += value;
+    return sum;
+  };
 
   useEffect(() => {
     if (!opened) return;
@@ -116,7 +184,7 @@ export function DatasetAnalysisModal() {
           .filter((d) => d.type === "success")
           .map((d) => ({
             value: d.file,
-            label: `${d.title} (${d.game_count.toLocaleString()} games)`,
+            label: d.title,
             gameCount: d.game_count,
           }));
         setDatabases(mapped);
@@ -142,50 +210,44 @@ export function DatasetAnalysisModal() {
     }
     let cancelled = false;
     setScanning(true);
+    setScanProgress(0);
     const dbMeta = databases.find((d) => d.value === selectedDb);
-    const pageSize = 500;
+    const expectedTotal = dbMeta?.gameCount ?? 0;
 
     (async () => {
       try {
-        const allGames: NormalizedGame[] = [];
-        let page = 1;
-        let total = dbMeta?.gameCount ?? 0;
-
+        let seen = 0;
+        let lastPct = -1;
+        const buckets = new Map<string, DatasetBucket>();
+        const games = streamDatasetGames(selectedDb);
         while (true) {
-          const res = await query_games(selectedDb, {
-            options: {
-              page,
-              pageSize,
-              skipCount: page > 1,
-              sort: "id",
-              direction: "asc",
-            },
-          });
-          if (cancelled) return;
-          if (page === 1 && res.count !== null) total = res.count;
-          allGames.push(...res.data);
-          if (res.data.length < pageSize || allGames.length >= total) break;
-          page += 1;
+          const next = await games.next();
+          if (cancelled) {
+            void games.return(undefined);
+            return;
+          }
+          if (next.done) break;
+          const game = next.value;
+          seen += 1;
+          const key = datasetBucketKey(game);
+          const bucket = buckets.get(key) ?? { games: 0, analyzed: 0, plies: 0 };
+          bucket.games += 1;
+          if (isGameAnalyzed(game.moves)) bucket.analyzed += 1;
+          bucket.plies += game.ply_count ?? 70;
+          buckets.set(key, bucket);
+          const pct =
+            expectedTotal > 0 ? Math.min(100, Math.floor((seen / expectedTotal) * 100)) : 0;
+          if (pct !== lastPct) {
+            lastPct = pct;
+            setScanProgress(pct);
+          }
         }
-
-        let alreadyAnalyzed = 0;
-        let totalPlies = 0;
-        for (const g of allGames) {
-          if (isGameAnalyzed(g.moves)) alreadyAnalyzed += 1;
-          totalPlies += g.ply_count ?? 70;
-        }
-        const avgPlies = allGames.length > 0 ? Math.round(totalPlies / allGames.length) : 70;
-
-        if (!cancelled) {
-          setScanned({
-            file: selectedDb,
-            title: dbMeta?.label ?? selectedDb,
-            totalGames: allGames.length,
-            alreadyAnalyzed,
-            avgPlies: Math.max(10, avgPlies),
-            games: allGames,
-          });
-        }
+        if (cancelled) return;
+        setScanned({
+          file: selectedDb,
+          title: dbMeta?.label ?? selectedDb,
+          buckets,
+        });
       } catch {
         if (!cancelled) setScanned(null);
       } finally {
@@ -216,31 +278,38 @@ export function DatasetAnalysisModal() {
   );
 
   const gamesToAnalyzeCount = useMemo(() => {
-    if (!scanned) return 0;
+    if (!filtered) return 0;
     return skipAlreadyAnalyzed
-      ? Math.max(0, scanned.totalGames - scanned.alreadyAnalyzed)
-      : scanned.totalGames;
-  }, [scanned, skipAlreadyAnalyzed]);
+      ? Math.max(0, filtered.totalGames - filtered.alreadyAnalyzed)
+      : filtered.totalGames;
+  }, [filtered, skipAlreadyAnalyzed]);
 
   const estimate = useMemo(
     () =>
       estimateDatasetAnalysisTime(
         gamesToAnalyzeCount,
-        scanned?.avgPlies ?? 70,
+        filtered?.avgPlies ?? 70,
         goMode,
         parallelAnalyses,
         coresPerAnalysis,
       ),
-    [gamesToAnalyzeCount, scanned?.avgPlies, goMode, parallelAnalyses, coresPerAnalysis],
+    [gamesToAnalyzeCount, filtered?.avgPlies, goMode, parallelAnalyses, coresPerAnalysis],
   );
 
   const selectedEngine = localEngines.find((e) => e.id === engineId);
+  const needsVariantEngine = useMemo(
+    () => (scanned ? datasetBucketsIncludeVariants(scanned.buckets, filters) : false),
+    [scanned, filters],
+  );
+  const engineCannotAnalyzeVariants =
+    needsVariantEngine && Boolean(selectedEngine) && !engineSupportsVariants(selectedEngine);
   const canStart =
     !running &&
     !scanning &&
     Boolean(scanned) &&
     gamesToAnalyzeCount > 0 &&
     Boolean(selectedEngine) &&
+    !engineCannotAnalyzeVariants &&
     feasibility.ok;
 
   const stopAnalysis = () => {
@@ -256,30 +325,36 @@ export function DatasetAnalysisModal() {
     };
   }, []);
 
-  const startBatchAnalysis = async () => {
-    if (!scanned || !selectedEngine || !feasibility.ok) return;
+  useEffect(() => {
+    if (!running) return;
+    const unlisten = events.progressEvent.listen(({ payload }) => {
+      if (!activeJobIdsRef.current.has(payload.id)) return;
+      activeProgressRef.current.set(
+        payload.id,
+        payload.finished ? 1 : Math.min(1, Math.max(0, payload.progress / 100)),
+      );
+      setActiveWork(sumActiveProgress());
+    });
+    return () => {
+      unlisten.then((f) => f());
+    };
+  }, [running]);
 
-    const queue = scanned.games.filter((g) => !(skipAlreadyAnalyzed && isGameAnalyzed(g.moves)));
-    const skippedCount = scanned.games.length - queue.length;
-    if (queue.length === 0) {
-      notifications.show({
-        title: "Nothing to analyze",
-        message: "All games in this dataset already have stored engine evaluations.",
-        color: "teal",
-      });
-      return;
-    }
+  const startBatchAnalysis = async () => {
+    if (!scanned || !selectedEngine || !feasibility.ok || engineCannotAnalyzeVariants) return;
 
     cancelRef.current = false;
     activeJobIdsRef.current.clear();
+    activeProgressRef.current.clear();
+    setActiveWork(0);
     const startMs = Date.now();
     setRunning(true);
     setProgress({
-      total: queue.length,
+      total: filtered?.totalGames ?? 0,
       completed: 0,
-      skipped: skippedCount,
+      skipped: 0,
       failed: 0,
-      currentLabel: "Starting workers...",
+      currentLabel: "Starting workers…",
       elapsedSec: 0,
     });
 
@@ -293,13 +368,12 @@ export function DatasetAnalysisModal() {
       ramPerAnalysisMb,
     );
 
-    let nextIndex = 0;
     let completed = 0;
-    let newlyAnalyzed = 0;
-    let skipped = skippedCount;
+    let skipped = 0;
     let failed = 0;
+    const analyzedBuckets = new Map<string, number>();
 
-    const workerCount = Math.min(Math.max(1, Math.floor(parallelAnalyses)), queue.length);
+    const workerCount = Math.max(1, Math.floor(parallelAnalyses));
     // Serialize only the fast DB write step while keeping engine analysis fully parallel.
     let activeWriteTail: Promise<unknown> = Promise.resolve();
     const safeEnqueueWrite = <T,>(fn: () => Promise<T>): Promise<T> => {
@@ -311,24 +385,31 @@ export function DatasetAnalysisModal() {
       return next;
     };
 
+    const games = streamDatasetGames(scanned.file, (game) => matchesDatasetFilters(game, filters));
+
     const runWorker = async (workerId: number) => {
       while (!cancelRef.current) {
-        const idx = nextIndex++;
-        if (idx >= queue.length) break;
+        const next = await games.next();
+        if (next.done || cancelRef.current) break;
+        const game = next.value;
 
-        const game = queue[idx];
+        if (skipAlreadyAnalyzed && isGameAnalyzed(game.moves)) {
+          skipped += 1;
+          setProgress((prev) => ({ ...prev, skipped }));
+          continue;
+        }
+
         const jobId = `dataset_${workerId}_${game.id}_${Date.now()}`;
-        const label = `${game.white || "?"} vs ${game.black || "?"} (#${game.id})`;
+        const label = `${game.white || "?"} vs ${game.black || "?"}`;
 
         setProgress((prev) => ({ ...prev, currentLabel: label }));
         activeJobIdsRef.current.add(jobId);
 
         try {
-          const parsed = await parsePGN(game.moves, game.fen);
+          const parsed = await parsePGN(game.moves, game.fen, gameVariantName(game));
           const ucis = extractMainlineUcisFromRoot(parsed.root);
           if (ucis.length === 0) {
             skipped += 1;
-            setProgress((prev) => ({ ...prev, skipped }));
             continue;
           }
 
@@ -343,7 +424,13 @@ export function DatasetAnalysisModal() {
               reversed: true,
               moves: ucis,
             },
-            uciOptions,
+            (() => {
+              const rules = rulesFromVariant(gameVariantName(game));
+              return [
+                ...uciOptions.filter((o) => o.name.toLowerCase() !== "uci_variant"),
+                ...(rules === "chess" ? [] : [{ name: "UCI_Variant", value: rules }]),
+              ];
+            })(),
           );
 
           if (cancelRef.current) break;
@@ -357,7 +444,8 @@ export function DatasetAnalysisModal() {
             );
             if (writeRes.status === "ok") {
               completed += 1;
-              if (!isGameAnalyzed(game.moves)) newlyAnalyzed += 1;
+              const key = datasetBucketKey(game);
+              analyzedBuckets.set(key, (analyzedBuckets.get(key) ?? 0) + 1);
             } else {
               failed += 1;
             }
@@ -365,10 +453,12 @@ export function DatasetAnalysisModal() {
             failed += 1;
           }
         } catch {
-          failed += 1;
+          if (!cancelRef.current) failed += 1;
         } finally {
           activeJobIdsRef.current.delete(jobId);
-          setProgress((prev) => ({ ...prev, completed, failed }));
+          activeProgressRef.current.delete(jobId);
+          setActiveWork(sumActiveProgress());
+          setProgress((prev) => ({ ...prev, completed, failed, skipped }));
         }
       }
     };
@@ -381,30 +471,55 @@ export function DatasetAnalysisModal() {
         timerRef.current = null;
       }
       setRunning(false);
+      setActiveWork(0);
+      activeProgressRef.current.clear();
       // Revalidate database table & Insights SWR caches so newly saved accuracy shows immediately.
       void mutate(
-        (key) => Array.isArray(key) && (key[0] === "games" || key[0] === "database-insights-games") && key[1] === scanned.file,
+        (key) =>
+          Array.isArray(key) &&
+          (key[0] === "games" || key[0] === "database-insights-games") &&
+          key[1] === scanned.file,
       );
-      setScanned((prev) =>
-        prev
-          ? {
-              ...prev,
-              alreadyAnalyzed: Math.min(prev.totalGames, prev.alreadyAnalyzed + newlyAnalyzed),
-            }
-          : prev,
-      );
+      setScanned((prev) => {
+        if (!prev) return prev;
+        const buckets = new Map(prev.buckets);
+        for (const [key, count] of analyzedBuckets) {
+          const bucket = buckets.get(key) ?? { games: 0, analyzed: 0, plies: 0 };
+          buckets.set(key, {
+            ...bucket,
+            analyzed: Math.min(bucket.games, bucket.analyzed + count),
+          });
+        }
+        return { ...prev, buckets };
+      });
       notifications.show({
         title: cancelRef.current ? "Dataset analysis cancelled" : "Dataset analysis complete",
         message: `Saved ${completed} analyzed game${completed === 1 ? "" : "s"}${
           failed > 0 ? `, ${failed} failed` : ""
-        }. Existing & completed analyses remain saved permanently in the database.`,
+        }. Completed analyses remain saved in the database.`,
         color: cancelRef.current ? "yellow" : "green",
       });
     }
   };
 
+  const processed = progress.completed + progress.failed + progress.skipped;
   const progressPct =
-    progress.total > 0 ? Math.round(((progress.completed + progress.failed) / progress.total) * 100) : 0;
+    progress.total > 0
+      ? Math.min(100, Math.round(((processed + activeWork) / progress.total) * 100))
+      : 0;
+
+  const cpuTone =
+    feasibility.totalCoresRequested > resources.cpuCores
+      ? "danger"
+      : feasibility.cpuUtilizationPct >= 100
+        ? "warn"
+        : "ok";
+  const ramTone =
+    feasibility.totalRamRequestedMb > resources.usableRamMb
+      ? "danger"
+      : feasibility.ramUtilizationPct > 75
+        ? "warn"
+        : "ok";
 
   return (
     <Modal
@@ -416,103 +531,128 @@ export function DatasetAnalysisModal() {
       closeOnClickOutside={!running}
       closeOnEscape={!running}
       title={
-        <Group gap="xs">
-          <IconDatabase size={18} />
-          <Text fw={700}>Analyze Entire Dataset</Text>
-          {resources.source === "tauri" ? (
-            <Badge size="xs" variant="light" color="blue">
-              {resources.cpuCores} cores · {formatRam(resources.totalRamMb)} RAM
-            </Badge>
-          ) : (
-            <Badge size="xs" variant="light" color="gray">
-              Browser est. {resources.cpuCores} cores · {formatRam(resources.totalRamMb)} RAM
-            </Badge>
-          )}
+        <Group gap={8}>
+          <IconDatabase size={17} />
+          <Text fw={600} size="sm">
+            Analyze Dataset
+          </Text>
         </Group>
       }
-      size="lg"
+      size={680}
+      centered
+      classNames={{ body: classes.body }}
     >
-      <Stack gap="sm">
-        {/* Dataset & Engine Selection */}
-        <SimpleGrid cols={2} spacing="sm">
-          <Select
-            label="Dataset / Database"
-            placeholder={
-              databases.length === 0 ? "No local databases found" : "Select database"
-            }
-            data={databases}
-            value={selectedDb || null}
-            onChange={(v) => setSelectedDb(v ?? "")}
-            disabled={running}
-          />
-          <Select
-            label="Analysis Engine"
-            placeholder={
-              localEngines.length === 0 ? "Add a local engine first" : "Select engine"
-            }
-            data={localEngines.map((e) => ({ value: e.id, label: e.name }))}
-            value={engineId || null}
-            onChange={(v) => setEngineId(v ?? "")}
-            disabled={running}
-          />
-        </SimpleGrid>
+      <div className={classes.content}>
+        <Section title="Source">
+          <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
+            <Select
+              label="Dataset"
+              placeholder={
+                databases.length === 0 ? "No local databases found" : "Select database"
+              }
+              data={databases}
+              value={selectedDb || null}
+              onChange={(v) => setSelectedDb(v ?? "")}
+              disabled={running}
+              size="xs"
+              radius="xs"
+            />
+            <Select
+              label="Analysis engine"
+              placeholder={
+                localEngines.length === 0 ? "Add a local engine first" : "Select engine"
+              }
+              data={localEngines.map((e) => ({ value: e.id, label: e.name }))}
+              value={engineId || null}
+              onChange={(v) => setEngineId(v ?? "")}
+              disabled={running}
+              size="xs"
+              radius="xs"
+            />
+          </SimpleGrid>
+          <div className={classes.summaryLine}>
+            {scanned && filtered ? (
+              <>
+                <span>
+                  <b>{filtered.totalGames.toLocaleString()}</b> games
+                </span>
+                <span className={classes.dot} />
+                <span>
+                  <b>{filtered.alreadyAnalyzed.toLocaleString()}</b> already analyzed
+                </span>
+                <span className={classes.dot} />
+                <span>
+                  <b>{gamesToAnalyzeCount.toLocaleString()}</b> to analyze
+                </span>
+                <span className={classes.dot} />
+                <span>~{filtered.avgPlies} plies/game</span>
+              </>
+            ) : scanning ? (
+              <>
+                <Loader size={12} />
+                <span>Scanning games… {scanProgress}%</span>
+              </>
+            ) : (
+              <span>
+                {databases.length === 0
+                  ? "Local databases are only available in the desktop app."
+                  : "Select a database to scan its games."}
+              </span>
+            )}
+          </div>
+          {engineCannotAnalyzeVariants && (
+            <div className={classes.issue} data-tone="error">
+              <IconAlertTriangle size={13} />
+              <span>
+                The selected games include variants. Choose Fairy-Stockfish (or another engine
+                with UCI_Variant support) to analyze them.
+              </span>
+            </div>
+          )}
+        </Section>
 
-        {/* Dataset Summary */}
-        {scanned ? (
-          <Paper withBorder p="xs" radius="md">
-            <Group justify="space-between" wrap="wrap" gap="xs">
-              <Group gap="md">
-                <div>
-                  <Text size="10px" c="dimmed" tt="uppercase" fw={600}>
-                    Total Games
-                  </Text>
-                  <Text size="sm" fw={700}>
-                    {scanned.totalGames.toLocaleString()}
-                  </Text>
-                </div>
-                <div>
-                  <Text size="10px" c="dimmed" tt="uppercase" fw={600}>
-                    Already Analyzed
-                  </Text>
-                  <Text size="sm" fw={700} c="teal">
-                    {scanned.alreadyAnalyzed.toLocaleString()}
-                  </Text>
-                </div>
-                <div>
-                  <Text size="10px" c="dimmed" tt="uppercase" fw={600}>
-                    To Analyze
-                  </Text>
-                  <Text size="sm" fw={700} c="blue">
-                    {gamesToAnalyzeCount.toLocaleString()}
-                  </Text>
-                </div>
-                <div>
-                  <Text size="10px" c="dimmed" tt="uppercase" fw={600}>
-                    Avg Plies / Game
-                  </Text>
-                  <Text size="sm" fw={700}>
-                    {scanned.avgPlies}
-                  </Text>
-                </div>
-              </Group>
+        <Section
+          title="Games to include"
+          aside={
+            <span className={classes.sectionAside}>
+              Filters update counts without rescanning
+            </span>
+          }
+        >
+          <SegmentedControl
+            fullWidth
+            size="xs"
+            value={variantScope}
+            onChange={(value) =>
+              setVariantScope((value as DatasetFilters["variants"] | null) ?? "all")
+            }
+            disabled={running}
+            data={[
+              { value: "all", label: "All variants" },
+              { value: "standard", label: "Standard only" },
+              { value: "variants", label: "Variants only" },
+            ]}
+          />
+          <Checkbox.Group
+            value={speedFilters}
+            onChange={(value) => setSpeedFilters(value as GameSpeed[])}
+          >
+            <Group gap="md">
+              {GAME_SPEEDS.map((speed) => (
+                <Checkbox
+                  key={speed.value}
+                  value={speed.value}
+                  label={speed.label}
+                  size="xs"
+                  disabled={running}
+                />
+              ))}
             </Group>
-          </Paper>
-        ) : (
-          <Alert color="blue" variant="light" icon={<IconDatabase size={16} />}>
-            {scanning
-              ? "Scanning dataset games and checking existing evaluations..."
-              : databases.length === 0
-                ? "Local databases and UCI engines are only accessible in the desktop app. Resource validation and time estimates still work live below."
-                : "Select a database to inspect how many games need analysis."}
-          </Alert>
-        )}
+          </Checkbox.Group>
+        </Section>
 
-        {/* Depth / Time Control */}
-        <Group align="flex-end" gap="sm">
-          <Stack gap={4} style={{ flex: 1 }}>
-            <Text size="xs" fw={600}>
-              Analysis Mode
-            </Text>
+        <Section title="Search budget">
+          <Group align="flex-end" gap="sm" wrap="nowrap">
             <SegmentedControl
               size="xs"
               value={goType}
@@ -523,253 +663,188 @@ export function DatasetAnalysisModal() {
               }}
               disabled={running}
               data={[
-                { value: "Time", label: "Time per move (ms)" },
-                { value: "Depth", label: "Fixed Depth" },
+                { value: "Time", label: "Time / move" },
+                { value: "Depth", label: "Fixed depth" },
               ]}
+              style={{ flex: 1 }}
+            />
+            <NumberInput
+              label={goType === "Depth" ? "Depth (plies)" : "Time / move (ms)"}
+              value={goValue}
+              onChange={(v) => setGoValue(Number(v) || (goType === "Depth" ? 14 : 300))}
+              min={goType === "Depth" ? 1 : 50}
+              max={goType === "Depth" ? 40 : 60000}
+              step={goType === "Depth" ? 1 : 50}
+              w={150}
+              size="xs"
+              radius="xs"
+              disabled={running}
+            />
+          </Group>
+        </Section>
+
+        <Section
+          title="Resources"
+          aside={
+            <span className={classes.sectionAside}>
+              {resources.cpuCores} cores · {formatRam(resources.totalRamMb)} RAM
+              {resources.source === "browser" ? " (estimated)" : ""}
+            </span>
+          }
+        >
+          <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="sm">
+            <NumberInput
+              label="Cores / analysis"
+              description="UCI Threads"
+              value={coresPerAnalysis}
+              onChange={(v) => setCoresPerAnalysis(Math.max(1, Number(v) || 1))}
+              min={1}
+              max={Math.max(1, resources.cpuCores * 2)}
+              size="xs"
+              radius="xs"
+              disabled={running}
+            />
+            <NumberInput
+              label="Hash / analysis"
+              description="MB of RAM"
+              value={ramPerAnalysisMb}
+              onChange={(v) => setRamPerAnalysisMb(Math.max(16, Number(v) || 16))}
+              min={16}
+              max={65536}
+              step={64}
+              size="xs"
+              radius="xs"
+              disabled={running}
+            />
+            <NumberInput
+              label="Parallel analyses"
+              description="Concurrent engines"
+              value={parallelAnalyses}
+              onChange={(v) => setParallelAnalyses(Math.max(1, Number(v) || 1))}
+              min={1}
+              max={Math.max(1, resources.cpuCores * 2)}
+              size="xs"
+              radius="xs"
+              disabled={running}
+            />
+          </SimpleGrid>
+          <div className={classes.meters}>
+            <Meter
+              label="CPU"
+              value={feasibility.cpuUtilizationPct}
+              detail={`${feasibility.totalCoresRequested} / ${resources.cpuCores} cores (${feasibility.cpuUtilizationPct}%)`}
+              tone={cpuTone}
+            />
+            <Meter
+              label="Memory"
+              value={feasibility.ramUtilizationPct}
+              detail={`${formatRam(feasibility.totalRamRequestedMb)} / ${formatRam(resources.usableRamMb)} usable (${feasibility.ramUtilizationPct}%)`}
+              tone={ramTone}
+            />
+          </div>
+          {feasibility.errors.map((err) => (
+            <div key={err} className={classes.issue} data-tone="error">
+              <IconAlertTriangle size={13} />
+              <span>{err}</span>
+            </div>
+          ))}
+          {feasibility.ok &&
+            feasibility.warnings.map((warn) => (
+              <div key={warn} className={classes.issue} data-tone="warn">
+                <IconAlertTriangle size={13} />
+                <span>{warn}</span>
+              </div>
+            ))}
+        </Section>
+
+        <Section title="Output">
+          <Stack gap={6}>
+            <Checkbox
+              size="xs"
+              label="Skip already analyzed games"
+              checked={skipAlreadyAnalyzed}
+              onChange={(e) => setSkipAlreadyAnalyzed(e.currentTarget.checked)}
+              disabled={running}
+            />
+            <Checkbox
+              size="xs"
+              label="Save best-move variations for mistakes and blunders"
+              checked={annotateVariations}
+              onChange={(e) => setAnnotateVariations(e.currentTarget.checked)}
+              disabled={running}
             />
           </Stack>
-          <NumberInput
-            label={goType === "Depth" ? "Depth (plies)" : "Time / move (ms)"}
-            value={goValue}
-            onChange={(v) => setGoValue(Number(v) || (goType === "Depth" ? 14 : 300))}
-            min={goType === "Depth" ? 1 : 50}
-            max={goType === "Depth" ? 40 : 60000}
-            step={goType === "Depth" ? 1 : 50}
-            w={160}
-            disabled={running}
-          />
-        </Group>
-
-        <Divider label="Hardware Allocation & Parallelism" labelPosition="left" />
-
-        <SimpleGrid cols={3} spacing="sm">
-          <NumberInput
-            label="Cores / analysis"
-            description="UCI Threads"
-            value={coresPerAnalysis}
-            onChange={(v) => setCoresPerAnalysis(Math.max(1, Number(v) || 1))}
-            min={1}
-            max={Math.max(1, resources.cpuCores * 2)}
-            disabled={running}
-          />
-          <NumberInput
-            label="RAM / analysis (MB)"
-            description="UCI Hash table"
-            value={ramPerAnalysisMb}
-            onChange={(v) => setRamPerAnalysisMb(Math.max(16, Number(v) || 16))}
-            min={16}
-            max={65536}
-            step={64}
-            disabled={running}
-          />
-          <NumberInput
-            label="Parallel analyses"
-            description="Concurrent engines"
-            value={parallelAnalyses}
-            onChange={(v) => setParallelAnalyses(Math.max(1, Number(v) || 1))}
-            min={1}
-            max={Math.max(1, resources.cpuCores * 2)}
-            disabled={running}
-          />
-        </SimpleGrid>
-
-        {/* Live Resource Feasibility Meters */}
-        <Paper withBorder p="xs" radius="md">
-          <Stack gap={6}>
-            <div>
-              <Group justify="space-between" mb={2}>
-                <Group gap={5}>
-                  <IconCpu size={14} />
-                  <Text size="xs" fw={600}>
-                    Total CPU Cores
-                  </Text>
-                </Group>
-                <Text
-                  size="xs"
-                  fw={600}
-                  c={
-                    feasibility.totalCoresRequested > resources.cpuCores
-                      ? "red"
-                      : feasibility.cpuUtilizationPct >= 100
-                        ? "orange"
-                        : "teal"
-                  }
-                >
-                  {feasibility.totalCoresRequested} / {resources.cpuCores} cores (
-                  {feasibility.cpuUtilizationPct}%)
-                </Text>
-              </Group>
-              <Progress
-                value={Math.min(100, feasibility.cpuUtilizationPct)}
-                color={
-                  feasibility.totalCoresRequested > resources.cpuCores
-                    ? "red"
-                    : feasibility.cpuUtilizationPct >= 100
-                      ? "orange"
-                      : "blue"
-                }
-                size="sm"
-              />
-            </div>
-
-            <div>
-              <Group justify="space-between" mb={2}>
-                <Text size="xs" fw={600}>
-                  Total RAM (Hash)
-                </Text>
-                <Text
-                  size="xs"
-                  fw={600}
-                  c={
-                    feasibility.totalRamRequestedMb > resources.usableRamMb
-                      ? "red"
-                      : feasibility.ramUtilizationPct > 75
-                        ? "orange"
-                        : "teal"
-                  }
-                >
-                  {formatRam(feasibility.totalRamRequestedMb)} /{" "}
-                  {formatRam(resources.usableRamMb)} usable ({feasibility.ramUtilizationPct}%)
-                </Text>
-              </Group>
-              <Progress
-                value={Math.min(100, feasibility.ramUtilizationPct)}
-                color={
-                  feasibility.totalRamRequestedMb > resources.usableRamMb
-                    ? "red"
-                    : feasibility.ramUtilizationPct > 75
-                      ? "orange"
-                      : "teal"
-                }
-                size="sm"
-              />
-            </div>
-          </Stack>
-        </Paper>
-
-        {/* Feasibility Errors / Warnings */}
-        {feasibility.errors.map((err) => (
-          <Alert key={err} color="red" variant="light" icon={<IconAlertTriangle size={16} />}>
-            {err}
-          </Alert>
-        ))}
-        {feasibility.ok &&
-          feasibility.warnings.map((warn) => (
-            <Alert key={warn} color="orange" variant="light" icon={<IconAlertTriangle size={16} />}>
-              {warn}
-            </Alert>
-          ))}
-
-        {/* Estimated Time Card */}
-        <Paper
-          withBorder
-          p="xs"
-          radius="md"
-          style={{ background: "var(--ui-surface-subtle)" }}
-        >
-          <Group justify="space-between" align="center">
-            <Group gap="xs">
-              <IconClock size={18} />
-              <div>
-                <Text size="xs" c="dimmed" fw={600}>
-                  Estimated Analysis Time
-                </Text>
-                <Text size="xs" c="dimmed">
-                  {gamesToAnalyzeCount > 0
-                    ? `${estimate.totalPositions.toLocaleString()} positions · ~${estimate.perGameSeconds.toFixed(1)}s/game across ${parallelAnalyses} worker${parallelAnalyses === 1 ? "" : "s"}`
-                    : "Select a dataset with unanalyzed games"}
-                </Text>
-              </div>
-            </Group>
-            <Text size="lg" fw={700} c="blue">
+          <div className={classes.estimate}>
+            <span className={classes.estimateLabel}>
+              <IconClock size={14} />
+              Estimated time
+            </span>
+            <strong className={classes.estimateValue}>
               {gamesToAnalyzeCount > 0 ? `~${estimate.formatted}` : "—"}
-            </Text>
-          </Group>
-        </Paper>
+            </strong>
+            <span className={classes.estimateMeta}>
+              {gamesToAnalyzeCount > 0
+                ? `${estimate.totalPositions.toLocaleString()} positions · ~${estimate.perGameSeconds.toFixed(1)}s/game · ${parallelAnalyses} worker${parallelAnalyses === 1 ? "" : "s"}`
+                : "Select a dataset with unanalyzed games"}
+            </span>
+          </div>
+          <Text size="xs" c="dimmed" lh={1.45}>
+            Each finished game is written straight into the database with its evaluations and
+            NAGs, so reports survive restarts and future Chess.com or Lichess syncs.
+          </Text>
+        </Section>
 
-        {/* Persistence Options */}
-        <Stack gap={6}>
-          <Checkbox
-            label="Skip already analyzed games (keep existing reports forever)"
-            checked={skipAlreadyAnalyzed}
-            onChange={(e) => setSkipAlreadyAnalyzed(e.currentTarget.checked)}
-            disabled={running}
-          />
-          <Checkbox
-            label="Save best-move variations for mistakes and blunders"
-            checked={annotateVariations}
-            onChange={(e) => setAnnotateVariations(e.currentTarget.checked)}
-            disabled={running}
-          />
-          <Group gap={6} align="flex-start">
-            <IconShieldCheck size={14} style={{ marginTop: 2, flexShrink: 0 }} />
-            <Text size="xs" c="dimmed">
-              Every completed game is written immediately into the database&apos;s{" "}
-              <code>annotations</code> storage (<code>[%eval]</code> + NAGs). Completed reports stay
-              saved across app restarts and future Chess.com / Lichess syncs.
-            </Text>
-          </Group>
-        </Stack>
-
-        {/* Running Progress */}
         {running && (
-          <Paper withBorder p="xs" radius="md">
-            <Stack gap={6}>
-              <Group justify="space-between">
-                <Text size="xs" fw={600}>
-                  Analyzing: {progress.currentLabel}
-                </Text>
-                <Text size="xs" c="dimmed">
-                  Elapsed: {formatDuration(progress.elapsedSec)}
-                </Text>
-              </Group>
-              <Progress value={progressPct} animated size="md" />
-              <Group justify="space-between">
-                <Text size="xs" c="dimmed">
-                  {progress.completed} / {progress.total} saved
-                  {progress.skipped > 0 ? ` · ${progress.skipped} skipped` : ""}
-                  {progress.failed > 0 ? ` · ${progress.failed} failed` : ""}
-                </Text>
-                <Text size="xs" fw={600}>
-                  {progressPct}%
-                </Text>
-              </Group>
-            </Stack>
-          </Paper>
+          <section className={classes.running}>
+            <div className={classes.runningHead}>
+              <span className={classes.runningTitle}>Analyzing</span>
+              <span className={classes.runningLabel} title={progress.currentLabel}>
+                {progress.currentLabel || "Starting…"}
+              </span>
+              <span className={classes.runningElapsed}>
+                {formatDuration(progress.elapsedSec)}
+              </span>
+            </div>
+            <Progress value={progressPct} animated size="sm" />
+            <div className={classes.runningMeta}>
+              <span>
+                {progress.completed} saved
+                {progress.failed > 0 ? ` · ${progress.failed} failed` : ""}
+                {progress.skipped > 0 ? ` · ${progress.skipped} skipped` : ""}
+              </span>
+              <span className={classes.runningPct}>{progressPct}%</span>
+            </div>
+          </section>
         )}
 
-        {/* Footer Actions */}
-        <Group justify="flex-end" mt={4}>
+        <div className={classes.footer}>
           {running ? (
-            <Button
-              color="red"
-              leftSection={<IconPlayerStop size={16} />}
-              onClick={stopAnalysis}
-            >
-              Cancel (Keep Completed)
+            <Button color="red" size="xs" leftSection={<IconPlayerStop size={14} />} onClick={stopAnalysis}>
+              Cancel (keep completed)
             </Button>
           ) : (
             <>
-              <Button variant="default" onClick={() => setOpened(false)}>
+              <Button variant="default" size="xs" onClick={() => setOpened(false)}>
                 Close
               </Button>
               <Button
+                size="xs"
                 leftSection={
-                  feasibility.ok ? <IconPlayerPlay size={16} /> : <IconAlertTriangle size={16} />
+                  feasibility.ok ? <IconPlayerPlay size={14} /> : <IconAlertTriangle size={14} />
                 }
                 disabled={!canStart}
                 onClick={startBatchAnalysis}
               >
                 {!feasibility.ok
-                  ? "Adjust Resources"
+                  ? "Adjust resources"
                   : gamesToAnalyzeCount > 0
-                    ? `Analyze ${gamesToAnalyzeCount.toLocaleString()} Games`
-                    : "Start Analysis"}
+                    ? `Analyze ${gamesToAnalyzeCount.toLocaleString()} games`
+                    : "Nothing to analyze"}
               </Button>
             </>
           )}
-        </Group>
-      </Stack>
+        </div>
+      </div>
     </Modal>
   );
 }

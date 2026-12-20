@@ -1,6 +1,7 @@
-import { ActionIcon, Box, Group, Stack, Tabs, Title } from "@mantine/core";
+import { ActionIcon, Box, Center, Group, Loader, Stack, Tabs, Title } from "@mantine/core";
 import { IconArrowBackUp, IconChartBar, IconChess, IconTrophy, IconUser } from "@tabler/icons-react";
 import { Link } from "@tanstack/react-router";
+import { lazy, Suspense } from "react";
 import { useTranslation } from "react-i18next";
 import GameTable from "@/components/databases/GameTable";
 import PlayerTable from "@/components/databases/PlayerTable";
@@ -9,9 +10,10 @@ import {
   type DatabaseViewStore,
   useActiveDatabaseViewStore,
 } from "@/state/store/database";
-import DatabaseInsightsPanel from "./DatabaseInsightsPanel";
 import { DatabaseViewStateContext } from "./DatabaseViewStateContext";
 import TournamentTable from "./TournamentTable";
+
+const DatabaseInsightsPanel = lazy(() => import("./DatabaseInsightsPanel"));
 
 function DatabaseView() {
   const { t } = useTranslation();
@@ -41,6 +43,7 @@ function DatabaseView() {
               onChange={(value) =>
                 setActiveTab((value ?? "games") as DatabaseViewStore["activeTab"])
               }
+              keepMounted={false}
               flex={1}
               style={{
                 display: "flex",
@@ -72,7 +75,15 @@ function DatabaseView() {
                 <TournamentTable />
               </Tabs.Panel>
               <Tabs.Panel value="insights" flex={1} style={{ overflow: "hidden" }} pt="md">
-                <DatabaseInsightsPanel />
+                <Suspense
+                  fallback={
+                    <Center h="100%">
+                      <Loader size="sm" />
+                    </Center>
+                  }
+                >
+                  <DatabaseInsightsPanel />
+                </Suspense>
               </Tabs.Panel>
             </Tabs>
           </Stack>

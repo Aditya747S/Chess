@@ -674,7 +674,7 @@ function EngineName({ engine }: { engine: Engine }) {
       if (path === null) return false;
       if (engine.type !== "local") return true;
       const res = await commands.fileExists(path);
-      return res.status === "ok";
+      return res.status === "ok" && res.data;
     },
   );
 

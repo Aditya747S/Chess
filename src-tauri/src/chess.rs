@@ -6,7 +6,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
         Arc,
     },
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use derivative::Derivative;
@@ -15,8 +15,8 @@ use log::{info, warn};
 use nonzero_ext::*;
 use serde::{Deserialize, Serialize};
 use shakmaty::{
-    fen::Fen, san::SanPlus, uci::UciMove, ByColor, CastlingMode, Chess, Color, EnPassantMode,
-    Position, Role,
+    fen::Fen, san::SanPlus, uci::UciMove, variant::Variant, ByColor, CastlingMode, Chess, Color,
+    EnPassantMode, Position, Role,
 };
 use specta::Type;
 use tauri_specta::Event;
@@ -30,7 +30,8 @@ use vampirc_uci::{
 use crate::{
     db::{is_position_in_db, GameQuery, PositionQueryJs},
     engine::{
-        parse_fen_and_apply_moves, BaseEngine, EngineLog, EngineOption, EngineReader, GoMode,
+        parse_fen_and_apply_moves, parse_fen_to_position, parse_game_position_and_apply_moves,
+        variant_from_options, BaseEngine, EngineLog, EngineOption, EngineReader, GoMode,
     },
     error::Error,
     progress::update_progress,
@@ -82,17 +83,30 @@ impl EngineProcess {
 
     async fn set_options(&mut self, options: EngineOptions) -> Result<(), Error> {
         let fen_changed = options.fen != self.options.fen;
-        let fen: Fen = options.fen.parse()?;
-        let setup = fen.as_setup();
-        let castling_mode = CastlingMode::detect(setup);
-        let pos = parse_fen_and_apply_moves(&options.fen, &options.moves)?;
+        let variant = variant_from_options(&options.extra_options);
+        let was_variant = variant_from_options(&self.options.extra_options);
+        let pos = parse_game_position_and_apply_moves(&options.fen, &options.moves, variant)?;
 
-        if fen_changed {
-            if castling_mode.is_chess960() {
-                self.set_option("UCI_Chess960", "true").await?;
+        if variant != was_variant {
+            if variant == Variant::Chess {
+                self.set_option("UCI_Variant", "chess").await?;
             } else {
-                self.set_option("UCI_Chess960", "false").await?;
+                self.set_option("UCI_Variant", variant.uci()).await?;
             }
+        }
+
+        if variant == Variant::Chess {
+            if fen_changed || was_variant != Variant::Chess {
+                let fen: Fen = options.fen.parse()?;
+                let castling_mode = CastlingMode::detect(fen.as_setup());
+                if castling_mode.is_chess960() {
+                    self.set_option("UCI_Chess960", "true").await?;
+                } else {
+                    self.set_option("UCI_Chess960", "false").await?;
+                }
+            }
+        } else if variant != was_variant {
+            self.set_option("UCI_Chess960", "false").await?;
         }
 
         let multipv = options
@@ -102,16 +116,20 @@ impl EngineProcess {
             .map(|x| x.value.parse().unwrap_or(1))
             .unwrap_or(1);
 
-        self.real_multipv = multipv.min(pos.legal_moves().len() as u16);
+        self.real_multipv = multipv.min(pos.legal_moves_len() as u16);
 
         for option in &options.extra_options {
-            if !self.options.extra_options.contains(option) && option.name != "UCI_Chess960" {
+            if !self.options.extra_options.contains(option)
+                && option.name != "UCI_Chess960"
+                && !option.name.eq_ignore_ascii_case("UCI_Variant")
+            {
                 self.set_option(&option.name, &option.value).await?;
             }
         }
 
-        if fen_changed || options.moves != self.options.moves {
-            self.set_position(&options.fen, &options.moves).await?;
+        if fen_changed || options.moves != self.options.moves || variant != was_variant {
+            self.set_position(&options.fen, &options.moves, variant)
+                .await?;
         }
         self.last_depth = 0;
         self.options = options.clone();
@@ -121,8 +139,13 @@ impl EngineProcess {
         Ok(())
     }
 
-    async fn set_position(&mut self, fen: &str, moves: &[String]) -> Result<(), Error> {
-        self.base.set_position(fen, moves).await?;
+    async fn set_position(
+        &mut self,
+        fen: &str,
+        moves: &[String],
+        variant: Variant,
+    ) -> Result<(), Error> {
+        self.base.set_position(fen, moves, variant).await?;
         self.options.fen = fen.to_string();
         self.options.moves = moves.to_owned();
         Ok(())
@@ -199,10 +222,11 @@ fn parse_uci_attrs(
     attrs: Vec<UciInfoAttribute>,
     fen: &Fen,
     moves: &[String],
+    variant: Variant,
 ) -> Result<BestMoves, Error> {
     let mut best_moves = BestMoves::default();
 
-    let mut pos = parse_fen_and_apply_moves(&fen.to_string(), moves)?;
+    let mut pos = parse_game_position_and_apply_moves(&fen.to_string(), moves, variant)?;
     let turn = pos.turn();
 
     for a in attrs {
@@ -210,8 +234,7 @@ fn parse_uci_attrs(
             UciInfoAttribute::Pv(m) => {
                 for mv in m {
                     let uci: UciMove = mv.to_string().parse()?;
-                    let m = uci.to_move(&pos)?;
-                    let san = SanPlus::from_move_and_play_unchecked(&mut pos, m);
+                    let san = pos.uci_to_san_and_play(&uci)?;
                     best_moves.san_moves.push(san.to_string());
                     best_moves.uci_moves.push(uci.to_string());
                 }
@@ -336,7 +359,9 @@ pub async fn get_best_moves(
 
     let key = (tab.clone(), id.clone());
 
-    let setup_validation = parse_fen_and_apply_moves(&options.fen, &options.moves);
+    let variant = variant_from_options(&options.extra_options);
+    let setup_validation =
+        parse_game_position_and_apply_moves(&options.fen, &options.moves, variant);
     if let Err(e) = setup_validation {
         warn!("Invalid position for engine: {:?}", e);
         if let Some(process) = state.engine_processes.get(&key) {
@@ -382,7 +407,12 @@ pub async fn get_best_moves(
         let mut proc = process.lock().await;
         match parse_one(&line) {
             UciMessage::Info(attrs) => {
-                match parse_uci_attrs(attrs, &proc.options.fen.parse()?, &proc.options.moves) {
+                match parse_uci_attrs(
+                    attrs,
+                    &proc.options.fen.parse()?,
+                    &proc.options.moves,
+                    variant_from_options(&proc.options.extra_options),
+                ) {
                     Ok(best_moves) => {
                         if best_moves.score.lower_bound == Some(true)
                             || best_moves.score.upper_bound == Some(true)
@@ -695,7 +725,8 @@ pub async fn deep_analyze(
                 truncated = true;
                 break;
             }
-            let position = parse_fen_and_apply_moves(&fen, &node.moves)?;
+            let variant = variant_from_options(&uci_options);
+            let position = parse_game_position_and_apply_moves(&fen, &node.moves, variant)?;
             let multipv = deep_branch_factor(&options, usize::from(node.ply), position.turn());
             let best = deep_search_position(
                 &mut proc.0,
@@ -826,34 +857,40 @@ pub async fn analyze_game(
     };
 
     let run_result: Result<Vec<MoveAnalysis>, Error> = async {
-        let fen = Fen::from_ascii(options.fen.as_bytes())?;
-        let setup = fen.as_setup().clone();
-        let castling_mode = CastlingMode::detect(&setup);
+        let variant = variant_from_options(&uci_options);
+        let initial_fen: Fen = options.fen.parse()?;
+        let mut game = GamePosition::parse_fen_with_variant(&options.fen, variant)?;
+        let mut standard: Option<Chess> = if variant == Variant::Chess {
+            Some(parse_fen_to_position(&options.fen)?)
+        } else {
+            None
+        };
+        let mut fens: Vec<(Fen, Vec<String>, bool)> = vec![(initial_fen, vec![], false)];
 
-        let mut chess: Chess = setup.position(castling_mode)?;
-        let mut fens: Vec<(Fen, Vec<String>, bool)> = vec![(fen, vec![], false)];
-
-        options
-            .moves
-            .iter()
-            .enumerate()
-            .try_for_each(|(i, m)| -> Result<(), Error> {
-                let uci = UciMove::from_ascii(m.as_bytes())?;
-                let m = uci.to_move(&chess)?;
-                let previous_pos = chess.clone();
-                chess.play_unchecked(m);
-                let current_pos = chess.clone();
-                if !chess.is_game_over() {
-                    let prev_eval = naive_eval(&previous_pos);
-                    let cur_eval = -naive_eval(&current_pos);
-                    fens.push((
-                        Fen::from_position(&current_pos, EnPassantMode::Legal),
-                        options.moves.clone().into_iter().take(i + 1).collect(),
-                        prev_eval > cur_eval + 100,
-                    ));
-                }
-                Ok(())
-            })?;
+        for (i, m) in options.moves.iter().enumerate() {
+            let uci = UciMove::from_ascii(m.as_bytes())?;
+            let previous_standard = standard.clone();
+            game.play_uci(&uci)?;
+            if let Some(chess) = standard.as_mut() {
+                let mv = uci.to_move(chess)?;
+                chess.play_unchecked(mv);
+            }
+            if !game.is_game_over() {
+                let is_sacrifice = match (previous_standard.as_ref(), standard.as_ref()) {
+                    (Some(prev), Some(cur)) => {
+                        let prev_eval = naive_eval(prev);
+                        let cur_eval = -naive_eval(cur);
+                        prev_eval > cur_eval + 100
+                    }
+                    _ => false,
+                };
+                fens.push((
+                    game.to_fen_string().parse()?,
+                    options.moves.iter().take(i + 1).cloned().collect(),
+                    is_sacrifice,
+                ));
+            }
+        }
 
         if options.reversed {
             fens.reverse();
@@ -897,15 +934,34 @@ pub async fn analyze_game(
 
             proc.go(&go_mode).await?;
 
+            // An engine that stops responding must not stall the whole batch.
+            let position_timeout = match &go_mode {
+                GoMode::Time(ms) => Duration::from_millis(u64::from(*ms) + 15_000),
+                GoMode::Infinite => Duration::from_secs(300),
+                _ => Duration::from_secs(180),
+            };
+
             let mut current_analysis = MoveAnalysis::default();
-            while let Ok(Some(line)) = reader.next_line().await {
+            loop {
+                let line = match tokio::time::timeout(position_timeout, reader.next_line()).await {
+                    Ok(Ok(Some(line))) => line,
+                    Ok(Ok(None)) => return Err(Error::EngineDisconnected),
+                    Ok(Err(error)) => return Err(error.into()),
+                    Err(_) => {
+                        let _ = proc.base.stop().await;
+                        return Err(Error::EngineTimeout(format!(
+                            "no response for {position_timeout:?} at position {}",
+                            i + 1
+                        )));
+                    }
+                };
                 if cancel_flag.load(Ordering::SeqCst) {
                     return Err(Error::AnalysisCancelled);
                 }
                 match parse_one(&line) {
                     UciMessage::Info(attrs) => {
                         if let Ok(best_moves) =
-                            parse_uci_attrs(attrs, &proc.options.fen.parse()?, moves)
+                            parse_uci_attrs(attrs, &proc.options.fen.parse()?, moves, variant)
                         {
                             let multipv = best_moves.multipv;
                             let cur_depth = best_moves.depth;
@@ -927,6 +983,7 @@ pub async fn analyze_game(
                         }
                     }
                     UciMessage::BestMove { .. } => {
+                        proc.running = false;
                         break;
                     }
                     _ => {}

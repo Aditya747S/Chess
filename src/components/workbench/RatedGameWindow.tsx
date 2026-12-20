@@ -29,15 +29,26 @@ import {
 } from "@tabler/icons-react";
 import { Chessground } from "@/chessground/Chessground";
 import type { Key } from "@lichess-org/chessground/types";
-import { isNormal, parseSquare } from "chessops";
+import { makeUci, parseSquare, type Move, type Role, type Square } from "chessops";
 import { INITIAL_FEN, makeFen } from "chessops/fen";
 import { makeSan } from "chessops/san";
 import { useAtomValue } from "jotai";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { commands, events, type EngineOption, type GameConfig } from "@/bindings";
 import { enginesAtom } from "@/state/atoms";
-import { positionFromFen } from "@/utils/chessops";
+import { positionFromFen, squareFromBoardPoint } from "@/utils/chessops";
 import type { LocalEngine } from "@/utils/engines";
+import { engineSupportsVariant } from "@/utils/engines";
+import PromotionModal from "../boards/PromotionModal";
+import PocketRail, { type PocketMaterial } from "../boards/PocketRail";
+import {
+  headerName,
+  rulesFromVariant,
+  startFenForVariant,
+  type VariantKey,
+  variantInfo,
+  VARIANTS,
+} from "@/utils/variants";
 import classes from "../Workbench.module.css";
 
 const IS_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -86,6 +97,7 @@ export function RatedGameWindow({
   );
 
   const [fen, setFen] = useState(INITIAL_FEN);
+  const [variantKey, setVariantKey] = useState<VariantKey>("standard");
   const [history, setHistory] = useState<RatedMove[]>([]);
   const [orientation, setOrientation] = useState<"white" | "black">("white");
   const [playerSide, setPlayerSide] = useState<"white" | "black">("white");
@@ -99,15 +111,21 @@ export function RatedGameWindow({
   const [collapsed, setCollapsed] = useState<boolean>(false);
   const [setupOpen, setSetupOpen] = useState<boolean>(true);
   const [draftOpponentId, setDraftOpponentId] = useState<string>("human");
+  const [draftVariantKey, setDraftVariantKey] = useState<VariantKey>("standard");
   const [draftSide, setDraftSide] = useState<"white" | "black">("white");
   const [draftMinutes, setDraftMinutes] = useState<number>(TIME_PRESETS[1].minutes);
   const [draftIncrementSec, setDraftIncrementSec] = useState<number>(TIME_PRESETS[1].inc);
   const [autoFlip, setAutoFlip] = useState<boolean>(false);
   const [draftAutoFlip, setDraftAutoFlip] = useState<boolean>(false);
   const [gameId, setGameId] = useState<string | null>(null);
+  const [pendingPromotion, setPendingPromotion] = useState<{ from: Square; to: Square } | null>(
+    null,
+  );
+  const [dropRole, setDropRole] = useState<Role | null>(null);
   const [statusMsg, setStatusMsg] = useState("Ready — configure your rated game to begin");
 
   const boardSlotRef = useRef<HTMLDivElement | null>(null);
+  const boardAreaRef = useRef<HTMLDivElement | null>(null);
   const [boardSize, setBoardSize] = useState<number>(520);
 
   const selectedEngine = useMemo(
@@ -122,14 +140,15 @@ export function RatedGameWindow({
     if (!el) return;
     const update = () => {
       const rect = el.getBoundingClientRect();
-      const next = Math.max(240, Math.floor(Math.min(rect.width, rect.height)));
+      const railSpace = variantKey === "crazyhouse" ? 102 : 0;
+      const next = Math.max(200, Math.floor(Math.min(rect.width - railSpace, rect.height)));
       setBoardSize(next);
     };
     update();
     const ro = new ResizeObserver(update);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [opened, collapsed]);
+  }, [opened, collapsed, variantKey]);
 
   const abortBackendGame = useCallback((id: string | null) => {
     if (IS_TAURI && id) {
@@ -137,11 +156,37 @@ export function RatedGameWindow({
     }
   }, []);
 
-  const [pos] = useMemo(() => positionFromFen(fen), [fen]);
+  const [pos] = useMemo(() => positionFromFen(fen, variantKey), [fen, variantKey]);
   const turn = pos?.turn ?? "white";
+  const pockets = useMemo(
+    () =>
+      pos
+        ? ((pos as unknown as { pockets?: PocketMaterial }).pockets ?? null)
+        : null,
+    [pos],
+  );
+
+  useEffect(() => {
+    setDropRole(null);
+  }, [fen]);
 
   const startEngineRatedGame = useCallback(
-    async (engine: LocalEngine, preset: (typeof TIME_PRESETS)[number], side: "white" | "black") => {
+    async (
+      engine: LocalEngine,
+      preset: (typeof TIME_PRESETS)[number],
+      side: "white" | "black",
+      variant: VariantKey,
+      startFen: string,
+    ) => {
+      if (!engineSupportsVariant(engine, variant)) {
+        notifications.show({
+          title: "Engine does not support this variant",
+          message: `${engine.name} only supports standard chess and Chess960. Install Fairy-Stockfish to play ${variantInfo(variant).label}.`,
+          color: "red",
+        });
+        setStatusMsg(`${engine.name} cannot play ${variantInfo(variant).label}`);
+        return;
+      }
       if (!IS_TAURI) {
         setStatusMsg(
           `Max-strength engine (${engine.name}) runs in the desktop app — playing local mode in browser.`,
@@ -154,11 +199,21 @@ export function RatedGameWindow({
         initialTime: BigInt(preset.minutes * 60 * 1000),
         increment: BigInt(preset.inc * 1000),
       };
+      const engineOptions = buildMaxStrengthOptions(engine);
+      const rules = rulesFromVariant(variant);
+      if (rules !== "chess") {
+        const existing = engineOptions.findIndex(
+          (o) => o.name.toLowerCase() === "uci_variant",
+        );
+        const variantOption = { name: "UCI_Variant", value: rules };
+        if (existing >= 0) engineOptions[existing] = variantOption;
+        else engineOptions.push(variantOption);
+      }
       const engineConfig = {
         type: "engine" as const,
         name: engine.name,
         path: engine.path,
-        options: buildMaxStrengthOptions(engine),
+        options: engineOptions,
         go: null,
       };
       const humanConfig = {
@@ -171,7 +226,8 @@ export function RatedGameWindow({
         black: side === "black" ? humanConfig : engineConfig,
         whiteTimeControl: tc,
         blackTimeControl: tc,
-        initialFen: INITIAL_FEN,
+        initialFen: startFen,
+        variant: headerName(variantInfo(variant)),
         openingBook: null,
       };
 
@@ -200,10 +256,13 @@ export function RatedGameWindow({
       preset = selectedPreset,
       side = playerSide,
       nextOpponentId = opponentId,
+      nextVariant: VariantKey = variantKey,
     ) => {
       abortBackendGame(gameId);
+      const startFen = startFenForVariant(nextVariant);
       setGameId(null);
-      setFen(INITIAL_FEN);
+      setVariantKey(nextVariant);
+      setFen(startFen);
       setHistory([]);
       setPlayerSide(side);
       setOrientation(side);
@@ -216,12 +275,23 @@ export function RatedGameWindow({
       const engine = localEngines.find((e) => e.path === nextOpponentId) ?? null;
       if (engine) {
         setStatusMsg(`Starting rated game vs ${engine.name} (Max Strength)…`);
-        void startEngineRatedGame(engine, preset, side);
+        void startEngineRatedGame(engine, preset, side, nextVariant, startFen);
       } else {
-        setStatusMsg(`Rated Game (${preset.label}) — ${side === "white" ? "White" : "Black"} to move`);
+        setStatusMsg(
+          `Rated ${variantInfo(nextVariant).label} (${preset.label}) — ${side === "white" ? "White" : "Black"} to move`,
+        );
       }
     },
-    [abortBackendGame, gameId, localEngines, opponentId, playerSide, selectedPreset, startEngineRatedGame],
+    [
+      abortBackendGame,
+      gameId,
+      localEngines,
+      opponentId,
+      playerSide,
+      selectedPreset,
+      startEngineRatedGame,
+      variantKey,
+    ],
   );
 
   useEffect(() => {
@@ -234,6 +304,7 @@ export function RatedGameWindow({
     abortBackendGame(gameId);
     setGameId(null);
     setDraftOpponentId(opponentId);
+    setDraftVariantKey(variantKey);
     setDraftSide(playerSide);
     setDraftMinutes(selectedPreset.minutes);
     setDraftIncrementSec(selectedPreset.inc);
@@ -331,25 +402,11 @@ export function RatedGameWindow({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [opened, onClose, abortBackendGame, gameId]);
 
-  const handleMove = useCallback(
-    (orig: Key, dest: Key) => {
-      if (result || !pos) return;
-      if (vsEngine && IS_TAURI && gameId && turn !== playerSide) return;
+  const playMove = useCallback(
+    (move: Move) => {
+      if (result || !pos || !pos.isLegal(move)) return;
 
-      const fromSq = parseSquare(orig);
-      const toSq = parseSquare(dest);
-      if (fromSq === undefined || toSq === undefined) return;
-      const piece = pos.board.get(fromSq);
-      const needsPromo =
-        piece?.role === "pawn" && (Math.floor(toSq / 8) === 7 || Math.floor(toSq / 8) === 0);
-      const move = {
-        from: fromSq,
-        to: toSq,
-        ...(needsPromo ? { promotion: "queen" as const } : {}),
-      };
-      if (!isNormal(move) || !pos.isLegal(move)) return;
-
-      const uci = `${orig}${dest}${needsPromo ? "q" : ""}`;
+      const uci = makeUci(move);
 
       if (vsEngine && IS_TAURI && gameId) {
         void commands.makeGameMove(gameId, uci).catch((err) => {
@@ -373,24 +430,78 @@ export function RatedGameWindow({
 
       if (!running) setRunning(true);
       setPaused(false);
-      if (!vsEngine && autoFlip && !pos.isCheckmate() && !pos.isStalemate() && !pos.isInsufficientMaterial()) {
+      if (!vsEngine && autoFlip && !pos.isEnd()) {
         setOrientation(pos.turn);
       }
 
-      if (pos.isCheckmate()) {
-        const outcome = movingTurn === "white" ? "1-0 (Checkmate)" : "0-1 (Checkmate)";
-        setResult(outcome);
+      if (pos.isEnd()) {
+        const outcome = pos.outcome();
+        const text = outcome?.winner
+          ? `${outcome.winner === "white" ? "1-0" : "0-1"} (${
+              pos.isCheckmate() ? "Checkmate" : "Game over"
+            })`
+          : "1/2-1/2 (Draw)";
+        setResult(text);
         setRunning(false);
-        setStatusMsg(outcome);
-      } else if (pos.isStalemate() || pos.isInsufficientMaterial()) {
-        setResult("1/2-1/2 (Draw)");
-        setRunning(false);
-        setStatusMsg("1/2-1/2 — Draw");
+        setStatusMsg(text);
       } else {
         setStatusMsg(`${san} played — ${pos.turn === "white" ? "White" : "Black"} to move`);
       }
     },
-    [autoFlip, gameId, playerSide, pos, result, running, selectedPreset.inc, turn, vsEngine],
+    [
+      autoFlip,
+      gameId,
+      pos,
+      result,
+      running,
+      selectedPreset.inc,
+      vsEngine,
+    ],
+  );
+
+  const handleMove = useCallback(
+    (orig: Key, dest: Key) => {
+      if (result || !pos) return;
+      if (vsEngine && IS_TAURI && gameId && turn !== playerSide) return;
+
+      const fromSq = parseSquare(orig);
+      const toSq = parseSquare(dest);
+      if (fromSq === undefined || toSq === undefined) return;
+      const piece = pos.board.get(fromSq);
+      const needsPromo =
+        piece?.role === "pawn" && (Math.floor(toSq / 8) === 7 || Math.floor(toSq / 8) === 0);
+      if (needsPromo) {
+        setPendingPromotion({ from: fromSq, to: toSq });
+        return;
+      }
+      playMove({ from: fromSq, to: toSq });
+    },
+    [gameId, playerSide, playMove, pos, result, turn, vsEngine],
+  );
+
+  const handleBoardSelect = useCallback(
+    (key: Key) => {
+      if (!dropRole || !pos) return;
+      const square = parseSquare(key);
+      if (square === undefined) return;
+      playMove({ role: dropRole, to: square });
+      setDropRole(null);
+    },
+    [dropRole, playMove, pos],
+  );
+
+  const dropPocketPiece = useCallback(
+    (event: DragEvent<HTMLDivElement>) => {
+      if (!pos || !boardAreaRef.current) return;
+      const role = event.dataTransfer.getData("text/plain") as Role;
+      if (!["queen", "rook", "bishop", "knight", "pawn"].includes(role)) return;
+      event.preventDefault();
+      const rect = boardAreaRef.current.getBoundingClientRect();
+      const to = squareFromBoardPoint(event.clientX, event.clientY, rect, orientation);
+      if (to !== undefined) playMove({ role, to });
+      setDropRole(null);
+    },
+    [orientation, playMove, pos],
   );
 
   const legalDests = useMemo(() => {
@@ -418,6 +529,14 @@ export function RatedGameWindow({
   const draftEngine = localEngines.find((e) => e.path === draftOpponentId) ?? null;
 
   const confirmSetup = () => {
+    if (draftEngine && !engineSupportsVariant(draftEngine, draftVariantKey)) {
+      notifications.show({
+        title: "Engine does not support this variant",
+        message: `${draftEngine.name} only supports standard chess and Chess960. Install Fairy-Stockfish to play ${variantInfo(draftVariantKey).label}.`,
+        color: "red",
+      });
+      return;
+    }
     const minutes = Math.max(0.5, Math.min(180, Number(draftMinutes) || 5));
     const inc = Math.max(0, Math.min(120, Math.floor(Number(draftIncrementSec) || 0)));
     const preset = {
@@ -430,8 +549,10 @@ export function RatedGameWindow({
     setSelectedPreset(preset);
     setAutoFlip(draftEngine ? false : draftAutoFlip);
     setSetupOpen(false);
-    resetGame(preset, draftSide, draftOpponentId);
+    resetGame(preset, draftSide, draftOpponentId, draftVariantKey);
   };
+  const draftEngineUnsupported =
+    Boolean(draftEngine) && !engineSupportsVariant(draftEngine, draftVariantKey);
 
   if (setupOpen) {
     return (
@@ -459,6 +580,26 @@ export function RatedGameWindow({
             leftSection={draftEngine ? <IconCpu size={14} /> : undefined}
             onChange={(val) => setDraftOpponentId(val ?? "human")}
           />
+
+          <Select
+            label="Variant"
+            data={VARIANTS.map((variant) => ({ value: variant.key, label: variant.label }))}
+            value={draftVariantKey}
+            onChange={(value) =>
+              setDraftVariantKey((value as VariantKey | null) ?? "standard")
+            }
+          />
+          <Text size="xs" c="dimmed" mt={-8}>
+            {variantInfo(draftVariantKey).summary}
+          </Text>
+
+          {draftEngineUnsupported && (
+            <Alert color="red" variant="light" icon={<IconInfoCircle size="1rem" />}>
+              <strong>{draftEngine?.name}</strong> only supports standard chess and Chess960.
+              Install Fairy-Stockfish from the Engines page to play{" "}
+              {variantInfo(draftVariantKey).label}.
+            </Alert>
+          )}
 
           <Stack gap={4}>
             <Text size="sm" fw={500}>
@@ -552,7 +693,11 @@ export function RatedGameWindow({
             >
               Cancel
             </Button>
-            <Button leftSection={<IconPlayerPlay size={15} />} onClick={confirmSetup}>
+            <Button
+              leftSection={<IconPlayerPlay size={15} />}
+              onClick={confirmSetup}
+              disabled={draftEngineUnsupported}
+            >
               Start Rated Game
             </Button>
           </Group>
@@ -612,6 +757,7 @@ export function RatedGameWindow({
                   abortBackendGame(gameId);
                   setGameId(null);
                   setDraftOpponentId(opponentId);
+                  setDraftVariantKey(variantKey);
                   setDraftSide(playerSide);
                   setDraftMinutes(selectedPreset.minutes);
                   setDraftIncrementSec(selectedPreset.inc);
@@ -757,23 +903,55 @@ export function RatedGameWindow({
               justifyContent: "center",
             }}
           >
-            <div style={{ width: boardSize, height: boardSize, flex: "none" }}>
-              <Chessground
-                fen={fen}
-                orientation={orientation}
-                coordinates
-                turnColor={turn}
-                movable={{
-                  free: false,
-                  color: result
-                    ? undefined
-                    : vsEngine && IS_TAURI && gameId
-                      ? playerSide
-                      : turn,
-                  dests: legalDests,
-                  events: { after: handleMove },
+            <div style={{ display: "flex", height: boardSize, flex: "none" }}>
+              <div
+                ref={boardAreaRef}
+                style={{ width: boardSize, height: boardSize, flex: "none", position: "relative" }}
+                onDragOver={(event) => {
+                  if (pockets) event.preventDefault();
                 }}
-              />
+                onDrop={dropPocketPiece}
+              >
+                <Chessground
+                  fen={fen}
+                  orientation={orientation}
+                  coordinates
+                  turnColor={turn}
+                  events={{ select: handleBoardSelect }}
+                  movable={{
+                    free: false,
+                    color: result
+                      ? undefined
+                      : vsEngine && IS_TAURI && gameId
+                        ? playerSide
+                        : turn,
+                    dests: legalDests,
+                    events: { after: handleMove },
+                  }}
+                />
+                <PromotionModal
+                  pendingMove={pendingPromotion}
+                  cancelMove={() => setPendingPromotion(null)}
+                  confirmMove={(promotion) => {
+                    const pending = pendingPromotion;
+                    setPendingPromotion(null);
+                    if (pending)
+                      playMove({ from: pending.from, to: pending.to, promotion });
+                  }}
+                  turn={turn}
+                  orientation={orientation}
+                  allowKing={rulesFromVariant(variantKey) === "antichess"}
+                />
+              </div>
+              {pockets && (
+                <PocketRail
+                  pockets={pockets}
+                  turn={turn}
+                  orientation={orientation}
+                  dropRole={dropRole}
+                  onSelect={setDropRole}
+                />
+              )}
             </div>
           </div>
 

@@ -9,11 +9,12 @@ function OpeningName() {
   const store = useContext(TreeStateContext)!;
   const root = useStore(store, (s) => s.root);
   const position = useStore(store, (s) => s.position);
+  const variant = useStore(store, (s) => s.headers.variant);
 
   // Looked up once for each line and kept, so a tab shown again has its name at once; while a new
   // line's name is looked up, the last one stays
   const { data: openingName = "" } = useSWRImmutable(
-    ["opening", root.fen, ...getVariationLine(root, position)],
+    ["opening", root.fen, ...getVariationLine(root, position, false, variant)],
     () => getOpening(root, position),
     { keepPreviousData: true },
   );

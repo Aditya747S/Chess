@@ -163,8 +163,8 @@ export function getMoveDestination(
     return node.move?.to;
 }
 
-export function getMainLine(root: TreeNode): string[] {
-    return getVariationLine(root, getLastMainlinePosition(root), true);
+export function getMainLine(root: TreeNode, variant?: string | null): string[] {
+    return getVariationLine(root, getLastMainlinePosition(root), true, variant);
 }
 
 export function uciNormalize(chess: Chess, move: Move) {
@@ -176,10 +176,11 @@ export function getVariationLine(
     root: TreeNode,
     position: number[],
     includeLastMove = false,
+    variant?: string | null,
 ): string[] {
     const moves = [];
     let node = root;
-    const [chess] = positionFromFen(root.fen);
+    const [chess] = positionFromFen(root.fen, variant);
     if (!chess) {
         return [];
     }
@@ -334,7 +335,7 @@ export function getPGN(
     return pgn.trim();
 }
 
-export function parseKeyboardMove(san: string, fen: string) {
+export function parseKeyboardMove(san: string, fen: string, variant?: string | null) {
     function cleanSan(san: string) {
         // Normalize castling: O, o, or 0 with optional hyphens
         if (/^[oO0]-?[oO0]-?[oO0]$/.test(san)) return "O-O-O";
@@ -343,7 +344,7 @@ export function parseKeyboardMove(san: string, fen: string) {
         return san.replace(/^([kqbnr])/i, (_, match) => match.toUpperCase());
     }
 
-    const [pos] = positionFromFen(fen);
+    const [pos] = positionFromFen(fen, variant);
     if (!pos) {
         return null;
     }
@@ -386,8 +387,9 @@ export function innerParsePGN(
     tokens: Token[],
     fen: string = INITIAL_FEN,
     halfMoves?: number,
+    variant?: string | null,
 ): TreeState {
-    const tree = defaultTree(fen);
+    const tree = defaultTree(fen, variant ?? undefined);
     let root = tree.root;
     let prevNode = root;
     const setup = parseFen(fen).unwrap();
@@ -449,7 +451,7 @@ export function innerParsePGN(
                 variation.push(tokens[i]);
                 i++;
             }
-            const newTree = innerParsePGN(variation, prevNode.fen, root.halfMoves - 1);
+            const newTree = innerParsePGN(variation, prevNode.fen, root.halfMoves - 1, variant);
             if (newTree.root.children.length > 0) {
                 const first = newTree.root.children[0];
                 first.startingComments = variation
@@ -473,7 +475,7 @@ export function innerParsePGN(
                 return ANNOTATION_INFO[a].nag - ANNOTATION_INFO[b].nag;
             });
         } else if (token.type === "San") {
-            const [pos, error] = positionFromFen(root.fen);
+            const [pos, error] = positionFromFen(root.fen, variant);
             if (error) {
                 continue;
             }
@@ -523,14 +525,19 @@ export function innerParsePGN(
     return tree;
 }
 
-export async function parsePGN(pgn: string, initialFen?: string): Promise<TreeState> {
+export async function parsePGN(
+    pgn: string,
+    initialFen?: string,
+    variant?: string | null,
+): Promise<TreeState> {
     const tokens = unwrap(await commands.lexPgn(pgn));
 
     const headers = getPgnHeaders(tokens);
     const fen = initialFen?.trim() || headers.fen.trim();
+    const gameVariant = variant ?? headers.variant;
 
-    const tree = innerParsePGN(tokens, fen);
-    tree.headers = headers;
+    const tree = innerParsePGN(tokens, fen, undefined, gameVariant);
+    tree.headers = gameVariant ? { ...headers, variant: gameVariant } : headers;
     tree.position = headers.start ?? [];
     return tree;
 }

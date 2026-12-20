@@ -12,12 +12,14 @@ const PromotionModal = memo(function PromotionModal({
   confirmMove,
   turn,
   orientation,
+  allowKing = false,
 }: {
   pendingMove: NormalMove | null;
   cancelMove: () => void;
   confirmMove: (p: Role) => void;
   turn: Color;
   orientation: Color;
+  allowKing?: boolean;
 }) {
   const ref = useClickOutside(() => cancelMove());
 
@@ -26,6 +28,7 @@ const PromotionModal = memo(function PromotionModal({
   }
   const { file, rank } = squareToCoordinates(pendingMove.to, orientation);
   const promotionPieces: Role[] = ["queen", "knight", "rook", "bishop"];
+  if (allowKing) promotionPieces.push("king");
   if (
     (turn === "black" && orientation === "white") ||
     (turn === "white" && orientation === "black")

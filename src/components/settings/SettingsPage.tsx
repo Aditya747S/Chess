@@ -16,6 +16,7 @@ import {
   IconBook,
   IconBrush,
   IconChess,
+  IconCpu,
   IconFolder,
   IconKeyboard,
   IconMouse,
@@ -61,6 +62,7 @@ import { keyMapAtom } from "@/state/keybinds";
 import FileInput from "../common/FileInput";
 import BoardSelect from "./BoardSelect";
 import ColorControl from "./ColorControl";
+import DefaultEngineSettings from "./DefaultEngineSettings";
 import DimensionToggle from "./DimensionToggle";
 import FontSizeSlider from "./FontSizeSlider";
 import KeybindInput from "./KeybindInput";
@@ -79,6 +81,7 @@ type SettingCategory =
   | "sound"
   | "keybinds"
   | "directories"
+  | "engines"
   | "repertoire";
 
 interface SettingItem {
@@ -87,6 +90,7 @@ interface SettingItem {
   title: string;
   description: string;
   keywords?: string[];
+  align?: "center" | "flex-start";
   render: () => React.ReactNode;
 }
 
@@ -95,17 +99,20 @@ function SettingRow({
   description,
   children,
   highlight,
+  align = "center",
 }: {
   title: string;
   description: string;
   children: React.ReactNode;
   highlight?: boolean;
+  align?: "center" | "flex-start";
 }) {
   return (
     <Group
       justify="space-between"
       wrap="nowrap"
       gap="xl"
+      align={align}
       className={classes.item}
       style={highlight ? { backgroundColor: "var(--mantine-color-yellow-light)" } : undefined}
     >
@@ -545,6 +552,15 @@ export default function Page() {
           />
         ),
       },
+      {
+        id: "default-engine",
+        category: "engines",
+        title: "Default Engine",
+        description: "Choose the engine used by default for each variant and time control.",
+        keywords: ["engine", "default", "variant", "time control", "blitz", "rapid"],
+        align: "flex-start",
+        render: () => <DefaultEngineSettings />,
+      },
       // Sound settings
       {
         id: "volume",
@@ -711,6 +727,11 @@ export default function Page() {
         description: t("Settings.Directories.Desc"),
         icon: <IconFolder size="1rem" />,
       },
+      engines: {
+        title: "Engines",
+        description: "Default engine per variant and time control.",
+        icon: <IconCpu size="1rem" />,
+      },
       repertoire: {
         title: t("Settings.Repertoire"),
         description: t("Settings.Repertoire.Desc"),
@@ -769,7 +790,7 @@ export default function Page() {
               </Text>
             </Group>
             {categorySettings.map((setting) => (
-              <SettingRow key={setting.id} title={setting.title} description={setting.description}>
+              <SettingRow key={setting.id} title={setting.title} description={setting.description} align={setting.align}>
                 {setting.render()}
               </SettingRow>
             ))}
@@ -781,11 +802,22 @@ export default function Page() {
 
   const renderCategorySettings = (category: SettingCategory) => {
     const categorySettings = settings.filter((s) => s.category === category);
-    return categorySettings.map((setting) => (
-      <SettingRow key={setting.id} title={setting.title} description={setting.description}>
-        {setting.render()}
-      </SettingRow>
-    ));
+    return categorySettings.map((setting) =>
+      setting.id === "default-engine" ? (
+        <div key={setting.id} className={classes.item}>
+          {setting.render()}
+        </div>
+      ) : (
+        <SettingRow
+          key={setting.id}
+          title={setting.title}
+          description={setting.description}
+          align={setting.align}
+        >
+          {setting.render()}
+        </SettingRow>
+      ),
+    );
   };
 
   return (
@@ -841,6 +873,9 @@ export default function Page() {
             <Tabs.Tab value="sound" leftSection={<IconVolume size="1rem" />}>
               {t("Settings.Sound")}
             </Tabs.Tab>
+            <Tabs.Tab value="engines" leftSection={<IconCpu size="1rem" />}>
+              Engines
+            </Tabs.Tab>
             <Tabs.Tab value="keybinds" leftSection={<IconKeyboard size="1rem" />}>
               {t("Settings.Keybinds")}
             </Tabs.Tab>
@@ -892,6 +927,18 @@ export default function Page() {
                     {t("Settings.Sound.Desc")}
                   </Text>
                   {renderCategorySettings("sound")}
+                </Tabs.Panel>
+
+                <Tabs.Panel value="engines">
+                  <Text size="lg" fw={500} className={classes.title}>
+                    Default Engine
+                  </Text>
+                  <Text size="xs" c="dimmed" mt={3} mb="lg">
+                    Pick a default engine for every variant and time control. Use a row's
+                    checkboxes to fill that variant or every variant below; engines that cannot
+                    play a variant are skipped and reported.
+                  </Text>
+                  {renderCategorySettings("engines")}
                 </Tabs.Panel>
 
                 <Tabs.Panel value="keybinds">

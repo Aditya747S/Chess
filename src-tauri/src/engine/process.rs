@@ -127,8 +127,13 @@ impl BaseEngine {
         self.send(&cmd).await
     }
 
-    pub async fn set_position(&mut self, fen: &str, moves: &[String]) -> Result<(), Error> {
-        let normalized_moves = normalize_uci_moves_for_fen(fen, moves)?;
+    pub async fn set_position(
+        &mut self,
+        fen: &str,
+        moves: &[String],
+        variant: shakmaty::variant::Variant,
+    ) -> Result<(), Error> {
+        let normalized_moves = normalize_uci_moves_for_fen(fen, moves, variant)?;
         let cmd = if moves.is_empty() {
             format!("position fen {}", fen)
         } else {

@@ -28,6 +28,7 @@ import {
   listAllLegalMoves,
 } from "@/utils/coach";
 import { playSound } from "@/utils/sound";
+import { rulesFromVariant } from "@/utils/variants";
 import { TreeStateContext } from "../common/TreeStateContext";
 import { ExplainMovesModal } from "../panels/analysis/ExplainMovesModal";
 import { AssistedCalculationModal } from "../workbench/AssistedCalculationModal";
@@ -63,6 +64,7 @@ function CoachControllerInner({ store }: { store: StoreApi<TreeStoreState> }) {
   const currentNode = useStore(store, (s) => s.currentNode());
   const insertNullMove = useStore(store, (s) => s.insertNullMove);
   const fen = currentNode.fen;
+  const variant = useStore(store, (s) => s.headers.variant);
 
   const activeTab = useAtomValue(activeTabAtom);
   const engines = useAtomValue(enginesAtom);
@@ -81,12 +83,15 @@ function CoachControllerInner({ store }: { store: StoreApi<TreeStoreState> }) {
   );
 
   const variationMoves = useMemo(
-    () => getVariationLine(root, position),
-    [root, position],
+    () => getVariationLine(root, position, false, variant),
+    [root, position, variant],
   );
   const parentMoves = useMemo(
-    () => (position.length > 0 ? getVariationLine(root, position.slice(0, -1)) : []),
-    [root, position],
+    () =>
+      position.length > 0
+        ? getVariationLine(root, position.slice(0, -1), false, variant)
+        : [],
+    [root, position, variant],
   );
   const currentEngineKey = `${root.fen}:${variationMoves.join(",")}`;
   const parentEngineKey = `${root.fen}:${parentMoves.join(",")}`;
@@ -99,7 +104,7 @@ function CoachControllerInner({ store }: { store: StoreApi<TreeStoreState> }) {
   useEffect(() => {
     if (explainOpen) return;
     if (coachSettings.showSpy) {
-      const spy = buildSpyOverlay(fen, bestLines);
+      const spy = buildSpyOverlay(fen, bestLines, variant);
       setCoachShapes(spy?.shapes ?? []);
       setCoachMessage(spy?.message ?? null);
       return;
@@ -111,7 +116,7 @@ function CoachControllerInner({ store }: { store: StoreApi<TreeStoreState> }) {
       return;
     }
     if (coachSettings.dynamicHints) {
-      const hint = buildCoachHint(fen, bestLines, "subtle");
+      const hint = buildCoachHint(fen, bestLines, "subtle", variant);
       setCoachShapes(hint?.shapes ?? []);
       setCoachMessage(hint?.reason ?? null);
       return;
@@ -120,6 +125,7 @@ function CoachControllerInner({ store }: { store: StoreApi<TreeStoreState> }) {
     setCoachMessage(null);
   }, [
     fen,
+    variant,
     bestLines,
     explainOpen,
     coachSettings.showSpy,
@@ -140,7 +146,7 @@ function CoachControllerInner({ store }: { store: StoreApi<TreeStoreState> }) {
         return;
       }
       if (detail.action === "hint") {
-        const res = buildCoachHint(fen, bestLines, "subtle");
+        const res = buildCoachHint(fen, bestLines, "subtle", variant);
         if (res) {
           setCoachShapes(res.shapes);
           setCoachMessage(res.reason);
@@ -149,7 +155,7 @@ function CoachControllerInner({ store }: { store: StoreApi<TreeStoreState> }) {
         return;
       }
       if (detail.action === "suggestion") {
-        const res = buildCoachHint(fen, bestLines, "broad");
+        const res = buildCoachHint(fen, bestLines, "broad", variant);
         if (res) {
           setCoachShapes(res.shapes);
           setCoachMessage(res.reason);
@@ -158,7 +164,7 @@ function CoachControllerInner({ store }: { store: StoreApi<TreeStoreState> }) {
         return;
       }
       if (detail.action === "spy") {
-        const spy = buildSpyOverlay(fen, bestLines);
+        const spy = buildSpyOverlay(fen, bestLines, variant);
         if (spy) {
           setCoachShapes(spy.shapes);
           setCoachMessage(spy.message);
@@ -175,7 +181,7 @@ function CoachControllerInner({ store }: { store: StoreApi<TreeStoreState> }) {
     };
     window.addEventListener("ag-coach-action", onAction);
     return () => window.removeEventListener("ag-coach-action", onAction);
-  }, [fen, bestLines, setCoachShapes, setCoachMessage, setLastAction]);
+  }, [fen, variant, bestLines, setCoachShapes, setCoachMessage, setLastAction]);
 
   // Coach Is Watching: checks live engine evals AND real tactical threats (mate-in-1 / hanging pieces)
   const lastAlertKeyRef = useRef<string>("");
@@ -228,11 +234,14 @@ function CoachControllerInner({ store }: { store: StoreApi<TreeStoreState> }) {
     }
 
     // 2. Tactical fallback when no engine eval is attached yet (works in live New Game & browser)
-    const [afterPos] = positionFromFen(currentNode.fen);
+    // Giveaway tactics invert the usual signals (losing material is the goal), so leave
+    // them to a variant-capable engine instead of raising a standard-chess alert.
+    if (rulesFromVariant(variant) !== "chess") return;
+    const [afterPos] = positionFromFen(currentNode.fen, variant);
     if (!afterPos || afterPos.isEnd()) return;
 
     // Check if the move allows an immediate mate-in-1 by the opponent
-    for (const oppMove of listAllLegalMoves(afterPos)) {
+    for (const oppMove of listAllLegalMoves(afterPos, variant)) {
       if (!isNormal(oppMove)) continue;
       const test = afterPos.clone();
       const oppSan = makeSan(test, oppMove);
@@ -252,7 +261,7 @@ function CoachControllerInner({ store }: { store: StoreApi<TreeStoreState> }) {
     }
 
     // Check if the move leaves a queen, rook, bishop, or knight hanging
-    const hanging = getThreatenedSquares(currentNode.fen)
+    const hanging = getThreatenedSquares(currentNode.fen, variant)
       .filter((t) => t.color === movedColor && t.status === "hanging")
       .sort((a, b) => {
         const order: Record<string, number> = { queen: 9, rook: 5, bishop: 3, knight: 3, pawn: 1 };
@@ -287,6 +296,7 @@ function CoachControllerInner({ store }: { store: StoreApi<TreeStoreState> }) {
     coachSettings.playSound,
     root,
     position,
+    variant,
     currentNode.fen,
     currentNode.score,
     currentNode.san,
@@ -300,7 +310,7 @@ function CoachControllerInner({ store }: { store: StoreApi<TreeStoreState> }) {
   // Listen for Insert Null Move ribbon action and Ctrl+Alt+A for Analysis Board
   useEffect(() => {
     const onNullMove = () => {
-      const [pos] = positionFromFen(fen);
+      const [pos] = positionFromFen(fen, variant);
       if (!pos) return;
       if (pos.isCheck()) {
         setLastAction("Cannot insert null move while in check");
@@ -321,15 +331,16 @@ function CoachControllerInner({ store }: { store: StoreApi<TreeStoreState> }) {
       window.removeEventListener("ag-insert-null-move", onNullMove);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [fen, insertNullMove, setLastAction, setAnalysisBoardOpen]);
+  }, [fen, variant, insertNullMove, setLastAction, setAnalysisBoardOpen]);
 
   return (
     <>
-      <ExplainMovesModal fen={fen} engineKey={currentEngineKey} />
+      <ExplainMovesModal fen={fen} engineKey={currentEngineKey} variant={variant} />
       <AssistedCalculationModal
         opened={assistedCalcOpen}
         fen={fen}
         engineKey={currentEngineKey}
+        variant={variant}
         onClose={() => setAssistedCalcOpen(false)}
       />
       <Modal

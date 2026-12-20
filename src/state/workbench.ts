@@ -13,17 +13,51 @@ export const CLOCK_STYLES: { value: ClockStyle; label: string }[] = [
     { value: "minimal", label: "Minimal" },
 ];
 
+const STORAGE_OPTS = { getOnInit: true } as const;
+
 /** Layout & chrome visibility */
-export const ribbonCollapsedAtom = atomWithStorage<boolean>("wb-ribbon-collapsed", false);
-export const showStatusBarAtom = atomWithStorage<boolean>("wb-show-statusbar", true);
-export const showClockDockAtom = atomWithStorage<boolean>("wb-show-clocks", true);
-export const clockStyleAtom = atomWithStorage<ClockStyle>("wb-clock-style", "digital");
-export const showGameSetupDockAtom = atomWithStorage<boolean>("wb-show-game-setup-dock", true);
+export const ribbonCollapsedAtom = atomWithStorage<boolean>(
+    "wb-ribbon-collapsed",
+    false,
+    undefined,
+    STORAGE_OPTS,
+);
+export const showStatusBarAtom = atomWithStorage<boolean>(
+    "wb-show-statusbar",
+    true,
+    undefined,
+    STORAGE_OPTS,
+);
+export const showClockDockAtom = atomWithStorage<boolean>(
+    "wb-show-clocks",
+    true,
+    undefined,
+    STORAGE_OPTS,
+);
+export const clockStyleAtom = atomWithStorage<ClockStyle>(
+    "wb-clock-style",
+    "digital",
+    undefined,
+    STORAGE_OPTS,
+);
+export const showGameSetupDockAtom = atomWithStorage<boolean>(
+    "wb-show-game-setup-dock",
+    true,
+    undefined,
+    STORAGE_OPTS,
+);
 export const showMoveControlsDockAtom = atomWithStorage<boolean>(
     "wb-show-move-controls-dock",
     true,
+    undefined,
+    STORAGE_OPTS,
 );
-export const showEvalPanelAtom = atomWithStorage<boolean>("wb-show-eval-panel", false);
+export const showEvalPanelAtom = atomWithStorage<boolean>(
+    "wb-show-eval-panel",
+    false,
+    undefined,
+    STORAGE_OPTS,
+);
 
 /** Live telemetry shown in the status bar and clocks dock */
 export const lastActionAtom = atom<string>("Ready");
@@ -74,9 +108,24 @@ export const openingTrainingSessionAtom = atom<{
 /** Coach overlay shapes & UI state */
 export const coachShapeOverrideAtom = atom<DrawShape[]>([]);
 export const coachMessageAtom = atom<string | null>(null);
-export const explainMovesOpenAtom = atom<boolean>(false);
-export const assistedCalcOpenAtom = atom<boolean>(false);
-export const analysisBoardOpenAtom = atom<boolean>(false);
+export const explainMovesOpenAtom = atomWithStorage<boolean>(
+    "wb-explain-moves-open",
+    false,
+    undefined,
+    STORAGE_OPTS,
+);
+export const assistedCalcOpenAtom = atomWithStorage<boolean>(
+    "wb-assisted-calc-open",
+    false,
+    undefined,
+    STORAGE_OPTS,
+);
+export const analysisBoardOpenAtom = atomWithStorage<boolean>(
+    "wb-analysis-board-open",
+    false,
+    undefined,
+    STORAGE_OPTS,
+);
 export const deepAnalysisOpenAtom = atom<boolean>(false);
 export const datasetAnalysisOpenAtom = atom<boolean>(false);
 export const fullscreenBoardModeAtom = atom<boolean>(false);

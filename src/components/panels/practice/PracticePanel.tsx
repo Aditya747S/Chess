@@ -809,8 +809,8 @@ function PositionsModal({
           return (
             <Card key={c.fen}>
               <Text>
-                {Math.floor(node.halfMoves / 2) + 1}
-                {node.halfMoves % 2 === 0 ? ". " : "... "}
+                {Math.ceil(node.halfMoves / 2)}
+                {node.halfMoves % 2 === 1 ? ". " : "... "}
                 {c.answer}
               </Text>
               <Divider my="xs" />
@@ -882,8 +882,8 @@ function LogsModal({
           return (
             <Card key={log.fen}>
               <Text>
-                {Math.floor(node.halfMoves / 2) + 1}
-                {node.halfMoves % 2 === 0 ? ". " : "... "}
+                {Math.ceil(node.halfMoves / 2)}
+                {node.halfMoves % 2 === 1 ? ". " : "... "}
                 {node.san}
               </Text>
 

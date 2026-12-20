@@ -1,6 +1,6 @@
 {
   "name": "chess",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -67,7 +67,6 @@
     "mantine-contextmenu": "^9.4.0",
     "mantine-datatable": "^9.4.0",
     "mantine-flagpack": "^4.1.1",
-    "posthog-js": "^1.342.1",
     "proxy-memoize": "^3.0.1",
     "react": "^19.3.1",
     "react-dnd": "^16.0.1",

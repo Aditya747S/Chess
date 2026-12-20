@@ -166,9 +166,14 @@ export function CoordinatesMenuButton({
           </span>
           <span
             className={labelClassName}
-            style={{ display: "inline-flex", alignItems: "center", gap: 2 }}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 2,
+              whiteSpace: "nowrap",
+            }}
           >
-            Co-ordinates <IconChevronDown size={10} />
+            Coordinates <IconChevronDown size={10} style={{ flexShrink: 0 }} />
           </span>
         </button>
       </Menu.Target>

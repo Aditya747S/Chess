@@ -1,14 +1,15 @@
 import { Alert, Box, Divider, Group, Modal, Paper, ScrollArea, Stack, Text } from "@mantine/core";
+import { notifications } from "@mantine/notifications";
 import { IconAlertCircle } from "@tabler/icons-react";
 import { resolve } from "@tauri-apps/api/path";
 import { type Dispatch, type SetStateAction, useState } from "react";
 import { useTranslation } from "react-i18next";
-import useSWRImmutable from "swr/immutable";
 import { commands, type PuzzleDatabaseInfo } from "@/bindings";
-import { getDefaultPuzzleDatabases } from "@/utils/db";
+import { useDefaultPuzzleDatabases } from "@/utils/db";
 import { getPuzzlesDir } from "@/utils/directories";
 import { formatBytes, formatNumber } from "@/utils/format";
-import { getPuzzleDatabases } from "@/utils/puzzles";
+import { getPuzzleDatabases, isPuzzleDatabaseInstalled } from "@/utils/puzzles";
+import { unwrap } from "@/utils/unwrap";
 import ProgressButton from "../common/ProgressButton";
 
 function AddPuzzle({
@@ -23,10 +24,7 @@ function AddPuzzle({
   setPuzzleDbs: Dispatch<SetStateAction<PuzzleDatabaseInfo[]>>;
 }) {
   const { t } = useTranslation();
-  const { data: dbs, error } = useSWRImmutable(
-    "default_puzzle_databases",
-    getDefaultPuzzleDatabases,
-  );
+  const { defaultPuzzleDatabases: dbs, error } = useDefaultPuzzleDatabases(opened);
 
   return (
     <Modal opened={opened} onClose={() => setOpened(false)} title={t("Databases.Add.Title")}>
@@ -38,9 +36,7 @@ function AddPuzzle({
               databaseId={i}
               key={i}
               setPuzzleDbs={setPuzzleDbs}
-              initInstalled={puzzleDbs.some(
-                (e) => e.title.replace(/\.(duckdb|db3)$/i, "") === db.title,
-              )}
+              initInstalled={isPuzzleDatabaseInstalled(puzzleDbs, db.title)}
             />
           ))}
           {error && (
@@ -54,7 +50,7 @@ function AddPuzzle({
   );
 }
 
-function PuzzleDbCard({
+export function PuzzleDbCard({
   setPuzzleDbs,
   puzzleDb,
   databaseId,
@@ -70,10 +66,16 @@ function PuzzleDbCard({
 
   async function downloadDatabase(id: number, url: string, name: string) {
     setInProgress(true);
-    const puzzlesDir = await getPuzzlesDir();
-    const path = await resolve(puzzlesDir, `${name}.duckdb`);
-    await commands.downloadFile(`puzzle_db_${id}`, url, path, null, null, null);
-    setPuzzleDbs(await getPuzzleDatabases());
+    try {
+      const puzzlesDir = await getPuzzlesDir();
+      const path = await resolve(puzzlesDir, `${name}.duckdb`);
+      unwrap(await commands.downloadFile(`puzzle_db_${id}`, url, path, null, null, null));
+      setPuzzleDbs(await getPuzzleDatabases());
+    } catch (err) {
+      notifications.show({ title: t("Common.Error"), message: String(err), color: "red" });
+    } finally {
+      setInProgress(false);
+    }
   }
 
   return (

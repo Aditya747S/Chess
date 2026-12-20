@@ -25,6 +25,7 @@ import {
   type MasterGamesOptions,
 } from "@/utils/lichess/explorer";
 import { countMainPly } from "@/utils/treeReducer";
+import { unwrap } from "@/utils/unwrap";
 import { getDatabasesDir } from "../directories";
 
 const baseURL = "https://lichess.org/api";
@@ -385,24 +386,26 @@ export async function downloadLichess(
   setProgress: (progress: number) => void,
   token?: string,
 ) {
-  let url = `${baseURL}/games/user/${player}?perfType=ultraBullet,bullet,blitz,rapid,classical,correspondence&rated=true&sort=dateAsc`;
+  let url = `${baseURL}/games/user/${player}?perfType=ultraBullet,bullet,blitz,rapid,classical,correspondence,chess960,antichess,atomic,crazyhouse,horde,kingOfTheHill,racingKings,threeCheck&rated=true&sort=dateAsc&clocks=true`;
   if (timestamp) {
     url += `&since=${timestamp}`;
   }
   const path = await resolve(await getDatabasesDir(), `${player}_lichess.pgn`);
 
-  await commands.downloadFile(
-    `lichess_${player}`,
-    url,
-    path,
-    token ?? null,
-    null,
-    games > 0 ? games * 900 : null, // approx. size of a game
+  unwrap(
+    await commands.downloadFile(
+      `lichess_${player}`,
+      url,
+      path,
+      token ?? null,
+      null,
+      games > 0 ? games * 900 : null, // approx. size of a game
+    ),
   );
 }
 
 export async function getLichessGame(gameId: string): Promise<string> {
-  const response = await fetch(`https://lichess.org/game/export/${gameId.slice(0, 8)}`);
+  const response = await fetch(`https://lichess.org/game/export/${gameId.slice(0, 8)}?clocks=true`);
   if (!response.ok) {
     throw new Error(`Failed to load lichess game ${gameId} - ${response.statusText}`);
   }

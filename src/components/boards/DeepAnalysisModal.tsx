@@ -20,6 +20,7 @@ import { IconAlertCircle, IconCopy, IconPlayerPlay, IconPlayerStop } from "@tabl
 import { useAtomValue } from "jotai";
 import { useEffect, useMemo, useState } from "react";
 import { commands, type DeepAnalysisNode, type DeepAnalysisOptions } from "@/bindings";
+import { rulesFromVariant } from "@/utils/variants";
 import { enginesAtom } from "@/state/atoms";
 import { unwrap } from "@/utils/unwrap";
 import { formatScore } from "@/utils/score";
@@ -39,7 +40,13 @@ const defaults: DeepAnalysisOptions = {
   cutBadLines: false,
 };
 
-export default function DeepAnalysisModal({ opened, onClose, fen, moves }: Props) {
+export default function DeepAnalysisModal({
+  opened,
+  onClose,
+  fen,
+  moves,
+  variant,
+}: Props & { variant?: string | null }) {
   const engines = useAtomValue(enginesAtom) ?? [];
   const localEngines = useMemo(() => engines.filter((e) => e.type === "local"), [engines]);
   const [selected, setSelected] = useState<string[]>([]);
@@ -95,6 +102,13 @@ export default function DeepAnalysisModal({ opened, onClose, fen, moves }: Props
         const uciOptions = (engine.settings ?? [])
           .filter((setting) => setting.value != null)
           .map(({ name, value }) => ({ name, value: String(value) }));
+        const rules = rulesFromVariant(variant);
+        if (rules !== "chess") {
+          const existing = uciOptions.findIndex((o) => o.name.toLowerCase() === "uci_variant");
+          const variantOption = { name: "UCI_Variant", value: rules };
+          if (existing >= 0) uciOptions[existing] = variantOption;
+          else uciOptions.push(variantOption);
+        }
         const response = unwrap(
           await commands.deepAnalyze(
             `${runId}-${engine.id}`,

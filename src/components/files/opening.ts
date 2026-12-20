@@ -40,7 +40,14 @@ export function buildFromTree(
     const byFen = new Map<string, Position>();
     const iterator = treeIterator(tree);
     for (const item of iterator) {
-        if (item.node.children.length === 0 || isPrefix(item.position, start)) {
+        if (item.node.children.length === 0) {
+            continue;
+        }
+        // Drill only positions at or below Start, matching coverage/gap analysis.
+        const belowStart =
+            start.length === 0 ||
+            (isPrefix(start, item.position) && item.position.length > start.length);
+        if (!belowStart) {
             continue;
         }
         const sideMatches =

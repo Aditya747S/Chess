@@ -63,6 +63,7 @@ export interface TreeStoreState extends TreeState {
     setAnnotation: (payload: Annotation) => void;
     setComment: (payload: string) => void;
     setHeaders: (payload: GameHeaders) => void;
+    setVariant: (variant: string) => void;
     setResult: (payload: Outcome) => void;
     setShapes: (shapes: DrawShape[]) => void;
     setScore: (score: Score) => void;
@@ -123,7 +124,7 @@ export const createTreeStore = (id?: string, initialTree?: TreeState) => {
             set(
                 produce((state) => {
                     state.dirty = true;
-                    state.root = defaultTree(fen).root;
+                    state.root = defaultTree(fen, state.headers.variant ?? undefined).root;
                     state.position = [];
                 }),
             ),
@@ -503,9 +504,16 @@ export const createTreeStore = (id?: string, initialTree?: TreeState) => {
                     state.dirty = true;
                     state.headers = headers;
                     if (headers.fen && headers.fen !== state.root.fen) {
-                        state.root = defaultTree(headers.fen).root;
+                        state.root = defaultTree(headers.fen, headers.variant ?? undefined).root;
                         state.position = [];
                     }
+                }),
+            ),
+        setVariant: (variant) =>
+            set(
+                produce((state) => {
+                    state.dirty = true;
+                    state.headers.variant = variant;
                 }),
             ),
         setResult: (result) =>
@@ -764,7 +772,7 @@ function addAnalysis(
     let parent: TreeNode | undefined;
 
     while (cur !== undefined && i < analysis.length) {
-        const [pos] = positionFromFen(cur.fen);
+        const [pos] = positionFromFen(cur.fen, state.headers.variant);
         if (pos && !pos.isEnd() && analysis[i].best.length > 0) {
             cur.score = analysis[i].best[0].score;
             let prevScore: Score | null = null;
@@ -799,7 +807,7 @@ function addAnalysis(
                     analysis[i - 1].best.length > 0
                 ) {
                     const bestMoveUci = analysis[i - 1].best[0].uciMoves[0];
-                    const [parentPos] = positionFromFen(parent.fen);
+                    const [parentPos] = positionFromFen(parent.fen, state.headers.variant);
                     if (parentPos && bestMoveUci) {
                         const bestMove = parseUci(bestMoveUci);
                         if (bestMove) {

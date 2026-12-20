@@ -30,58 +30,107 @@ pub async fn download_file(
     finalize: Option<bool>,
     total_size: Option<u32>,
 ) -> Result<(), Error> {
-    let finalize = finalize.unwrap_or(true);
-    info!("Downloading file from {}", url);
-    let client = Client::new();
+    let progress_id = id.clone();
+    let result: Result<(), Error> = async {
+        let finalize = finalize.unwrap_or(true);
+        info!("Downloading file from {}", url);
+        let client = Client::new();
 
-    let mut req = client.get(&url);
-    // add Bearer if token is present
-    if let Some(token) = token {
-        let mut header_map = HeaderMap::new();
-        header_map.insert("Authorization", format!("Bearer {token}").parse().unwrap());
-        req = req.headers(header_map);
-    }
-    let res = req.send().await?;
-    let total_size = if let Some(total_size) = total_size {
-        Some(total_size as u64)
-    } else {
-        res.content_length()
-    };
-
-    let mut file: Vec<u8> = Vec::new();
-    let mut downloaded: u64 = 0;
-    let mut stream = res.bytes_stream();
-
-    while let Some(item) = stream.next().await {
-        let chunk = item?;
-        file.extend_from_slice(&chunk);
-        downloaded += chunk.len() as u64;
-        if let Some(total_size) = total_size {
-            let progress = ((downloaded as f32 / total_size as f32) * 100.0).min(100.0);
-            update_progress(&state.progress_state, &app, id.clone(), progress, false)?;
+        // Dataset URLs from the catalog can contain raw spaces; percent-encode
+        // them so every HTTP client parses the URL the same way.
+        let url = url.replace(' ', "%20");
+        let mut req = client.get(&url);
+        // add Bearer if token is present
+        if let Some(token) = token {
+            let mut header_map = HeaderMap::new();
+            header_map.insert("Authorization", format!("Bearer {token}").parse().unwrap());
+            req = req.headers(header_map);
         }
+        let res = req.send().await?.error_for_status()?;
+        let total_size = if let Some(total_size) = total_size {
+            Some(total_size as u64)
+        } else {
+            res.content_length()
+        };
+
+        let mut file: Vec<u8> = Vec::new();
+        let mut downloaded: u64 = 0;
+        let mut stream = res.bytes_stream();
+
+        while let Some(item) = stream.next().await {
+            let chunk = item?;
+            file.extend_from_slice(&chunk);
+            downloaded += chunk.len() as u64;
+            if let Some(total_size) = total_size {
+                let progress = ((downloaded as f32 / total_size as f32) * 100.0).min(100.0);
+                update_progress(
+                    &state.progress_state,
+                    &app,
+                    progress_id.clone(),
+                    progress,
+                    false,
+                )?;
+            }
+        }
+
+        let path = path.as_path();
+        info!("Downloaded file to {}", path.display());
+
+        save_downloaded_file(&url, path, file)?;
+
+        if finalize {
+            update_progress(&state.progress_state, &app, progress_id, 100.0, true)?;
+        }
+        Ok(())
     }
+    .await;
 
-    let path = Path::new(&path);
+    if result.is_err() {
+        state.progress_state.remove(&id);
+    }
+    result
+}
 
-    info!("Downloaded file to {}", path.display());
+fn create_dir(path: &Path) -> Result<(), Error> {
+    create_dir_all(path).map_err(|e| {
+        Error::Io(Box::new(std::io::Error::new(
+            e.kind(),
+            format!("Could not create folder {}: {}", path.display(), e),
+        )))
+    })
+}
 
-    match archive_kind(&url) {
-        Some(ArchiveKind::Zip) => unzip_file(path, file).await?,
+fn write_file(path: &Path, file: Vec<u8>) -> Result<(), Error> {
+    std::fs::write(path, file).map_err(|e| {
+        Error::Io(Box::new(std::io::Error::new(
+            e.kind(),
+            format!("Could not save file to {}: {}", path.display(), e),
+        )))
+    })
+}
+
+fn save_downloaded_file(url: &str, path: &Path, file: Vec<u8>) -> Result<(), Error> {
+    match archive_kind(url) {
+        Some(ArchiveKind::Zip) => {
+            create_dir(path)?;
+            unzip_file(path, file)?;
+        }
         Some(ArchiveKind::Tar) => {
+            create_dir(path)?;
             let mut archive = tar::Archive::new(Cursor::new(file));
             archive.unpack(path)?;
         }
         Some(ArchiveKind::TarGz) => {
+            create_dir(path)?;
             unpack_tar_gz(path, file)?;
         }
-        None => std::fs::write(path, file)?,
+        None => {
+            if let Some(parent) = path.parent() {
+                create_dir(parent)?;
+            }
+            write_file(path, file)?;
+        }
     }
-
-    if finalize {
-        update_progress(&state.progress_state, &app, id, 100.0, true)?;
-    }
-    // remove_file(&path).await;
     Ok(())
 }
 
@@ -113,7 +162,7 @@ fn archive_kind(url: &str) -> Option<ArchiveKind> {
     }
 }
 
-pub async fn unzip_file(path: &Path, file: Vec<u8>) -> Result<(), Error> {
+fn unzip_file(path: &Path, file: Vec<u8>) -> Result<(), Error> {
     let mut archive = zip::ZipArchive::new(Cursor::new(file))?;
     for i in 0..archive.len() {
         let mut file = archive.by_index(i)?;
@@ -162,6 +211,34 @@ pub async fn set_file_as_executable(_path: String) -> Result<(), Error> {
 #[specta::specta]
 pub async fn file_exists(path: String) -> Result<bool, Error> {
     Ok(Path::new(&path).exists())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saves_plain_file_creating_missing_parent_directories() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("engines/nested/file.bin");
+        save_downloaded_file("https://example.com/file.bin", &path, b"hello".to_vec()).unwrap();
+        assert_eq!(std::fs::read(path).unwrap(), b"hello");
+    }
+
+    #[test]
+    fn reports_directory_creation_failure_with_the_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let blocker = dir.path().join("blocker");
+        std::fs::write(&blocker, b"not a directory").unwrap();
+        let path = blocker.join("nested/file.bin");
+
+        let message = save_downloaded_file("https://example.com/file.bin", &path, b"hello".to_vec())
+            .unwrap_err()
+            .to_string();
+
+        assert!(message.contains("Could not create folder"), "{message}");
+        assert!(message.contains("blocker"), "{message}");
+    }
 }
 
 #[derive(Debug, Type, serde::Serialize)]

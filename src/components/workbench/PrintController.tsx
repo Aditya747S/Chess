@@ -76,9 +76,6 @@ export default function PrintController() {
         const y = (score: number) => pad + (10 - score) * (height - 2 * pad) / 20;
         const coords = points.map((score, index) => `${x(index)},${y(score)}`).join(" ");
         body = `<h1>Evaluation Profile</h1>${meta}${points.length ? `<svg class="eval-chart" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg"><line x1="${pad}" y1="${height / 2}" x2="${width-pad}" y2="${height / 2}" stroke="#888" stroke-dasharray="5 5"/><polyline points="${coords}" fill="none" stroke="#2866a0" stroke-width="4"/>${points.map((score, i) => `<circle cx="${x(i)}" cy="${y(score)}" r="5" fill="#2866a0"/>`).join("")}</svg><p class="meta">White advantage · pawns · ${points.length} evaluated moves</p>` : `<p>No saved engine evaluations are available in the move scores yet.</p>`}`;
-      } else {
-        title = kind === "pageSetup" ? "Page Setup" : "Printer Setup";
-        body = `<h1>${title}</h1><p>Choose paper size, orientation, margins, printer, or <strong>Save as PDF</strong> in the print dialog.</p>`;
       }
       setDocument({ title, body });
     };

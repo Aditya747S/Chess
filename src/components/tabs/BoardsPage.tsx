@@ -618,19 +618,33 @@ const defaultFullscreenNode: MosaicNode<ViewId> = {
   splitPercentage: 84,
 };
 
-const windowsStateAtom = atomWithStorage<WindowsState>("wb-windows-state-v5", {
-  currentNode: defaultWideNode,
-});
+const LAYOUT_STORAGE_OPTS = { getOnInit: true } as const;
 
-const compactWindowsStateAtom = atomWithStorage<WindowsState>("wb-compact-windows-state-v4", {
-  currentNode: defaultCompactNode,
-});
+const windowsStateAtom = atomWithStorage<WindowsState>(
+  "wb-windows-state-v5",
+  {
+    currentNode: defaultWideNode,
+  },
+  undefined,
+  LAYOUT_STORAGE_OPTS,
+);
+
+const compactWindowsStateAtom = atomWithStorage<WindowsState>(
+  "wb-compact-windows-state-v4",
+  {
+    currentNode: defaultCompactNode,
+  },
+  undefined,
+  LAYOUT_STORAGE_OPTS,
+);
 
 const fullscreenWindowsStateAtom = atomWithStorage<WindowsState>(
   "wb-fullscreen-windows-state-v1",
   {
     currentNode: defaultFullscreenNode,
   },
+  undefined,
+  LAYOUT_STORAGE_OPTS,
 );
 
 function TabSwitch({ tab }: { tab: Tab }) {

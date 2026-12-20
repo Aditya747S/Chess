@@ -14,6 +14,7 @@ import {
   Text,
 } from "@mantine/core";
 import { useForm } from "@mantine/form";
+import { notifications } from "@mantine/notifications";
 import { IconAlertCircle, IconDatabase, IconTrophy } from "@tabler/icons-react";
 import { join, resolve } from "@tauri-apps/api/path";
 import { useAtom } from "jotai";
@@ -214,38 +215,47 @@ function EngineCard({
   const downloadEngine = useCallback(
     async (id: number, url: string) => {
       setInProgress(true);
-      const enginesDir = await getEnginesDir();
-      let path = await resolve(enginesDir, `${url.slice(url.lastIndexOf("/") + 1)}`);
-      if (/\.(?:zip|tar|tar\.gz)(?:[?#]|$)/.test(url)) {
-        path = enginesDir;
+      try {
+        const enginesDir = await getEnginesDir();
+        let path = await resolve(enginesDir, `${url.slice(url.lastIndexOf("/") + 1)}`);
+        if (/\.(?:zip|tar|tar\.gz)(?:[?#]|$)/.test(url)) {
+          path = enginesDir;
+        }
+        unwrap(await commands.downloadFile(`engine_${id}`, url, path, null, null, null));
+        let enginesDirPath = enginesDir;
+        if (enginesDirPath.endsWith("/") || enginesDirPath.endsWith("\\")) {
+          enginesDirPath = enginesDirPath.slice(0, -1);
+        }
+        const enginePath = await join(enginesDirPath, ...engine.path.split("/"));
+        if (!unwrap(await commands.fileExists(enginePath))) {
+          throw new Error(`Engine binary was not found at ${enginePath} after extraction.`);
+        }
+        unwrap(await commands.setFileAsExecutable(enginePath));
+        const config = unwrap(await commands.getEngineConfig(enginePath));
+        setEngines(async (prev) => [
+          ...(await prev),
+          {
+            ...engine,
+            id: crypto.randomUUID(),
+            type: "local",
+            path: enginePath,
+            loaded: true,
+            settings: config.options
+              .filter((o) => requiredEngineSettings.includes(o.value.name))
+              .map((o) => ({
+                name: o.value.name,
+                // @ts-expect-error
+                value: o.value.default,
+              })),
+          },
+        ]);
+      } catch (err) {
+        notifications.show({ title: t("Common.Error"), message: String(err), color: "red" });
+      } finally {
+        setInProgress(false);
       }
-      await commands.downloadFile(`engine_${id}`, url, path, null, null, null);
-      let enginesDirPath = enginesDir;
-      if (enginesDirPath.endsWith("/") || enginesDirPath.endsWith("\\")) {
-        enginesDirPath = enginesDirPath.slice(0, -1);
-      }
-      const enginePath = await join(enginesDirPath, ...engine.path.split("/"));
-      await commands.setFileAsExecutable(enginePath);
-      const config = unwrap(await commands.getEngineConfig(enginePath));
-      setEngines(async (prev) => [
-        ...(await prev),
-        {
-          ...engine,
-          id: crypto.randomUUID(),
-          type: "local",
-          path: enginePath,
-          loaded: true,
-          settings: config.options
-            .filter((o) => requiredEngineSettings.includes(o.value.name))
-            .map((o) => ({
-              name: o.value.name,
-              // @ts-expect-error
-              value: o.value.default,
-            })),
-        },
-      ]);
     },
-    [engine, setEngines],
+    [engine, setEngines, t],
   );
 
   return (
@@ -260,9 +270,14 @@ function EngineCard({
           <Text tt="uppercase" c="dimmed" fw={700} size="xs">
             ENGINE
           </Text>
-          <Text fw="bold" size="sm" mb="xs">
+          <Text fw="bold" size="sm" mb={engine.name.toLowerCase().includes("fairy") ? 2 : "xs"}>
             {engine.name} {engine.version}
           </Text>
+          {engine.name.toLowerCase().includes("fairy") && (
+            <Text size="11px" c="dimmed" mb="xs">
+              Standard · Chess960 · Giveaway (Antichess)
+            </Text>
+          )}
           <Group wrap="nowrap" gap="xs" fz="xs">
             <IconTrophy size="1rem" />
             <Text size="xs">{`${engine.elo} ELO`}</Text>

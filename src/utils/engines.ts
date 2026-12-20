@@ -3,9 +3,61 @@ import type { Platform } from "@tauri-apps/plugin-os";
 import useSWR from "swr";
 import { z } from "zod";
 import { type BestMoves, commands, type EngineOptions, type GoMode } from "@/bindings";
+import { variantInfo } from "./variants";
 import { unwrap } from "./unwrap";
 
-export const requiredEngineSettings = ["MultiPV", "Threads", "Hash"];
+export const requiredEngineSettings = ["MultiPV", "Threads", "Hash", "UCI_Variant"];
+
+export const FAIRY_STOCKFISH_VERSION = "14.0.1";
+
+const FAIRY_STOCKFISH_RELEASE =
+    "https://github.com/fairy-stockfish/Fairy-Stockfish/releases/download/fairy_sf_14_0_1_xq";
+
+// komodochess.com removed these binaries, so the catalog's install buttons 404.
+const UNAVAILABLE_ENGINE_LINKS = new Set([
+    "https://komodochess.com/pub/dragon.zip",
+    "https://komodochess.com/pub/komodo-14.zip",
+]);
+
+export function engineSupportsVariants(engine: Engine | null | undefined): boolean {
+    if (!engine || engine.type !== "local") return false;
+    return (engine.settings ?? []).some((s) => s.name.toLowerCase() === "uci_variant");
+}
+
+export const engineSupportsAntichess = engineSupportsVariants;
+
+/** Standard/960 work with any UCI engine; other variants need Fairy-Stockfish. */
+export function engineSupportsVariant(
+    engine: Engine | null | undefined,
+    variantName?: string | null,
+): boolean {
+    if (variantInfo(variantName).engine === "any") return Boolean(engine);
+    return engineSupportsVariants(engine);
+}
+
+/**
+ * Official Fairy-Stockfish build for desktop analysis of variants such as
+ * Giveaway/Antichess. Returns null on platforms without a published binary.
+ */
+export function getFairyStockfishDownload(
+    os: Platform | undefined,
+    bmi2: boolean,
+): LocalEngine | null {    if (os !== "linux" && os !== "windows") return null;
+    const fileName = `fairy-stockfish-largeboard_x86-64${bmi2 ? "-bmi2" : ""}${
+        os === "windows" ? ".exe" : ""
+    }`;
+    return {
+        id: "fairy-stockfish-download",
+        name: "Fairy-Stockfish",
+        version: FAIRY_STOCKFISH_VERSION,
+        elo: 3300,
+        downloadSize: os === "windows" ? 24_401_920 : bmi2 ? 25_001_768 : 25_060_208,
+        downloadLink: `${FAIRY_STOCKFISH_RELEASE}/${fileName}`,
+        path: fileName,
+        type: "local",
+        loaded: false,
+    };
+}
 
 const goModeSchema: z.ZodSchema<GoMode> = z.union([
     z.object({
@@ -94,19 +146,32 @@ export function getBestMoves(
 
 export function useDefaultEngines(os: Platform | undefined, opened: boolean) {
     const { data, error, isLoading } = useSWR(opened ? os : null, async (os: Platform) => {
-        const bmi2: boolean = await commands.isBmi2Compatible();
-        const data = await fetch(`https://www.encroissant.org/engines?os=${os}&bmi2=${bmi2}`, {
-            method: "GET",
-        });
-        if (!data.ok) {
-            throw new Error("Failed to fetch engines");
+        const bmi2: boolean = await commands.isBmi2Compatible().catch(() => false);
+        const fairy = getFairyStockfishDownload(os, bmi2);
+        const withFairy = (list: LocalEngine[]) =>
+            fairy && !list.some((e) => e.name.toLowerCase().includes("fairy"))
+                ? [...list, fairy]
+                : list;
+        try {
+            const data = await fetch(`https://www.encroissant.org/engines?os=${os}&bmi2=${bmi2}`, {
+                method: "GET",
+            });
+            if (!data.ok) {
+                return withFairy([]);
+            }
+            const list = (await data.json()).filter(
+                (e: { os: Platform; bmi2: boolean; downloadLink?: string }) =>
+                    e.os === os &&
+                    e.bmi2 === bmi2 &&
+                    !(e.downloadLink && UNAVAILABLE_ENGINE_LINKS.has(e.downloadLink)),
+            ) as LocalEngine[];
+            return withFairy(list);
+        } catch {
+            return withFairy([]);
         }
-        return (await data.json()).filter(
-            (e: { os: Platform; bmi2: boolean }) => e.os === os && e.bmi2 === bmi2,
-        );
     });
     return {
-        defaultEngines: data as LocalEngine[],
+        defaultEngines: data as LocalEngine[] | undefined,
         error,
         isLoading,
     };

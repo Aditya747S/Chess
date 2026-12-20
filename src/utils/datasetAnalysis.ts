@@ -1,12 +1,14 @@
-import { isNormal, parseUci } from "chessops";
+import { isNormal, makeUci, parseUci } from "chessops";
 import { makeSan } from "chessops/san";
 import { makeFen } from "chessops/fen";
 import { commands, type EngineOption, type GoMode, type MoveAnalysis, type NormalizedGame } from "@/bindings";
 import { getAnnotation } from "@/utils/score";
 import { getPGN, parsePGN } from "@/utils/chess";
 import { positionFromFen } from "@/utils/chessops";
+import { query_games } from "@/utils/db";
 import { createNode, type GameHeaders, type TreeNode } from "@/utils/treeReducer";
 import type { EngineSettings } from "@/utils/engines";
+import { variantKey } from "@/utils/variants";
 
 export interface SystemResources {
   cpuCores: number;
@@ -43,6 +45,153 @@ export interface DatasetTimeEstimate {
   perGameSeconds: number;
   totalPositions: number;
   formatted: string;
+}
+
+export const DATASET_PAGE_SIZE = 500;
+
+export type GameSpeed =
+  | "bullet"
+  | "blitz"
+  | "rapid"
+  | "classical"
+  | "correspondence"
+  | "unknown";
+
+export interface DatasetFilters {
+  variants: "all" | "standard" | "variants";
+  /** Empty means every speed. */
+  speeds: GameSpeed[];
+}
+
+export const DEFAULT_DATASET_FILTERS: DatasetFilters = { variants: "all", speeds: [] };
+
+export const GAME_SPEEDS: { value: GameSpeed; label: string }[] = [
+  { value: "bullet", label: "Bullet" },
+  { value: "blitz", label: "Blitz" },
+  { value: "rapid", label: "Rapid" },
+  { value: "classical", label: "Classical" },
+  { value: "correspondence", label: "Correspondence" },
+];
+
+export interface DatasetBucket {
+  games: number;
+  analyzed: number;
+  plies: number;
+}
+
+export function gameVariantName(game: NormalizedGame): string {
+  return game.other?.Variant ?? game.other?.variant ?? "Standard";
+}
+
+export function speedFromSeconds(baseSeconds: number, incrementSeconds = 0): GameSpeed {
+  const estimated = Math.max(0, baseSeconds) + Math.max(0, incrementSeconds) * 40;
+  if (estimated < 180) return "bullet";
+  if (estimated < 480) return "blitz";
+  if (estimated < 1500) return "rapid";
+  return "classical";
+}
+
+export function gameSpeed(game: NormalizedGame): GameSpeed {
+  const event = (game.event ?? "").toLowerCase();
+  const fromEvent = speedFromText(event);
+  if (fromEvent) return fromEvent;
+
+  const tc = (game.time_control || game.other?.TimeControl || "").trim();
+  if (tc && tc !== "-") {
+    const [basePart, incPart] = (tc.split(":").pop() ?? "").split("+");
+    const base = Number(basePart);
+    const increment = Number(incPart ?? 0);
+    if (Number.isFinite(base) && base > 0) {
+      return speedFromSeconds(base, Number.isFinite(increment) ? increment : 0);
+    }
+  }
+
+  return "unknown";
+}
+
+function speedFromText(text: string): GameSpeed | null {
+  if (text.includes("correspondence")) return "correspondence";
+  if (text.includes("bullet")) return "bullet";
+  if (text.includes("blitz")) return "blitz";
+  if (text.includes("rapid")) return "rapid";
+  if (text.includes("classical")) return "classical";
+  return null;
+}
+
+export function matchesDatasetFilters(game: NormalizedGame, filters: DatasetFilters): boolean {
+  const variant = variantKey(gameVariantName(game));
+  if (filters.variants === "standard" && variant !== "standard") return false;
+  if (filters.variants === "variants" && variant === "standard") return false;
+  if (filters.speeds.length > 0 && !filters.speeds.includes(gameSpeed(game))) return false;
+  return true;
+}
+
+export function datasetBucketKey(game: NormalizedGame): string {
+  return `${variantKey(gameVariantName(game))}|${gameSpeed(game)}`;
+}
+
+export function summarizeDatasetBuckets(
+  buckets: Map<string, DatasetBucket>,
+  filters: DatasetFilters,
+): { totalGames: number; alreadyAnalyzed: number; avgPlies: number } {
+  let totalGames = 0;
+  let alreadyAnalyzed = 0;
+  let totalPlies = 0;
+  for (const [key, bucket] of buckets) {
+    if (!matchesBucketKey(key, filters)) continue;
+    totalGames += bucket.games;
+    alreadyAnalyzed += bucket.analyzed;
+    totalPlies += bucket.plies;
+  }
+  return {
+    totalGames,
+    alreadyAnalyzed,
+    avgPlies: totalGames > 0 ? Math.max(10, Math.round(totalPlies / totalGames)) : 70,
+  };
+}
+
+export function datasetBucketsIncludeVariants(
+  buckets: Map<string, DatasetBucket>,
+  filters: DatasetFilters,
+): boolean {
+  for (const key of buckets.keys()) {
+    const [variant] = key.split("|") as [string, GameSpeed];
+    if (variant !== "standard" && matchesBucketKey(key, filters)) return true;
+  }
+  return false;
+}
+
+function matchesBucketKey(key: string, filters: DatasetFilters): boolean {
+  const [variant, speed] = key.split("|") as [string, GameSpeed];
+  if (filters.variants === "standard" && variant !== "standard") return false;
+  if (filters.variants === "variants" && variant === "standard") return false;
+  if (filters.speeds.length > 0 && !filters.speeds.includes(speed)) return false;
+  return true;
+}
+
+/** Streams a database page by page so huge datasets never sit in memory. */
+export async function* streamDatasetGames(
+  file: string,
+  filter?: (game: NormalizedGame) => boolean,
+): AsyncGenerator<NormalizedGame> {
+  let page = 1;
+  while (true) {
+    const res = await query_games(file, {
+      options: {
+        page,
+        pageSize: DATASET_PAGE_SIZE,
+        skipCount: page > 1,
+        sort: "id",
+        direction: "asc",
+      },
+    });
+    if (res.data.length === 0) return;
+    for (const game of res.data) {
+      if (!filter || filter(game)) yield game;
+    }
+    if (res.data.length < DATASET_PAGE_SIZE) return;
+    page += 1;
+  }
 }
 
 export async function detectSystemResources(): Promise<SystemResources> {
@@ -295,13 +444,14 @@ export function injectAnalysisIntoTree(
   root: TreeNode,
   analysis: MoveAnalysis[],
   options: { showVariations: boolean },
+  variant?: string | null,
 ): void {
   let cur: TreeNode | undefined = root;
   let parent: TreeNode | undefined;
   let i = 0;
 
   while (cur !== undefined && i < analysis.length) {
-    const [pos] = positionFromFen(cur.fen);
+    const [pos] = positionFromFen(cur.fen, variant);
     if (pos && !pos.isEnd() && analysis[i].best.length > 0) {
       cur.score = analysis[i].best[0].score;
       cur.depth = analysis[i].best[0].depth ?? null;
@@ -335,7 +485,7 @@ export function injectAnalysisIntoTree(
         analysis[i - 1].best.length > 0
       ) {
         const bestMoveUci = analysis[i - 1].best[0].uciMoves[0];
-        const [parentPos] = positionFromFen(parent.fen);
+        const [parentPos] = positionFromFen(parent.fen, variant);
         if (parentPos && bestMoveUci) {
           const bestMove = parseUci(bestMoveUci);
           if (bestMove) {
@@ -391,8 +541,8 @@ export async function injectAnalysisIntoGamePgn(
   analysis: MoveAnalysis[],
   options: { showVariations: boolean },
 ): Promise<string> {
-  const tree = await parsePGN(game.moves, game.fen);
-  injectAnalysisIntoTree(tree.root, analysis, options);
+  const tree = await parsePGN(game.moves, game.fen, gameVariantName(game));
+  injectAnalysisIntoTree(tree.root, analysis, options, gameVariantName(game));
   const headers = buildGameHeaders(game);
   return getPGN(tree.root, {
     headers,
@@ -407,14 +557,7 @@ export function extractMainlineUcisFromRoot(root: TreeNode): string[] {
   const ucis: string[] = [];
   let cur = root.children[0];
   while (cur) {
-    if (cur.move && isNormal(cur.move)) {
-      const from =
-        String.fromCharCode(97 + (cur.move.from % 8)) + String(Math.floor(cur.move.from / 8) + 1);
-      const to =
-        String.fromCharCode(97 + (cur.move.to % 8)) + String(Math.floor(cur.move.to / 8) + 1);
-      const promo = cur.move.promotion ? cur.move.promotion[0] : "";
-      ucis.push(`${from}${to}${promo}`);
-    }
+    if (cur.move) ucis.push(makeUci(cur.move));
     cur = cur.children[0];
   }
   return ucis;

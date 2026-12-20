@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
-use shakmaty::{san::SanPlus, CastlingMode, Chess, Color, Position, Role};
+use shakmaty::{fen::Fen, san::SanPlus, variant::Variant, CastlingMode, Color, Position, Role};
 use specta::Type;
 use vampirc_uci::{
     parse_one,
@@ -10,7 +10,7 @@ use vampirc_uci::{
     UciInfoAttribute, UciMessage,
 };
 
-use crate::engine::{parse_fen_to_position, BaseEngine, EngineOption, GoMode};
+use crate::engine::{variant_from_options, BaseEngine, EngineOption, GamePosition, GoMode};
 use crate::error::Error;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -63,9 +63,10 @@ fn extract_score_pair(score: &Score, turn: Color) -> (String, i32) {
     }
 }
 
-fn describe_move_facts(
-    pos: &Chess,
+fn describe_move_facts<P: Position + Clone>(
+    pos: &P,
     uci_str: &str,
+    royal_king: bool,
 ) -> (String, bool, bool, bool, bool, bool, Vec<String>) {
     let Ok(uci) = uci_str.parse::<shakmaty::uci::UciMove>() else {
         return (uci_str.to_string(), false, false, false, false, false, vec![]);
@@ -83,7 +84,7 @@ fn describe_move_facts(
     let mut next = pos.clone();
     next.play_unchecked(mv.clone());
     let is_check = next.is_check();
-    let is_checkmate = next.is_checkmate();
+    let is_checkmate = royal_king && next.is_checkmate();
 
     let mut tags = Vec::new();
     if is_checkmate {
@@ -125,8 +126,9 @@ pub async fn analyze_all_moves(
     movetime_ms: Option<u32>,
     depth: Option<u32>,
 ) -> Result<ExplainAllMovesResult, Error> {
-    let pos = parse_fen_to_position(&fen)?;
-    let total_legal_moves = pos.legal_moves().len() as u32;
+    let variant = variant_from_options(&options);
+    let pos = GamePosition::parse_fen_with_variant(&fen, variant)?;
+    let total_legal_moves = pos.legal_moves_len() as u32;
     if total_legal_moves == 0 {
         return Ok(ExplainAllMovesResult {
             fen,
@@ -145,18 +147,30 @@ pub async fn analyze_all_moves(
     for opt in &options {
         if opt.name.eq_ignore_ascii_case("MultiPV")
             || opt.name.eq_ignore_ascii_case("UCI_Chess960")
+            || opt.name.eq_ignore_ascii_case("UCI_Variant")
         {
             continue;
         }
         let _ = engine.set_option(&opt.name, &opt.value).await;
     }
 
-    let is_960 = CastlingMode::detect(&pos.to_setup(shakmaty::EnPassantMode::Legal)).is_chess960();
-    let _ = engine
-        .set_option("UCI_Chess960", if is_960 { "true" } else { "false" })
-        .await;
+    let castling_mode = fen
+        .parse::<Fen>()
+        .map(|f| CastlingMode::detect(f.as_setup()))
+        .unwrap_or(CastlingMode::Standard);
+    if variant == Variant::Chess {
+        let _ = engine
+            .set_option(
+                "UCI_Chess960",
+                if castling_mode.is_chess960() { "true" } else { "false" },
+            )
+            .await;
+    } else {
+        let _ = engine.set_option("UCI_Variant", variant.uci()).await;
+        let _ = engine.set_option("UCI_Chess960", "false").await;
+    }
     engine.set_option("MultiPV", max_pv.to_string()).await?;
-    engine.set_position(&fen, &[]).await?;
+    engine.set_position(&fen, &[], variant).await?;
 
     let go_mode = if let Some(d) = depth {
         GoMode::Depth(d.clamp(1, 20))
@@ -212,23 +226,23 @@ pub async fn analyze_all_moves(
 
                 let first_uci = uci_moves[0].clone();
                 let (san, is_capture, is_check, is_checkmate, is_promotion, is_castling, tags) =
-                    describe_move_facts(&pos, &first_uci);
+                    describe_move_facts(
+                        pos.as_position(),
+                        &first_uci,
+                        variant != Variant::Antichess,
+                    );
 
                 // Convert PV UCI moves to SAN sequence
                 let mut san_moves = Vec::new();
                 let mut pv_pos = pos.clone();
                 for u in uci_moves.iter().take(6) {
-                    if let Ok(parsed) = u.parse::<shakmaty::uci::UciMove>() {
-                        if let Ok(mv) = parsed.to_move(&pv_pos) {
-                            let sp = SanPlus::from_move_and_play_unchecked(&mut pv_pos.clone(), mv.clone());
-                            san_moves.push(sp.to_string());
-                            pv_pos.play_unchecked(mv);
-                        } else {
-                            break;
-                        }
-                    } else {
+                    let Ok(parsed) = u.parse::<shakmaty::uci::UciMove>() else {
                         break;
-                    }
+                    };
+                    let Ok(sp) = pv_pos.uci_to_san_and_play(&parsed) else {
+                        break;
+                    };
+                    san_moves.push(sp.to_string());
                 }
 
                 by_pv.insert(
@@ -272,6 +286,7 @@ pub async fn analyze_all_moves(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::parse_fen_to_position;
 
     #[test]
     fn describes_capture_and_checkmate_facts() {
@@ -280,7 +295,7 @@ mod tests {
         )
         .unwrap();
         let (san, is_capture, is_check, is_checkmate, is_promotion, is_castling, tags) =
-            describe_move_facts(&pos, "h5f7");
+            describe_move_facts(&pos, "h5f7", true);
         assert_eq!(san, "Qxf7#");
         assert!(is_capture);
         assert!(is_check);

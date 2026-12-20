@@ -26,6 +26,7 @@ import { DEFAULT_TIME_CONTROL, type OpponentSettings } from "@/components/boards
 import { type Position, positionSchema } from "@/components/files/opening";
 import type { LocalOptions } from "@/components/panels/database/DatabasePanel";
 import { positionFromFen, swapMove } from "@/utils/chessops";
+import type { DefaultEngineMatrix } from "@/utils/defaultEngines";
 import type { SuccessDatabaseInfo } from "@/utils/db";
 import { type Engine, type EngineSettings, engineSchema } from "@/utils/engines";
 import {
@@ -198,23 +199,74 @@ export const moveInputAtom = atomWithStorage<boolean>("move-input", false);
 export const showDestsAtom = atomWithStorage<boolean>("show-dests", true);
 export const moveHighlightAtom = atomWithStorage<boolean>("move-highlight", true);
 export const snapArrowsAtom = atomWithStorage<boolean>("snap-dests", true);
-export const showArrowsAtom = atomWithStorage<boolean>("show-arrows", true);
-export const showConsecutiveArrowsAtom = atomWithStorage<boolean>("show-consecutive-arrows", false);
-export const showVariationArrowsAtom = atomWithStorage<boolean>("show-variation-arrows", false);
+const INIT_STORAGE_OPTS = { getOnInit: true } as const;
+
+export const showArrowsAtom = atomWithStorage<boolean>(
+    "show-arrows",
+    true,
+    undefined,
+    INIT_STORAGE_OPTS,
+);
+export const showConsecutiveArrowsAtom = atomWithStorage<boolean>(
+    "show-consecutive-arrows",
+    false,
+    undefined,
+    INIT_STORAGE_OPTS,
+);
+export const showVariationArrowsAtom = atomWithStorage<boolean>(
+    "show-variation-arrows",
+    false,
+    undefined,
+    INIT_STORAGE_OPTS,
+);
 export const eraseDrawablesOnClickAtom = atomWithStorage<boolean>(
     "erase-drawables-on-click",
     false,
+    undefined,
+    INIT_STORAGE_OPTS,
 );
-export const autoPromoteAtom = atomWithStorage<boolean>("auto-promote", true);
-export const autoSaveAtom = atomWithStorage<boolean>("auto-save", true);
-export const previewBoardOnHoverAtom = atomWithStorage<boolean>("preview-board-on-hover", true);
-export const flipBoardAfterMoveAtom = atomWithStorage<boolean>("flip-board-after-move", false);
-export const enableBoardScrollAtom = atomWithStorage<boolean>("board-scroll", true);
+export const autoPromoteAtom = atomWithStorage<boolean>(
+    "auto-promote",
+    true,
+    undefined,
+    INIT_STORAGE_OPTS,
+);
+export const autoSaveAtom = atomWithStorage<boolean>(
+    "auto-save",
+    true,
+    undefined,
+    INIT_STORAGE_OPTS,
+);
+export const previewBoardOnHoverAtom = atomWithStorage<boolean>(
+    "preview-board-on-hover",
+    true,
+    undefined,
+    INIT_STORAGE_OPTS,
+);
+export const flipBoardAfterMoveAtom = atomWithStorage<boolean>(
+    "flip-board-after-move",
+    false,
+    undefined,
+    INIT_STORAGE_OPTS,
+);
+export const enableBoardScrollAtom = atomWithStorage<boolean>(
+    "board-scroll",
+    true,
+    undefined,
+    INIT_STORAGE_OPTS,
+);
 export const materialDisplayAtom = atomWithStorage<"diff" | "all" | "none">(
     "material-display",
     "diff",
+    undefined,
+    INIT_STORAGE_OPTS,
 );
-export const showMaterialAtom = atomWithStorage<boolean>("show-material", false);
+export const showMaterialAtom = atomWithStorage<boolean>(
+    "show-material",
+    false,
+    undefined,
+    INIT_STORAGE_OPTS,
+);
 export const defaultPanelTabAtom = atomWithStorage<
     "notation" | "analysis" | "database" | "annotate" | "info"
 >("default-panel-tab-v2", "notation", undefined, { getOnInit: true });
@@ -238,8 +290,18 @@ export const soundVolumeAtom = atomWithStorage<number>("sound-volume", 0.8, unde
     getOnInit: true,
 });
 
-export const pieceSetAtom = atomWithStorage<string>("piece-set-v3", "merida");
-export const boardImageAtom = atomWithStorage<string>("board-image-v3", "aero-blue.svg");
+export const pieceSetAtom = atomWithStorage<string>(
+    "piece-set-v3",
+    "merida",
+    undefined,
+    INIT_STORAGE_OPTS,
+);
+export const boardImageAtom = atomWithStorage<string>(
+    "board-image-v3",
+    "aero-blue.svg",
+    undefined,
+    INIT_STORAGE_OPTS,
+);
 export type BoardSquareTexture =
     | "flat"
     | "glossy"
@@ -252,30 +314,58 @@ export type BoardSquareTexture =
 export const customBoardColorsAtom = atomWithStorage<{ light: string; dark: string } | null>(
     "custom-board-colors",
     null,
+    undefined,
+    INIT_STORAGE_OPTS,
 );
 export const customBoardTexturesAtom = atomWithStorage<{
     light: BoardSquareTexture;
     dark: BoardSquareTexture;
-} | null>("custom-board-textures", null);
-export const customBoardBgAtom = atomWithStorage<string | null>("custom-board-bg", null);
-export const customAccentColorAtom = atomWithStorage<string | null>("custom-accent-color", null);
-export const is3dAtom = atomWithStorage<boolean>("is-3d", false);
-export const primaryColorAtom = atomWithStorage<MantineColor>("mantine-primary-color", "blue");
-export const coachAtom = atomWithStorage<CoachSettings>("coach-settings-v1", DEFAULT_COACH_SETTINGS);
-export const sessionsAtom = atomWithStorage<Session[]>("sessions", []);
-export const nativeBarAtom = atomWithStorage<boolean>("native-bar", false);
-export const isCompactLayoutAtom = atom<boolean>(false);
-export const showSidebarAtom = atomWithStorage<boolean>("show-sidebar-v2", false);
-export const showTabBarAtom = atomWithStorage<boolean>("show-tabbar-v2", false);
-export const telemetryEnabledAtom = atomWithStorage<boolean>(
-    "telemetry-enabled",
+} | null>("custom-board-textures", null, undefined, INIT_STORAGE_OPTS);
+export const customBoardBgAtom = atomWithStorage<string | null>(
+    "custom-board-bg",
+    null,
+    undefined,
+    INIT_STORAGE_OPTS,
+);
+export const customAccentColorAtom = atomWithStorage<string | null>(
+    "custom-accent-color",
+    null,
+    undefined,
+    INIT_STORAGE_OPTS,
+);
+export const is3dAtom = atomWithStorage<boolean>("is-3d", false, undefined, INIT_STORAGE_OPTS);
+export const primaryColorAtom = atomWithStorage<MantineColor>(
+    "mantine-primary-color",
+    "blue",
+    undefined,
+    INIT_STORAGE_OPTS,
+);
+export const coachAtom = atomWithStorage<CoachSettings>(
+    "coach-settings-v1",
+    DEFAULT_COACH_SETTINGS,
+    undefined,
+    INIT_STORAGE_OPTS,
+);
+export const sessionsAtom = atomWithStorage<Session[]>("sessions", [], undefined, INIT_STORAGE_OPTS);
+export const nativeBarAtom = atomWithStorage<boolean>(
+    "native-bar",
     false,
     undefined,
-    {
-        getOnInit: true,
-    },
+    INIT_STORAGE_OPTS,
 );
-
+export const isCompactLayoutAtom = atom<boolean>(false);
+export const showSidebarAtom = atomWithStorage<boolean>(
+    "show-sidebar-v2",
+    false,
+    undefined,
+    INIT_STORAGE_OPTS,
+);
+export const showTabBarAtom = atomWithStorage<boolean>(
+    "show-tabbar-v2",
+    false,
+    undefined,
+    INIT_STORAGE_OPTS,
+);
 // Recent Files
 
 export type RecentFile = {
@@ -370,6 +460,14 @@ export const gamePlayer2SettingsAtom = atomWithStorage<OpponentSettings>(
 
 export const gameSameTimeControlAtom = atomWithStorage<boolean>("game-same-time-control", true);
 
+/** Default opponent/analysis engine per variant key and game speed. */
+export const defaultEngineMatrixAtom = atomWithStorage<DefaultEngineMatrix>(
+    "default-engine-matrix-v1",
+    {},
+    undefined,
+    { getOnInit: true },
+);
+
 export const gameOpeningBookPathAtom = atomWithStorage<string | null>(
     "game-opening-book-path",
     null,
@@ -439,7 +537,12 @@ export const currentEvalOpenAtom = tabValue(evalOpenFamily);
 
 const evalBarDisplayFamily = atomFamily((_tab: string) => atom<"cp" | "wdl">("cp"));
 export const currentEvalBarDisplayAtom = tabValue(evalBarDisplayFamily);
-export const showEvalBarAtom = atomWithStorage<boolean>("show-eval-bar", false);
+export const showEvalBarAtom = atomWithStorage<boolean>(
+    "show-eval-bar",
+    false,
+    undefined,
+    INIT_STORAGE_OPTS,
+);
 
 const invisibleFamily = atomFamily((_tab: string) => atom(false));
 export const currentInvisibleAtom = tabValue(invisibleFamily);
@@ -628,7 +731,7 @@ export const engineProgressFamily = atomFamily(
 
 // returns the best moves of each engine for the current position
 export const bestMovesFamily = atomFamily(
-    ({ fen, gameMoves }: { fen: string; gameMoves: string[] }) =>
+    ({ fen, gameMoves, variant }: { fen: string; gameMoves: string[]; variant?: string | null }) =>
         atom<Map<number, { pv: string[]; winChance: number }[]>>((get) => {
             const tab = get(activeTabAtom);
             if (!tab) return new Map();
@@ -638,18 +741,14 @@ export const bestMovesFamily = atomFamily(
             let n = 0;
             for (const engine of engines.filter((e) => e.loaded)) {
                 const engineMoves = get(engineMovesFamily({ tab, engine: engine.id }));
-                const [pos] = positionFromFen(fen);
-                let finalFen = INITIAL_FEN;
+                const [pos] = positionFromFen(fen, variant);
                 if (pos) {
                     for (const move of gameMoves) {
                         const m = parseUci(move);
-                        pos.play(m!);
+                        if (m) pos.play(m);
                     }
-                    finalFen = makeFen(pos.toSetup());
                 }
-                const moves =
-                    engineMoves.get(`${swapMove(finalFen)}:`) ||
-                    engineMoves.get(`${fen}:${gameMoves.join(",")}`);
+                const moves = engineMoves.get(`${fen}:${gameMoves.join(",")}`);
                 if (moves && moves.length > 0) {
                     const bestWinChange = getWinChance(
                         normalizeScore(moves[0].score.value, pos?.turn || "white"),
@@ -671,18 +770,65 @@ export const bestMovesFamily = atomFamily(
             }
             return bestMoves;
         }),
-    (a, b) => a.fen === b.fen && equal(a.gameMoves, b.gameMoves),
+    (a, b) => a.fen === b.fen && a.variant === b.variant && equal(a.gameMoves, b.gameMoves),
+);
+
+// returns the opponent's threat moves (after swapping side to move) for the current position
+export const threatMovesFamily = atomFamily(
+    ({ fen, gameMoves, variant }: { fen: string; gameMoves: string[]; variant?: string | null }) =>
+        atom<Map<number, { pv: string[]; winChance: number }[]>>((get) => {
+            const tab = get(activeTabAtom);
+            if (!tab) return new Map();
+            const engines = get(enginesAtom);
+            if (!engines) return new Map();
+            const threatMoves = new Map<number, { pv: string[]; winChance: number }[]>();
+            let n = 0;
+            for (const engine of engines.filter((e) => e.loaded)) {
+                const engineMoves = get(engineMovesFamily({ tab, engine: engine.id }));
+                const [pos] = positionFromFen(fen, variant);
+                let finalFen = INITIAL_FEN;
+                if (pos) {
+                    for (const move of gameMoves) {
+                        const m = parseUci(move);
+                        if (m) pos.play(m);
+                    }
+                    finalFen = makeFen(pos.toSetup());
+                }
+                const threatTurn = pos?.turn === "white" ? "black" : "white";
+                const moves = engineMoves.get(`${swapMove(finalFen)}:`);
+                if (moves && moves.length > 0) {
+                    const bestWinChange = getWinChance(
+                        normalizeScore(moves[0].score.value, threatTurn),
+                    );
+                    threatMoves.set(
+                        n,
+                        moves.reduce<{ pv: string[]; winChance: number }[]>((acc, m) => {
+                            const winChance = getWinChance(
+                                normalizeScore(m.score.value, threatTurn),
+                            );
+                            if (bestWinChange - winChance < 10) {
+                                acc.push({ pv: m.uciMoves, winChance });
+                            }
+                            return acc;
+                        }, []),
+                    );
+                }
+                n++;
+            }
+            return threatMoves;
+        }),
+    (a, b) => a.fen === b.fen && a.variant === b.variant && equal(a.gameMoves, b.gameMoves),
 );
 
 export const firstEngineWithLinesFamily = atomFamily(
-    ({ fen, gameMoves }: { fen: string; gameMoves: string[] }) =>
+    ({ fen, gameMoves, variant }: { fen: string; gameMoves: string[]; variant?: string | null }) =>
         atom<string | null>((get) => {
             const tab = get(activeTabAtom);
             if (!tab) return null;
             const engines = get(enginesAtom);
             if (!engines) return null;
 
-            const [pos] = positionFromFen(fen);
+            const [pos] = positionFromFen(fen, variant);
             let finalFen = INITIAL_FEN;
             if (pos) {
                 for (const move of gameMoves) {
@@ -704,7 +850,7 @@ export const firstEngineWithLinesFamily = atomFamily(
             }
             return null;
         }),
-    (a, b) => a.fen === b.fen && equal(a.gameMoves, b.gameMoves),
+    (a, b) => a.fen === b.fen && a.variant === b.variant && equal(a.gameMoves, b.gameMoves),
 );
 
 export const tabEngineSettingsFamily = atomFamily(

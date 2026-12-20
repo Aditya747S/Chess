@@ -1,6 +1,6 @@
 import { ActionIcon, Box, Button, Group, Progress } from "@mantine/core";
 import { IconX } from "@tabler/icons-react";
-import { memo, useCallback, useEffect } from "react";
+import { memo, useCallback, useEffect, useRef } from "react";
 import { useProgress } from "@/hooks/useProgress";
 import classes from "./ProgressButton.module.css";
 
@@ -41,11 +41,15 @@ function ProgressButton({
 
   const showProgress = isActive || inProgress;
 
+  const wasInProgress = useRef(inProgress);
   useEffect(() => {
     if (finished) {
       setInProgress(false);
+    } else if (wasInProgress.current && !inProgress) {
+      clear();
     }
-  }, [finished, setInProgress]);
+    wasInProgress.current = inProgress;
+  }, [finished, inProgress, setInProgress, clear]);
 
   const handleCancel = useCallback(() => {
     if (onCancel) {

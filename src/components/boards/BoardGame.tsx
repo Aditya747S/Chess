@@ -5,7 +5,7 @@ import { IconX } from "@tabler/icons-react";
 import type { Piece } from "chessops";
 import { makeUci, parseUci } from "chessops";
 import { INITIAL_FEN } from "chessops/fen";
-import { useAtom, useAtomValue, useSetAtom } from "jotai";
+import { getDefaultStore, useAtom, useAtomValue, useSetAtom } from "jotai";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "zustand";
 import type { Outcome } from "@/bindings";
@@ -32,6 +32,7 @@ import {
   gameOpeningBookPathAtom,
   gamePlayer1SettingsAtom,
   gamePlayer2SettingsAtom,
+  tabEngineSettingsFamily,
   tabsAtom,
 } from "@/state/atoms";
 import {
@@ -42,19 +43,21 @@ import {
   pendingGameStartAtom,
   showGameSetupDockAtom,
   showMoveControlsDockAtom,
+  workbenchLiveClocksAtom,
 } from "@/state/workbench";
 import { chooseBestAntichessMove, isAntichessVariant } from "@/utils/antichess";
 import { getPGN } from "@/utils/chess";
 import { positionFromFen } from "@/utils/chessops";
 import { useDocumentDir } from "@/utils/directories";
 import { createTab, saveToFile } from "@/utils/tabs";
-import type { LocalEngine } from "@/utils/engines";
+import { type LocalEngine, engineSupportsVariant } from "@/utils/engines";
 import {
   advanceTournamentRun,
   computeStandings,
   getCurrentTournamentGame,
 } from "@/utils/tournament";
 import { defaultTree, type GameHeaders } from "@/utils/treeReducer";
+import { isVariantEngineRequired, variantInfo } from "@/utils/variants";
 import { unwrap } from "@/utils/unwrap";
 import EngineLogsView from "../common/EngineLogsView";
 import { LiveStateSync } from "../workbench/LiveStateSync";
@@ -73,6 +76,7 @@ import type { OpponentSettings } from "./OpponentForm";
 import Board from "./Board";
 import BoardControls from "./BoardControls";
 import EditingCard from "./EditingCard";
+import EvalListener from "./EvalListener";
 
 const IS_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -180,8 +184,10 @@ function BoardGame() {
     ? currentTabSelected
     : "notation";
 
-  const [whiteTime, setWhiteTime] = useState<number | null>(null);
-  const [blackTime, setBlackTime] = useState<number | null>(null);
+  const whiteTimeRef = useRef<number | null>(null);
+  const blackTimeRef = useRef<number | null>(null);
+  const turnRef = useRef<"white" | "black">("white");
+  const setLiveClocks = useSetAtom(workbenchLiveClocksAtom);
   const [gameId, setGameId] = useAtom(currentGameIdAtom);
 
   const [logsOpened, toggleLogsOpened] = useToggle();
@@ -309,6 +315,28 @@ function BoardGame() {
     return node.fen;
   }, [root]);
 
+  turnRef.current = pos?.turn ?? "white";
+
+  const updateClocks = useCallback(
+    (whiteTime: number | null, blackTime: number | null, isPlaying = true) => {
+      whiteTimeRef.current = whiteTime;
+      blackTimeRef.current = blackTime;
+      setLiveClocks({
+        whiteTime: whiteTime !== null ? whiteTime / 1000 : null,
+        blackTime: blackTime !== null ? blackTime / 1000 : null,
+        turn: turnRef.current,
+        isPlaying,
+      });
+    },
+    [setLiveClocks],
+  );
+
+  const getClock = useCallback(
+    (turn: "white" | "black") =>
+      (turn === "white" ? whiteTimeRef.current : blackTimeRef.current) ?? undefined,
+    [],
+  );
+
   useEffect(() => {
     if (gameState !== "playing" || !isHumanVsHuman || !autoFlipBoard || !pos) return;
 
@@ -318,23 +346,30 @@ function BoardGame() {
     }
   }, [gameState, isHumanVsHuman, autoFlipBoard, pos, headers.orientation, store]);
 
-  function toPlayerConfig(settings: OpponentSettings): PlayerConfig {
+  function toPlayerConfig(settings: OpponentSettings, antichess = false): PlayerConfig {
     if (settings.type === "human") {
       return {
         type: "human",
         name: settings.name ?? "Player",
       };
     }
+    const baseOptions = (settings.engineSettings ?? settings.engine?.settings ?? [])
+      .filter((s) => s.name !== "MultiPV")
+      .map((s) => ({
+        name: s.name,
+        value: s.value?.toString() ?? "",
+      }));
+    const options = antichess
+      ? [
+          ...baseOptions.filter((o) => o.name.toLowerCase() !== "uci_variant"),
+          { name: "UCI_Variant", value: "antichess" },
+        ]
+      : baseOptions;
     return {
       type: "engine",
       name: settings.engine?.name ?? "Engine",
       path: settings.engine?.path ?? "",
-      options: (settings.engineSettings ?? settings.engine?.settings ?? [])
-        .filter((s) => s.name !== "MultiPV")
-        .map((s) => ({
-          name: s.name,
-          value: s.value?.toString() ?? "",
-        })),
+      options,
       go: settings.timeControl ? null : settings.go,
     };
   }
@@ -427,8 +462,21 @@ function BoardGame() {
   ) {
     setPlayers(playerSettings);
     setGameId(null);
-    setWhiteTime(null);
-    setBlackTime(null);
+    updateClocks(null, null, false);
+
+    // Start live analysis for the engines taking part in the game.
+    const jotaiStore = getDefaultStore();
+    for (const player of [playerSettings.white, playerSettings.black]) {
+      if (!activeTab || player.type !== "engine" || !player.engine) continue;
+      const settingsAtom = tabEngineSettingsFamily({
+        tab: activeTab,
+        engineId: player.engine.id,
+        defaultSettings: player.engine.settings ?? undefined,
+        defaultGo: player.engine.go ?? undefined,
+      });
+      jotaiStore.set(settingsAtom, { ...jotaiStore.get(settingsAtom), enabled: true });
+    }
+
     const startTree = store.getState();
     const startFen = options.initialFen ?? startTree.root.fen;
     const startHeaders = startTree.headers;
@@ -442,6 +490,7 @@ function BoardGame() {
       const whiteName = displayName(playerSettings.white, "White");
       const blackName = displayName(playerSettings.black, "Black");
       setGameState("playing");
+      updateClocks(null, null, true);
       setHeaders({
         ...startHeaders,
         ...buildGameHeaders(playerSettings, boardOrientation, whiteName, blackName),
@@ -455,10 +504,28 @@ function BoardGame() {
       );
     };
 
-    // Browser preview or Giveaway/Antichess variant (uses built-in Antichess engine):
-    // keep the board fully playable locally.
-    if (!IS_TAURI || isAntichessVariant(startHeaders.variant)) {
+    const activeVariant = options.variant ?? startHeaders.variant;
+    const startingAntichess = isAntichessVariant(activeVariant);
+    const enginePlayers = [playerSettings.white, playerSettings.black].filter(
+      (p) => p.type === "engine",
+    );
+    const canUseBackendVariant = enginePlayers.every(
+      (p) => p.type === "engine" && engineSupportsVariant(p.engine, activeVariant),
+    );
+
+    // Browser preview, or Giveaway/Antichess with no variant-capable engine:
+    // fall back cleanly to the built-in JS Antichess engine.
+    if (!IS_TAURI || (startingAntichess && !canUseBackendVariant)) {
       startLocal();
+      return;
+    }
+
+    if (isVariantEngineRequired(activeVariant) && !canUseBackendVariant) {
+      notifications.show({
+        title: "Engine does not support this variant",
+        message: `Install Fairy-Stockfish to play ${variantInfo(activeVariant).label} against an engine.`,
+        color: "red",
+      });
       return;
     }
 
@@ -466,8 +533,8 @@ function BoardGame() {
     const initialMoves = options.initialFen ? [] : getTreeMoves();
 
     const config: GameConfig = {
-      white: toPlayerConfig(playerSettings.white),
-      black: toPlayerConfig(playerSettings.black),
+      white: toPlayerConfig(playerSettings.white, startingAntichess),
+      black: toPlayerConfig(playerSettings.black, startingAntichess),
       whiteTimeControl: playerSettings.white.timeControl
         ? {
             initialTime: playerSettings.white.timeControl.seconds,
@@ -482,6 +549,7 @@ function BoardGame() {
         : null,
       initialFen: startFen === INITIAL_FEN ? null : startFen,
       initialMoves,
+      variant: activeVariant ?? null,
       openingBook:
         openingBookEnabled && openingBookPath
           ? { path: openingBookPath, maxPly: Math.max(1, openingBookMaxPly) }
@@ -493,8 +561,11 @@ function BoardGame() {
       const result = await commands.startGame(newGameId, config);
       const state = unwrap(result);
 
-      setWhiteTime(state.whiteTime !== null ? Number(state.whiteTime) : null);
-      setBlackTime(state.blackTime !== null ? Number(state.blackTime) : null);
+      updateClocks(
+        state.whiteTime !== null ? Number(state.whiteTime) : null,
+        state.blackTime !== null ? Number(state.blackTime) : null,
+        true,
+      );
 
       setGameState("playing");
 
@@ -608,8 +679,7 @@ function BoardGame() {
         );
       setGameState("settingUp");
       setGameId(null);
-      setWhiteTime(null);
-      setBlackTime(null);
+      updateClocks(null, null, false);
       setPendingGameStart({
         id: Date.now() + Math.random(),
         tab: activeRun.tabId,
@@ -634,8 +704,7 @@ function BoardGame() {
       setLastAction,
       setPendingGameStart,
       setTournamentRun,
-      setWhiteTime,
-      setBlackTime,
+      updateClocks,
       store,
       tournamentRun,
     ],
@@ -667,10 +736,10 @@ function BoardGame() {
     });
   }, [gameState, pendingGameStart, activeTab, inputColor, savedWhite, savedBlack]);
 
-  // Built-in Giveaway Chess (Antichess) engine turn loop so engines can play
-  // Giveaway Chess immediately in both desktop and browser builds.
+  // Built-in Giveaway Chess (Antichess) engine turn loop used only when no
+  // backend variant-capable UCI engine (e.g. Fairy-Stockfish) is running the game.
   useEffect(() => {
-    if (!isAntichess || gameState !== "playing" || !pos) return;
+    if (!isAntichess || gameState !== "playing" || !pos || gameId) return;
     if (pos.isEnd()) {
       const outcome = pos.outcome();
       setGameState("gameOver");
@@ -689,7 +758,7 @@ function BoardGame() {
       }
     }, 280);
     return () => window.clearTimeout(timer);
-  }, [isAntichess, gameState, pos, currentEndFen, players, appendMove, setGameState, setResult]);
+  }, [isAntichess, gameState, pos, gameId, currentEndFen, players, appendMove, setGameState, setResult]);
 
   const handleHumanMove = useCallback(
     async (uci: string) => {
@@ -720,8 +789,7 @@ function BoardGame() {
       pendingMovesRef.current = null;
     }
     if (pendingTimesRef.current) {
-      setWhiteTime(pendingTimesRef.current.white);
-      setBlackTime(pendingTimesRef.current.black);
+      updateClocks(pendingTimesRef.current.white, pendingTimesRef.current.black, true);
       pendingTimesRef.current = null;
     }
     throttleTimerRef.current = null;
@@ -729,7 +797,7 @@ function BoardGame() {
     setTimeout(() => {
       cgRef.current?.playPremove();
     }, 0);
-  }, []);
+  }, [updateClocks]);
 
   const scheduleUpdate = useCallback(() => {
     if (!throttleTimerRef.current) {
@@ -760,8 +828,11 @@ function BoardGame() {
 
     const unlistenClock = events.clockUpdateEvent.listen(({ payload }) => {
       if (payload.gameId !== currentGameId) return;
-      setWhiteTime(payload.whiteTime !== null ? Number(payload.whiteTime) : null);
-      setBlackTime(payload.blackTime !== null ? Number(payload.blackTime) : null);
+      updateClocks(
+        payload.whiteTime !== null ? Number(payload.whiteTime) : null,
+        payload.blackTime !== null ? Number(payload.blackTime) : null,
+        true,
+      );
     });
 
     const unlistenGameOver = events.gameOverEvent.listen(({ payload }) => {
@@ -790,7 +861,7 @@ function BoardGame() {
       unlistenClock.then((f) => f());
       unlistenGameOver.then((f) => f());
     };
-  }, [advanceTournament, gameId, gameState, scheduleUpdate, setGameState, setResult]);
+  }, [advanceTournament, gameId, gameState, scheduleUpdate, setGameState, setResult, updateClocks]);
 
   useEffect(() => {
     if (gameState === "playing" && gameId) {
@@ -800,8 +871,11 @@ function BoardGame() {
 
           syncTreeWithMovesRef.current(mapBackendMoves(state.moves));
 
-          setWhiteTime(state.whiteTime !== null ? Number(state.whiteTime) : null);
-          setBlackTime(state.blackTime !== null ? Number(state.blackTime) : null);
+          updateClocks(
+            state.whiteTime !== null ? Number(state.whiteTime) : null,
+            state.blackTime !== null ? Number(state.blackTime) : null,
+            state.status === "playing",
+          );
 
           if (state.status !== "playing") {
             setGameState("gameOver");
@@ -813,7 +887,7 @@ function BoardGame() {
         }
       });
     }
-  }, [advanceTournament, gameId, gameState, setGameState, setResult]);
+  }, [advanceTournament, gameId, gameState, setGameState, setResult, updateClocks]);
 
   const movable = useMemo(() => {
     if (players.white.type === "human" && players.black.type === "human") {
@@ -861,8 +935,7 @@ function BoardGame() {
     }
     setGameId(null);
     setGameState("settingUp");
-    setWhiteTime(null);
-    setBlackTime(null);
+    updateClocks(null, null, false);
     resetTree();
   }
 
@@ -893,11 +966,8 @@ function BoardGame() {
   return (
     <>
       <PrintController />
-      <LiveStateSync
-        whiteTime={whiteTime !== null ? whiteTime / 1000 : null}
-        blackTime={blackTime !== null ? blackTime / 1000 : null}
-        isPlaying={gameState === "playing"}
-      />
+      <EvalListener />
+      <LiveStateSync manageClocks={false} />
       <OpeningTrainingController />
       <CoachController />
       <Portal target="#left" style={{ height: "100%" }}>
@@ -907,8 +977,7 @@ function BoardGame() {
           disableVariations
           boardRef={boardRef}
           movable={gameState === "playing" ? movable : "turn"}
-          whiteTime={gameState === "playing" ? (whiteTime ?? undefined) : undefined}
-          blackTime={gameState === "playing" ? (blackTime ?? undefined) : undefined}
+          getClock={gameState === "playing" ? getClock : undefined}
           onMove={handleHumanMove}
           selectedPiece={selectedPiece}
           cgRef={cgRef}

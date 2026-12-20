@@ -16,9 +16,9 @@ import {
 import { type FenError, InvalidFen, makeFen, parseFen } from "chessops/fen";
 import { parseSan } from "chessops/san";
 import { squareFromCoords } from "chessops/util";
-import { Antichess } from "chessops/variant";
+import { setupPosition } from "chessops/variant";
 import { match } from "ts-pattern";
-import { isAntichessVariant } from "./antichess";
+import { rulesFromVariant } from "./variants";
 
 export function positionFromFen(
     fen: string,
@@ -32,15 +32,8 @@ export function positionFromFen(
         return [null, error];
     }
 
-    if (isAntichessVariant(variant)) {
-        return Antichess.fromSetup(setup).unwrap(
-            (v) => [v as unknown as Chess, null],
-            (e) => [null, e],
-        );
-    }
-
-    return Chess.fromSetup(setup).unwrap(
-        (v) => [v, null],
+    return setupPosition(rulesFromVariant(variant), setup).unwrap(
+        (v) => [v as unknown as Chess, null],
         (e) => [null, e],
     );
 }
@@ -57,8 +50,22 @@ export function swapMove(fen: string, color?: Color) {
     return makeFen(setup);
 }
 
-export function squareToCoordinates(square: Square, orientation: "white" | "black") {
-    let file = squareFile(square) + 1;
+export function squareFromBoardPoint(
+    x: number,
+    y: number,
+    rect: { left: number; top: number; width: number; height: number },
+    orientation: "white" | "black",
+): Square | undefined {
+    if (rect.width <= 0 || rect.height <= 0) return undefined;
+    const col = Math.floor(((x - rect.left) / rect.width) * 8);
+    const row = Math.floor(((y - rect.top) / rect.height) * 8);
+    if (col < 0 || col > 7 || row < 0 || row > 7) return undefined;
+    const file = orientation === "white" ? col : 7 - col;
+    const rank = orientation === "white" ? 7 - row : row;
+    return rank * 8 + file;
+}
+
+export function squareToCoordinates(square: Square, orientation: "white" | "black") {    let file = squareFile(square) + 1;
     let rank = squareRank(square) + 1;
     if (orientation === "black") {
         file = 9 - file;

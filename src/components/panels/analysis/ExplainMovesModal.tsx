@@ -1,16 +1,5 @@
-import {
-  Alert,
-  Badge,
-  Button,
-  Group,
-  Loader,
-  Portal,
-  ScrollArea,
-  Stack,
-  Text,
-  UnstyledButton,
-} from "@mantine/core";
-import { IconAlertCircle, IconRefresh } from "@tabler/icons-react";
+import { Portal, ScrollArea } from "@mantine/core";
+import { IconAlertCircle, IconInfoCircle, IconRefresh } from "@tabler/icons-react";
 import { invoke } from "@tauri-apps/api/core";
 import { isNormal } from "chessops";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
@@ -25,7 +14,10 @@ import {
   listAllLegalMoves,
   type MoveQuality,
 } from "@/utils/coach";
+import { engineSupportsVariant } from "@/utils/engines";
+import { rulesFromVariant, variantInfo } from "@/utils/variants";
 import { formatScore } from "@/utils/score";
+import classes from "./ExplainMovesModal.module.css";
 
 const IS_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -68,13 +60,32 @@ interface DisplayMoveRow {
   tags: string[];
 }
 
-const QUALITY_META: Record<MoveQuality, { label: string; color: string }> = {
-  best: { label: "Best", color: "green" },
-  sacrifice: { label: "Sacrifice", color: "teal" },
-  good: { label: "Good", color: "blue" },
-  inaccuracy: { label: "Inaccuracy", color: "yellow" },
-  mistake: { label: "Mistake", color: "orange" },
-  blunder: { label: "Blunder", color: "red" },
+const QUALITY_META: Record<
+  MoveQuality,
+  { label: string; dotClass: string; scoreClass: string }
+> = {
+  best: { label: "Best", dotClass: classes.dotBest, scoreClass: classes.scoreBest },
+  sacrifice: {
+    label: "Sacrifice",
+    dotClass: classes.dotSacrifice,
+    scoreClass: classes.scoreSacrifice,
+  },
+  good: { label: "Good", dotClass: classes.dotGood, scoreClass: classes.scoreGood },
+  inaccuracy: {
+    label: "Inaccuracy",
+    dotClass: classes.dotInaccuracy,
+    scoreClass: classes.scoreInaccuracy,
+  },
+  mistake: {
+    label: "Mistake",
+    dotClass: classes.dotMistake,
+    scoreClass: classes.scoreMistake,
+  },
+  blunder: {
+    label: "Blunder",
+    dotClass: classes.dotBlunder,
+    scoreClass: classes.scoreBlunder,
+  },
 };
 
 const GROUP_ORDER: MoveQuality[] = [
@@ -89,9 +100,11 @@ const GROUP_ORDER: MoveQuality[] = [
 export function ExplainMovesModal({
   fen,
   engineKey,
+  variant,
 }: {
   fen: string;
   engineKey?: string;
+  variant?: string | null;
 }) {
   const [opened, setOpened] = useAtom(explainMovesOpenAtom);
   const activeTab = useAtomValue(activeTabAtom);
@@ -126,17 +139,30 @@ export function ExplainMovesModal({
 
   const runAnalysis = useCallback(async () => {
     if (!IS_TAURI || !localEngine || localEngine.type !== "local") return;
+    const variantRules = rulesFromVariant(variant);
+    if (variantRules !== "chess" && !engineSupportsVariant(localEngine, variant)) {
+      setResult(null);
+      setError(
+        `This engine only supports standard chess. Install Fairy-Stockfish to analyze ${variantInfo(variant).label} positions.`,
+      );
+      return;
+    }
     const reqId = ++requestIdRef.current;
     setLoading(true);
     setError(null);
     setResult(null);
     try {
       const options: EngineOption[] = (localEngine.settings ?? [])
-        .filter((s) => s.name !== "MultiPV")
+        .filter(
+          (s) => s.name !== "MultiPV" && s.name.toLowerCase() !== "uci_variant",
+        )
         .map((s) => ({
           name: s.name,
           value: s.value?.toString() ?? "",
         }));
+      if (variantRules !== "chess") {
+        options.push({ name: "UCI_Variant", value: variantRules });
+      }
       const res = await invoke<ExplainAllMovesResult>("analyze_all_moves", {
         fen,
         enginePath: localEngine.path,
@@ -158,7 +184,7 @@ export function ExplainMovesModal({
         setLoading(false);
       }
     }
-  }, [fen, localEngine]);
+  }, [fen, localEngine, variant]);
 
   useEffect(() => {
     if (!opened) {
@@ -177,7 +203,7 @@ export function ExplainMovesModal({
     }
   }, [opened, fen, localEngine, runAnalysis, setCoachShapes]);
 
-  const [pos] = useMemo(() => positionFromFen(fen), [fen]);
+  const [pos] = useMemo(() => positionFromFen(fen, variant), [fen, variant]);
 
   const rows: DisplayMoveRow[] = useMemo(() => {
     if (!pos) return [];
@@ -192,7 +218,7 @@ export function ExplainMovesModal({
         const from = m.uci.slice(0, 2);
         const to = m.uci.slice(2, 4);
         const scoreObj: ScoreValue = { type: m.scoreType, value: m.scoreValue };
-        const legal = listAllLegalMoves(pos).find(
+        const legal = listAllLegalMoves(pos, variant).find(
           (lm) =>
             isNormal(lm) &&
             lm.from === (from.charCodeAt(1) - 49) * 8 + (from.charCodeAt(0) - 97) &&
@@ -221,7 +247,7 @@ export function ExplainMovesModal({
         const uci = line.uciMoves[0] ?? "";
         const from = uci.slice(0, 2);
         const to = uci.slice(2, 4);
-        const legal = listAllLegalMoves(pos).find(
+        const legal = listAllLegalMoves(pos, variant).find(
           (lm) =>
             isNormal(lm) &&
             lm.from === (from.charCodeAt(1) - 49) * 8 + (from.charCodeAt(0) - 97) &&
@@ -249,7 +275,7 @@ export function ExplainMovesModal({
 
   const positionalFallbackRows: DisplayMoveRow[] = useMemo(() => {
     if (!pos || rows.length > 0) return [];
-    const legalMoves = listAllLegalMoves(pos);
+    const legalMoves = listAllLegalMoves(pos, variant);
     return legalMoves.slice(0, 24).map((lm) => {
       const desc = describeMove(pos, lm);
       const from = desc.uci.slice(0, 2);
@@ -326,222 +352,207 @@ export function ExplainMovesModal({
 
   return (
     <Portal target="#explainMoves">
-      <aside
-        aria-label="Explain All Moves"
-        style={{
-          width: "100%",
-          height: "100%",
-          minHeight: 0,
-          display: "flex",
-          flexDirection: "column",
-          background: "var(--ui-surface)",
-          overflow: "hidden",
-        }}
-      >
-        {/* Status strip inside the resizable/snappable Mosaic window */}
-        <div
-          style={{
-            flexShrink: 0,
-            padding: "6px 10px",
-            borderBottom: "1px solid var(--ui-border-subtle)",
-            background: "var(--ui-surface-subtle)",
-          }}
-        >
-          <Group justify="space-between" wrap="nowrap" gap="xs">
-            <Badge
-              size="xs"
-              variant="filled"
-              color={sideToMove === "White" ? "gray" : "dark"}
-              style={{ flexShrink: 0 }}
-            >
-              {sideToMove} to move
-            </Badge>
-            {result ? (
-              <Text size="10px" c="dimmed" truncate>
-                d{result.depth} · {result.analyzedCount}/{result.totalLegalMoves} moves (
-                {localEngine?.name ?? "engine"})
-              </Text>
-            ) : (
-              <Text size="10px" c="dimmed" truncate>
-                Live candidate analysis
-              </Text>
-            )}
-          </Group>
+      <aside aria-label="Explain All Moves" className={classes.panel}>
+        <div className={classes.header}>
+          <div className={classes.turnIndicator}>
+            <span
+              className={`${classes.turnSwatch} ${
+                sideToMove === "White" ? classes.turnSwatchWhite : classes.turnSwatchBlack
+              }`}
+              aria-hidden="true"
+            />
+            <span className={classes.turnLabel}>{sideToMove} to move</span>
+          </div>
+          {loading ? (
+            <span className={classes.metaText}>
+              Analyzing with {localEngine?.name ?? "engine"}…
+            </span>
+          ) : result ? (
+            <span className={classes.metaText} title={localEngine?.name ?? "engine"}>
+              d{result.depth} · {result.analyzedCount}/{result.totalLegalMoves} moves
+            </span>
+          ) : hasEngineData ? (
+            <span className={classes.metaText}>Live engine lines</span>
+          ) : (
+            <span className={classes.metaText}>No engine</span>
+          )}
         </div>
 
-        {/* Filter Chips */}
         {!loading && hasEngineData && (
-          <Group
-            gap={4}
-            wrap="wrap"
-            px={10}
-            py={6}
-            style={{
-              flexShrink: 0,
-              borderBottom: "1px solid var(--ui-border-subtle)",
-            }}
-          >
-            <Button
-              size="compact-xs"
-              variant={filterQuality === "all" ? "filled" : "light"}
+          <div className={classes.filterBar} role="group" aria-label="Filter moves by quality">
+            <button
+              type="button"
+              aria-pressed={filterQuality === "all"}
+              className={`${classes.filterChip} ${
+                filterQuality === "all" ? classes.filterChipActive : ""
+              }`}
               onClick={() => setFilterQuality("all")}
             >
-              All ({rows.length})
-            </Button>
-            {GROUP_ORDER.filter((q) => rows.some((r) => r.quality === q)).map((q) => (
-              <Button
-                key={q}
-                size="compact-xs"
-                color={QUALITY_META[q].color}
-                variant={filterQuality === q ? "filled" : "light"}
-                onClick={() => setFilterQuality(q)}
-              >
-                {QUALITY_META[q].label} ({rows.filter((r) => r.quality === q).length})
-              </Button>
-            ))}
-          </Group>
+              <span>All</span>
+              <span className={classes.filterCount}>{rows.length}</span>
+            </button>
+            {GROUP_ORDER.filter((q) => rows.some((r) => r.quality === q)).map((q) => {
+              const count = rows.filter((r) => r.quality === q).length;
+              const isActive = filterQuality === q;
+              return (
+                <button
+                  key={q}
+                  type="button"
+                  data-quality={q}
+                  aria-pressed={isActive}
+                  className={`${classes.filterChip} ${
+                    isActive ? classes.filterChipActive : ""
+                  }`}
+                  onClick={() => setFilterQuality(q)}
+                >
+                  <span
+                    className={`${classes.qualityDot} ${QUALITY_META[q].dotClass}`}
+                    aria-hidden="true"
+                  />
+                  <span>{QUALITY_META[q].label}</span>
+                  <span className={classes.filterCount}>{count}</span>
+                </button>
+              );
+            })}
+          </div>
         )}
 
-        {/* Scrollable Content */}
-        <ScrollArea style={{ flex: 1, minHeight: 0 }} offsetScrollbars scrollbarSize={6}>
-          <Stack gap="xs" p={10}>
-            {loading && (
-              <Group justify="center" py="lg" gap="xs">
-                <Loader size="sm" />
-                <Text size="xs" c="dimmed">
-                  Analyzing {sideToMove}&apos;s moves with {localEngine?.name ?? "engine"}…
-                </Text>
-              </Group>
-            )}
+        <ScrollArea className={classes.scrollArea} offsetScrollbars scrollbarSize={6}>
+          {loading && (
+            <div className={classes.skeletonWrap} aria-live="polite" aria-busy="true">
+              {[0, 1, 2, 3, 4].map((idx) => (
+                <div key={idx} className={classes.skeletonRow}>
+                  <div className={classes.skeletonTop}>
+                    <div className={classes.skeletonBar} style={{ width: "22%" }} />
+                    <div className={classes.skeletonBar} style={{ width: "16%" }} />
+                  </div>
+                  <div className={classes.skeletonBar} style={{ width: `${78 - idx * 6}%`, height: 8 }} />
+                </div>
+              ))}
+            </div>
+          )}
 
-            {error && (
-              <Alert color="red" icon={<IconAlertCircle size={15} />} title="Analysis failed">
-                {error}
-              </Alert>
-            )}
+          {!loading && error && (
+            <div className={`${classes.notice} ${classes.noticeError}`} role="alert">
+              <IconAlertCircle size={15} className={classes.noticeIcon} />
+              <div>
+                <div className={classes.noticeTitle}>Analysis failed</div>
+                <div>{error}</div>
+              </div>
+            </div>
+          )}
 
-            {!loading && !hasEngineData && (
-              <Alert
-                color="blue"
-                variant="light"
-                icon={<IconAlertCircle size={15} />}
-                title={`No engine loaded (${sideToMove} to move)`}
-              >
-                Showing real tactical &amp; positional tags for {sideToMove}&apos;s moves. Load a
-                local UCI engine in the desktop app for scored MultiPV explanations.
-              </Alert>
-            )}
+          {!loading && !hasEngineData && (
+            <div className={classes.notice}>
+              <IconInfoCircle size={15} className={classes.noticeIcon} />
+              <div>
+                Showing tactical and positional tags only. Load a local UCI engine for
+                scored MultiPV lines.
+              </div>
+            </div>
+          )}
 
-            {!loading &&
-              activeRows.length > 0 &&
-              grouped.map(({ quality, items }) => {
-                const meta = QUALITY_META[quality];
-                return (
-                  <Stack key={quality} gap={4}>
-                    <Group gap="xs">
-                      <Badge size="xs" color={meta.color} variant="filled">
-                        {meta.label}
-                      </Badge>
-                      <Text size="xs" c="dimmed">
-                        {items.length}
-                      </Text>
-                    </Group>
-                    {items.map((row) => (
-                      <UnstyledButton
+          {!loading && activeRows.length === 0 && !error && (
+            <div className={classes.emptyState}>No candidate moves available for this position.</div>
+          )}
+
+          {!loading &&
+            activeRows.length > 0 &&
+            grouped.map(({ quality, items }) => {
+              const meta = QUALITY_META[quality];
+              return (
+                <section key={quality} className={classes.group}>
+                  <div className={classes.groupHeader}>
+                    <span className={classes.groupLabelWrap}>
+                      <span
+                        className={`${classes.qualityDot} ${meta.dotClass}`}
+                        aria-hidden="true"
+                      />
+                      <span className={classes.groupLabel}>{meta.label}</span>
+                    </span>
+                    <span className={classes.groupCount}>{items.length}</span>
+                  </div>
+                  {items.map((row) => {
+                    const isActive = hoveredUci === row.uci;
+                    return (
+                      <button
                         key={row.uci}
+                        type="button"
+                        data-quality={quality}
+                        className={`${classes.moveRow} ${
+                          isActive ? classes.moveRowActive : ""
+                        }`}
                         onMouseEnter={() => previewArrow(row)}
                         onMouseLeave={() => previewArrow(null)}
+                        onFocus={() => previewArrow(row)}
+                        onBlur={() => previewArrow(null)}
                         onClick={() => previewArrow(row)}
-                        style={{
-                          width: "100%",
-                          padding: "6px 8px",
-                          borderRadius: 6,
-                          border:
-                            hoveredUci === row.uci
-                              ? "1px solid var(--ui-accent-border)"
-                              : "1px solid var(--ui-border)",
-                          background:
-                            hoveredUci === row.uci
-                              ? "var(--ui-accent-soft)"
-                              : "var(--ui-surface)",
-                        }}
                       >
-                        <Group justify="space-between" wrap="nowrap" gap={6}>
-                          <Group gap={5} wrap="nowrap">
-                            <Text size="xs" fw={700} ff="monospace">
-                              {row.san}
-                            </Text>
-                            <Badge size="xs" variant="light" color={meta.color}>
+                        <div className={classes.rowTop}>
+                          <span className={classes.moveSanWrap}>
+                            <span
+                              className={`${classes.qualityDot} ${meta.dotClass}`}
+                              aria-hidden="true"
+                            />
+                            <span className={classes.moveSan}>{row.san}</span>
+                          </span>
+                          <span className={classes.scoreMeta}>
+                            <span className={`${classes.scoreValue} ${meta.scoreClass}`}>
                               {row.scoreText}
-                            </Badge>
+                            </span>
                             {row.depth > 0 && (
-                              <Text size="10px" c="dimmed">
-                                d{row.depth}
-                              </Text>
+                              <span className={classes.depthLabel}>d{row.depth}</span>
                             )}
-                          </Group>
-                        </Group>
-                        <Text size="11px" c="dimmed" mt={2} lh={1.3}>
-                          {row.reason}
-                        </Text>
+                          </span>
+                        </div>
+
+                        <div className={classes.reason}>{row.reason}</div>
+
                         {row.tags.length > 0 && (
-                          <Group gap={3} mt={3}>
+                          <div className={classes.metaRow}>
                             {row.tags.map((tag) => (
-                              <Badge
+                              <span
                                 key={tag}
-                                size="xs"
-                                variant="outline"
-                                color={
+                                className={`${classes.tag} ${
                                   tag === "hanging"
-                                    ? "red"
+                                    ? classes.tagDanger
                                     : tag === "checkmate" || tag === "fork"
-                                      ? "teal"
-                                      : "gray"
-                                }
+                                      ? classes.tagPositive
+                                      : ""
+                                }`}
                               >
                                 {tag}
-                              </Badge>
+                              </span>
                             ))}
-                          </Group>
+                          </div>
                         )}
+
                         {row.pv && (
-                          <Text size="10px" c="dimmed" ff="monospace" mt={2} truncate>
-                            PV: {row.pv}
-                          </Text>
+                          <div className={classes.pvLine}>
+                            <span className={classes.pvPrefix}>PV</span>
+                            {row.pv}
+                          </div>
                         )}
-                      </UnstyledButton>
-                    ))}
-                  </Stack>
-                );
-              })}
-          </Stack>
+                      </button>
+                    );
+                  })}
+                </section>
+              );
+            })}
         </ScrollArea>
 
-        {/* Pinned Footer */}
-        <Group
-          justify="space-between"
-          px={10}
-          py={6}
-          style={{
-            flexShrink: 0,
-            borderTop: "1px solid var(--ui-border-subtle)",
-            background: "var(--ui-chrome)",
-          }}
-        >
-          <Button
-            size="compact-xs"
-            variant="light"
-            leftSection={<IconRefresh size={12} />}
-            loading={loading}
-            disabled={!IS_TAURI || !localEngine}
+        <div className={classes.footer}>
+          <button
+            type="button"
+            className={classes.actionBtn}
+            disabled={loading || !IS_TAURI || !localEngine}
             onClick={() => void runAnalysis()}
           >
-            Re-analyze
-          </Button>
-          <Text size="10px" c="dimmed">
-            Auto-updates on every move
-          </Text>
-        </Group>
+            <IconRefresh size={12} className={loading ? classes.spin : undefined} />
+            <span>Re-analyze</span>
+          </button>
+          <span className={classes.footerHint}>Updates on every move</span>
+        </div>
       </aside>
     </Portal>
   );

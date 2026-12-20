@@ -13,15 +13,14 @@ import {
 } from "@/state/workbench";
 import { getOpening, getVariationLine } from "@/utils/chess";
 import { positionFromFen } from "@/utils/chessops";
+import { getClockInfo } from "@/utils/clock";
 import { formatScore } from "@/utils/score";
 
 interface LiveStateSyncProps {
-  whiteTime?: number | null;
-  blackTime?: number | null;
-  isPlaying?: boolean;
+  manageClocks?: boolean;
 }
 
-export function LiveStateSync({ whiteTime, blackTime, isPlaying }: LiveStateSyncProps) {
+export function LiveStateSync({ manageClocks = true }: LiveStateSyncProps) {
   const store = useContext(TreeStateContext)!;
   const root = useStore(store, (s) => s.root);
   const position = useStore(store, (s) => s.position);
@@ -34,10 +33,10 @@ export function LiveStateSync({ whiteTime, blackTime, isPlaying }: LiveStateSync
   const setScore = useSetAtom(workbenchScoreAtom);
   const setActiveEngine = useSetAtom(workbenchActiveEngineAtom);
   const setLiveClocks = useSetAtom(workbenchLiveClocksAtom);
-  const [pos] = positionFromFen(currentNode.fen);
+  const [pos] = positionFromFen(currentNode.fen, headers.variant);
   const turn = pos?.turn ?? "white";
 
-  const lineKey = getVariationLine(root, position);
+  const lineKey = getVariationLine(root, position, false, headers.variant);
   const { data: openingName = "" } = useSWRImmutable(
     ["wb-opening", root.fen, ...lineKey],
     () => getOpening(root, position),
@@ -66,14 +65,23 @@ export function LiveStateSync({ whiteTime, blackTime, isPlaying }: LiveStateSync
     setActiveEngine(loaded?.name || "");
   }, [engines, setActiveEngine]);
 
+  const clockInfo = getClockInfo({
+    headers,
+    root,
+    currentClock: currentNode.clock,
+    pos,
+    position,
+  });
+
   useEffect(() => {
+    if (!manageClocks) return;
     setLiveClocks({
-      whiteTime: whiteTime ?? null,
-      blackTime: blackTime ?? null,
+      whiteTime: clockInfo.white.value ?? null,
+      blackTime: clockInfo.black.value ?? null,
       turn,
-      isPlaying: !!isPlaying,
+      isPlaying: false,
     });
-  }, [whiteTime, blackTime, turn, isPlaying, setLiveClocks]);
+  }, [manageClocks, clockInfo.white.value, clockInfo.black.value, turn, setLiveClocks]);
 
   return null;
 }

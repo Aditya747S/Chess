@@ -3,19 +3,21 @@ import { Box, Group, Text, useMantineTheme } from "@mantine/core";
 import { useElementSize } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
 import {
+  isNormal,
   makeSquare,
   makeUci,
   type NormalMove,
   type Piece,
   parseSquare,
   parseUci,
+  type Role,
   type SquareName,
 } from "chessops";
 import { chessgroundDests, chessgroundMove } from "chessops/compat";
 import { makeFen, parseFen } from "chessops/fen";
 import { makeSan } from "chessops/san";
 import { useAtom, useAtomValue } from "jotai";
-import { memo, useCallback, useContext, useMemo, useState } from "react";
+import { memo, useCallback, useContext, useEffect, useMemo, useState, type DragEvent } from "react";
 import { useHotkeys } from "react-hotkeys-hook";
 import { useTranslation } from "react-i18next";
 import { match } from "ts-pattern";
@@ -25,6 +27,8 @@ import { Chessground, type ChessgroundRef } from "@/chessground/Chessground";
 import {
   autoPromoteAtom,
   bestMovesFamily,
+  currentThreatAtom,
+  threatMovesFamily,
   coachAtom,
   currentEvalOpenAtom,
   currentShowCommentsAtom,
@@ -49,17 +53,19 @@ import {
 import { keyMapAtom } from "@/state/keybinds";
 import classes from "@/styles/Chessboard.module.css";
 import { ANNOTATION_INFO, isBasicAnnotation } from "@/utils/annotation";
-import { getMoveDestination, getVariationLine } from "@/utils/chess";
+import { isAntichessVariant } from "@/utils/antichess";import { getMoveDestination, getVariationLine } from "@/utils/chess";
 import { coachShapeOverrideAtom } from "@/state/workbench";
-import { chessopsError, forceEnPassant, positionFromFen } from "@/utils/chessops";
+import { chessopsError, forceEnPassant, positionFromFen, squareFromBoardPoint } from "@/utils/chessops";
 import { buildThreatenedSquareShapes } from "@/utils/coach";
 import { getTabFile, getTabGameNumber } from "@/utils/tabs";
+import { variantInfo } from "@/utils/variants";
 import { TreeStateContext } from "../common/TreeStateContext";
-import { updateCardPerformance } from "../files/opening";
+import { isAnswerCorrect, updateCardPerformance } from "../files/opening";
 import { arrowColors } from "../panels/analysis/BestMoves";
 import AnnotationHint from "./AnnotationHint";
 import { BoardBar } from "./BoardBar";
 import MoveInput from "./MoveInput";
+import PocketRail from "./PocketRail";
 import PromotionModal from "./PromotionModal";
 
 const LARGE_BRUSH = 11;
@@ -73,8 +79,7 @@ interface ChessboardProps {
   disableVariations?: boolean;
   movable?: "both" | "white" | "black" | "turn" | "none";
   boardRef: React.MutableRefObject<HTMLDivElement | null>;
-  whiteTime?: number;
-  blackTime?: number;
+  getClock?: (turn: "white" | "black") => number | undefined;
   practicing?: boolean;
   selectedPiece?: Piece | null;
   onMove?: (uci: string) => void;
@@ -88,8 +93,7 @@ function Board({
   disableVariations,
   movable = "turn",
   boardRef,
-  whiteTime,
-  blackTime,
+  getClock,
   practicing,
   selectedPiece,
   onMove,
@@ -106,15 +110,25 @@ function Board({
   const rootFen = useStore(store, (s) => s.root.fen);
   const moves = useStore(
     store,
-    useShallow((s) => getVariationLine(s.root, s.position)),
+    useShallow((s) => getVariationLine(s.root, s.position, false, s.headers.variant)),
   );
   const headers = useStore(store, (s) => s.headers);
+  const isAntichess = isAntichessVariant(headers.variant);
   const currentNode = useStore(store, (s) => s.currentNode());
 
   const arrows = useAtomValue(
     bestMovesFamily({
       fen: rootFen,
       gameMoves: moves,
+      variant: headers.variant,
+    }),
+  );
+  const threat = useAtomValue(currentThreatAtom);
+  const threatArrows = useAtomValue(
+    threatMovesFamily({
+      fen: rootFen,
+      gameMoves: moves,
+      variant: headers.variant,
     }),
   );
 
@@ -147,8 +161,38 @@ function Board({
   }
 
   const [pendingMove, setPendingMove] = useState<NormalMove | null>(null);
+  const [dropRole, setDropRole] = useState<Role | null>(null);
 
   const turn = pos?.turn || "white";
+  const variantDetails = variantInfo(headers.variant);
+  const isCrazyhouse = variantDetails.rules === "crazyhouse";
+
+  useEffect(() => {
+    setDropRole(null);
+  }, [currentNode.fen]);
+
+  const pocketPieces = useMemo(() => {
+    if (!isCrazyhouse || !pos) return null;
+    return (
+      pos as unknown as {
+        pockets?: { white?: Record<string, number>; black?: Record<string, number> };
+      }
+    ).pockets ?? null;
+  }, [isCrazyhouse, pos]);
+
+  const dropPocketPiece = (event: DragEvent<HTMLDivElement>) => {
+    if (!isCrazyhouse || !pos || !boardRef.current) return;
+    const role = event.dataTransfer.getData("text/plain") as Role;
+    if (!["queen", "rook", "bishop", "knight", "pawn"].includes(role)) return;
+    event.preventDefault();
+
+    const rect = boardRef.current.getBoundingClientRect();
+    const to = squareFromBoardPoint(event.clientX, event.clientY, rect, orientation);
+    if (to !== undefined && pos.isLegal({ role, to })) {
+      storeMakeMove({ payload: { role, to } });
+      setDropRole(null);
+    }
+  };
   const orientation = headers.orientation || "white";
   const toggleOrientation = () =>
     setHeaders({
@@ -186,14 +230,15 @@ function Board({
       const i = deck.positions.indexOf(c);
       const timeTaken = Date.now() - cardStartTime;
 
-      if (san !== c.answer) {
+      if (!isAnswerCorrect(c, san)) {
         if (sessionStats.mode !== "full") {
           updateCardPerformance(setDeck, i, c.card, 1);
         }
+        const expected = c.answers?.join(" or ") ?? c.answer;
         setPracticeState({
           phase: "incorrect",
           currentFen: c.fen,
-          answer: c.answer,
+          answer: expected,
           playedMove: san,
           positionIndex: i,
           timeTaken,
@@ -205,7 +250,7 @@ function Board({
         }));
         notifications.show({
           title: t("Common.Incorrect"),
-          message: t("Board.Practice.CorrectMoveWas", { move: c.answer }),
+          message: t("Board.Practice.CorrectMoveWas", { move: expected }),
           color: "red",
         });
         await new Promise((resolve) => setTimeout(resolve, 500));
@@ -226,7 +271,7 @@ function Board({
     } else {
       storeMakeMove({
         payload: move,
-        clock: pos.turn === "white" ? whiteTime : blackTime,
+        clock: getClock?.(pos.turn),
       });
       setPendingMove(null);
 
@@ -235,6 +280,17 @@ function Board({
       }
     }
   }
+
+  const variantGoalShapes = useMemo<DrawShape[]>(() => {
+    const rules = variantInfo(headers.variant).rules;
+    if (rules === "kingofthehill") {
+      return (["d4", "e4", "d5", "e5"] as const).map((square) => ({
+        orig: square as DrawShape["orig"],
+        brush: "paleBlue",
+      }));
+    }
+    return [];
+  }, [headers.variant]);
 
   let shapes: DrawShape[] = [];
   if (showArrows && evalOpen && arrows.size > 0 && pos) {
@@ -246,7 +302,8 @@ function Board({
           const posClone = pos.clone();
           let prevSquare = null;
           for (const [ii, uci] of pv.entries()) {
-            const m = parseUci(uci)! as NormalMove;
+            const m = parseUci(uci);
+            if (!m || !isNormal(m)) break;
 
             posClone.play(m);
             const from = makeSquare(m.from)!;
@@ -290,11 +347,36 @@ function Board({
     }
   }
 
+  // Threat arrows: show opponent's top threat(s) in red alongside recommendation arrows
+  if (showArrows && evalOpen && threat && threatArrows.size > 0 && pos) {
+    const entries = Array.from(threatArrows.entries()).sort((a, b) => a[0] - b[0]);
+    for (const [i, moves] of entries) {
+      if (i < 4 && moves.length > 0) {
+        const uci = moves[0].pv[0];
+        if (!uci) continue;
+        const m = parseUci(uci);
+        if (!m || !isNormal(m)) continue;
+        const from = makeSquare(m.from);
+        const to = makeSquare(m.to);
+        if (from && to) {
+          shapes.push({
+            orig: from,
+            dest: to,
+            brush: "red",
+            modifiers: {
+              lineWidth: MEDIUM_BRUSH,
+            },
+          });
+        }
+      }
+    }
+  }
+
   // Variation arrows: show all children moves when there are alternatives
   if (showVariationArrows && !practicing && currentNode.children.length > 1) {
     for (const child of currentNode.children) {
-      if (child.move) {
-        const m = child.move as NormalMove;
+      if (child.move && isNormal(child.move)) {
+        const m = child.move;
         const from = makeSquare(m.from);
         const to = makeSquare(m.to);
         if (from && to && !shapes.find((s) => s.orig === from && s.dest === to)) {
@@ -316,10 +398,13 @@ function Board({
     shapes = shapes.concat(currentNode.shapes);
   }
   if (!editingMode && coachSettings.showThreatenedSquares) {
-    shapes = shapes.concat(buildThreatenedSquareShapes(currentNode.fen));
+    shapes = shapes.concat(buildThreatenedSquareShapes(currentNode.fen, headers.variant));
   }
   if (!editingMode && coachShapeOverride.length > 0) {
     shapes = shapes.concat(coachShapeOverride);
+  }
+  if (!editingMode && variantGoalShapes.length > 0) {
+    shapes = shapes.concat(variantGoalShapes);
   }
 
   const practiceLock = !!practicing && !deck.positions.find((c) => c.fen === currentNode.fen);
@@ -367,11 +452,23 @@ function Board({
   const square = getMoveDestination(currentNode);
 
   const lastMove =
-    currentNode.move && square !== undefined
+    currentNode.move && isNormal(currentNode.move) && square !== undefined
       ? [chessgroundMove(currentNode.move)[0], makeSquare(square)!]
       : undefined;
 
-  const hasBottomBar = !!error || moveInput;
+  const variantLine = useMemo(() => {
+    const info = variantInfo(headers.variant);
+    if (info.rules === "chess") return null;
+    if (info.rules === "3check" && pos) {
+      const checks = (pos as unknown as { remainingChecks?: { white: number; black: number } })
+        .remainingChecks;
+      if (checks) return `${info.label} · checks left ${checks.white}–${checks.black}`;
+    }
+    if (info.rules === "crazyhouse") return null;
+    return info.label;
+  }, [headers.variant, pos]);
+
+  const hasBottomBar = !!error || moveInput || Boolean(variantLine);
   const { ref: containerRef, height: containerHeight } = useElementSize();
 
   return (
@@ -443,6 +540,10 @@ function Board({
               }
               className={`${classes.chessboard} ${is3d ? "is3d" : ""}`}
               ref={boardRef}
+              onDragOver={(event) => {
+                if (isCrazyhouse && pos) event.preventDefault();
+              }}
+              onDrop={dropPocketPiece}
               onClick={() => {
                 eraseDrawablesOnClick && clearShapes();
               }}
@@ -470,6 +571,7 @@ function Board({
                 }}
                 turn={turn}
                 orientation={orientation}
+                allowKing={isAntichess}
               />
 
               <Chessground
@@ -503,7 +605,7 @@ function Board({
                             ((dest[1] === "8" && turn === "white") ||
                               (dest[1] === "1" && turn === "black"))
                           ) {
-                            if (autoPromote && !metadata.ctrlKey) {
+                            if (autoPromote && !metadata.ctrlKey && !isAntichess) {
                               makeMove({
                                 from,
                                 to,
@@ -528,6 +630,14 @@ function Board({
                 }}
                 events={{
                   select: (key) => {
+                    if (isCrazyhouse && dropRole) {
+                      const square = parseSquare(key);
+                      if (square !== undefined && pos?.isLegal({ role: dropRole, to: square })) {
+                        storeMakeMove({ payload: { role: dropRole, to: square } });
+                        setDropRole(null);
+                        return;
+                      }
+                    }
                     if (editingMode && selectedPiece) {
                       const square = parseSquare(key);
                       if (square) {
@@ -539,7 +649,7 @@ function Board({
                   },
                 }}
                 turnColor={turn}
-                check={moveHighlight && pos?.isCheck()}
+                check={moveHighlight && !isAntichess && pos?.isCheck()}
                 lastMove={moveHighlight && !editingMode ? lastMove : undefined}
                 premovable={{
                   enabled: enablePremoves && !editingMode && !viewOnly,
@@ -567,6 +677,15 @@ function Board({
                 }}
               />
             </Box>
+            {isCrazyhouse && pocketPieces && (
+              <PocketRail
+                pockets={pocketPieces}
+                turn={turn}
+                orientation={orientation}
+                dropRole={dropRole}
+                onSelect={setDropRole}
+              />
+            )}
           </Group>
           {hasBottomBar && (
             <BoardBar height={BAR_HEIGHT}>
@@ -576,6 +695,16 @@ function Board({
                 </Text>
               )}
               {moveInput && <MoveInput currentNode={currentNode} />}
+              {!error && !moveInput && variantLine && (
+                <Text
+                  size="xs"
+                  c="dimmed"
+                  ta="center"
+                  style={{ fontVariantNumeric: "tabular-nums" }}
+                >
+                  {variantLine}
+                </Text>
+              )}
             </BoardBar>
           )}
         </Box>

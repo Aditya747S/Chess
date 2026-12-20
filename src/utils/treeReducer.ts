@@ -79,7 +79,7 @@ export function countMainPly(node: TreeNode): number {
 }
 
 export function defaultTree(fen?: string, variant?: string): TreeState {
-    const [pos] = positionFromFen(fen ?? INITIAL_FEN);
+    const [pos] = positionFromFen(fen ?? INITIAL_FEN, variant);
 
     return {
         dirty: false,

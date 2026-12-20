@@ -123,7 +123,66 @@ pub fn file_from_args(args: &[String], cwd: &str) -> Option<String> {
     )
 }
 
+/// WebKitGTK draws cursors at its own default size unless `XCURSOR_SIZE` is
+/// set, even when the desktop's GTK/KDE cursor is larger. Mirror the desktop
+/// setting into the environment before the window is created.
+#[cfg(target_os = "linux")]
+fn inherit_desktop_cursor_size() {
+    if std::env::var_os("XCURSOR_SIZE").is_some() {
+        return;
+    }
+
+    // Wayland compositors expose the cursor size under their own variable.
+    for key in ["HYPRCURSOR_SIZE", "QT_CURSOR_SIZE"] {
+        if let Some(value) = std::env::var_os(key) {
+            if value
+                .to_string_lossy()
+                .parse::<u32>()
+                .is_ok_and(|size| size > 0)
+            {
+                std::env::set_var("XCURSOR_SIZE", value);
+                return;
+            }
+        }
+    }
+
+    let Some(home) = std::env::var_os("HOME") else {
+        return;
+    };
+    let home = PathBuf::from(home);
+
+    // GTK and KDE store the size in config files that WebKitGTK's cursor
+    // loader does not always consult.
+    for (relative, key) in [
+        (".config/gtk-3.0/settings.ini", "gtk-cursor-theme-size"),
+        (".config/gtk-4.0/settings.ini", "gtk-cursor-theme-size"),
+        (".gtkrc-2.0", "gtk-cursor-theme-size"),
+        (".config/kcminputrc", "cursorSize"),
+    ] {
+        let Ok(contents) = std::fs::read_to_string(home.join(relative)) else {
+            continue;
+        };
+        for line in contents.lines() {
+            let Some(rest) = line.trim().strip_prefix(key) else {
+                continue;
+            };
+            let value = rest.trim_start_matches([' ', '=', ':']).trim();
+            if let Ok(size) = value.parse::<u32>() {
+                if size > 0 {
+                    std::env::set_var("XCURSOR_SIZE", size.to_string());
+                    return;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn inherit_desktop_cursor_size() {}
+
 fn main() {
+    inherit_desktop_cursor_size();
+
     let specta_builder = tauri_specta::Builder::new()
         .commands(tauri_specta::collect_commands!(
             close_splashscreen,
@@ -235,13 +294,17 @@ fn main() {
             }
         }))
         .plugin(tauri_plugin_deep_link::init())
-        // Don't restore visibility: the window stays hidden until the frontend
-        // has rendered (see close_splashscreen), avoiding a white flash.
+        // Don't restore visibility, decorations, or fullscreen: the window stays
+        // hidden until the frontend renders (close_splashscreen), decorations
+        // are driven by tauri.conf.json + the user's titlebar setting (avoids
+        // stale native titlebars on KDE/Wayland), and fullscreen starts fresh.
         .plugin(
             tauri_plugin_window_state::Builder::new()
                 .with_state_flags(
                     tauri_plugin_window_state::StateFlags::all()
-                        & !tauri_plugin_window_state::StateFlags::VISIBLE,
+                        & !tauri_plugin_window_state::StateFlags::VISIBLE
+                        & !tauri_plugin_window_state::StateFlags::DECORATIONS
+                        & !tauri_plugin_window_state::StateFlags::FULLSCREEN,
                 )
                 .build(),
         )
@@ -291,6 +354,11 @@ fn main() {
 
             // #[cfg(any(windows, target_os = "macos"))]
             // set_shadow(&app.get_webview_window("main").unwrap(), true).unwrap();
+
+            #[cfg(target_os = "macos")]
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.set_decorations(true);
+            }
 
             specta_builder.mount_events(app);
 

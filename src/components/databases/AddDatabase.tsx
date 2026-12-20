@@ -15,26 +15,31 @@ import {
   Text,
   TextInput,
 } from "@mantine/core";
+import { notifications } from "@mantine/notifications";
 import { useForm } from "@mantine/form";
 import { IconAlertCircle } from "@tabler/icons-react";
 import { basename, resolve } from "@tauri-apps/api/path";
 import { open } from "@tauri-apps/plugin-dialog";
-import { useAtom, useSetAtom } from "jotai";
-import { type Dispatch, type SetStateAction, useState } from "react";
+import { useSetAtom } from "jotai";
+import { type Dispatch, type SetStateAction, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { KeyedMutator } from "swr";
-import { commands, type DatabaseInfo } from "@/bindings";
-import { databaseConversionStateAtom, storedDatabasesDirAtom } from "@/state/atoms";
+import { commands, type DatabaseInfo, type PuzzleDatabaseInfo } from "@/bindings";
+import { databaseConversionStateAtom } from "@/state/atoms";
 import {
   getDatabases,
   isDefaultDatabaseInstalled,
   type SuccessDatabaseInfo,
   useDefaultDatabases,
+  useDefaultPuzzleDatabases,
 } from "@/utils/db";
+import { getDatabasesDir } from "@/utils/directories";
 import { capitalize, formatBytes, formatNumber } from "@/utils/format";
+import { getPuzzleDatabases, isPuzzleDatabaseInstalled } from "@/utils/puzzles";
 import { unwrap } from "@/utils/unwrap";
 import FileInput from "../common/FileInput";
 import ProgressButton from "../common/ProgressButton";
+import { PuzzleDbCard } from "../puzzles/AddPuzzle";
 
 interface AddDatabaseFormValues {
   title: string;
@@ -59,15 +64,41 @@ function AddDatabase({
   setDatabases: KeyedMutator<DatabaseInfo[]>;
 }) {
   const { t } = useTranslation();
-  const [databaseDir] = useAtom(storedDatabasesDirAtom);
   const setConversionState = useSetAtom(databaseConversionStateAtom);
 
-  const { defaultDatabases, error, isLoading } = useDefaultDatabases(opened);
+  const {
+    defaultDatabases,
+    error,
+    isLoading: isDatabaseListLoading,
+  } = useDefaultDatabases(opened);
+  const {
+    defaultPuzzleDatabases,
+    error: puzzleError,
+    isLoading: isPuzzleListLoading,
+  } = useDefaultPuzzleDatabases(opened);
+  const [puzzleDbs, setPuzzleDbs] = useState<PuzzleDatabaseInfo[]>([]);
+
+  useEffect(() => {
+    if (!opened) return;
+    let cancelled = false;
+    getPuzzleDatabases()
+      .then((dbs) => {
+        if (!cancelled) setPuzzleDbs(dbs);
+      })
+      .catch(() => {
+        if (!cancelled) setPuzzleDbs([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [opened]);
+
+  const isLoading = isDatabaseListLoading || isPuzzleListLoading;
 
   async function convertDB(paths: string[], title: string, description?: string) {
     if (paths.length === 0) return;
     setLoading(true);
-    const dbPath = await resolve(databaseDir, `${title}.duckdb`);
+    const dbPath = await resolve(await getDatabasesDir(), `${title}.duckdb`);
     const sourceFileName = await basename(paths[0]);
     setConversionState((prev) => ({
       ...prev,
@@ -137,14 +168,28 @@ function AddDatabase({
                 <DatabaseCard
                   database={db}
                   databaseId={i}
-                  key={i}
+                  key={`db_${i}`}
                   setDatabases={setDatabases}
                   initInstalled={isDefaultDatabaseInstalled(databases, db.title)}
+                />
+              ))}
+              {defaultPuzzleDatabases?.map((db, i) => (
+                <PuzzleDbCard
+                  puzzleDb={db}
+                  databaseId={i}
+                  key={`puzzle_db_${i}`}
+                  setPuzzleDbs={setPuzzleDbs}
+                  initInstalled={isPuzzleDatabaseInstalled(puzzleDbs, db.title)}
                 />
               ))}
               {error && (
                 <Alert icon={<IconAlertCircle size="1rem" />} title="Error" color="red">
                   {"Failed to fetch the database's info from the server."}
+                </Alert>
+              )}
+              {puzzleError && (
+                <Alert icon={<IconAlertCircle size="1rem" />} title="Error" color="red">
+                  {t("Databases.Add.ErrorFetch")}
                 </Alert>
               )}
             </SimpleGrid>
@@ -224,15 +269,20 @@ function DatabaseCard({
   initInstalled: boolean;
 }) {
   const { t } = useTranslation();
-  const [databaseDir] = useAtom(storedDatabasesDirAtom);
 
   const [inProgress, setInProgress] = useState<boolean>(false);
 
   async function downloadDatabase(id: number, url: string, name: string) {
     setInProgress(true);
-    const path = await resolve(databaseDir, `${name}.duckdb`);
-    await commands.downloadFile(`db_${id}`, url, path, null, null, null);
-    await setDatabases(await getDatabases());
+    try {
+      const path = await resolve(await getDatabasesDir(), `${name}.duckdb`);
+      unwrap(await commands.downloadFile(`db_${id}`, url, path, null, null, null));
+      await setDatabases(await getDatabases());
+    } catch (err) {
+      notifications.show({ title: t("Common.Error"), message: String(err), color: "red" });
+    } finally {
+      setInProgress(false);
+    }
   }
 
   return (

@@ -53,7 +53,7 @@ function MoveControls({ readOnly }: { readOnly?: boolean }) {
   const rootFen = useStore(store, (s) => s.root.fen);
   const variationMoves = useStore(
     store,
-    useShallow((s) => getVariationLine(s.root, s.position)),
+    useShallow((s) => getVariationLine(s.root, s.position, false, s.headers.variant)),
   );
   const engineMovesMap = useAtomValue(
     engineMovesFamily({

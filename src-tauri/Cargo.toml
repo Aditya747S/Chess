@@ -1,6 +1,6 @@
 [package]
 name = "chess"
-version = "0.1.0"
+version = "0.2.0"
 description = "Chess - a desktop chess workbench for analysis, play, databases, and training"
 authors = ["Aditya Sharma"]
 license = "GPL-3.0-only"
@@ -24,7 +24,7 @@ tokio = { version = "1.33", features = ["full"] }
 futures-util = "0.3.24"
 flate2 = "1"
 reqwest = { version = "0.13.5", features = ["stream", "blocking", "json"] }
-shakmaty = "0.30.0"
+shakmaty = { version = "0.30.0", features = ["variant"] }
 pgn-reader = "0.29.0"
 aix-chess-compression = { git = "https://github.com/franciscoBSalgueiro/aix", package = "aix-chess-compression" }
 csv = "1.1.6"
@@ -58,7 +58,7 @@ nonzero_ext = "0.3.0"
 specta-typescript = "0.0.9"
 tauri-plugin-http = "2.8.3"
 tauri-plugin-fs = "2.7.1"
-tauri-plugin-dialog = "2.8.4"
+tauri-plugin-dialog = { version = "2.8.4", default-features = false, features = ["xdg-portal"] }
 tauri-plugin-os = "2.4.0"
 tauri-plugin-cli = "2.5.0"
 tauri-plugin-updater = "2.14.1"

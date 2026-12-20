@@ -1,4 +1,4 @@
-import { Card, CloseButton, Divider } from "@mantine/core";
+import { Card, CloseButton, Divider, Select, Text } from "@mantine/core";
 import type { Piece } from "chessops";
 import { useContext } from "react";
 import { useStore } from "zustand";
@@ -6,6 +6,7 @@ import { TreeStateContext } from "../common/TreeStateContext";
 import FenInput from "../panels/info/FenInput";
 import classes from "./EditingCard.module.css";
 import PiecesGrid from "./PiecesGrid";
+import { headerName, variantInfo, variantKey, VARIANTS } from "@/utils/variants";
 
 function EditingCard({
   boardRef,
@@ -22,6 +23,8 @@ function EditingCard({
   const fen = useStore(store, (s) => s.currentNode().fen);
   const headers = useStore(store, (s) => s.headers);
   const setFen = useStore(store, (s) => s.setFen);
+  const setVariant = useStore(store, (s) => s.setVariant);
+  const info = variantInfo(headers.variant);
 
   return (
     <Card
@@ -35,6 +38,25 @@ function EditingCard({
         onClick={() => setEditingMode(false)}
       />
       <FenInput currentFen={fen} />
+      <Select
+        label="Variant"
+        size="xs"
+        radius="xs"
+        mt="sm"
+        data={VARIANTS.map((variant) => ({ value: variant.key, label: variant.label }))}
+        value={variantKey(headers.variant)}
+        onChange={(value) => {
+          const variant = variantInfo(value);
+          setVariant(headerName(variant));
+        }}
+      />
+      {(info.rules === "crazyhouse" || info.rules === "3check") && (
+        <Text size="xs" c="dimmed" mt={4} lh={1.4}>
+          {info.rules === "crazyhouse"
+            ? "Edit pieces in hand with the bracketed part of the FEN, e.g. …/8/4K3[QNq] w - - 0 1."
+            : "Edit remaining checks with the +N+N fields in the FEN."}
+        </Text>
+      )}
       <Divider my="md" />
       <PiecesGrid
         fen={fen}

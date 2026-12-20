@@ -33,6 +33,7 @@ function ReportPanel() {
 
   const store = useContext(TreeStateContext)!;
   const root = useStore(store, (s) => s.root);
+  const variant = useStore(store, (s) => s.headers.variant);
   const [reportingMode, setReportingMode] = useAtom(currentReportModalOpenAtom);
 
   const inProgress = useStore(store, (s) => s.report.inProgress);
@@ -68,7 +69,7 @@ function ReportPanel() {
       <ReportModal
         tab={activeTab!}
         initialFen={root.fen}
-        moves={getMainLine(root)}
+        moves={getMainLine(root, variant)}
         reportingMode={reportingMode}
         closeReportingMode={closeReportingMode}
         setInProgress={setInProgress}

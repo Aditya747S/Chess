@@ -8,6 +8,7 @@ import { TreeStateContext } from "../common/TreeStateContext";
 export default function MoveInput({ currentNode }: { currentNode: TreeNode }) {
   const store = useContext(TreeStateContext)!;
   const makeMove = useStore(store, (s) => s.makeMove);
+  const variant = useStore(store, (s) => s.headers.variant);
   const [move, setMove] = useState("");
   const [error, setError] = useState("");
 
@@ -25,7 +26,7 @@ export default function MoveInput({ currentNode }: { currentNode: TreeNode }) {
         if (e.key === "Enter") {
           const m = move.trim();
           if (m.length > 0) {
-            const parsed = parseKeyboardMove(m, currentNode.fen);
+            const parsed = parseKeyboardMove(m, currentNode.fen, variant);
             if (parsed) {
               makeMove({ payload: parsed });
               setMove("");

@@ -136,6 +136,9 @@ export function TacticalTrainingModal({
               border: "1px solid var(--ui-border)",
               flex: "none",
               overflow: "hidden",
+              // 3D piece sprites stand above the board; anchor at the bottom so they fit.
+              display: "flex",
+              alignItems: "flex-end",
             }}
           >
             <Chessground

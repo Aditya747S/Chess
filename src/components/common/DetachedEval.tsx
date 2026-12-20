@@ -61,9 +61,10 @@ const DetachedEvalInner = memo(function DetachedEvalInner({
   const threat = useAtomValue(currentThreatAtom);
   const store = useContext(TreeStateContext)!;
   const rootFen = useStore(store, (s) => s.root.fen);
+  const variant = useStore(store, (s) => s.headers.variant);
   const moves = useStore(
     store,
-    useShallow((s) => getVariationLine(s.root, s.position)),
+    useShallow((s) => getVariationLine(s.root, s.position, false, s.headers.variant)),
   );
   const theme = useMantineTheme();
 
@@ -78,7 +79,7 @@ const DetachedEvalInner = memo(function DetachedEvalInner({
 
   const ev = useAtomValue(engineMovesFamily({ engine: engineId, tab: activeTab! }));
 
-  const [pos] = positionFromFen(rootFen);
+  const [pos] = positionFromFen(rootFen, variant);
   if (pos) {
     for (const uci of moves) {
       const move = parseUci(uci);

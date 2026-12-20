@@ -18,8 +18,12 @@ function getStoredDirectory(key: string): string | null {
 
 async function ensureDirectory(path: string): Promise<string> {
     if (!IS_TAURI) return path;
-    if (!(await exists(path))) {
-        await mkdir(path, { recursive: true });
+    try {
+        if (!(await exists(path))) {
+            await mkdir(path, { recursive: true });
+        }
+    } catch (err) {
+        throw new Error(`Could not create folder ${path}: ${String(err)}`);
     }
     return path;
 }

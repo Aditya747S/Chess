@@ -177,9 +177,13 @@ function RootLayout() {
 
   const toggleFullscreen = useCallback(async () => {
     if (!IS_TAURI) return;
-    const currentWindow = getCurrentWindow();
-    const isFullscreen = await currentWindow.isFullscreen();
-    await currentWindow.setFullscreen(!isFullscreen);
+    try {
+      const currentWindow = getCurrentWindow();
+      const isFullscreen = await currentWindow.isFullscreen();
+      await currentWindow.setFullscreen(!isFullscreen);
+    } catch {
+      // ignore if compositor rejects fullscreen toggle
+    }
   }, []);
 
   const [, setShowSidebar] = useAtom(showSidebarAtom);
@@ -389,13 +393,16 @@ function RootLayout() {
   );
 
   useEffect(() => {
+    if (!IS_TAURI) return;
+    getCurrentWindow().setDecorations(!usesCustomTitleBar);
+  }, [usesCustomTitleBar]);
+
+  useEffect(() => {
     if (!menu || !IS_TAURI) return;
     if (!usesCustomTitleBar) {
       menu.setAsAppMenu();
-      getCurrentWindow().setDecorations(true);
     } else {
       Menu.new().then((m) => m.setAsAppMenu());
-      getCurrentWindow().setDecorations(false);
     }
   }, [menu, usesCustomTitleBar]);
 

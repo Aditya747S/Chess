@@ -19,6 +19,7 @@ import {
 import { chessgroundDests } from "chessops/compat";
 import { makeSan } from "chessops/san";
 import type { BestMoves, ScoreValue } from "@/bindings";
+import { getLegalMoves, isAntichessVariant } from "./antichess";
 import { positionFromFen } from "./chessops";
 import { getCPLoss, getWinChance, normalizeScore } from "./score";
 
@@ -306,7 +307,10 @@ export function classifyMoveQuality(
   return "blunder";
 }
 
-export function listAllLegalMoves(pos: Chess): Move[] {
+export function listAllLegalMoves(pos: Chess, variant?: string | null): Move[] {
+  if (isAntichessVariant(variant)) {
+    return getLegalMoves(pos);
+  }
   const dests = chessgroundDests(pos);
   const moves: Move[] = [];
   for (const [fromStr, toList] of dests.entries()) {
@@ -339,8 +343,11 @@ export interface ThreatenedSquareInfo {
  * Compute attacked, hanging (undefended/under-defended), and defended piece squares
  * using chessops attack maps. No engine required.
  */
-export function getThreatenedSquares(fen: string): ThreatenedSquareInfo[] {
-  const [pos] = positionFromFen(fen);
+export function getThreatenedSquares(
+  fen: string,
+  variant?: string | null,
+): ThreatenedSquareInfo[] {
+  const [pos] = positionFromFen(fen, variant);
   if (!pos) return [];
   const results: ThreatenedSquareInfo[] = [];
 
@@ -365,8 +372,8 @@ export function getThreatenedSquares(fen: string): ThreatenedSquareInfo[] {
   return results;
 }
 
-export function buildThreatenedSquareShapes(fen: string): DrawShape[] {
-  return getThreatenedSquares(fen).map((item) => ({
+export function buildThreatenedSquareShapes(fen: string, variant?: string | null): DrawShape[] {
+  return getThreatenedSquares(fen, variant).map((item) => ({
     orig: item.square as DrawShape["orig"],
     brush:
       item.status === "hanging"
@@ -387,20 +394,32 @@ export interface CoachHintResult {
   source: "engine" | "heuristic";
 }
 
-function pickHeuristicMove(pos: Chess): { move: Move; desc: MoveDescriptor } | null {
-  const legal = listAllLegalMoves(pos);
+function pickHeuristicMove(
+  pos: Chess,
+  variant?: string | null,
+): { move: Move; desc: MoveDescriptor } | null {
+  const legal = listAllLegalMoves(pos, variant);
   if (legal.length === 0) return null;
 
   let best: { move: Move; desc: MoveDescriptor; score: number } | null = null;
+  const giveaway = isAntichessVariant(variant);
   for (const move of legal) {
     const desc = describeMove(pos, move);
     let score = 0;
-    if (desc.isCheckmate) score += 10000;
-    if (desc.isPromotion) score += 90;
-    if (desc.isCapture && desc.capturedRole) score += PIECE_VALUES[desc.capturedRole] * 12;
-    if (desc.isCheck) score += 8;
-    if (desc.isCastling) score += 6;
-    if (desc.leavesPieceHanging) score -= PIECE_VALUES[desc.piece] * 10;
+    if (giveaway) {
+      // Giveaway: offering material is good, capturing or promoting is usually bad.
+      if (desc.leavesPieceHanging) score += 50;
+      if (desc.isCapture && desc.capturedRole) score -= PIECE_VALUES[desc.capturedRole] * 10;
+      if (desc.isPromotion) score -= 20;
+      if (desc.isCheckmate) score -= 10000;
+    } else {
+      if (desc.isCheckmate) score += 10000;
+      if (desc.isPromotion) score += 90;
+      if (desc.isCapture && desc.capturedRole) score += PIECE_VALUES[desc.capturedRole] * 12;
+      if (desc.isCheck) score += 8;
+      if (desc.isCastling) score += 6;
+      if (desc.leavesPieceHanging) score -= PIECE_VALUES[desc.piece] * 10;
+    }
     // Slight preference for central squares
     const file = desc.to.charCodeAt(0) - 97;
     const rank = desc.to.charCodeAt(1) - 49;
@@ -417,8 +436,9 @@ export function buildCoachHint(
   fen: string,
   bestMoves: BestMoves[] | undefined,
   mode: "subtle" | "broad",
+  variant?: string | null,
 ): CoachHintResult | null {
-  const [pos] = positionFromFen(fen);
+  const [pos] = positionFromFen(fen, variant);
   if (!pos) return null;
 
   const top = bestMoves?.[0];
@@ -442,7 +462,7 @@ export function buildCoachHint(
   }
 
   if (!from || !to) {
-    const pick = pickHeuristicMove(pos);
+    const pick = pickHeuristicMove(pos, variant);
     if (!pick) return null;
     from = pick.desc.from;
     to = pick.desc.to;
@@ -488,8 +508,9 @@ function parseUciLike(pos: Chess, uci: string): Move | null {
 export function buildSpyOverlay(
   fen: string,
   bestMoves: BestMoves[] | undefined,
+  variant?: string | null,
 ): { shapes: DrawShape[]; message: string } | null {
-  const [pos] = positionFromFen(fen);
+  const [pos] = positionFromFen(fen, variant);
   if (!pos) return null;
 
   // Flip turn temporarily to inspect the opponent's strongest reply/threat
@@ -516,7 +537,7 @@ export function buildSpyOverlay(
   }
 
   // Fallback: show highest-priority hanging own piece under attack
-  const hanging = getThreatenedSquares(fen).filter(
+  const hanging = getThreatenedSquares(fen, variant).filter(
     (s) => s.color === pos.turn && (s.status === "hanging" || s.status === "attacked"),
   );
   if (hanging.length > 0) {
@@ -620,8 +641,13 @@ export function evaluateCoachWatch(
   };
 }
 
-export function getAttackCount(fen: string, sq: Square, byColor: Color): number {
-  const [pos] = positionFromFen(fen);
+export function getAttackCount(
+  fen: string,
+  sq: Square,
+  byColor: Color,
+  variant?: string | null,
+): number {
+  const [pos] = positionFromFen(fen, variant);
   if (!pos) return 0;
   return countAttackers(pos, sq, byColor);
 }
@@ -634,12 +660,15 @@ export function computeAssistedCalculation(
   fen: string,
   fromSquare: string,
   bestMoves?: BestMoves[],
+  variant?: string | null,
 ): { dest: string; san: string; rating: "green" | "yellow" | "red"; reason: string }[] {
-  const [pos] = positionFromFen(fen);
+  const [pos] = positionFromFen(fen, variant);
   if (!pos || fromSquare.length !== 2) return [];
   const fromIdx = (fromSquare.charCodeAt(1) - 49) * 8 + (fromSquare.charCodeAt(0) - 97);
-  const legal = listAllLegalMoves(pos).filter((m) => isNormal(m) && m.from === fromIdx);
+  const legal = listAllLegalMoves(pos, variant).filter((m) => isNormal(m) && m.from === fromIdx);
   if (legal.length === 0) return [];
+
+  const giveaway = isAntichessVariant(variant);
 
   const engineScoreByUci = new Map<string, number>();
   let bestEngineCp = -Infinity;
@@ -666,6 +695,19 @@ export function computeAssistedCalculation(
     }
 
     // Honest static heuristic when no engine score exists for this destination
+    if (giveaway) {
+      const rating: "green" | "yellow" | "red" = desc.leavesPieceHanging
+        ? "green"
+        : desc.isCapture
+          ? "red"
+          : "yellow";
+      return {
+        dest: desc.to,
+        san: desc.san,
+        rating,
+        reason: `${desc.reason} · Giveaway: offered material is good`,
+      };
+    }
     if (desc.isCheckmate) {
       return { dest: desc.to, san: desc.san, rating: "green" as const, reason: desc.reason };
     }

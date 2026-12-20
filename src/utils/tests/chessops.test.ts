@@ -1,7 +1,7 @@
 import { parseSquare } from "chessops";
 import { parseFen } from "chessops/fen";
 import { expect, test } from "vitest";
-import { getCastlingSquare } from "../chessops";
+import { getCastlingSquare, squareFromBoardPoint } from "../chessops";
 
 test("should get the correct castling square in the starting position", () => {
     const setup = parseFen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1").unwrap();
@@ -41,4 +41,13 @@ test("should get the correct castling square in FRC 608", () => {
     expect(getCastlingSquare(setup, "w", "q")).toBe(parseSquare("a1"));
     expect(getCastlingSquare(setup, "b", "k")).toBe(parseSquare("e8"));
     expect(getCastlingSquare(setup, "b", "q")).toBe(parseSquare("a8"));
+});
+
+test("maps a board drop point to a square in both orientations", () => {
+    const rect = { left: 100, top: 50, width: 800, height: 800 };
+    // Top-left square is a8 when White is at the bottom.
+    expect(squareFromBoardPoint(150, 100, rect, "white")).toBe(56);
+    // Top-left square is h1 when Black is at the bottom.
+    expect(squareFromBoardPoint(150, 100, rect, "black")).toBe(7);
+    expect(squareFromBoardPoint(50, 100, rect, "white")).toBeUndefined();
 });

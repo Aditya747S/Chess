@@ -2,6 +2,7 @@ import { resolve } from "@tauri-apps/api/path";
 import { readDir } from "@tauri-apps/plugin-fs";
 import { fetch } from "@tauri-apps/plugin-http";
 import useSWR from "swr";
+import useSWRImmutable from "swr/immutable";
 import {
     commands,
     type DatabaseInfo,
@@ -181,6 +182,18 @@ export async function getDefaultPuzzleDatabases(): Promise<
     return (await data.json()) as (PuzzleDatabaseInfo & {
         downloadLink: string;
     })[];
+}
+
+export function useDefaultPuzzleDatabases(opened: boolean) {
+    const { data, error, isLoading } = useSWRImmutable(
+        opened ? "default_puzzle_databases" : null,
+        getDefaultPuzzleDatabases,
+    );
+    return {
+        defaultPuzzleDatabases: data,
+        error,
+        isLoading,
+    };
 }
 
 export type Opening = PositionStats;

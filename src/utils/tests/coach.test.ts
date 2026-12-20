@@ -119,4 +119,12 @@ describe("coach core helpers", () => {
     const capQ = targets.find((t) => t.dest === "d7");
     expect(capQ?.rating).toBe("green");
   });
+
+  test("coach helpers parse Giveaway positions with mandatory captures", () => {
+    const fen = "4k3/8/8/3p4/4P3/8/8/4K3 w - - 0 1";
+    const targets = computeAssistedCalculation(fen, "e4", undefined, "Antichess");
+    // e4xd5 is the only legal move because captures are mandatory.
+    expect(targets.map((t) => t.dest)).toEqual(["d5"]);
+    expect(getThreatenedSquares(fen, "Antichess")).toEqual(expect.any(Array));
+  });
 });

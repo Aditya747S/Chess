@@ -2,11 +2,14 @@ import { beforeEach, expect, test, vi } from "vitest";
 import { createTreeStore } from "@/state/store/tree";
 import { defaultTree } from "@/utils/treeReducer";
 
-const { mockWriteDbGame, mockMutate, mockSaveDialog } = vi.hoisted(() => ({
-    mockWriteDbGame: vi.fn(),
-    mockMutate: vi.fn(),
-    mockSaveDialog: vi.fn(),
-}));
+const { mockWriteDbGame, mockMutate, mockSaveDialog } = vi.hoisted(() => {
+    (globalThis as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {};
+    return {
+        mockWriteDbGame: vi.fn(),
+        mockMutate: vi.fn(),
+        mockSaveDialog: vi.fn(),
+    };
+});
 
 vi.mock("@tauri-apps/api/path", () => ({
     resolve: vi.fn(),

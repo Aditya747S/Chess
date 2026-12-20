@@ -134,6 +134,9 @@ export function EndgameTrainingModal({
                 height: 268,
                 overflow: "hidden",
                 border: "1px solid var(--ui-border)",
+                // 3D piece sprites stand above the board; anchor at the bottom so they fit.
+                display: "flex",
+                alignItems: "flex-end",
               }}
             >
               <Chessground

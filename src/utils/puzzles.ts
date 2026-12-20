@@ -33,3 +33,10 @@ export async function getPuzzleDatabases(): Promise<PuzzleDatabaseInfo[]> {
         r.status === "fulfilled" && r.value ? [r.value] : [],
     );
 }
+
+export function isPuzzleDatabaseInstalled(databases: PuzzleDatabaseInfo[], title: string): boolean {
+    const normalizedTitle = title.replace(/\.(duckdb|db3)$/i, "").toLowerCase();
+    return databases.some(
+        (db) => db.title.replace(/\.(duckdb|db3)$/i, "").toLowerCase() === normalizedTitle,
+    );
+}

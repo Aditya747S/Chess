@@ -254,6 +254,9 @@ export function OpeningTrainingModal({
                     border: "1px solid var(--ui-border)",
                     boxShadow: "var(--ui-shadow-board)",
                     background: "var(--ui-surface)",
+                    // 3D piece sprites stand above the board; anchor at the bottom so they fit.
+                    display: "flex",
+                    alignItems: "flex-end",
                   }}
                 >
                   <Chessground

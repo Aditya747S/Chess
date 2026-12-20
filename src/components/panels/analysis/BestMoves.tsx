@@ -59,6 +59,7 @@ interface BestMovesProps {
   fen: string;
   moves: string[];
   halfMoves: number;
+  variant?: string | null;
   dragHandleProps: any;
   orientation: "white" | "black";
 }
@@ -69,6 +70,7 @@ function BestMovesComponent({
   fen,
   moves,
   halfMoves,
+  variant,
   dragHandleProps,
   orientation,
 }: BestMovesProps) {
@@ -118,7 +120,7 @@ function BestMovesComponent({
   const isDetached = detachedEngineId === engine.id;
   const theme = useMantineTheme();
 
-  const [pos, error] = positionFromFen(fen);
+  const [pos, error] = positionFromFen(fen, variant);
   if (pos) {
     for (const uci of moves) {
       const move = parseUci(uci);
@@ -312,6 +314,7 @@ function BestMovesComponent({
                     threat={effectiveThreat}
                     fen={effectiveThreat ? swapMove(finalFen) : finalFen}
                     orientation={orientation}
+                    variant={variant}
                   />
                 );
               })}

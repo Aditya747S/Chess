@@ -16,7 +16,12 @@ export function EvalBarPanel({ engineId, engineName, side }: {
   const activeTab = useAtomValue(activeTabAtom);
   const store = useContext(TreeStateContext)!;
   const root = useStore(store, (state) => state.root);
-  const moves = useStore(store, useShallow((state) => getVariationLine(state.root, state.position)));
+  const moves = useStore(
+    store,
+    useShallow((state) =>
+      getVariationLine(state.root, state.position, false, state.headers.variant),
+    ),
+  );
   const orientation = useStore(store, (state) => state.headers.orientation ?? "white");
   const variations = useAtomValue(engineMovesFamily({ engine: engineId ?? "", tab: activeTab ?? "" }));
   const score = engineId ? variations.get(`${root.fen}:${moves.join(",")}`)?.[0]?.score ?? null : null;

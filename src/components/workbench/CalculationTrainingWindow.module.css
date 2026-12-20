@@ -8,12 +8,17 @@
   inset: 0;
   z-index: 1;
   pointer-events: none;
+  /* 3D piece sprites stand above the board; anchor at the bottom so they fit. */
+  display: flex;
+  align-items: flex-end;
 }
 
 .interactiveLayer {
   position: absolute;
   inset: 0;
   z-index: 2;
+  display: flex;
+  align-items: flex-end;
 }
 
 .blindInputLayer :global(.cg-wrap),

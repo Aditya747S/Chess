@@ -534,28 +534,36 @@ function GeneralSettings({
 
   const [title, setTitle] = useState(selectedDatabase.title);
   const [description, setDescription] = useState(selectedDatabase.description);
+  const [dirty, setDirty] = useState(false);
 
   const [debouncedTitle] = useDebouncedValue(title, 300);
   const [debouncedDescription] = useDebouncedValue(description, 300);
 
   useEffect(() => {
+    if (!dirty) return;
     commands
       .editDbInfo(selectedDatabase.file, debouncedTitle ?? null, debouncedDescription ?? null)
       .then(() => mutate());
-  }, [debouncedTitle, debouncedDescription]);
+  }, [dirty, debouncedTitle, debouncedDescription, selectedDatabase.file, mutate]);
 
   return (
     <>
       <TextInput
         label={t("Common.Name")}
         value={title}
-        onChange={(e) => setTitle(e.currentTarget.value)}
+        onChange={(e) => {
+          setDirty(true);
+          setTitle(e.currentTarget.value);
+        }}
         error={title === "" && t("Common.RequireName")}
       />
       <Textarea
         label={t("Common.Description")}
         value={description}
-        onChange={(e) => setDescription(e.currentTarget.value)}
+        onChange={(e) => {
+          setDirty(true);
+          setDescription(e.currentTarget.value);
+        }}
       />
     </>
   );

@@ -1,6 +1,7 @@
-import { Menu, ScrollArea, SimpleGrid, Text, UnstyledButton } from "@mantine/core";
+import { Flex, Menu, ScrollArea, SimpleGrid, Text, UnstyledButton } from "@mantine/core";
 import { IconChessKnight, IconChevronDown, IconLayoutGrid } from "@tabler/icons-react";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
+import { useEffect, useState } from "react";
 import {
   boardImageAtom,
   customBoardColorsAtom,
@@ -14,6 +15,7 @@ import {
   PIECE_SETS_2D,
   PIECE_SETS_3D,
 } from "@/utils/boardAssets";
+import PieceComponent from "../common/Piece";
 
 export const BOARD_GALLERY_2D = BOARD_IMAGES_2D;
 export const BOARD_GALLERY_3D = BOARD_IMAGES_3D;
@@ -23,6 +25,32 @@ export const PIECE_GALLERY_3D = PIECE_SETS_3D;
 const BOARD_DISPLAY_NAMES: Record<string, string> = {
   "aero-blue.svg": "Default Blue",
 };
+
+const PIECE_ROLES = ["rook", "knight", "bishop", "queen", "king", "pawn"] as const;
+
+// Preview-only images, so hovering a set never swaps the board's stylesheet.
+export function pieceImagesFromCss(css: string): Record<string, string> {
+  return Object.fromEntries(
+    [...css.matchAll(/\.([a-z]+)\.white\s*\{\s*background-image:\s*url\('([^']+)'\)/g)].map(
+      (match) => [match[1], match[2]],
+    ),
+  );
+}
+
+const pieceImageCache = new Map<string, Promise<Record<string, string>>>();
+
+function loadPieceImages(set: string, is3d: boolean): Promise<Record<string, string>> {
+  const key = `${is3d ? "3d" : "2d"}:${set}`;
+  let images = pieceImageCache.get(key);
+  if (!images) {
+    images = fetch(`/pieces${is3d ? "-3d" : ""}/${set}.css`)
+      .then((res) => res.text())
+      .then(pieceImagesFromCss)
+      .catch(() => ({}));
+    pieceImageCache.set(key, images);
+  }
+  return images;
+}
 
 function thumbFor(file: string, is3d: boolean): string {
   const folder = is3d ? "/board-3d" : "/board";
@@ -144,9 +172,27 @@ export function PieceGalleryButton({
   const [pieceSet, setPieceSet] = useAtom(pieceSetAtom);
   const is3d = useAtomValue(is3dAtom);
   const items = is3d ? PIECE_GALLERY_3D : PIECE_GALLERY_2D;
+  // 3D piece artwork fills its whole square, so it needs a larger cell to read.
+  const previewSize = is3d ? 42 : 30;
+  const [hovered, setHovered] = useState<string | null>(null);
+  const [hoveredImages, setHoveredImages] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    if (!hovered) {
+      setHoveredImages({});
+      return;
+    }
+    let cancelled = false;
+    loadPieceImages(hovered, is3d).then((images) => {
+      if (!cancelled) setHoveredImages(images);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [hovered, is3d]);
 
   return (
-    <Menu shadow="sm" width={260} position="bottom-start" offset={2}>
+    <Menu shadow="sm" width={is3d ? 330 : 260} position="bottom-start" offset={2}>
       <Menu.Target>
         <button type="button" className={className} title="Choose piece set">
           <span className={iconClassName}>
@@ -160,10 +206,38 @@ export function PieceGalleryButton({
           </span>
         </button>
       </Menu.Target>
-      <Menu.Dropdown p="xs">
+      <Menu.Dropdown p="xs" onMouseLeave={() => setHovered(null)}>
         <Text size="sm" fw={600} c="dimmed" mb={6}>
           {is3d ? "3D Piece Sets" : "2D Piece Sets"}
         </Text>
+        <Flex
+          gap={2}
+          justify="center"
+          mb={6}
+          p={4}
+          style={{
+            borderRadius: 6,
+            background: "var(--ui-surface-subtle)",
+            border: "1px solid var(--ui-border)",
+          }}
+        >
+          {PIECE_ROLES.map((role) => {
+            const image = hoveredImages[role];
+            return (
+              <div
+                key={role}
+                style={{
+                  width: previewSize,
+                  height: previewSize,
+                  backgroundImage: image ? `url('${image}')` : undefined,
+                  backgroundSize: "cover",
+                }}
+              >
+                {!image && <PieceComponent piece={{ color: "white", role }} />}
+              </div>
+            );
+          })}
+        </Flex>
         <ScrollArea.Autosize mah={250} offsetScrollbars scrollbarSize={6}>
           <SimpleGrid cols={2} spacing={4}>
             {items.map((item) => {
@@ -171,6 +245,7 @@ export function PieceGalleryButton({
               return (
                 <UnstyledButton
                   key={item.value}
+                  onMouseEnter={() => setHovered(item.value)}
                   onClick={() => {
                     setPieceSet(item.value);
                     onSelect?.(`Pieces: ${item.label}`);

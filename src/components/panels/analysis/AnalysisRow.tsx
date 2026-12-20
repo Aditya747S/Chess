@@ -32,6 +32,7 @@ function AnalysisRow({
   threat,
   fen,
   orientation,
+  variant,
 }: {
   engine: string;
   score: Score;
@@ -40,6 +41,7 @@ function AnalysisRow({
   threat: boolean;
   fen: string;
   orientation: "white" | "black";
+  variant?: string | null;
 }) {
   const [open, setOpen] = useState<boolean>(false);
   const { t } = useTranslation();
@@ -50,7 +52,7 @@ function AnalysisRow({
     .filter(Boolean)
     .join(" ");
 
-  const [pos] = positionFromFen(fen);
+  const [pos] = positionFromFen(fen, variant);
   const moveInfo = [];
   if (pos) {
     for (const san of visibleMoves) {

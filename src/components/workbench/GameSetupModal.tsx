@@ -1,4 +1,5 @@
 import {
+  Alert,
   Button,
   Checkbox,
   Divider,
@@ -7,13 +8,16 @@ import {
   Modal,
   NumberInput,
   ScrollArea,
+  Select,
   Stack,
   Text,
 } from "@mantine/core";
 import { open } from "@tauri-apps/plugin-dialog";
-import { useAtom } from "jotai";
+import { useAtom, useAtomValue } from "jotai";
 import { useEffect, useState } from "react";
 import {
+  defaultEngineMatrixAtom,
+  enginesAtom,
   gameOpeningBookEnabledAtom,
   gameOpeningBookMaxPlyAtom,
   gameOpeningBookPathAtom,
@@ -22,7 +26,16 @@ import {
   gameSameTimeControlAtom,
   flipBoardAfterMoveAtom,
 } from "@/state/atoms";
-import { OpponentForm, type OpponentSettings } from "../boards/OpponentForm";
+import { speedFromSeconds } from "@/utils/datasetAnalysis";
+import { engineSupportsVariant, type LocalEngine } from "@/utils/engines";
+import {
+  headerName,
+  type VariantKey,
+  variantInfo,
+  variantKey,
+  VARIANTS,
+} from "@/utils/variants";
+import { DEFAULT_TIME_CONTROL, OpponentForm, type OpponentSettings } from "../boards/OpponentForm";
 
 const IS_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -46,7 +59,10 @@ export function GameSetupModal({
   opened: boolean;
   preset: "blitz" | "long" | null;
   onClose: () => void;
-  onStart: (players: { white: OpponentSettings; black: OpponentSettings }) => void;
+  onStart: (
+    players: { white: OpponentSettings; black: OpponentSettings },
+    variant: VariantKey,
+  ) => void;
 }) {
   const [savedWhite, setSavedWhite] = useAtom(gamePlayer1SettingsAtom);
   const [savedBlack, setSavedBlack] = useAtom(gamePlayer2SettingsAtom);
@@ -55,6 +71,9 @@ export function GameSetupModal({
   const [openingBookEnabled, setOpeningBookEnabled] = useAtom(gameOpeningBookEnabledAtom);
   const [openingBookPath, setOpeningBookPath] = useAtom(gameOpeningBookPathAtom);
   const [openingBookMaxPly, setOpeningBookMaxPly] = useAtom(gameOpeningBookMaxPlyAtom);
+  const engines = useAtomValue(enginesAtom);
+  const defaultEngines = useAtomValue(defaultEngineMatrixAtom);
+  const [variant, setVariant] = useState<VariantKey>("standard");
   const [white, setWhite] = useState<OpponentSettings>(savedWhite);
   const [black, setBlack] = useState<OpponentSettings>(savedBlack);
   const [sameTime, setSameTime] = useState(savedSameTime);
@@ -66,6 +85,22 @@ export function GameSetupModal({
     setBlack(named(timeControl ? { ...savedBlack, timeControl } : savedBlack, "Black"));
     setSameTime(timeControl ? true : savedSameTime);
   }, [opened, preset, savedWhite, savedBlack, savedSameTime]);
+
+  useEffect(() => {
+    if (!opened) return;
+    const timeControl = white.timeControl ?? DEFAULT_TIME_CONTROL;
+    const speed = speedFromSeconds(
+      timeControl.seconds / 1000,
+      (timeControl.increment ?? 0) / 1000,
+    );
+    const engineId = defaultEngines[variantKey(variant)]?.[speed];
+    const engine = engines?.find(
+      (item): item is LocalEngine => item.type === "local" && item.id === engineId,
+    );
+    if (!engine) return;
+    setWhite((prev) => (prev.type === "engine" && !prev.engine ? { ...prev, engine } : prev));
+    setBlack((prev) => (prev.type === "engine" && !prev.engine ? { ...prev, engine } : prev));
+  }, [opened, variant, defaultEngines, engines]);
 
   async function selectOpeningBook() {
     if (!IS_TAURI) return;
@@ -79,11 +114,20 @@ export function GameSetupModal({
   }
 
   function startGame() {
+    if (unsupportedEnginePlayers.length > 0) return;
     setSavedWhite(white);
     setSavedBlack(black);
     setSavedSameTime(sameTime);
-    onStart({ white, black });
+    onStart({ white, black }, variant);
   }
+
+  const selectedEngineIds = [white, black]
+    .filter((player) => player.type === "engine")
+    .map((player) => player.engine?.id);
+  const unsupportedEnginePlayers = (engines ?? []).filter(
+    (engine) =>
+      selectedEngineIds.includes(engine.id) && !engineSupportsVariant(engine, variant),
+  );
 
   return (
     <Modal opened={opened} onClose={onClose} title="Game Setup" size="xl" centered>
@@ -93,6 +137,24 @@ export function GameSetupModal({
             Set up players, clocks and opening book here. The right-hand dock stays dedicated to
             notation and navigation.
           </Text>
+          <Select
+            label="Variant"
+            size="xs"
+            radius="xs"
+            data={VARIANTS.map((item) => ({ value: item.key, label: item.label }))}
+            value={variant}
+            onChange={(value) => setVariant((value as VariantKey | null) ?? "standard")}
+          />
+          <Text size="xs" c="dimmed" mt={-6}>
+            {variantInfo(variant).summary}
+          </Text>
+          {unsupportedEnginePlayers.length > 0 && (
+            <Alert color="red" variant="light" title="Engine does not support this variant">
+              {unsupportedEnginePlayers.map((engine) => engine.name).join(", ")} only supports
+              standard chess and Chess960. Install Fairy-Stockfish or choose a different
+              opponent to play {variantInfo(variant).label}.
+            </Alert>
+          )}
           <Group align="flex-start" gap="md" wrap="nowrap">
             <Stack gap={6} flex={1} miw={0}>
               <Text size="sm" fw={700} c="blue.8">
@@ -177,7 +239,9 @@ export function GameSetupModal({
             <Button variant="default" onClick={onClose}>
               Cancel
             </Button>
-            <Button onClick={startGame}>Start Game</Button>
+            <Button onClick={startGame} disabled={unsupportedEnginePlayers.length > 0}>
+              Start Game
+            </Button>
           </Group>
         </Stack>
       </ScrollArea.Autosize>

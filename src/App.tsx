@@ -16,8 +16,7 @@ import { listen } from "@tauri-apps/api/event";
 import { attachConsole, error, info, warn } from "@tauri-apps/plugin-log";
 import { getDefaultStore, useAtom, useAtomValue, useSetAtom } from "jotai";
 import { ContextMenuProvider } from "mantine-contextmenu";
-import posthog from "posthog-js";
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { getCurrent, onOpenUrl } from "@tauri-apps/plugin-deep-link";
 
 import { DndProvider } from "react-dnd";
@@ -36,7 +35,6 @@ import {
   storedEnginesDirAtom,
   storedPuzzlesDirAtom,
   tabsAtom,
-  telemetryEnabledAtom,
 } from "./state/atoms";
 
 import "@/styles/chessgroundBaseOverride.css";
@@ -63,7 +61,6 @@ const colorSchemeManager = localStorageColorSchemeManager({
   key: "chess-color-scheme",
 });
 
-import { getVersion } from "@tauri-apps/api/app";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check } from "@tauri-apps/plugin-updater";
@@ -162,19 +159,6 @@ function useAppStartup() {
 
       checkForUpdates();
 
-      const store = getDefaultStore();
-      const telemetryEnabled = store.get(telemetryEnabledAtom);
-
-      if (telemetryEnabled) {
-        posthog.init("phc_kgEBtifs0EgWlrl4ROYEbnsQ1b7BS2W5BKLNyXe7f8z", {
-          api_host: "https://app.posthog.com",
-          autocapture: false,
-          capture_pageview: false,
-          capture_pageleave: false,
-          disable_session_recording: true,
-        });
-        posthog.capture("app_started", { version: await getVersion() });
-      }
       const unlistenFile = await listen<string>("open-cli-file", ({ payload }) => {
         void openCommandLineFile(payload, setTabs, setActiveTab, navigateToBoard);
       });
@@ -272,58 +256,62 @@ export default function App() {
     };
   }, [setDatabaseConversionState]);
 
-  const theme = createTheme({
-    defaultRadius: "sm",
-    primaryColor,
-    fontFamily: '"Noto Sans", "Liberation Sans", "DejaVu Sans", sans-serif',
-    headings: {
-      fontFamily: '"Noto Sans", "Liberation Sans", "DejaVu Sans", sans-serif',
-      fontWeight: "600",
-    },
-    colors: {
-      blue: [
-        "#eaf5ff",
-        "#d5e9fd",
-        "#b9daf8",
-        "#98c8f2",
-        "#75b2ea",
-        "#519be0",
-        "#2f82d2",
-        "#1f6dbb",
-        "#1759a0",
-        "#104680",
-      ],
-      dark: [
-        "#ededed",
-        "#d4d4d4",
-        "#a3a3a3",
-        "#737373",
-        "#383838",
-        "#2b2b2b",
-        "#222222",
-        "#161616",
-        "#111111",
-        "#0a0a0a",
-      ],
-    },
-    components: {
-      ActionIcon: ActionIcon.extend({
-        defaultProps: {
-          variant: "transparent",
-          color: "gray",
+  const theme = useMemo(
+    () =>
+      createTheme({
+        defaultRadius: "sm",
+        primaryColor,
+        fontFamily: '"Noto Sans", "Liberation Sans", "DejaVu Sans", sans-serif',
+        headings: {
+          fontFamily: '"Noto Sans", "Liberation Sans", "DejaVu Sans", sans-serif',
+          fontWeight: "600",
+        },
+        colors: {
+          blue: [
+            "#eaf5ff",
+            "#d5e9fd",
+            "#b9daf8",
+            "#98c8f2",
+            "#75b2ea",
+            "#519be0",
+            "#2f82d2",
+            "#1f6dbb",
+            "#1759a0",
+            "#104680",
+          ],
+          dark: [
+            "#ededed",
+            "#d4d4d4",
+            "#a3a3a3",
+            "#737373",
+            "#383838",
+            "#2b2b2b",
+            "#222222",
+            "#161616",
+            "#111111",
+            "#0a0a0a",
+          ],
+        },
+        components: {
+          ActionIcon: ActionIcon.extend({
+            defaultProps: {
+              variant: "transparent",
+              color: "gray",
+            },
+          }),
+          TextInput: TextInput.extend({ defaultProps: { spellCheck } }),
+          Autocomplete: Autocomplete.extend({ defaultProps: { spellCheck } }),
+          Textarea: Textarea.extend({ defaultProps: { spellCheck } }),
+          Input: Input.extend({
+            defaultProps: {
+              // @ts-expect-error - Solve mantine input type check
+              spellCheck,
+            },
+          }),
         },
       }),
-      TextInput: TextInput.extend({ defaultProps: { spellCheck } }),
-      Autocomplete: Autocomplete.extend({ defaultProps: { spellCheck } }),
-      Textarea: Textarea.extend({ defaultProps: { spellCheck } }),
-      Input: Input.extend({
-        defaultProps: {
-          // @ts-expect-error - Solve mantine input type check
-          spellCheck,
-        },
-      }),
-    },
-  });
+    [primaryColor, spellCheck],
+  );
 
   return (
     <DndProvider backend={HTML5Backend}>

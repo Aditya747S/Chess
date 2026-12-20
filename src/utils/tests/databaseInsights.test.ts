@@ -1,10 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { NormalizedGame } from "@/bindings";
 import {
+  classifyTermination,
   computeGameAccuracy,
+  computePerformanceRating,
   computePlayerInsights,
   detectAccountPlayer,
+  formatInsightsDate,
   listPlayersFromGames,
+  parseInsightsDate,
   parseMainlineAnnotations,
 } from "../databaseInsights";
 
@@ -30,6 +34,20 @@ function makeGame(overrides: Partial<NormalizedGame> = {}): NormalizedGame {
   };
 }
 
+describe("insights date helpers", () => {
+  it("parses and formats database dates in UTC", () => {
+    expect(parseInsightsDate("2026.01.01")).toBe(Date.UTC(2026, 0, 1));
+    expect(formatInsightsDate(Date.UTC(2026, 0, 1))).toBe("2026.01.01");
+  });
+
+  it("rejects missing and invalid dates", () => {
+    expect(parseInsightsDate(null)).toBeNull();
+    expect(parseInsightsDate(undefined)).toBeNull();
+    expect(parseInsightsDate("2026-01-01")).toBeNull();
+    expect(parseInsightsDate("2026.02.30")).toBeNull();
+  });
+});
+
 describe("parseMainlineAnnotations", () => {
   it("skips nested variations and parses eval tags and NAGs", () => {
     const pgn =
@@ -48,6 +66,12 @@ describe("parseMainlineAnnotations", () => {
     const plies = parseMainlineAnnotations(pgn);
     expect(plies[2].evalAfter).toEqual({ type: "mate", value: -1 });
     expect(plies[3].evalAfter).toEqual({ type: "mate", value: 0 });
+  });
+
+  it("parses clock comments for time management", () => {
+    const pgn = "1. e4 {[%clk 0:04:58]} e5 {[%clk 0:04:55]} 2. Nf3 {[%clk 0:04:40]}";
+    const plies = parseMainlineAnnotations(pgn);
+    expect(plies.map((p) => p.clockSec)).toEqual([298, 295, 280]);
   });
 });
 
@@ -69,6 +93,35 @@ describe("computeGameAccuracy", () => {
     expect(summary.blackAccuracy).toBeLessThan(summary.whiteAccuracy!);
     expect(summary.whiteCounts.brilliant).toBe(1);
     expect(summary.blackCounts.blunder + summary.blackCounts.mistake).toBeGreaterThanOrEqual(1);
+  });
+
+  it("labels a thrown-away winning position as a miss", () => {
+    const pgn = "1. e4 {[%eval 3.00]} e5 {[%eval 3.10]} 2. Qh5 {[%eval -0.50]} 1-0";
+    const summary = computeGameAccuracy(pgn);
+    expect(summary.whiteCounts.miss).toBe(1);
+  });
+});
+
+describe("termination and performance helpers", () => {
+  it("classifies platform termination strings", () => {
+    expect(classifyTermination(makeGame({ other: { Termination: "Alice won by resignation" } }))).toBe(
+      "Resignation",
+    );
+    expect(classifyTermination(makeGame({ other: { Termination: "Time forfeit" } }))).toBe(
+      "Time forfeit",
+    );
+    expect(classifyTermination(makeGame({ other: { Termination: "Normal" } }))).toBe(
+      "Normal finish",
+    );
+    expect(classifyTermination(makeGame({ result: "1/2-1/2", other: {} }))).toBe("Draw");
+  });
+
+  it("computes FIDE-style performance ratings with edge clamping", () => {
+    expect(computePerformanceRating(1800, 50)).toBe(1800);
+    expect(computePerformanceRating(1800, 75)).toBeGreaterThan(1800);
+    expect(computePerformanceRating(1800, 25)).toBeLessThan(1800);
+    expect(computePerformanceRating(1800, 0)).toBe(1000);
+    expect(computePerformanceRating(1800, 100)).toBe(2600);
   });
 });
 
@@ -128,7 +181,49 @@ describe("computePlayerInsights", () => {
     expect(insights.draws).toBe(0);
     expect(insights.analyzedGames).toBe(3);
     expect(insights.moveCounts.brilliant).toBe(1);
+    expect(insights.whiteRecord).toEqual({ wins: 2, draws: 0, losses: 0 });
+    expect(insights.blackRecord).toEqual({ wins: 0, draws: 0, losses: 1 });
+    expect(insights.longestWinStreak).toBe(2);
+    expect(insights.longestLossStreak).toBe(1);
+    expect(insights.performanceRating).not.toBeNull();
+    expect(insights.timeManagement).toBeNull();
+    expect(insights.speedRecords[0]).toMatchObject({ speed: "blitz" });
+    expect(insights.speedRecords[0].record).toEqual({ wins: 2, draws: 0, losses: 1 });
+    expect(insights.firstMoves[0]).toMatchObject({ move: "e4", games: 2 });
+    expect(insights.gameLength?.avgPlies).toBe(6);
     expect(insights.bestOpenings[0].key).toBe("B20: Sicilian Defense");
     expect(insights.strengths.some((s) => s.includes("brilliant"))).toBe(true);
+  });
+
+  it("counts captures, mates and first moves from the SAN mainline", () => {
+    const games = [
+      makeGame({
+        white: "Alice",
+        black: "Bob",
+        result: "1-0",
+        moves: "1. e4 e5 2. Qh5 Nc6 3. Bc4 Nf6 4. Qxf7# 1-0",
+      }),
+    ];
+    const insights = computePlayerInsights(games, "Alice");
+    expect(insights.movePatterns.captures).toBe(1);
+    expect(insights.movePatterns.mates).toBe(1);
+    expect(insights.firstMoves[0].move).toBe("e4");
+  });
+
+  it("aggregates clock usage when PGNs carry [%clk] comments", () => {
+    const games = [
+      makeGame({
+        white: "Alice",
+        black: "Bob",
+        result: "1-0",
+        moves:
+          "1. e4 {[%eval 0.20] [%clk 0:04:50]} e5 {[%eval 0.25] [%clk 0:04:40]} 2. Nf3 {[%eval 0.30] [%clk 0:04:20]} 1-0",
+      }),
+    ];
+    const insights = computePlayerInsights(games, "Alice");
+    expect(insights.timeManagement).not.toBeNull();
+    expect(insights.timeManagement!.moves).toBe(1);
+    expect(insights.timeManagement!.avgMoveSeconds).toBe(30);
+    expect(insights.timeManagement!.finalWhiteSec).toBe(260);
   });
 });

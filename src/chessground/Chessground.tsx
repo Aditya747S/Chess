@@ -122,45 +122,31 @@ export function Chessground({ ref, ...props }: ChessgroundProps) {
   }, [api, is3d]);
 
   useEffect(() => {
-    if (boardRef?.current == null) return;
-    if (api) {
-      api.set({
-        ...props,
-        events: {
-          ...props.events,
-          change: () => {
-            if (props.setBoardFen && api) {
-              props.setBoardFen(api.getFen());
-            }
-          },
+    if (api || boardRef.current == null) return;
+    const chessgroundApi = NativeChessground(boardRef.current, {
+      ...props,
+      addDimensionsCssVarsTo: boardRef.current,
+      events: {
+        ...props.events,
+        change: () => {
+          if (props.setBoardFen && chessgroundApi) {
+            props.setBoardFen(chessgroundApi.getFen());
+          }
         },
-      });
-    } else {
-      const chessgroundApi = NativeChessground(boardRef.current, {
-        ...props,
-        addDimensionsCssVarsTo: boardRef.current,
-        events: {
-          ...props.events,
-          change: () => {
-            if (props.setBoardFen && chessgroundApi) {
-              props.setBoardFen(chessgroundApi.getFen());
-            }
-          },
-        },
-        draggable: {
-          ...props.draggable,
-          enabled: moveMethod !== "select",
-        },
-        selectable: {
-          ...props.selectable,
-          enabled: moveMethod !== "drag",
-        },
-        addPieceZIndex: is3d,
-        animation: pieceAnimation(animationSpeed, props.animation),
-      });
-      setApi(chessgroundApi);
-    }
-  }, [api, props, boardRef]);
+      },
+      draggable: {
+        ...props.draggable,
+        enabled: moveMethod !== "select",
+      },
+      selectable: {
+        ...props.selectable,
+        enabled: moveMethod !== "drag",
+      },
+      addPieceZIndex: is3d,
+      animation: pieceAnimation(animationSpeed, props.animation),
+    });
+    setApi(chessgroundApi);
+  }, [api, props, boardRef, is3d, moveMethod, animationSpeed]);
 
   useEffect(() => {
     api?.set({

@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { getVersion } from "@tauri-apps/api/app";
+import { version as appVersion } from "../../package.json";
 import SettingsPage from "@/components/settings/SettingsPage";
 
 export const Route = createFileRoute("/settings")({
@@ -9,6 +10,6 @@ export const Route = createFileRoute("/settings")({
     version:
       typeof window !== "undefined" && "__TAURI_INTERNALS__" in window
         ? await getVersion()
-        : "preview",
+        : appVersion,
   }),
 });

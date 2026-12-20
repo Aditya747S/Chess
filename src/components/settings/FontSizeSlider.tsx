@@ -25,9 +25,9 @@ export default function FontSizeSlider() {
         w="14rem"
         label={null}
         onChange={(value) => {
-          const snapped = snapToFive(value);
-          setDraft(snapped);
-          document.documentElement.style.fontSize = `${snapped}%`;
+          // Preview only the label while dragging; resizing the document here
+          // reflows the whole app on every tick.
+          setDraft(snapToFive(value));
         }}
         onChangeEnd={(value) => {
           const snapped = snapToFive(value);

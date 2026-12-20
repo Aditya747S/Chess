@@ -77,7 +77,11 @@ function BoardAnalysis() {
   const store = useContext(TreeStateContext)!;
   const [deepAnalysisOpen, setDeepAnalysisOpen] = useAtom(deepAnalysisOpenAtom);
   const analysisRoot = useStore(store, (s) => s.root);
-  const analysisMoves = useStore(store, useShallow((s) => getVariationLine(s.root, s.position)));
+  const analysisVariant = useStore(store, (s) => s.headers.variant);
+  const analysisMoves = useStore(
+    store,
+    useShallow((s) => getVariationLine(s.root, s.position, false, s.headers.variant)),
+  );
 
   const dirty = useStore(store, (s) => s.dirty);
 
@@ -297,7 +301,7 @@ function BoardAnalysis() {
   return (
     <>
       <EvalListener />
-      <DeepAnalysisModal opened={deepAnalysisOpen} onClose={() => setDeepAnalysisOpen(false)} fen={analysisRoot.fen} moves={analysisMoves} />
+      <DeepAnalysisModal opened={deepAnalysisOpen} onClose={() => setDeepAnalysisOpen(false)} fen={analysisRoot.fen} moves={analysisMoves} variant={analysisVariant} />
       <PrintController />
       <CoachController />
       <LiveStateSync />

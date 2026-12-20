@@ -252,10 +252,6 @@ piece.fading {
 }
 
 /* 3D Mode Overrides - from lila's _board-3d.scss */
-.is3d.cg-wrap {
-  height: 100%;
-}
-
 .is3d cg-board {
   background-image: none !important;
 }
