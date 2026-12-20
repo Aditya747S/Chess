@@ -25,6 +25,9 @@ pub enum Error {
     ChessPosition(Box<shakmaty::PositionError<Chess>>),
 
     #[error(transparent)]
+    VariantPosition(Box<shakmaty::PositionError<shakmaty::variant::VariantPosition>>),
+
+    #[error(transparent)]
     IllegalUciMove(Box<shakmaty::uci::IllegalUciMoveError>),
 
     #[error(transparent)]
@@ -136,6 +139,12 @@ impl From<reqwest::Error> for Error {
 impl From<shakmaty::PositionError<Chess>> for Error {
     fn from(value: shakmaty::PositionError<Chess>) -> Self {
         Self::ChessPosition(Box::new(value))
+    }
+}
+
+impl From<shakmaty::PositionError<shakmaty::variant::VariantPosition>> for Error {
+    fn from(value: shakmaty::PositionError<shakmaty::variant::VariantPosition>) -> Self {
+        Self::VariantPosition(Box::new(value))
     }
 }
 

@@ -16,7 +16,7 @@ use nonzero_ext::*;
 use serde::{Deserialize, Serialize};
 use shakmaty::{
     fen::Fen, san::SanPlus, uci::UciMove, variant::Variant, ByColor, CastlingMode, Chess, Color,
-    EnPassantMode, Position, Role,
+    Position, Role,
 };
 use specta::Type;
 use tauri_specta::Event;
@@ -30,8 +30,8 @@ use vampirc_uci::{
 use crate::{
     db::{is_position_in_db, GameQuery, PositionQueryJs},
     engine::{
-        parse_fen_and_apply_moves, parse_fen_to_position, parse_game_position_and_apply_moves,
-        variant_from_options, BaseEngine, EngineLog, EngineOption, EngineReader, GoMode,
+        parse_fen_to_position, parse_game_position_and_apply_moves, variant_from_options,
+        BaseEngine, EngineLog, EngineOption, EngineReader, GamePosition, GoMode,
     },
     error::Error,
     progress::update_progress,
@@ -648,7 +648,7 @@ async fn deep_search_position(
                 proc.base.log_engine(&line);
                 match parse_one(&line) {
                     UciMessage::Info(attrs) => {
-                        if let Ok(best) = parse_uci_attrs(attrs, &fen.parse::<Fen>()?, moves) {
+                        if let Ok(best) = parse_uci_attrs(attrs, &fen.parse::<Fen>()?, moves, variant_from_options(uci_options)) {
                             latest.insert(best.multipv.max(1), best);
                             if latest.len() >= target {
                                 let mut lines = latest.values().cloned().take(target).collect::<Vec<_>>();
@@ -775,9 +775,8 @@ pub async fn deep_analyze(
                     }
                 }
                 let uci_move = UciMove::from_ascii(uci.as_bytes())?;
-                let chess_move = uci_move.to_move(&position)?;
                 let mut child_position = position.clone();
-                let san = SanPlus::from_move_and_play_unchecked(&mut child_position, chess_move).to_string();
+                let san = child_position.uci_to_san_and_play(&uci_move)?.to_string();
                 let mut child_moves = node.moves.clone();
                 child_moves.push(uci.clone());
                 let mut child_path = node.path.clone();
