@@ -185,6 +185,7 @@ function GameTable() {
   return (
     <GridLayout
       compactSearch
+      storageKey="database-games"
       search={
         <GameFilters
           actions={collection.toolbar}

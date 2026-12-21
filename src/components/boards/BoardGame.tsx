@@ -59,7 +59,7 @@ import { positionFromFen } from "@/utils/chessops";
 import { speedFromSeconds } from "@/utils/datasetAnalysis";
 import { getDefaultEngine } from "@/utils/defaultEngines";
 import { useDocumentDir } from "@/utils/directories";
-import { createTab, saveToFile } from "@/utils/tabs";
+import { saveToFile } from "@/utils/tabs";
 import { findCompatibleKibitzers, findDefaultKibitzer } from "@/utils/kibitzers";
 import { type LocalEngine, engineSupportsVariant } from "@/utils/engines";
 import {
@@ -72,6 +72,7 @@ import {
   headerName,
   isVariantEngineRequired,
   rulesFromVariant,
+  startFenForVariant,
   variantInfo,
   variantKey,
 } from "@/utils/variants";
@@ -119,7 +120,7 @@ async function saveTournamentGame(dirPath: string, fileName: string, pgn: string
 
 function BoardGame() {
   const { t } = useTranslation();
-  const [activeTab, setActiveTab] = useAtom(activeTabAtom);
+  const [activeTab] = useAtom(activeTabAtom);
   const documentDir = useDocumentDir();
 
   const [editingMode, toggleEditingMode] = useToggle();
@@ -492,8 +493,23 @@ function BoardGame() {
 
     const jotaiStore = getDefaultStore();
     const startTree = store.getState();
-    const startFen = options.initialFen ?? startTree.root.fen;
     const startHeaders = startTree.headers;
+    const activeVariant = options.variant ?? startHeaders.variant;
+    // A variant game must not start from the standard position when the PGN or
+    // tab has no explicit variant FEN (Racing Kings/Horde have their own start).
+    const startFen =
+      options.initialFen ??
+      (startTree.root.fen === INITIAL_FEN &&
+      activeVariant &&
+      variantKey(activeVariant) !== "chess960"
+        ? startFenForVariant(activeVariant)
+        : startTree.root.fen);
+    if (startFen !== startTree.root.fen) {
+      // Keep the board/tree on the same position the game will actually start from.
+      const tree = defaultTree(startFen, activeVariant ?? undefined);
+      tree.headers = { ...startHeaders, fen: startFen, variant: activeVariant };
+      store.getState().setState(tree);
+    }
 
     const boardOrientation =
       playerSettings.black.type === "human" && playerSettings.white.type === "engine"
@@ -509,7 +525,7 @@ function BoardGame() {
         ...startHeaders,
         ...buildGameHeaders(playerSettings, boardOrientation, whiteName, blackName),
         fen: startFen,
-        variant: options.initialFen !== undefined ? options.variant : startHeaders.variant,
+        variant: activeVariant,
       });
       setTabs((prev) =>
         prev.map((tab) =>
@@ -517,8 +533,6 @@ function BoardGame() {
         ),
       );
     };
-
-    const activeVariant = options.variant ?? startHeaders.variant;
 
     // If the chosen engine can't play this variant, swap in the variant's default engine.
     const defaultEngines = jotaiStore.get(defaultEngineMatrixAtom);
@@ -546,6 +560,37 @@ function BoardGame() {
       white: resolveEngine(playerSettings.white),
       black: resolveEngine(playerSettings.black),
     };
+
+    // A player marked as an engine but with nothing selected would spawn an
+    // empty path in the backend, surfacing as a raw "os error 2".
+    const openEngineSetup = (message: string) => {
+      notifications.show({ title: "Choose an engine", message, color: "orange" });
+      setGameSetupRequest({ id: Date.now(), preset: null, variant: variantKey(activeVariant) });
+    };
+    const enginePlayers = [playerSettings.white, playerSettings.black].filter(
+      (player): player is Extract<OpponentSettings, { type: "engine" }> =>
+        player.type === "engine",
+    );
+    if (enginePlayers.some((player) => !player.engine?.path)) {
+      openEngineSetup("One of the players has no engine selected. Pick one in Game Setup.");
+      return;
+    }
+    if (IS_TAURI) {
+      for (const player of enginePlayers) {
+        const path = player.engine?.path ?? "";
+        // Bare command names resolve through PATH, so only check real file paths.
+        if (!path.includes("/") && !path.includes("\\")) continue;
+        const exists = await commands
+          .fileExists(path)
+          .then((result) => result.status === "ok" && result.data)
+          .catch(() => true);
+        if (!exists) {
+          openEngineSetup(`The engine file no longer exists: ${path}. Pick another engine.`);
+          return;
+        }
+      }
+    }
+
     setPlayers(playerSettings);
 
     // Keep the engines you play against active in the analysis panel so the eval bar tracks the game.
@@ -589,9 +634,6 @@ function BoardGame() {
       }
     }
 
-    const enginePlayers = [playerSettings.white, playerSettings.black].filter(
-      (p) => p.type === "engine",
-    );
     const canUseBackendVariant = enginePlayers.every(
       (p) => p.type === "engine" && engineSupportsVariant(p.engine, activeVariant),
     );
@@ -668,7 +710,7 @@ function BoardGame() {
         ...startHeaders,
         ...buildGameHeaders(playerSettings, boardOrientation, state.whitePlayer, state.blackPlayer),
         fen: state.initialFen,
-        variant: options.initialFen !== undefined ? options.variant : startHeaders.variant,
+        variant: activeVariant,
       });
 
       setTabs((prev) =>
@@ -915,7 +957,7 @@ function BoardGame() {
 
   const onTakeBack = useCallback(async () => {
     if (!gameId || gameState !== "playing") return;
-    const result = await commands.takeBackGameMove(gameId, null);
+    await commands.takeBackGameMove(gameId, null);
   }, [gameId, gameState]);
 
   useEffect(() => {

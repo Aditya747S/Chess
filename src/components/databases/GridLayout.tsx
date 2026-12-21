@@ -1,5 +1,6 @@
-import { Box, Group } from "@mantine/core";
+import { Box } from "@mantine/core";
 import type { ReactNode } from "react";
+import { ResizableSplit } from "../common/ResizableSplit";
 import classes from "./GridLayout.module.css";
 
 function GridLayout({
@@ -7,20 +8,24 @@ function GridLayout({
   table,
   preview,
   compactSearch = false,
+  storageKey,
 }: {
   search: ReactNode;
   table: ReactNode;
   preview: ReactNode;
   compactSearch?: boolean;
+  storageKey?: string;
 }) {
   return (
-    <Group grow h="100%">
+    <ResizableSplit storageKey={storageKey} style={{ width: "100%", height: "100%" }}>
       <Box
         style={{
           display: "flex",
           gap: compactSearch ? "0.5rem" : "1rem",
           flexDirection: "column",
           height: "100%",
+          width: "100%",
+          minWidth: 0,
         }}
       >
         <Box className={compactSearch ? classes.compactSearch : classes.search}>{search}</Box>
@@ -33,11 +38,13 @@ function GridLayout({
           gap: "1rem",
           flexDirection: "column",
           height: "100%",
+          width: "100%",
+          minWidth: 0,
         }}
       >
         {preview}
       </Box>
-    </Group>
+    </ResizableSplit>
   );
 }
 

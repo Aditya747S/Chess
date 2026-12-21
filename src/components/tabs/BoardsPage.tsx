@@ -20,7 +20,6 @@ import {
   showTabBarAtom,
   tabsAtom,
 } from "@/state/atoms";
-import { keyMapAtom } from "@/state/keybinds";
 import { createDebouncedSessionStorage } from "@/state/store/debouncedStorage";
 import { createTreeStore } from "@/state/store/tree";
 import { getMaterialDiff } from "@/utils/chess";
@@ -369,23 +368,6 @@ export default function BoardsPage() {
     setActiveTab(tabs[Math.min(index, tabs.length - 1)].value);
   }
 
-  function cycleTabs(reverse = false) {
-    const index = tabs.findIndex((tab) => tab.value === activeTab);
-    if (reverse) {
-      if (index === 0) {
-        setActiveTab(tabs[tabs.length - 1].value);
-      } else {
-        setActiveTab(tabs[index - 1].value);
-      }
-    } else {
-      if (index === tabs.length - 1) {
-        setActiveTab(tabs[0].value);
-      } else {
-        setActiveTab(tabs[index + 1].value);
-      }
-    }
-  }
-
   const renameTab = useCallback(
     (value: string, name: string) => {
       setTabs((prev) =>
@@ -441,7 +423,6 @@ export default function BoardsPage() {
     return () => window.removeEventListener("keydown", handler, { capture: true });
   }, [activeTab, closeTab]);
 
-  const keyMap = useAtomValue(keyMapAtom);
   const showTabBar = useAtomValue(showTabBarAtom);
 
   const handleSetActiveTab = useCallback(
@@ -491,6 +472,7 @@ export default function BoardsPage() {
         />
       )}
       {/* Open tabs now live in the vertical left rail (and ribbon Tabs menu) so the chessboard keeps 100% vertical height. */}
+      {/* oxlint-disable-next-line no-constant-binary-expression */}
       {false && showTabBar && (
         <ScrollArea scrollbarSize={6} className={classes.tabsHeader}>
           <DragDropContext

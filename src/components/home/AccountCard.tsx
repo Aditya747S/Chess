@@ -160,8 +160,6 @@ export function AccountCard({
 
   const downloadedGames = database?.type === "success" ? database.game_count : 0;
   const effectiveTotal = Math.max(total, downloadedGames);
-  const percentage =
-    effectiveTotal === 0 ? "0.00" : ((downloadedGames / effectiveTotal) * 100).toFixed(2);
 
   async function handleDownload(options: DownloadOptions) {
     setLoading(true);

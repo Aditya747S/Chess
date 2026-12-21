@@ -3,7 +3,6 @@ import { invoke } from "@tauri-apps/api/core";
 import { platform } from "@tauri-apps/plugin-os";
 import { useContext, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useStore } from "zustand";
 import { useAtomValue } from "jotai";
 import { TreeStateContext } from "@/components/common/TreeStateContext";
 import { is3dAtom, pieceSetAtom } from "@/state/atoms";
@@ -27,7 +26,6 @@ export default function PrintController() {
   const { t } = useTranslation();
   const store = useContext(TreeStateContext);
   const [document, setDocument] = useState<{ title: string; body: string } | null>(null);
-  const root = useStore(store!, (state) => state.root);
   const selectedPieceSet = useAtomValue(pieceSetAtom);
   const is3d = useAtomValue(is3dAtom);
   const pieceSet = normalizePieceSet(selectedPieceSet, is3d);

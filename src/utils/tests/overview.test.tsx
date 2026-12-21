@@ -138,15 +138,18 @@ function selectColor(value: string) {
   });
 }
 
-function expectStats(won: number, draw: number, lost: number, monthlyCount = won + draw + lost) {
+function expectStats(won: number, draw: number, lost: number) {
   expect(container.textContent).toContain(`Home.Personal.GameCount: ${won + draw + lost}`);
   expect(JSON.parse(container.querySelector('[data-testid="results"]')!.textContent!)).toEqual({
     won,
     draw,
     lost,
   });
+}
+
+function expectActivity(won: number, draw: number, lost: number) {
   expect(JSON.parse(container.querySelector('[data-testid="activity"]')!.textContent!)).toEqual([
-    { name: "2026-01", count: monthlyCount },
+    { name: "2026-01", won, draw, lost },
   ]);
 }
 
@@ -168,13 +171,17 @@ test("color filters general results but preserves monthly activity, and restores
     ],
   });
   expectStats(3, 1, 2);
+  expectActivity(3, 1, 2);
   selectColor("white");
-  expectStats(2, 0, 1, 6);
+  expectStats(2, 0, 1);
+  expectActivity(3, 1, 2);
   expect(container.textContent).toContain("66.7%");
   selectColor("black");
-  expectStats(1, 1, 1, 6);
+  expectStats(1, 1, 1);
+  expectActivity(3, 1, 2);
   selectColor("all");
   expectStats(3, 1, 2);
+  expectActivity(3, 1, 2);
 });
 
 test("color combines with website, account and time control filters", () => {
@@ -196,9 +203,11 @@ test("color combines with website, account and time control filters", () => {
       .click(),
   );
   selectColor("white");
-  expectStats(1, 0, 0, 2);
+  expectStats(1, 0, 0);
+  expectActivity(1, 0, 1);
   selectColor("black");
-  expectStats(0, 0, 1, 2);
+  expectStats(0, 0, 1);
+  expectActivity(1, 0, 1);
   expect(container.textContent).toContain("100.0%");
 });
 
@@ -208,9 +217,7 @@ test("a color with no games displays the empty state", () => {
   expect(container.textContent).toContain("Home.Personal.GameCount: 0");
   expect(container.textContent).toContain("Home.Personal.NoGames");
   expect(container.querySelector('[data-testid="results"]')).toBeNull();
-  expect(JSON.parse(container.querySelector('[data-testid="activity"]')!.textContent!)).toEqual([
-    { name: "2026-01", count: 1 },
-  ]);
+  expectActivity(1, 0, 0);
 });
 
 test("monthly activity preserves every month, including gaps and the latest month", () => {
@@ -231,13 +238,13 @@ test("monthly activity preserves every month, including gaps and the latest mont
     ],
   });
   const expected = [
-    { name: "2026-05", count: 1 },
-    { name: "2026-06", count: 1 },
-    { name: "2026-07", count: 0 },
-    { name: "2026-08", count: 1 },
-    { name: "2026-09", count: 1 },
-    { name: "2026-10", count: 1 },
-    { name: "2026-11", count: 1 },
+    { name: "2026-05", won: 1, draw: 0, lost: 0 },
+    { name: "2026-06", won: 1, draw: 0, lost: 0 },
+    { name: "2026-07", won: 0, draw: 0, lost: 0 },
+    { name: "2026-08", won: 1, draw: 0, lost: 0 },
+    { name: "2026-09", won: 1, draw: 0, lost: 0 },
+    { name: "2026-10", won: 1, draw: 0, lost: 0 },
+    { name: "2026-11", won: 1, draw: 0, lost: 0 },
   ];
   expect(JSON.parse(container.querySelector('[data-testid="activity"]')!.textContent!)).toEqual(
     expected,

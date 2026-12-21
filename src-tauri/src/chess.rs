@@ -48,6 +48,8 @@ pub struct EngineProcess {
     last_progress: f32,
     options: EngineOptions,
     go_mode: GoMode,
+    /// Side to move for the current search, used to estimate time-based progress.
+    search_turn: Color,
     running: bool,
     real_multipv: u16,
     start: Instant,
@@ -61,6 +63,8 @@ pub struct EngineProcess {
 pub struct EngineBestMove {
     pub uci: String,
     pub score_cp: Option<i32>,
+    /// The engine's expected reply, used to ponder on the opponent's turn.
+    pub ponder: Option<String>,
 }
 
 impl EngineProcess {
@@ -80,6 +84,7 @@ impl EngineProcess {
                 options: EngineOptions::default(),
                 real_multipv: 0,
                 go_mode: GoMode::Infinite,
+                search_turn: Color::White,
                 running: false,
                 start: Instant::now(),
                 game_owner: None,
@@ -133,6 +138,7 @@ impl EngineProcess {
             .unwrap_or(1);
 
         self.real_multipv = multipv.min(pos.legal_moves_len() as u16);
+        self.search_turn = pos.turn();
 
         for option in &options.extra_options {
             if !self.options.extra_options.contains(option)
@@ -225,6 +231,33 @@ impl EngineProcess {
         Ok(self.best_move_tx.subscribe())
     }
 
+    /// Start pondering the opponent's expected reply. The process stays owned by
+    /// the game until the ponder is stopped or hits.
+    pub(crate) async fn game_ponder(
+        &mut self,
+        game_id: &str,
+        options: EngineOptions,
+        go_mode: &GoMode,
+    ) -> Result<watch::Receiver<Option<EngineBestMove>>, Error> {
+        self.game_owner = Some(game_id.to_string());
+        if self.running {
+            self.stop().await?;
+        }
+        self.set_options(options).await?;
+        self.best_move_tx.send_replace(None);
+        self.go_mode = go_mode.clone();
+        self.last_score_cp = None;
+        self.base.send(&go_mode.to_ponder_uci_string()).await?;
+        self.running = true;
+        self.start = Instant::now();
+        Ok(self.best_move_tx.subscribe())
+    }
+
+    /// The opponent played the pondered move: keep searching and turn it into a real search.
+    pub(crate) async fn ponder_hit(&mut self) -> Result<(), Error> {
+        self.base.send("ponderhit").await
+    }
+
     /// Release the process back to analysis. Only the game that owns it may do this.
     pub(crate) async fn game_finish(&mut self, game_id: &str) {
         if self.game_owner.as_deref() != Some(game_id) {
@@ -307,8 +340,14 @@ fn parse_uci_attrs(
         match a {
             UciInfoAttribute::Pv(m) => {
                 for mv in m {
-                    let uci: UciMove = engine_move_to_uci(mv).parse()?;
-                    let san = pos.uci_to_san_and_play(&uci)?;
+                    // Keep the valid prefix: one unparsable tail move (variant
+                    // notation, null move, ...) must not discard the whole line.
+                    let Ok(uci) = engine_move_to_uci(mv).parse::<UciMove>() else {
+                        break;
+                    };
+                    let Ok(san) = pos.uci_to_san_and_play(&uci) else {
+                        break;
+                    };
                     best_moves.san_moves.push(san.to_string());
                     best_moves.uci_moves.push(uci.to_string());
                 }
@@ -512,7 +551,24 @@ fn spawn_engine_reader(
                                             GoMode::Nodes(nodes) => {
                                                 (cur_nodes as f64 / nodes as f64) * 100.0
                                             }
-                                            GoMode::PlayersTime(_) => 99.99,
+                                            GoMode::PlayersTime(pt) => {
+                                                // No exact budget is known; estimate the
+                                                // usual clock/30 + increment so the bar moves
+                                                // instead of sitting at 99.99%.
+                                                let (clock, inc) = if proc.search_turn
+                                                    == Color::White
+                                                {
+                                                    (pt.white, pt.winc)
+                                                } else {
+                                                    (pt.black, pt.binc)
+                                                };
+                                                let budget =
+                                                    ((clock / 30) + inc).max(200) as f64;
+                                                ((proc.start.elapsed().as_millis() as f64
+                                                    / budget)
+                                                    * 100.0)
+                                                    .min(99.0)
+                                            }
                                             GoMode::Infinite => 99.99,
                                         };
                                         proc.last_depth = cur_depth;
@@ -520,11 +576,14 @@ fn spawn_engine_reader(
                                             .best_moves
                                             .first()
                                             .and_then(|m| score_to_cp(&m.score));
-                                        proc.last_best_moves = proc.best_moves.clone();
+                                        // Move the completed set instead of cloning it on
+                                        // every info burst; best_moves is cleared below.
+                                        proc.last_best_moves =
+                                            std::mem::take(&mut proc.best_moves);
                                         proc.last_progress = progress as f32;
                                         if lim.check().is_ok() {
                                             let payload = BestMovesPayload {
-                                                best_lines: proc.best_moves.clone(),
+                                                best_lines: proc.last_best_moves.clone(),
                                                 engine: id.clone(),
                                                 tab: tab.clone(),
                                                 fen: proc.options.fen.clone(),
@@ -548,7 +607,7 @@ fn spawn_engine_reader(
                         },
                     }
                 }
-                UciMessage::BestMove { best_move, .. } => {
+                UciMessage::BestMove { best_move, ponder, .. } => {
                     let payload = BestMovesPayload {
                         best_lines: proc.last_best_moves.clone(),
                         engine: id.clone(),
@@ -565,6 +624,7 @@ fn spawn_engine_reader(
                     proc.best_move_tx.send_replace(Some(EngineBestMove {
                         uci: engine_move_to_uci(best_move),
                         score_cp: proc.last_score_cp,
+                        ponder: ponder.map(engine_move_to_uci),
                     }));
                 }
                 _ => {}
@@ -578,6 +638,7 @@ fn spawn_engine_reader(
             proc.best_move_tx.send_replace(Some(EngineBestMove {
                 uci: String::new(),
                 score_cp: None,
+                ponder: None,
             }));
         }
 

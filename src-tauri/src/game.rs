@@ -29,8 +29,8 @@ use tokio::{
 use crate::{
     chess::{ensure_engine_process, EngineBestMove, EngineOptions, EngineProcess},
     engine::{
-        parse_fen_to_position, variant_from_name, variant_from_options, EngineLog, EngineOption,
-        GamePosition, GoMode, PlayersTime,
+        parse_fen_to_position, parse_game_position_and_apply_moves, variant_from_name,
+        variant_from_options, EngineLog, EngineOption, GamePosition, GoMode, PlayersTime,
     },
     error::Error,
 };
@@ -217,6 +217,7 @@ struct GameController {
     shutdown_tx: Option<watch::Sender<bool>>,
     move_notify_tx: Option<tokio::sync::mpsc::Sender<()>>,
     engine_thinking: bool,
+    pondering: bool,
     draw_offer_pending: bool,
     polyglot_book: Option<PolyglotBook>,
     polyglot_max_ply: usize,
@@ -271,6 +272,7 @@ impl GameController {
             shutdown_tx: None,
             move_notify_tx: None,
             engine_thinking: false,
+            pondering: false,
             draw_offer_pending: false,
             polyglot_book: None,
             polyglot_max_ply: 0,
@@ -724,7 +726,7 @@ impl GameManager {
     pub async fn offer_draw(&self, game_id: &str) -> Result<(), Error> {
         let game = self.games.get(game_id).ok_or_else(|| Error::GameNotFound(game_id.to_string()))?;
         let mut controller = game.write().await;
-        if controller.status != GameStatus::Playing || controller.engine_thinking {
+        if controller.status != GameStatus::Playing || controller.engine_thinking || controller.pondering {
             return Err(Error::NotEngineTurn);
         }
         let humans = usize::from(matches!(&controller.config.white, PlayerConfig::Human { .. }))
@@ -813,10 +815,9 @@ impl GameManager {
                 moves: controller.moves.clone(),
             }
             .emit(app)?;
-        } else if controller.is_engine_turn() {
-            if let Some(tx) = &controller.move_notify_tx {
-                let _ = tx.try_send(());
-            }
+        } else if let Some(tx) = &controller.move_notify_tx {
+            // Also resolves a ponder search that is stale after the takeback.
+            let _ = tx.try_send(());
         }
 
         Ok(controller.get_state())
@@ -1241,11 +1242,23 @@ fn apply_opening_book(config: GameConfig) -> Result<OpeningBookResult, Error> {
     }
 }
 
+type EngineTask = tokio::task::JoinHandle<Result<Option<String>, Error>>;
+
+/// A ponder search running on the opponent's turn. The engine stays owned by
+/// the game until the human moves: a matching move sends `ponderhit`, anything
+/// else stops the search and starts a normal one.
+struct PonderState {
+    engine: Arc<Mutex<EngineProcess>>,
+    rx: watch::Receiver<Option<EngineBestMove>>,
+    expected_uci: String,
+    moves_before: usize,
+}
+
 fn spawn_engine_task(
     game_id: &GameId,
     controller: &Arc<RwLock<GameController>>,
     app: &AppHandle,
-) -> tokio::task::JoinHandle<Result<(), Error>> {
+) -> EngineTask {
     let game_id_clone = game_id.clone();
     let controller_clone = controller.clone();
     let app_clone = app.clone();
@@ -1256,7 +1269,7 @@ fn spawn_engine_task(
 
 async fn maybe_start_engine(
     controller: &Arc<RwLock<GameController>>,
-    engine_task: &Option<tokio::task::JoinHandle<Result<(), Error>>>,
+    engine_task: &Option<EngineTask>,
 ) -> bool {
     let mut ctrl = controller.write().await;
     if ctrl.status == GameStatus::Playing
@@ -1271,6 +1284,109 @@ async fn maybe_start_engine(
     }
 }
 
+fn engine_go_mode(ctrl: &GameController, turn: Color, go: Option<GoMode>) -> GoMode {
+    let (white_time, black_time) = ctrl.get_current_times();
+    let current_time = if turn == Color::White { white_time } else { black_time };
+    if current_time.is_some() {
+        let (winc, binc) = ctrl
+            .clock
+            .as_ref()
+            .map(|c| (c.white_increment as u32, c.black_increment as u32))
+            .unwrap_or((0, 0));
+        let wt = white_time.unwrap_or(u64::MAX) as u32;
+        let bt = black_time.unwrap_or(u64::MAX) as u32;
+        GoMode::PlayersTime(PlayersTime::new(wt, bt, winc, binc))
+    } else {
+        go.unwrap_or(GoMode::Depth(20))
+    }
+}
+
+/// Keep the engine searching the opponent's expected reply while they think.
+async fn start_ponder(
+    game_id: &str,
+    controller: &Arc<RwLock<GameController>>,
+    predicted: Option<String>,
+) -> Option<PonderState> {
+    let predicted = predicted?;
+    let (engine, options, go_mode, moves_before) = {
+        let ctrl = controller.read().await;
+        if ctrl.status != GameStatus::Playing || ctrl.is_engine_turn() {
+            return None;
+        }
+        let human_turn = ctrl.position.turn();
+        let engine_color = match human_turn {
+            Color::White => Color::Black,
+            Color::Black => Color::White,
+        };
+        let engine = match engine_color {
+            Color::White => ctrl.white_engine.clone(),
+            Color::Black => ctrl.black_engine.clone(),
+        }?;
+        let player = if engine_color == Color::White {
+            &ctrl.config.white
+        } else {
+            &ctrl.config.black
+        };
+        let PlayerConfig::Engine { go, options, .. } = player else {
+            return None;
+        };
+        let go = go.clone();
+        let mut extra_options = options.clone();
+
+        let variant = ctrl.position.variant();
+        let moves_before = ctrl.moves.len();
+        let mut ponder_moves: Vec<String> = ctrl.moves.iter().map(|m| m.uci.clone()).collect();
+        ponder_moves.push(predicted.clone());
+        if parse_game_position_and_apply_moves(
+            &ctrl.initial_fen,
+            &ponder_moves,
+            ctrl.position.variant(),
+        )
+        .is_err()
+        {
+            return None;
+        }
+        let go_mode = engine_go_mode(&ctrl, engine_color, go);
+
+        extra_options.retain(|option| !option.name.eq_ignore_ascii_case("MultiPV"));
+        extra_options.push(EngineOption {
+            name: "MultiPV".to_string(),
+            value: "1".to_string(),
+        });
+        if variant != Variant::Chess
+            && !extra_options
+                .iter()
+                .any(|option| option.name.eq_ignore_ascii_case("UCI_Variant"))
+        {
+            extra_options.push(EngineOption {
+                name: "UCI_Variant".to_string(),
+                value: variant.uci().to_string(),
+            });
+        }
+
+        let options = EngineOptions {
+            fen: ctrl.initial_fen.clone(),
+            moves: ponder_moves,
+            extra_options,
+        };
+        (engine, options, go_mode, moves_before)
+    };
+
+    let mut proc = engine.lock().await;
+    let rx = proc.game_ponder(game_id, options, &go_mode).await.ok()?;
+    drop(proc);
+    {
+        let mut ctrl = controller.write().await;
+        ctrl.pondering = true;
+    }
+    Some(PonderState {
+        engine,
+        rx,
+        expected_uci: predicted,
+        moves_before,
+    })
+}
+
 async fn game_loop(
     game_id: GameId,
     controller: Arc<RwLock<GameController>>,
@@ -1279,7 +1395,8 @@ async fn game_loop(
     app: AppHandle,
 ) {
     let mut clock_interval = interval(Duration::from_millis(100));
-    let mut engine_task: Option<tokio::task::JoinHandle<Result<(), Error>>> = None;
+    let mut engine_task: Option<EngineTask> = None;
+    let mut ponder: Option<PonderState> = None;
 
     if maybe_start_engine(&controller, &engine_task).await {
         engine_task = Some(spawn_engine_task(&game_id, &controller, &app));
@@ -1303,15 +1420,17 @@ async fn game_loop(
                 if let Some(ref mut task) = engine_task {
                     Some(task.await)
                 } else {
-                    std::future::pending::<Option<Result<Result<(), Error>, tokio::task::JoinError>>>().await
+                    std::future::pending::<Option<Result<Result<Option<String>, Error>, tokio::task::JoinError>>>().await
                 }
             } => {
                 engine_task = None;
 
                 match result {
-                    Some(Ok(Ok(()))) => {
+                    Some(Ok(Ok(ponder_move))) => {
                         if maybe_start_engine(&controller, &engine_task).await {
                             engine_task = Some(spawn_engine_task(&game_id, &controller, &app));
+                        } else {
+                            ponder = start_ponder(&game_id, &controller, ponder_move).await;
                         }
                     }
                     Some(Ok(Err(e))) => {
@@ -1343,8 +1462,113 @@ async fn game_loop(
                 }
             }
 
+            _ = async {
+                match ponder.as_mut() {
+                    Some(state) => {
+                        let _ = state.rx.changed().await;
+                    }
+                    None => std::future::pending::<()>().await,
+                }
+            } => {
+                if let Some(state) = ponder.take() {
+                    let best = state.rx.borrow_and_update().as_ref().cloned();
+                    let mut ctrl = controller.write().await;
+                    ctrl.pondering = false;
+                    let valid = best.as_ref().is_some_and(|best| {
+                        !best.uci.is_empty()
+                            && ctrl.moves.len() == state.moves_before + 1
+                            && ctrl
+                                .moves
+                                .last()
+                                .is_some_and(|m| m.uci.as_str() == state.expected_uci.as_str())
+                    });
+                    if valid {
+                        let best = best.unwrap();
+                        if ctrl.status == GameStatus::Playing {
+                            if let Err(err) = apply_engine_move_and_emit(&mut ctrl, &game_id, &best.uci, &app) {
+                                error!("Ponder move error: {:?}", err);
+                            }
+                        }
+                        let next_ponder = best.ponder;
+                        drop(ctrl);
+                        let mut proc = state.engine.lock().await;
+                        proc.game_finish(&game_id).await;
+                        drop(proc);
+                        if maybe_start_engine(&controller, &engine_task).await {
+                            engine_task = Some(spawn_engine_task(&game_id, &controller, &app));
+                        } else {
+                            ponder = start_ponder(&game_id, &controller, next_ponder).await;
+                        }
+                    } else {
+                        drop(ctrl);
+                        // Discard the stopped search's bestmove before reusing the stream.
+                        let mut proc = state.engine.lock().await;
+                        let _ = proc.stop().await;
+                        drop(proc);
+                        let mut rx = state.rx;
+                        let _ = tokio::time::timeout(
+                            Duration::from_millis(500),
+                            wait_for_engine_bestmove(&mut rx),
+                        )
+                        .await;
+                        let mut proc = state.engine.lock().await;
+                        proc.game_finish(&game_id).await;
+                        drop(proc);
+                        if engine_task.is_none() && maybe_start_engine(&controller, &engine_task).await {
+                            engine_task = Some(spawn_engine_task(&game_id, &controller, &app));
+                        }
+                    }
+                }
+            }
+
             _ = move_notify_rx.recv() => {
-                if engine_task.is_none() && maybe_start_engine(&controller, &engine_task).await {
+                let actual_move = {
+                    let ctrl = controller.read().await;
+                    ctrl.moves.last().map(|m| m.uci.clone())
+                };
+                if let Some(state) = ponder.take() {
+                    if actual_move.as_deref() == Some(state.expected_uci.as_str()) {
+                        let mut proc = state.engine.lock().await;
+                        match proc.ponder_hit().await {
+                            Ok(()) => {
+                                drop(proc);
+                                ponder = Some(state);
+                            }
+                            Err(err) => {
+                                error!("ponderhit failed: {:?}", err);
+                                {
+                                    let mut ctrl = controller.write().await;
+                                    ctrl.pondering = false;
+                                }
+                                let _ = proc.stop().await;
+                                drop(proc);
+                                if engine_task.is_none() && maybe_start_engine(&controller, &engine_task).await {
+                                    engine_task = Some(spawn_engine_task(&game_id, &controller, &app));
+                                }
+                            }
+                        }
+                    } else {
+                        {
+                            let mut ctrl = controller.write().await;
+                            ctrl.pondering = false;
+                        }
+                        let mut proc = state.engine.lock().await;
+                        let _ = proc.stop().await;
+                        drop(proc);
+                        let mut rx = state.rx;
+                        let _ = tokio::time::timeout(
+                            Duration::from_millis(500),
+                            wait_for_engine_bestmove(&mut rx),
+                        )
+                        .await;
+                        let mut proc = state.engine.lock().await;
+                        proc.game_finish(&game_id).await;
+                        drop(proc);
+                        if engine_task.is_none() && maybe_start_engine(&controller, &engine_task).await {
+                            engine_task = Some(spawn_engine_task(&game_id, &controller, &app));
+                        }
+                    }
+                } else if engine_task.is_none() && maybe_start_engine(&controller, &engine_task).await {
                     engine_task = Some(spawn_engine_task(&game_id, &controller, &app));
                 }
             }
@@ -1505,7 +1729,7 @@ async fn request_engine_move(
     game_id: &str,
     controller: &Arc<RwLock<GameController>>,
     app: &AppHandle,
-) -> Result<(), Error> {
+) -> Result<Option<String>, Error> {
     // Try polyglot book move first (only for engine turns with a loaded book)
     {
         let ctrl = controller.read().await;
@@ -1518,7 +1742,7 @@ async fn request_engine_move(
             ctrl.engine_thinking = false;
 
             if ctrl.status != GameStatus::Playing || ctrl.position.turn() != turn {
-                return Ok(());
+                return Ok(None);
             }
 
             let game_move = ctrl.apply_move(&book_uci)?;
@@ -1542,7 +1766,7 @@ async fn request_engine_move(
                 .emit(app)?;
             }
 
-            return Ok(());
+            return Ok(None);
         }
     }
 
@@ -1550,7 +1774,7 @@ async fn request_engine_move(
         let ctrl = controller.read().await;
 
         if ctrl.status != GameStatus::Playing {
-            return Ok(());
+            return Ok(None);
         }
 
         let turn = ctrl.position.turn();
@@ -1573,27 +1797,7 @@ async fn request_engine_move(
 
         let initial_fen = ctrl.initial_fen.clone();
         let moves: Vec<String> = ctrl.moves.iter().map(|m| m.uci.clone()).collect();
-        let (white_time, black_time) = ctrl.get_current_times();
-
-        let current_time = if turn == Color::White {
-            white_time
-        } else {
-            black_time
-        };
-
-        let go_mode = if current_time.is_some() {
-            let (winc, binc) = ctrl
-                .clock
-                .as_ref()
-                .map(|c| (c.white_increment as u32, c.black_increment as u32))
-                .unwrap_or((0, 0));
-
-            let wt = white_time.unwrap_or(u64::MAX) as u32;
-            let bt = black_time.unwrap_or(u64::MAX) as u32;
-            GoMode::PlayersTime(PlayersTime::new(wt, bt, winc, binc))
-        } else {
-            go.unwrap_or(GoMode::Depth(20))
-        };
+        let go_mode = engine_go_mode(&ctrl, turn, go);
 
         (
             engine,
@@ -1633,6 +1837,7 @@ async fn request_engine_move(
     let EngineBestMove {
         uci: best_move,
         score_cp,
+        ponder,
     } = search_game_engine(engine_arc, game_id, engine_options, go_mode).await?;
     // Scores are reported from White's side; the draw offer wants the engine's own view.
     let engine_score_cp = score_cp.map(|score| if turn == Color::Black { -score } else { score });
@@ -1641,11 +1846,11 @@ async fn request_engine_move(
     ctrl.engine_thinking = false;
 
     if ctrl.status != GameStatus::Playing {
-        return Ok(());
+        return Ok(None);
     }
 
     if ctrl.position.turn() != turn {
-        return Ok(());
+        return Ok(None);
     }
 
     if ctrl.draw_offer_pending {
@@ -1656,11 +1861,22 @@ async fn request_engine_move(
             let result = GameResult::Draw { reason: DrawReason::Agreement };
             ctrl.status = GameStatus::Finished { result: result.clone() };
             GameOverEvent { game_id: game_id.to_string(), result, moves: ctrl.moves.clone() }.emit(app)?;
-            return Ok(());
+            return Ok(None);
         }
     }
 
-    let game_move = ctrl.apply_move(&best_move)?;
+    apply_engine_move_and_emit(&mut ctrl, game_id, &best_move, app)?;
+
+    Ok(ponder)
+}
+
+fn apply_engine_move_and_emit(
+    ctrl: &mut GameController,
+    game_id: &str,
+    best_move: &str,
+    app: &AppHandle,
+) -> Result<(), Error> {
+    let game_move = ctrl.apply_move(best_move)?;
     let (white_time, black_time) = ctrl.get_current_times();
 
     GameMoveEvent {

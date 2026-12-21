@@ -51,6 +51,7 @@ function TournamentTable() {
 
   return (
     <GridLayout
+      storageKey="database-events"
       search={
         <Flex style={{ alignItems: "center", gap: 10 }}>
           <TextInput

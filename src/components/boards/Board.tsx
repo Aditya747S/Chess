@@ -213,6 +213,7 @@ function Board({
     if (to !== undefined && pos.isLegal({ role, to })) {
       storeMakeMove({ payload: { role, to } });
       setDropRole(null);
+      onMove?.(makeUci({ role, to }));
     }
   };
   /** Atomic captures blast the 3x3 around the target square. */
@@ -613,7 +614,7 @@ function Board({
               }}
               onDrop={dropPocketPiece}
               onClick={() => {
-                eraseDrawablesOnClick && clearShapes();
+                if (eraseDrawablesOnClick) clearShapes();
               }}
               onWheel={(e) => {
                 if (enableBoardScroll) {
@@ -706,6 +707,7 @@ function Board({
                       if (square !== undefined && pos?.isLegal({ role: dropRole, to: square })) {
                         storeMakeMove({ payload: { role: dropRole, to: square } });
                         setDropRole(null);
+                        onMove?.(makeUci({ role: dropRole, to: square }));
                         return;
                       }
                     }

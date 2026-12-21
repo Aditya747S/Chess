@@ -47,7 +47,7 @@ function getTranspositionMap(root: TreeNode) {
 }
 
 function getTranspositions(fen: string, position: number[], root: TreeNode) {
-  if (position.length === 0 || position.every((v) => v === 0)) return [];
+  if (position.every((v) => v === 0)) return [];
 
   const map = getTranspositionMap(root);
   const strippedFen = stripClock(fen);

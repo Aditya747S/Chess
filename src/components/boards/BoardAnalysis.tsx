@@ -10,7 +10,6 @@ import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 import {
-  activeTabAtom,
   allEnabledAtom,
   autoSaveAtom,
   currentAnalysisTabAtom,
@@ -32,7 +31,7 @@ import {
   showGameSetupDockAtom,
   showMoveControlsDockAtom,
 } from "@/state/workbench";
-import { createTab, getTabFile, saveToFile } from "@/utils/tabs";
+import { getTabFile, saveToFile } from "@/utils/tabs";
 import DetachedEval from "../common/DetachedEval";
 import GameNotation from "../common/GameNotation";
 import MoveControls from "../common/MoveControls";
@@ -68,7 +67,7 @@ function BoardAnalysis() {
   const [selectedPiece, setSelectedPiece] = useState<Piece | null>(null);
   const [currentTab, setCurrentTab] = useAtom(currentTabAtom);
   const setTabs = useSetAtom(tabsAtom);
-  const setActiveTabId = useSetAtom(activeTabAtom);
+
   const tabFile = getTabFile(currentTab);
   const hasPersistentOrigin = currentTab?.gameOrigin.kind !== "none";
   const autoSave = useAtomValue(autoSaveAtom);

@@ -32,6 +32,11 @@ impl GoMode {
             GoMode::Infinite => "go infinite".to_string(),
         }
     }
+
+    /// The same search parameters in UCI ponder mode.
+    pub fn to_ponder_uci_string(&self) -> String {
+        format!("go ponder{}", self.to_uci_string().trim_start_matches("go"))
+    }
 }
 
 #[derive(Deserialize, Serialize, Debug, Clone, Type, PartialEq, Eq)]

@@ -1,7 +1,7 @@
 import { Portal, ScrollArea } from "@mantine/core";
 import { IconInfoCircle } from "@tabler/icons-react";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { BestMoves, EngineOption, GoMode, ScoreValue } from "@/bindings";
 import {
@@ -190,10 +190,18 @@ export function ExplainMovesModal({
 
   const [pos] = useMemo(() => positionFromFen(fen, variant), [fen, variant]);
 
-  const legalMoveCount = useMemo(
-    () => Math.max(1, pos ? listAllLegalMoves(pos, variant).length : 1),
+  // Describing every legal move is expensive; the engine sends many line
+  // updates per second, so compute it once per position.
+  const descriptors = useMemo(
+    () => (pos ? listAllLegalMoves(pos, variant).map((lm) => describeMove(pos, lm)) : []),
     [pos, variant],
   );
+  const descriptorByUci = useMemo(
+    () => new Map(descriptors.map((desc) => [desc.uci, desc])),
+    [descriptors],
+  );
+
+  const legalMoveCount = Math.max(1, descriptors.length);
 
   // While explanations are open, restart the shared search with MultiPV at the
   // effective maximum (one line per legal move). Closing restores the tab's
@@ -205,13 +213,28 @@ export function ExplainMovesModal({
     go: GoMode;
     restoreOptions: EngineOption[];
   } | null>(null);
+  // One engine request at a time: rapid FEN changes must not interleave
+  // setoption/go commands, or MultiPV ends up on the wrong value.
+  const requestSeqRef = useRef(0);
+  const queueRef = useRef<Promise<void>>(Promise.resolve());
+  const enqueueEngineRequest = useCallback((job: () => Promise<void>) => {
+    queueRef.current = queueRef.current.then(job, job);
+  }, []);
 
   useEffect(() => {
     if (!opened) return;
+    // A running game owns the playing engine. Driving it from this panel stops
+    // the game's search and can leave the engine waiting forever.
+    if (playingIds.size > 0) {
+      overrideRef.current = null;
+      requestSeqRef.current++;
+      return;
+    }
     const engine = targetEngine;
     const tab = activeTab;
     if (!engine || engine.type !== "local" || !tab) return;
 
+    const seq = ++requestSeqRef.current;
     const baseOptions: EngineOption[] = (tabSettings.settings ?? [])
       .filter((s) => s.name.toLowerCase() !== "uci_variant")
       .map((s) => ({ name: s.name, value: s.value?.toString() ?? "" }));
@@ -226,10 +249,9 @@ export function ExplainMovesModal({
       { name: "MultiPV", value: tabMultiPv },
     ];
 
-    let cancelled = false;
     void (async () => {
       const config = await getEngineConfigCached(engine.path);
-      if (cancelled) return;
+      if (seq !== requestSeqRef.current) return;
 
       let engineMax = legalMoveCount;
       const multipvOption = config?.options.find(
@@ -247,46 +269,56 @@ export function ExplainMovesModal({
         { name: "MultiPV", value: String(maxPv) },
       ];
 
-      const previous = overrideRef.current;
-      overrideRef.current = { engine, tab, fen, go: tabSettings.go, restoreOptions };
-      if (previous && previous.engine.id !== engine.id) {
-        await getBestMoves(previous.engine, previous.tab, previous.go, {
-          fen: previous.fen,
+      enqueueEngineRequest(async () => {
+        if (seq !== requestSeqRef.current) return;
+        const previous = overrideRef.current;
+        overrideRef.current = { engine, tab, fen, go: tabSettings.go, restoreOptions };
+        if (previous && previous.engine.id !== engine.id) {
+          await getBestMoves(previous.engine, previous.tab, previous.go, {
+            fen: previous.fen,
+            moves: [],
+            extraOptions: previous.restoreOptions,
+          });
+        }
+        await getBestMoves(engine, tab, tabSettings.go, {
+          fen,
           moves: [],
-          extraOptions: previous.restoreOptions,
+          extraOptions: explainOptions,
         });
-      }
-      await getBestMoves(engine, tab, tabSettings.go, {
-        fen,
-        moves: [],
-        extraOptions: explainOptions,
       });
     })();
+  }, [
+    opened,
+    fen,
+    targetEngine,
+    activeTab,
+    tabSettings,
+    variant,
+    legalMoveCount,
+    playingIds,
+    enqueueEngineRequest,
+  ]);
 
-    return () => {
-      cancelled = true;
-    };
-  }, [opened, fen, targetEngine, activeTab, tabSettings, variant, legalMoveCount]);
-
-  const restoreEngine = () => {
+  const restoreEngine = useCallback(() => {
     const previous = overrideRef.current;
     overrideRef.current = null;
+    requestSeqRef.current++;
     if (!previous) return;
-    void getBestMoves(previous.engine, previous.tab, previous.go, {
-      fen: previous.fen,
-      moves: [],
-      extraOptions: previous.restoreOptions,
+    enqueueEngineRequest(async () => {
+      await getBestMoves(previous.engine, previous.tab, previous.go, {
+        fen: previous.fen,
+        moves: [],
+        extraOptions: previous.restoreOptions,
+      });
     });
-  };
+  }, [enqueueEngineRequest]);
 
   useEffect(() => {
     if (opened) return;
     restoreEngine();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [opened]);
+  }, [opened, restoreEngine]);
 
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => () => restoreEngine(), []);
+  useEffect(() => () => restoreEngine(), [restoreEngine]);
 
   const rows: DisplayMoveRow[] = useMemo(() => {
     if (!pos || liveLines.length === 0) return [];
@@ -297,11 +329,10 @@ export function ExplainMovesModal({
       pov === 1 ? score : { type: score.type, value: -score.value };
 
     const bestScore = liveLines[0].score.value;
-    const descriptors = listAllLegalMoves(pos, variant).map((lm) => describeMove(pos, lm));
 
     return liveLines.map((line) => {
       const uci = line.uciMoves[0] ?? "";
-      const desc = descriptors.find((d) => d.uci === uci) ?? null;
+      const desc = descriptorByUci.get(uci) ?? null;
       const quality = classifyMoveQuality(line.score.value, bestScore, turn, desc ?? undefined);
       return {
         uci,
@@ -316,13 +347,11 @@ export function ExplainMovesModal({
         tags: desc?.tags ?? [],
       };
     });
-  }, [pos, liveLines, variant, t]);
+  }, [pos, liveLines, descriptorByUci, t]);
 
   const positionalFallbackRows: DisplayMoveRow[] = useMemo(() => {
     if (!pos || rows.length > 0) return [];
-    const legalMoves = listAllLegalMoves(pos, variant);
-    return legalMoves.slice(0, 24).map((lm) => {
-      const desc = describeMove(pos, lm);
+    return descriptors.slice(0, 24).map((desc) => {
       const from = desc.uci.slice(0, 2);
       const to = desc.uci.slice(2, 4);
       const quality: MoveQuality = desc.tags.includes("checkmate")
@@ -348,7 +377,7 @@ export function ExplainMovesModal({
         tags: desc.tags,
       };
     });
-  }, [pos, rows.length, variant]);
+  }, [pos, rows.length, descriptors]);
 
   const activeRows = rows.length > 0 ? rows : positionalFallbackRows;
 

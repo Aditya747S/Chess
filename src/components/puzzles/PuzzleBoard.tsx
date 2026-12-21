@@ -141,7 +141,7 @@ function PuzzleBoard({
       <Box
         className={`${classes.chessboard} ${is3d ? "is3d" : ""}`}
         onClick={() => {
-          eraseDrawablesOnClick && clearShapes();
+          if (eraseDrawablesOnClick) clearShapes();
         }}
         style={{
           maxWidth: parentHeight,

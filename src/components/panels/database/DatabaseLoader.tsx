@@ -10,7 +10,7 @@ type ProgressPayload = {
 
 function DatabaseLoader({ isLoading, tab }: { isLoading: boolean; tab: string | null }) {
   const [progress, setProgress] = useState(0);
-  const [completed, setCompleted] = useState(false);
+  const [, setCompleted] = useState(false);
 
   useEffect(() => {
     if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return;

@@ -90,6 +90,9 @@ pub enum Error {
     #[error("Engine not initialized")]
     EngineNotInitialized,
 
+    #[error("Engine not found: {0}")]
+    EngineNotFound(String),
+
     #[error("Engine disconnected")]
     EngineDisconnected,
 

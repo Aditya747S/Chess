@@ -13,7 +13,6 @@ import {
   currentDetachedEngineAtom,
   currentThreatAtom,
   engineMovesFamily,
-  engineProgressFamily,
   enginesAtom,
   playingEngineIdsAtom,
   tabEngineSettingsFamily,

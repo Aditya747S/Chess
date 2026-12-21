@@ -19,7 +19,7 @@ import {
 } from "@mantine/core";
 import { useDebouncedValue } from "@mantine/hooks";
 import { IconAlertTriangle, IconInfoCircle } from "@tabler/icons-react";
-import { useContext, useEffect, useMemo, useState } from "react";
+import { useContext, useDeferredValue, useEffect, useMemo, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import {
   Bar,
@@ -70,7 +70,8 @@ import { DatabaseViewStateContext } from "./DatabaseViewStateContext";
 import classes from "./DatabaseInsightsPanel.module.css";
 
 const DEFAULT_SAMPLE_LIMIT = 500;
-const PAGE_SIZE = 500;
+// i32::MAX: one query for the whole range instead of hundreds of pages.
+const ALL_GAMES_PAGE_SIZE = 2_147_483_647;
 const DAY_MS = 86_400_000;
 
 type ScopeMode = "recent" | "all" | "range";
@@ -238,35 +239,24 @@ async function fetchInsightsGames(
     return { data: res.data, count: res.count ?? res.data.length };
   }
 
-  const games: NormalizedGame[] = [];
-  const seen = new Set<number>();
-  let total = 0;
+  // One query for the whole range instead of hundreds of 500-game round trips.
+  // The panel keeps every game in memory anyway, so paging only added latency.
+  const res = await query_games(file, {
+    ...insightsQueryBase(),
+    start_date: mode === "range" ? startDate : undefined,
+    end_date: mode === "range" ? endDate : undefined,
+    options: {
+      sort: "id",
+      direction: "asc",
+      pageSize: ALL_GAMES_PAGE_SIZE,
+      page: 1,
+      skipCount: true,
+    },
+  });
 
-  for (let page = 1; ; page += 1) {
-    const res = await query_games(file, {
-      ...insightsQueryBase(),
-      start_date: mode === "range" ? startDate : undefined,
-      end_date: mode === "range" ? endDate : undefined,
-      options: {
-        sort: "id",
-        direction: "asc",
-        pageSize: PAGE_SIZE,
-        page,
-        skipCount: page > 1,
-      },
-    });
-    if (page === 1) total = res.count ?? res.data.length;
-    for (const game of res.data) {
-      if (!seen.has(game.id)) {
-        seen.add(game.id);
-        games.push(game);
-      }
-    }
-    if (res.data.length < PAGE_SIZE || games.length >= total) break;
-  }
-
+  const games = res.data;
   games.sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""));
-  return { data: games, count: total };
+  return { data: games, count: games.length };
 }
 
 function PhaseBar({
@@ -412,6 +402,9 @@ function DatabaseInsightsPanel() {
         ]
       : null,
     () => fetchInsightsGames(file!, scopeMode, recentCount, rangeStartDate, rangeEndDate),
+    // Keep the last insights on screen while a new range loads, and never
+    // refetch the whole range just because the window regained focus.
+    { keepPreviousData: true, revalidateOnFocus: false },
   );
 
   const games = data?.data ?? [];
@@ -437,10 +430,13 @@ function DatabaseInsightsPanel() {
     return players[0]?.name ?? null;
   }, [selectedPlayer, players, detectedAccount]);
 
+  // Insights over a large range is expensive; deferring keeps the panel
+  // responsive while React recomputes it in the background.
+  const deferredFilteredGames = useDeferredValue(filteredGames);
   const insights = useMemo(() => {
-    if (!activePlayer || filteredGames.length === 0) return null;
-    return computePlayerInsights(filteredGames, activePlayer);
-  }, [filteredGames, activePlayer]);
+    if (!activePlayer || deferredFilteredGames.length === 0) return null;
+    return computePlayerInsights(deferredFilteredGames, activePlayer);
+  }, [deferredFilteredGames, activePlayer]);
 
   const [chartMetric, setChartMetric] = useState<InsightMetricKey>("accuracy");
   const [chartDimension, setChartDimension] = useState<InsightDimensionKey>("opening");

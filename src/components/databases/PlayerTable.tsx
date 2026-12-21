@@ -65,6 +65,7 @@ function PlayerTable() {
 
   return (
     <GridLayout
+      storageKey="database-players"
       search={
         <>
           <Flex style={{ alignItems: "center", gap: 10 }}>

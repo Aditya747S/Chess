@@ -2,6 +2,15 @@ fn main() {
     tauri_build::build();
 
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
+        if std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("aarch64") {
+            // GNU ld on arm64 scans archives once: the duckdb static-extension
+            // autoregister archive comes after the libduckdb rlib, so the loader
+            // object defining this symbol is never pulled in. Force it undefined
+            // up front. amd64 links fine, so keep this scoped. Upstream fix:
+            // duckdb/duckdb-rs#923.
+            println!("cargo:rustc-link-arg=-Wl,-u,duckdb_register_static_extensions");
+        }
+
         // Linux packaging uses bundle-specific file paths. Stage a copy next to
         // the executable for Cargo, Tauri dev, and builds without an installer.
         let source = "../aixchess.duckdb_extension";

@@ -130,6 +130,7 @@ test("restarts the shared search with MultiPV at the legal-move maximum and rest
   );
 
   close(store);
+  await flush();
   expect(getBestMovesMock).toHaveBeenLastCalledWith(
     engine,
     "tab-1",

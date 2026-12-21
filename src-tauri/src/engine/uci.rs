@@ -33,8 +33,8 @@ impl GamePosition {
     pub fn parse_fen_with_variant(fen: &str, variant: Variant) -> Result<Self, Error> {
         let fen: Fen = fen.parse()?;
         let mut setup = fen.as_setup().clone();
-        if variant == Variant::Antichess {
-            // Giveaway has no castling; tolerate standard FEN castling rights.
+        if matches!(variant, Variant::Antichess | Variant::RacingKings) {
+            // These variants have no castling; tolerate standard FEN castling rights.
             setup.castling_rights = Bitboard::EMPTY;
         }
         let mode = CastlingMode::detect(&setup);
@@ -263,6 +263,15 @@ mod tests {
     #[test]
     fn antichess_ignores_standard_castling_rights() {
         assert!(GamePosition::parse_fen("r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1", true).is_ok());
+    }
+
+    #[test]
+    fn racing_kings_ignores_standard_castling_rights() {
+        assert!(GamePosition::parse_fen_with_variant(
+            "8/8/8/8/8/8/krbnNBRK/qrbnNBRQ w KQkq - 0 1",
+            Variant::RacingKings
+        )
+        .is_ok());
     }
 
     #[test]

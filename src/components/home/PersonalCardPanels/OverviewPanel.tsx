@@ -19,7 +19,15 @@ import TimeControlSelector from "./TimeControlSelector";
 import WebsiteAccountSelector from "./WebsiteAccountSelector";
 import classes from "../PersonalCard.module.css";
 
-type ActivityData = { name: string; count: number };
+type ActivityData = { name: string; won: number; draw: number; lost: number };
+
+const emptyActivity = (name: string): ActivityData => ({ name, won: 0, draw: 0, lost: 0 });
+
+function addResult(row: ActivityData, result: StatsData["result"]) {
+  if (result === "Won") row.won++;
+  else if (result === "Drawn") row.draw++;
+  else if (result === "Lost") row.lost++;
+}
 
 function fillMissingMonths(data: ActivityData[]): ActivityData[] {
   if (data.length === 0) return data;
@@ -38,10 +46,7 @@ function fillMissingMonths(data: ActivityData[]): ActivityData[] {
   }
 
   const dataMap = new Map(data.map((item) => [item.name, item]));
-  const filledData = monthStrings.map((month) => {
-    const item = dataMap.get(month);
-    return item ?? { name: month, count: 0 };
-  });
+  const filledData = monthStrings.map((month) => dataMap.get(month) ?? emptyActivity(month));
 
   return filledData;
 }
@@ -49,33 +54,40 @@ function fillMissingMonths(data: ActivityData[]): ActivityData[] {
 function mergeYears(data: ActivityData[]): ActivityData[] {
   const yearCounts: { [year: string]: ActivityData } = {};
 
-  for (const { name, count } of data) {
+  for (const { name, won, draw, lost } of data) {
     const year = name.slice(0, 4);
-    const previous = yearCounts[year] ?? { name: year, count: 0 };
+    const previous = yearCounts[year] ?? emptyActivity(year);
     yearCounts[year] = {
       name: year,
-      count: previous.count + count,
+      won: previous.won + won,
+      draw: previous.draw + draw,
+      lost: previous.lost + lost,
     };
   }
 
   return Object.values(yearCounts);
 }
 
-function extractGameStats(games: StatsData[]) {
-  const total = games.length;
-  const won = games.filter((d) => d.result === "Won").length;
-  const draw = games.filter((d) => d.result === "Drawn").length;
-  const lost = games.filter((d) => d.result === "Lost").length;
+function extractGameStats(games: StatsData[], color: string | null) {
+  const matchesColor = (game: StatsData) =>
+    color === "all" || color === null || game.is_player_white === (color === "white");
 
+  let total = 0;
+  let won = 0;
+  let draw = 0;
+  let lost = 0;
   const monthCounts: { [key: string]: ActivityData } = {};
   for (const game of games) {
+    if (matchesColor(game)) {
+      total++;
+      if (game.result === "Won") won++;
+      else if (game.result === "Drawn") draw++;
+      else if (game.result === "Lost") lost++;
+    }
     const monthString = game.date.slice(0, 7).replace(".", "-");
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(monthString)) continue;
-    const row = monthCounts[monthString] ?? {
-      name: monthString,
-      count: 0,
-    };
-    row.count++;
+    const row = monthCounts[monthString] ?? emptyActivity(monthString);
+    addResult(row, game.result);
     monthCounts[monthString] = row;
   }
 
@@ -110,10 +122,7 @@ function OverviewPanel({
           timeControl === "any" ||
           getTimeControl(website, game.time_control) === timeControl,
       ) ?? [];
-  const { dataPerMonth } = extractGameStats(games);
-  const { total, won, draw, lost } = extractGameStats(
-    games.filter((game) => color === "all" || game.is_player_white === (color === "white")),
-  );
+  const { total, won, draw, lost, dataPerMonth } = extractGameStats(games, color);
 
   return (
     <Stack gap="sm" className={classes.overview}>
@@ -325,7 +334,25 @@ function DateChart({ dataPerMonth }: { dataPerMonth: ActivityData[] }) {
                 stroke: "1px solid var(--chart-grid-color)",
               }}
             />
-            <Bar dataKey="count" fill="var(--mantine-color-blue-7)" name={t("Common.Games")} />
+            <Bar
+              dataKey="lost"
+              stackId="activity"
+              fill="var(--mantine-color-red-filled)"
+              name={t("Home.Personal.Losses")}
+            />
+            <Bar
+              dataKey="draw"
+              stackId="activity"
+              fill="var(--mantine-color-gray-6)"
+              name={t("Home.Personal.Draws")}
+            />
+            <Bar
+              dataKey="won"
+              stackId="activity"
+              fill="var(--mantine-color-green-filled)"
+              name={t("Home.Personal.Wins")}
+              radius={[3, 3, 0, 0]}
+            />
           </BarChart>
         </ResponsiveContainer>
       </Box>

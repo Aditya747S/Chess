@@ -17,7 +17,7 @@ use shakmaty::{
 };
 use specta::Type;
 use tauri_specta::Event;
-use tokio::{io::AsyncBufReadExt, sync::watch};
+use tokio::sync::watch;
 use vampirc_uci::{
     uci::{Score, ScoreValue},
     UciInfoAttribute, UciMessage,

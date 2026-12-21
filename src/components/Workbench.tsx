@@ -1000,13 +1000,6 @@ function Ribbon({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [setCollapsed]);
 
-  const dispatchStub = useCallback(
-    (label: string) => () => {
-      setLastAction(`${label} (coming later)`);
-    },
-    [setLastAction],
-  );
-
   const soundEnabled = soundVolume > 0;
 
   const tabs: RibbonTab[] = [

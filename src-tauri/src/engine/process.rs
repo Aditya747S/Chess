@@ -7,11 +7,10 @@ use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines},
     process::{Child, ChildStdin, ChildStdout, Command},
 };
-use vampirc_uci::UciMessage;
 
 use crate::error::Error;
 
-use super::{engine_move_to_uci, normalize_uci_moves_for_fen, parse_uci_line, types::GoMode};
+use super::{normalize_uci_moves_for_fen, types::GoMode};
 
 #[cfg(target_os = "windows")]
 pub const CREATE_NO_WINDOW: u32 = 0x08000000;
@@ -38,8 +37,14 @@ pub struct BaseEngine {
 
 impl BaseEngine {
     pub async fn spawn(path: PathBuf) -> Result<Self, Error> {
+        if path.as_os_str().is_empty() {
+            return Err(Error::EngineNotFound("<no path selected>".to_string()));
+        }
         let mut command = Command::new(&path);
-        command.current_dir(path.parent().unwrap_or(&path));
+        // A bare command name has an empty parent; current_dir("") fails with ENOENT.
+        if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+            command.current_dir(parent);
+        }
         command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -48,7 +53,9 @@ impl BaseEngine {
         #[cfg(target_os = "windows")]
         command.creation_flags(CREATE_NO_WINDOW);
 
-        let mut child = command.spawn()?;
+        let mut child = command
+            .spawn()
+            .map_err(|err| Error::EngineNotFound(format!("{}: {err}", path.display())))?;
 
         let stdin = child.stdin.take().ok_or(Error::NoStdin)?;
         let stdout = child.stdout.take().ok_or(Error::NoStdout)?;
@@ -163,46 +170,6 @@ impl BaseEngine {
 
     pub async fn quit(&mut self) -> Result<(), Error> {
         self.send("quit").await
-    }
-
-    pub async fn wait_for_bestmove_with_score(&mut self) -> Result<(String, Option<i32>), Error> {
-        // Take the reader so the loop can log lines through &mut self.
-        let mut reader = self.reader.take().ok_or(Error::EngineDisconnected)?;
-        let mut score_cp = None;
-        let result = loop {
-            let line = match reader.next_line().await {
-                Ok(Some(line)) => line,
-                Ok(None) => break Err(Error::EngineDisconnected),
-                Err(error) => break Err(error.into()),
-            };
-            self.log_engine(&line);
-            let fields: Vec<&str> = line.split_whitespace().collect();
-            if let Some(index) = fields.iter().position(|field| *field == "score") {
-                if let Some(kind) = fields.get(index + 1) {
-                    if *kind == "cp" {
-                        score_cp = fields.get(index + 2).and_then(|value| value.parse().ok());
-                    } else if *kind == "mate" {
-                        score_cp = fields
-                            .get(index + 2)
-                            .and_then(|value| value.parse::<i32>().ok())
-                            .map(|mate| {
-                                if mate > 0 {
-                                    100_000
-                                } else if mate < 0 {
-                                    -100_000
-                                } else {
-                                    0
-                                }
-                            });
-                    }
-                }
-            }
-            if let UciMessage::BestMove { best_move, .. } = parse_uci_line(&line) {
-                break Ok((engine_move_to_uci(best_move), score_cp));
-            }
-        };
-        self.reader = Some(reader);
-        result
     }
 
     pub fn kill_sync(&mut self) {

@@ -9,7 +9,7 @@ pub const VARIANT_PGN_MAGIC: &[u8] = b"CHESSVPGN1\n";
 
 /// SQL predicate excluding variant PGN blobs from aix-only position search.
 pub const STANDARD_MOVEDATA_SQL: &str =
-    "(movedata IS NULL OR substr(movedata, 1, 10) <> 'CHESSVPGN1'::BLOB)";
+    "(movedata IS NULL OR substr(movedata::VARCHAR, 1, 10) <> 'CHESSVPGN1')";
 
 pub fn decode_variant_pgn(bytes: &[u8]) -> Option<(&str, &str)> {
     let rest = bytes.strip_prefix(VARIANT_PGN_MAGIC)?;

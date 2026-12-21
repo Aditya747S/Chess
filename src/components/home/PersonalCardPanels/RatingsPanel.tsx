@@ -45,8 +45,8 @@ function RatingsPanel({
 
   const dates = useMemo(() => {
     return Array.from(
-      new Set([
-        ...info.site_stats_data
+      new Set(
+        info.site_stats_data
           .filter((games) => !website || games.site === website)
           .filter((games) => account === "All accounts" || games.player === account)
           .flatMap((games) => games.data)
@@ -59,7 +59,7 @@ function RatingsPanel({
           )
           .map((game) => dayjs(game.date, "YYYY-MM-DD", true).valueOf())
           .filter(Number.isFinite),
-      ]),
+      ),
     ).sort((a, b) => a - b);
   }, [info.site_stats_data, website, account, timeControl]);
 

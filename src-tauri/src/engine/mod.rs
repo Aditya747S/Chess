@@ -70,7 +70,16 @@ pub fn engine_move_to_uci(m: UciMove) -> String {
 /// Parses one engine output line, drop moves included.
 pub fn parse_uci_line(line: &str) -> UciMessage {
     if line.starts_with("info") || line.starts_with("bestmove") {
-        parse_one(&sanitize_uci_line(line))
+        // Only rewrite when a Crazyhouse drop is actually present; engine
+        // output is hot and sanitizing allocates a new string.
+        let has_drop = line
+            .split_whitespace()
+            .any(|token| token.len() == 4 && token.as_bytes()[1] == b'@');
+        if has_drop {
+            parse_one(&sanitize_uci_line(line))
+        } else {
+            parse_one(line)
+        }
     } else {
         parse_one(line)
     }
