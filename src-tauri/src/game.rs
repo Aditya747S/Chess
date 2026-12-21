@@ -1470,7 +1470,7 @@ async fn game_loop(
                     None => std::future::pending::<()>().await,
                 }
             } => {
-                if let Some(state) = ponder.take() {
+                if let Some(mut state) = ponder.take() {
                     let best = state.rx.borrow_and_update().as_ref().cloned();
                     let mut ctrl = controller.write().await;
                     ctrl.pondering = false;
