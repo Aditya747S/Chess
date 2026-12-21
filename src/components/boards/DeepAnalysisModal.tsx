@@ -229,7 +229,7 @@ export default function DeepAnalysisModal({
             </Badge>
           )}
           <Badge size="xs" variant="light">
-            {t("DeepAnalysis.MaxTreeNodes", { count: estimatedPositions.toLocaleString() })}
+            {t("DeepAnalysis.MaxTreeNodes", { count: estimatedPositions })}
           </Badge>
         </Group>
       }

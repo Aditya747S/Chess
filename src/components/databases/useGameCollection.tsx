@@ -59,7 +59,7 @@ export function useGameCollection(
   const selectionLabel =
     selectedCount == null
       ? t("Databases.Collection.AllMatchingSelected")
-      : t("Databases.Collection.SelectedCount", { count: selectedCount.toLocaleString() });
+      : t("Databases.Collection.SelectedCount", { count: selectedCount });
   const selectAll = () => setSelection({ key, all: true, ids: [] });
   const clearSelection = () => setSelection({ key, all: false, ids: [] });
   const [busy, setBusy] = useState(false);
@@ -306,7 +306,7 @@ export function useGameCollection(
           <Stack>
             <Text size="sm" c="dimmed">
               {t("Databases.Collection.CopyWhere", {
-                count: (pending?.ids.length ?? 0).toLocaleString(),
+                count: pending?.ids.length ?? 0,
               })}
             </Text>
             <SegmentedControl

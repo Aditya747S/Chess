@@ -508,26 +508,26 @@ function DatabaseInsightsPanel() {
       : scopeMode === "recent"
         ? databaseTotal > games.length
           ? t("Insights.ScopeRecentTotal", {
-              count: games.length.toLocaleString(),
+              count: games.length,
               total: databaseTotal.toLocaleString(),
             })
-          : t("Insights.ScopeRecent", { count: games.length.toLocaleString() })
+          : t("Insights.ScopeRecent", { count: games.length })
         : scopeMode === "all"
-          ? t("Insights.ScopeAll", { count: games.length.toLocaleString() })
+          ? t("Insights.ScopeAll", { count: games.length })
           : boundsMs
             ? databaseTotal > games.length
               ? t("Insights.ScopeRangeTotal", {
-                  count: games.length.toLocaleString(),
+                  count: games.length,
                   start: formatDay(committedRange[0], boundsMs.start),
                   end: formatDay(Math.min(committedRange[1], boundsMs.maxDay), boundsMs.start),
                   total: databaseTotal.toLocaleString(),
                 })
               : t("Insights.ScopeRange", {
-                  count: games.length.toLocaleString(),
+                  count: games.length,
                   start: formatDay(committedRange[0], boundsMs.start),
                   end: formatDay(Math.min(committedRange[1], boundsMs.maxDay), boundsMs.start),
                 })
-            : t("Insights.ScopeRangeNoBounds", { count: games.length.toLocaleString() });
+            : t("Insights.ScopeRangeNoBounds", { count: games.length });
 
   const qualityTiles = insights
     ? [
@@ -649,7 +649,7 @@ function DatabaseInsightsPanel() {
             <Text size="xs" c="dimmed">
               {scopeSummary}
               {filteredGames.length !== games.length
-                ? ` · ${t("Insights.GamesAfterFilters", { count: filteredGames.length.toLocaleString() })}`
+                ? ` · ${t("Insights.GamesAfterFilters", { count: filteredGames.length })}`
                 : ""}
             </Text>
           </Stack>
@@ -820,7 +820,7 @@ function DatabaseInsightsPanel() {
                 <div className={classes.sectionHeader}>
                   <span className={classes.sectionTitle}>{t("Insights.MoveQualityDistribution")}</span>
                   <span className={classes.meta}>
-                    {t("Insights.TaggedMoves", { count: totalTagged.toLocaleString() })}
+                    {t("Insights.TaggedMoves", { count: totalTagged })}
                   </span>
                 </div>
                 {totalTagged > 0 && (
