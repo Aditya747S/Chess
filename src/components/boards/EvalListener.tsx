@@ -14,12 +14,14 @@ import {
   engineProgressFamily,
   enginesAtom,
   firstEngineWithLinesFamily,
+  kibitzerEnginesFamily,
+  playingEngineIdsAtom,
   tabEngineSettingsFamily,
 } from "@/state/atoms";
+import { kibitzerNeededAtom } from "@/state/workbench";
 import { getVariationLine } from "@/utils/chess";
 import { getBestMoves as chessdbGetBestMoves } from "@/utils/chessdb/api";
-import { positionFromFen, swapMove } from "@/utils/chessops";
-import {
+import { positionFromFen, swapMove } from "@/utils/chessops";import {
   type Engine,
   type LocalEngine,
   engineSupportsVariant,
@@ -27,6 +29,7 @@ import {
   stopEngine,
 } from "@/utils/engines";
 import { getBestMoves as lichessGetBestMoves } from "@/utils/lichess/api";
+import { isKibitzerInstance } from "@/utils/kibitzers";
 import { useThrottledEffect } from "@/utils/misc";
 import { rulesFromVariant } from "@/utils/variants";
 import { TreeStateContext } from "../common/TreeStateContext";
@@ -45,22 +48,26 @@ function EvalListener() {
     useShallow((s) => getVariationLine(s.root, s.position, false, s.headers.variant)),
   );
 
-  const [pos] = positionFromFen(fen, variant);
-  if (pos) {
-    for (const uci of moves) {
-      const move = parseUci(uci);
-      if (!move) {
-        console.log("Invalid move", uci);
-        break;
+  const { isGameOver, isCheck, finalFen } = useMemo(() => {
+    const [pos] = positionFromFen(fen, variant);
+    if (pos) {
+      for (const uci of moves) {
+        const move = parseUci(uci);
+        if (!move) {
+          console.log("Invalid move", uci);
+          break;
+        }
+        pos.play(move);
       }
-      pos.play(move);
     }
-  }
+    return {
+      isGameOver: pos?.isEnd() ?? false,
+      isCheck: pos?.isCheck() ?? false,
+      finalFen: pos ? makeFen(pos.toSetup()) : null,
+    };
+  }, [fen, variant, moves]);
 
-  const isGameOver = pos?.isEnd() ?? false;
-  const isCheck = pos?.isCheck() ?? false;
   const effectiveThreat = (threat as boolean) && !isCheck;
-  const finalFen = useMemo(() => (pos ? makeFen(pos.toSetup()) : null), [pos]);
 
   const { searchingFen, searchingMoves } = useMemo(
     () =>
@@ -85,9 +92,21 @@ function EvalListener() {
     }),
   );
 
-  return (engines ?? [])
-    .filter((e) => e.loaded)
-    .map((e) => (
+  const kibitzersNeeded = useAtomValue(kibitzerNeededAtom);
+  const kibitzerEngines = useAtomValue(kibitzerEnginesFamily(variant));
+  const analysisEngines = useMemo(() => {
+    const byId = new Map<string, Engine>();
+    for (const engine of engines ?? []) {
+      if (engine.loaded) byId.set(engine.id, engine);
+    }
+    // A kibitzer may be a second process of an engine that is also playing.
+    if (kibitzersNeeded) {
+      for (const engine of kibitzerEngines) byId.set(engine.id, engine);
+    }
+    return [...byId.values()];
+  }, [engines, kibitzerEngines, kibitzersNeeded]);
+
+  return analysisEngines.map((e) => (
       <EngineListener
         key={e.id}
         engine={e}
@@ -141,16 +160,31 @@ function EngineListener({
   const [, setProgress] = useAtom(engineProgressFamily({ engine: engine.id, tab: activeTab! }));
 
   const [, setEngineVariation] = useAtom(engineMovesFamily({ engine: engine.id, tab: activeTab! }));
+  // A kibitzer process is always on; it is not one of the user's tab engines.
+  const kibitzerProcess = isKibitzerInstance(engine.id);
   const [settings] = useAtom(
     tabEngineSettingsFamily({
       engineId: engine.id,
       defaultSettings: engine.settings ?? undefined,
       defaultGo: engine.go ?? undefined,
+      defaultEnabled: kibitzerProcess,
       tab: activeTab!,
     }),
   );
+  const enabled = settings.enabled;
+  const playingIds = useAtomValue(playingEngineIdsAtom);
+  const isPlayingEngine = playingIds.has(engine.id);
+
   useEffect(() => {
-    if (!settings.enabled) return;
+    if (!kibitzerProcess || engine.type !== "local" || !activeTab) return;
+    return () => {
+      void stopEngine(engine as LocalEngine, activeTab);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [kibitzerProcess, engine.id, engine.type, activeTab]);
+
+  useEffect(() => {
+    if (!enabled && !isPlayingEngine) return;
     if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return;
     const unlisten = events.bestMovesPayload.listen(({ payload }) => {
       const ev = payload.bestLines;
@@ -159,7 +193,7 @@ function EngineListener({
         payload.tab === activeTab &&
         payload.fen === searchingFen &&
         equal(payload.moves, searchingMoves) &&
-        settings.enabled &&
+        (enabled || isPlayingEngine) &&
         !isGameOver
       ) {
         startTransition(() => {
@@ -189,7 +223,8 @@ function EngineListener({
   }, [
     activeTab,
     setScore,
-    settings.enabled,
+    enabled,
+    isPlayingEngine,
     isGameOver,
     isCheck,
     searchingFen,
@@ -219,7 +254,10 @@ function EngineListener({
 
   useThrottledEffect(
     () => {
-      if (settings.enabled) {
+      // The playing engine is driven by the game loop; its one process output
+      // already feeds eval and analysis through the listener above.
+      if (isPlayingEngine) return;
+      if (enabled) {
         if (isAntichess && !engineSupportsVariant(engine, variant)) {
           if (engine.type === "local") {
             stopEngine(engine, activeTab!);
@@ -236,12 +274,10 @@ function EngineListener({
               name: s.name,
               value: s.value?.toString() || "",
             })) ?? [];
-          const options = isAntichess
-            ? [
-                ...baseOptions.filter((o) => o.name.toLowerCase() !== "uci_variant"),
-                { name: "UCI_Variant", value: variantRules },
-              ]
-            : baseOptions;
+          const options = [
+            ...baseOptions.filter((o) => o.name.toLowerCase() !== "uci_variant"),
+            ...(isAntichess ? [{ name: "UCI_Variant", value: variantRules }] : []),
+          ];
           getBestMoves(activeTab!, settings.go, {
             moves: searchingMoves,
             fen: searchingFen,
@@ -266,7 +302,8 @@ function EngineListener({
     },
     50,
     [
-      settings.enabled,
+      enabled,
+      isPlayingEngine,
       JSON.stringify(settings.settings),
       settings.go,
       searchingFen,

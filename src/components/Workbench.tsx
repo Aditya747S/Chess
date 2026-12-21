@@ -82,6 +82,7 @@ import {
   analysisBoardOpenAtom,
   calculationContextAtom,
   clockStyleAtom,
+  competitionModeAtom,
   datasetAnalysisOpenAtom,
   deepAnalysisOpenAtom,
   fullscreenBoardModeAtom,
@@ -119,7 +120,7 @@ import classes from "./Workbench.module.css";
 import type { OpponentSettings } from "./boards/OpponentForm";
 import { type TabTargetRequest, TabTargetPrompt } from "./common/TabTargetPrompt";
 import { BoardSquareGalleryButton, PieceGalleryButton } from "./workbench/BoardGalleries";
-import { dispatchCoachAction, dispatchInsertNullMove } from "./coach/CoachController";
+import { dispatchCoachAction, dispatchInsertNullMove } from "./coach/coachActions";
 import { ClockStyleGalleryButton } from "./workbench/ClockStyleGallery";
 import {
   AccentColorPickerButton,
@@ -130,6 +131,7 @@ import {
 } from "./workbench/ColorPickers";
 import { CoordinatesMenuButton } from "./workbench/CoordinatesMenu";
 import { CalculationTrainingWindow } from "./workbench/CalculationTrainingWindow";
+import { CompetitionRibbon } from "./workbench/CompetitionRibbon";
 import { CustomTimeModal } from "./workbench/CustomTimeModal";
 import { RatedGameWindow } from "./workbench/RatedGameWindow";
 import { DatasetAnalysisModal } from "./workbench/DatasetAnalysisModal";
@@ -2433,6 +2435,7 @@ function Workbench({
   const [openingTrainingOpen, setOpeningTrainingOpen] = useState(false);
   const [calcTrainingOpen, setCalcTrainingOpen] = useState(false);
   const calculationContext = useAtomValue(calculationContextAtom);
+  const competitionMode = useAtomValue(competitionModeAtom);
   const [ratedGameOpen, setRatedGameOpen] = useState(false);
   const [endgameTrainingOpen, setEndgameTrainingOpen] = useState(false);
   const [tacticalOpen, setTacticalOpen] = useState(false);
@@ -2452,45 +2455,43 @@ function Workbench({
   >("analysis");
   const setPendingGameStart = useSetAtom(pendingGameStartAtom);
   const startTournament = useCallback(
-    (plan: TournamentPlan, filePath: string | null = null) => {
+    (plan: TournamentPlan, dirPath: string | null = null) => {
       const tabId = crypto.randomUUID();
       const gameId = `${tabId}-tournament-1`;
-      const run = createTournamentRun(plan, tabId, gameId, crypto.randomUUID(), filePath);
+      const run = createTournamentRun(plan, tabId, gameId, crypto.randomUUID(), dirPath);
       const firstGame = getCurrentTournamentGame(run);
       if (!firstGame) {
         throw new Error("The tournament schedule has no playable first game.");
       }
 
-      const whiteEngine = tournamentEngines?.find(
-        (engine) => engine.type === "local" && engine.name === firstGame.pairing.white,
-      );
-      const blackEngine = tournamentEngines?.find(
-        (engine) => engine.type === "local" && engine.name === firstGame.pairing.black,
-      );
-      if (
-        !whiteEngine ||
-        !blackEngine ||
-        whiteEngine.type !== "local" ||
-        blackEngine.type !== "local"
-      ) {
-        throw new Error("A selected tournament engine is no longer available.");
-      }
-
-      const makePlayer = (engine: typeof whiteEngine, minutes: number) => ({
-        type: "engine" as const,
-        engine,
-        go: { t: "Time" as const, c: minutes * 60_000 },
-        timeControl: {
+      const humans = new Set(run.plan.humanPlayers ?? []);
+      const makePlayer = (name: string, minutes: number): OpponentSettings => {
+        const timeControl = {
           seconds: minutes * 60_000,
           increment: firstGame.rule.increment * 1_000,
-        },
-        timeUnit: "m" as const,
-        incrementUnit: "s" as const,
-      });
+        };
+        if (humans.has(name)) {
+          return { type: "human", name, timeControl, timeUnit: "m", incrementUnit: "s" };
+        }
+        const engine = tournamentEngines?.find(
+          (item) => item.type === "local" && item.name === name,
+        );
+        if (!engine || engine.type !== "local") {
+          throw new Error(`Engine ${name} is no longer available.`);
+        }
+        return {
+          type: "engine",
+          engine,
+          go: { t: "Time", c: minutes * 60_000 },
+          timeControl,
+          timeUnit: "m",
+          incrementUnit: "s",
+        };
+      };
 
       const players = {
-        white: makePlayer(whiteEngine, firstGame.rule.whiteMinutes),
-        black: makePlayer(blackEngine, firstGame.rule.blackMinutes),
+        white: makePlayer(firstGame.pairing.white, firstGame.rule.whiteMinutes),
+        black: makePlayer(firstGame.pairing.black, firstGame.rule.blackMinutes),
       };
       setTournamentRun(run);
       setPendingGameStart({
@@ -2498,7 +2499,10 @@ function Workbench({
         tab: tabId,
         gameId,
         initialFen: firstGame.initialFen,
-        variant: firstGame.rule.variant === "chess960" ? "Chess960" : undefined,
+        variant:
+          firstGame.rule.variant === "standard"
+            ? undefined
+            : headerName(variantInfo(firstGame.rule.variant)),
         players,
       });
       setEngineEventOpen(false);
@@ -2683,37 +2687,40 @@ function Workbench({
           onOpenFile={onOpenFile}
         />
       )}
-      {!fullscreenBoardMode && (
-        <Ribbon
-          onOpenFile={onOpenFile}
-          onAbout={onAbout}
-          onToggleFullscreen={toggleFullscreenBoard}
-          onNewAnalysis={onNewAnalysis}
-          onInfiniteAnalysis={onInfiniteAnalysis}
-          onNewGame={onNewGame}
-          onOpenGameSetup={openGameSetup}
-          onOpenCustomTime={() => setCustomTimeOpen(true)}
-          onOpenOpeningTraining={() => setOpeningTrainingOpen(true)}
-          onOpenEndgameTraining={() => setEndgameTrainingOpen(true)}
-          onOpenTacticalTraining={(mode) => {
-            setTacticalMode(mode);
-            setTacticalOpen(true);
-          }}
-          onOpenThemeBlitz={() => setThemeBlitzOpen(true)}
-          onOpenTrainingLevels={(mode) => {
-            setLevelsMode(mode);
-            setLevelsOpen(true);
-          }}
-          onOpenCalculationTraining={() => setCalcTrainingOpen(true)}
-          onOpenRatedGame={() => setRatedGameOpen(true)}
-          onOpenEngineEvent={(mode) => {
-            setEngineEventMode(mode);
-            setEngineEventOpen(true);
-          }}
-          onOpenTestSuite={() => setTestSuiteOpen(true)}
-          activeTimeMode={activeTimeMode}
-        />
-      )}
+      {!fullscreenBoardMode &&
+        (competitionMode ? (
+          <CompetitionRibbon />
+        ) : (
+          <Ribbon
+            onOpenFile={onOpenFile}
+            onAbout={onAbout}
+            onToggleFullscreen={toggleFullscreenBoard}
+            onNewAnalysis={onNewAnalysis}
+            onInfiniteAnalysis={onInfiniteAnalysis}
+            onNewGame={onNewGame}
+            onOpenGameSetup={openGameSetup}
+            onOpenCustomTime={() => setCustomTimeOpen(true)}
+            onOpenOpeningTraining={() => setOpeningTrainingOpen(true)}
+            onOpenEndgameTraining={() => setEndgameTrainingOpen(true)}
+            onOpenTacticalTraining={(mode) => {
+              setTacticalMode(mode);
+              setTacticalOpen(true);
+            }}
+            onOpenThemeBlitz={() => setThemeBlitzOpen(true)}
+            onOpenTrainingLevels={(mode) => {
+              setLevelsMode(mode);
+              setLevelsOpen(true);
+            }}
+            onOpenCalculationTraining={() => setCalcTrainingOpen(true)}
+            onOpenRatedGame={() => setRatedGameOpen(true)}
+            onOpenEngineEvent={(mode) => {
+              setEngineEventMode(mode);
+              setEngineEventOpen(true);
+            }}
+            onOpenTestSuite={() => setTestSuiteOpen(true)}
+            activeTimeMode={activeTimeMode}
+          />
+        ))}
       {!fullscreenBoardMode &&
         openingTrainingSession &&
         openingTrainingSession.tabId === activeTabId && (
@@ -3160,10 +3167,9 @@ function Workbench({
         opened={engineEventOpen}
         initialMode={engineEventMode}
         onClose={() => setEngineEventOpen(false)}
-        onStartMatch={async ({ white, black, minutes, increment, label }) => {
+        onStartMatch={async ({ white, black, label }) => {
           setTournamentRun(null);
           const id = genID();
-          const tc = { seconds: minutes * 60 * 1000, increment: increment * 1000 };
           await createTab({
             id,
             tab: { name: label, type: "play" },
@@ -3173,24 +3179,7 @@ function Workbench({
           setPendingGameStart({
             id: Date.now() + Math.random(),
             tab: id,
-            players: {
-              white: {
-                type: "engine",
-                engine: white,
-                go: { t: "Time", c: minutes * 60 * 1000 },
-                timeControl: tc,
-                timeUnit: "m",
-                incrementUnit: "s",
-              },
-              black: {
-                type: "engine",
-                engine: black,
-                go: { t: "Time", c: minutes * 60 * 1000 },
-                timeControl: tc,
-                timeUnit: "m",
-                incrementUnit: "s",
-              },
-            },
+            players: { white, black },
           });
           setStatusAction(`Started Engine Match: ${label}`);
           navigate({ to: "/" });

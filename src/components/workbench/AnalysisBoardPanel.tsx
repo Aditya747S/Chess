@@ -8,7 +8,7 @@ import { useStore } from "zustand";
 import { Chessground } from "@/chessground/Chessground";
 import { TreeStateContext } from "@/components/common/TreeStateContext";
 import { positionFromFen } from "@/utils/chessops";
-import { rulesFromVariant } from "@/utils/variants";
+import { rulesFromVariant, variantInfo } from "@/utils/variants";
 import PromotionModal from "../boards/PromotionModal";
 
 export function AnalysisBoardDock() {
@@ -22,7 +22,13 @@ export function AnalysisBoardDock() {
   useEffect(() => setHistory([mainFen]), [mainFen]);
   const currentFen = history.at(-1) ?? mainFen;
   const [position] = useMemo(() => positionFromFen(currentFen, variant), [currentFen, variant]);
-  const dests = useMemo(() => (position ? chessgroundDests(position) : undefined), [position]);
+  const dests = useMemo(
+    () =>
+      position
+        ? chessgroundDests(position, { chess960: variantInfo(variant).key === "chess960" })
+        : undefined,
+    [position, variant],
+  );
 
   const playMove = (move: NormalMove) => {
     if (!position || !position.isLegal(move)) return;

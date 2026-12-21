@@ -20,7 +20,9 @@ import { IconAlertCircle, IconCopy, IconPlayerPlay, IconPlayerStop } from "@tabl
 import { useAtomValue } from "jotai";
 import { useEffect, useMemo, useState } from "react";
 import { commands, type DeepAnalysisNode, type DeepAnalysisOptions } from "@/bindings";
-import { rulesFromVariant } from "@/utils/variants";
+import { useProgress } from "@/hooks/useProgress";
+import { variantInfo, rulesFromVariant } from "@/utils/variants";
+import { engineCanPlayVariant } from "@/utils/engineCapabilities";
 import { enginesAtom } from "@/state/atoms";
 import { unwrap } from "@/utils/unwrap";
 import { formatScore } from "@/utils/score";
@@ -58,12 +60,26 @@ export default function DeepAnalysisModal({
     { engine: string; nodes: DeepAnalysisNode[]; truncated: boolean }[]
   >([]);
   const [error, setError] = useState("");
-  const runId = useMemo(() => `deep-analysis-${crypto.randomUUID()}`, [opened]);
+  const [unsupportedEngines, setUnsupportedEngines] = useState<string[]>([]);
+  const [checkingSupport, setCheckingSupport] = useState(false);
+  const [runId, setRunId] = useState(() => `deep-analysis-${crypto.randomUUID()}`);
+  const [activeEngine, setActiveEngine] = useState<{
+    id: string;
+    name: string;
+    index: number;
+    total: number;
+  } | null>(null);
+  const activeProgress = useProgress(activeEngine ? `${runId}-${activeEngine.id}` : "");
+  const variantLabel = variantInfo(variant).label;
+  const variantNeedsEngine = variantInfo(variant).engine === "variant";
 
   useEffect(() => {
     if (!opened) {
       setRunning(false);
       setProgress(0);
+      // Results belong to the position they were run on, not to the next open.
+      setResults([]);
+      setError("");
       return;
     }
     if (localEngines.length > 0) {
@@ -78,19 +94,48 @@ export default function DeepAnalysisModal({
   const update = <K extends keyof DeepAnalysisOptions>(key: K, value: DeepAnalysisOptions[K]) =>
     setOptions((old) => ({ ...old, [key]: value }));
 
+  // Mirrors deep_node_budget in src-tauri/src/chess.rs so the badge matches the run.
   const estimatedPositions = useMemo(() => {
+    let frontier = 1;
     let total = 1;
-    let level = 1;
-    for (const f of options.branchFactors) {
-      level *= Math.max(1, f);
-      total += level;
+    for (let ply = 0; ply < Math.min(options.variationLength, 12); ply++) {
+      frontier *= Math.min(10, Math.max(1, options.branchFactors[Math.min(ply, 3)] ?? 1));
+      total += frontier;
+      if (total >= 2000) return 2000;
     }
-    return total;
-  }, [options.branchFactors]);
+    return Math.max(1, total);
+  }, [options.branchFactors, options.variationLength]);
+
+  // Ask each selected engine's own UCI_Variant list, so custom engines work too.
+  useEffect(() => {
+    if (!opened || !variantNeedsEngine || selected.length === 0) {
+      setUnsupportedEngines([]);
+      setCheckingSupport(false);
+      return;
+    }
+    let cancelled = false;
+    setCheckingSupport(true);
+    const chosen = localEngines.filter((engine) => selected.includes(engine.id));
+    void Promise.all(
+      chosen.map(async (engine) =>
+        (await engineCanPlayVariant(engine, variant ?? "standard")) ? null : engine.name,
+      ),
+    ).then((names) => {
+      if (cancelled) return;
+      setUnsupportedEngines(names.filter((name): name is string => name !== null));
+      setCheckingSupport(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [opened, selected, variant, variantNeedsEngine, localEngines]);
 
   const run = async () => {
+    if (running) return;
     const chosen = localEngines.filter((e) => selected.includes(e.id));
     if (!chosen.length) return;
+    const id = `deep-analysis-${crypto.randomUUID()}`;
+    setRunId(id);
     setRunning(true);
     setError("");
     setResults([]);
@@ -99,19 +144,18 @@ export default function DeepAnalysisModal({
       const all: { engine: string; nodes: DeepAnalysisNode[]; truncated: boolean }[] = [];
       for (let i = 0; i < chosen.length; i++) {
         const engine = chosen[i];
+        setActiveEngine({ id: engine.id, name: engine.name, index: i + 1, total: chosen.length });
         const uciOptions = (engine.settings ?? [])
           .filter((setting) => setting.value != null)
           .map(({ name, value }) => ({ name, value: String(value) }));
         const rules = rulesFromVariant(variant);
-        if (rules !== "chess") {
-          const existing = uciOptions.findIndex((o) => o.name.toLowerCase() === "uci_variant");
-          const variantOption = { name: "UCI_Variant", value: rules };
-          if (existing >= 0) uciOptions[existing] = variantOption;
-          else uciOptions.push(variantOption);
-        }
+        const existing = uciOptions.findIndex((o) => o.name.toLowerCase() === "uci_variant");
+        const variantOption = { name: "UCI_Variant", value: rules };
+        if (existing >= 0) uciOptions[existing] = variantOption;
+        else if (rules !== "chess") uciOptions.push(variantOption);
         const response = unwrap(
           await commands.deepAnalyze(
-            `${runId}-${engine.id}`,
+            `${id}-${engine.id}`,
             engine.path,
             fen,
             moves,
@@ -124,15 +168,20 @@ export default function DeepAnalysisModal({
         setProgress(Math.round(((i + 1) / chosen.length) * 100));
       }
     } catch (e) {
-      setError(String(e));
+      const message = String(e);
+      if (!message.includes("Analysis cancelled")) setError(message);
     } finally {
+      setActiveEngine(null);
       setRunning(false);
     }
   };
 
   const stop = async () => {
-    await Promise.all(selected.map((id) => commands.cancelAnalysis(`${runId}-${id}`)));
-    setRunning(false);
+    try {
+      await Promise.all(selected.map((id) => commands.cancelAnalysis(`${runId}-${id}`)));
+    } finally {
+      setRunning(false);
+    }
   };
 
   const copyResults = async () => {
@@ -170,6 +219,11 @@ export default function DeepAnalysisModal({
       title={
         <Group gap="xs">
           <Text fw={700}>Deep Analysis</Text>
+          {variantInfo(variant).key !== "standard" && (
+            <Badge size="xs" variant="light" color="blue">
+              {variantLabel}
+            </Badge>
+          )}
           <Badge size="xs" variant="light">
             ~{estimatedPositions.toLocaleString()} max tree nodes
           </Badge>
@@ -287,7 +341,12 @@ export default function DeepAnalysisModal({
           <Checkbox
             label="Analyze with multiple engines"
             checked={multiple}
-            onChange={(e) => setMultiple(e.currentTarget.checked)}
+            disabled={running}
+            onChange={(e) => {
+              const checked = e.currentTarget.checked;
+              setMultiple(checked);
+              if (!checked) setSelected((prev) => prev.slice(0, 1));
+            }}
           />
         </Group>
         <Select
@@ -296,7 +355,7 @@ export default function DeepAnalysisModal({
           data={localEngines.map((e) => ({ value: e.id, label: e.name }))}
           value={multiple ? undefined : (selected[0] ?? null)}
           onChange={(v) => setSelected(v ? [v] : [])}
-          disabled={multiple}
+          disabled={multiple || running}
         />
         {multiple && (
           <MultiSelect
@@ -305,6 +364,7 @@ export default function DeepAnalysisModal({
             data={localEngines.map((e) => ({ value: e.id, label: e.name }))}
             value={selected}
             onChange={setSelected}
+            disabled={running}
           />
         )}
         {localEngines.length === 0 && (
@@ -313,7 +373,28 @@ export default function DeepAnalysisModal({
             Deep Analysis.
           </Alert>
         )}
-        {running && <Progress value={progress} animated />}
+        {variantNeedsEngine && selected.length > 0 && checkingSupport && (
+          <Text size="xs" c="dimmed">
+            Checking engine support for {variantLabel}…
+          </Text>
+        )}
+        {variantNeedsEngine && unsupportedEngines.length > 0 && (
+          <Alert color="red" variant="light" icon={<IconAlertCircle size={16} />}>
+            {unsupportedEngines.join(", ")} cannot play {variantLabel}. Choose a variant-capable
+            engine such as Fairy-Stockfish.
+          </Alert>
+        )}
+        {running && (
+          <>
+            <Progress value={activeEngine ? activeProgress.progress : progress} animated />
+            {activeEngine && (
+              <Text size="xs" c="dimmed">
+                Engine {activeEngine.index}/{activeEngine.total}: {activeEngine.name} ·{" "}
+                {Math.round(activeProgress.progress)}%
+              </Text>
+            )}
+          </>
+        )}
         {error && (
           <Alert color="red" variant="light" icon={<IconAlertCircle size={16} />}>
             {error}
@@ -379,7 +460,7 @@ export default function DeepAnalysisModal({
               <Button
                 leftSection={<IconPlayerPlay size={14} />}
                 onClick={() => void run()}
-                disabled={!selected.length}
+                disabled={!selected.length || checkingSupport || unsupportedEngines.length > 0}
               >
                 Start analysis
               </Button>

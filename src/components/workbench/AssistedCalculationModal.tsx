@@ -36,12 +36,17 @@ import {
 import { makeFen } from "chessops/fen";
 import { makeSan } from "chessops/san";
 import { useAtom, useAtomValue } from "jotai";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { type BestMoves, events } from "@/bindings";
 import { Chessground } from "@/chessground/Chessground";
-import { activeTabAtom, engineMovesFamily, enginesAtom } from "@/state/atoms";
-import { positionFromFen } from "@/utils/chessops";
-import { engineSupportsVariant, getBestMoves } from "@/utils/engines";
+import {
+  activeTabAtom,
+  engineMovesFamily,
+  enginesAtom,
+  primaryKibitzerFamily,
+} from "@/state/atoms";
+import { positionFromFen, squareFromBoardPoint } from "@/utils/chessops";
+import { getBestMoves } from "@/utils/engines";
 import { rulesFromVariant, variantInfo } from "@/utils/variants";
 import PromotionModal from "../boards/PromotionModal";
 import { PocketRail, type PocketMaterial } from "../boards/PocketRail";
@@ -117,6 +122,7 @@ export function AssistedCalculationModal({
   const [pendingPromotion, setPendingPromotion] = useState<NormalMove | null>(null);
   const [engineError, setEngineError] = useState<string | null>(null);
   const nextId = useRef(1);
+  const boardAreaRef = useRef<HTMLDivElement | null>(null);
 
   const current = nodes[currentId] ?? nodes[0];
   // Reuse the game's engine session instead of starting a second engine process.
@@ -125,13 +131,9 @@ export function AssistedCalculationModal({
     () => (engines ?? []).filter((engine) => engine.type === "local"),
     [engines],
   );
+  const kibitzerEngine = useAtomValue(primaryKibitzerFamily(variant));
   // The Analysis panel reorders loaded engines; that array order is the priority order.
-  const variantEngine = useMemo(
-    () =>
-      localEngines.find((engine) => engine.loaded && engineSupportsVariant(engine, variant)) ??
-      null,
-    [localEngines, variant],
-  );
+  const variantEngine = kibitzerEngine?.type === "local" ? kibitzerEngine : null;
   const engineMissingReason = useMemo(() => {
     if (variantEngine) return null;
     if (localEngines.length === 0) {
@@ -140,7 +142,7 @@ export function AssistedCalculationModal({
     if (!localEngines.some((engine) => engine.loaded)) {
       return "No engine is loaded. Load an engine in the Engines panel to use engine-based candidate hints.";
     }
-    return `No loaded engine is compatible with ${variantInfo(variant).label}. Load a variant-capable engine such as Fairy-Stockfish to use assisted calculation in this variant.`;
+    return `No loaded kibitzer is compatible with ${variantInfo(variant).label}. Load a variant-capable engine such as Fairy-Stockfish, or free the playing engine by loading another kibitzer.`;
   }, [localEngines, variant, variantEngine]);
 
   const [engineMovesMap, setEngineMoves] = useAtom(
@@ -504,6 +506,23 @@ export function AssistedCalculationModal({
     [currentId, nodes, variant],
   );
 
+  const dropPocketPiece = useCallback(
+    (event: DragEvent<HTMLDivElement>) => {
+      if (!currentPos) return;
+      const role = event.dataTransfer.getData("text/plain") as Role;
+      if (!["queen", "rook", "bishop", "knight", "pawn"].includes(role)) return;
+      event.preventDefault();
+      if (!boardAreaRef.current) return;
+      const rect = boardAreaRef.current.getBoundingClientRect();
+      const to = squareFromBoardPoint(event.clientX, event.clientY, rect, "white");
+      if (to !== undefined) {
+        addDrop(role, to);
+        setDropRole(null);
+      }
+    },
+    [addDrop, currentPos],
+  );
+
   const stepBack = useCallback(() => {
     const parent = nodes[currentId]?.parentId;
     if (parent !== null && parent !== undefined) setCurrentId(parent);
@@ -605,7 +624,12 @@ export function AssistedCalculationModal({
       <div className={classes.layout}>
         <section className={classes.boardColumn} aria-label="Position board">
           <div
+            ref={boardAreaRef}
             className={classes.boardFrame}
+            onDragOver={(event) => {
+              if (currentPos?.pockets) event.preventDefault();
+            }}
+            onDrop={dropPocketPiece}
             onPointerDown={(event) => {
               if (event.button === 2) setPeek(true);
             }}

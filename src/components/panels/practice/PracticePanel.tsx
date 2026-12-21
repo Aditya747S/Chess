@@ -92,11 +92,12 @@ function PracticePanel() {
   } | null>(null);
   const deckPositionsRef = useRef(deck.positions);
   deckPositionsRef.current = deck.positions;
-  const lastSyncedTreeRef = useRef<string | null>(null);
+  const lastSyncedTreeRef = useRef<typeof root | null>(null);
 
   useEffect(() => {
-    const treeFingerprint = JSON.stringify(root);
-    if (lastSyncedTreeRef.current === treeFingerprint) return;
+    // The tree store is immutable, so a changed tree is always a new root object.
+    // Comparing references avoids stringifying the whole tree on every update.
+    if (lastSyncedTreeRef.current === root) return;
 
     const orientation = headers.orientation || "white";
     const start = headers.start || [];
@@ -120,7 +121,7 @@ function PracticePanel() {
         setTimeout(() => setSyncMessage(null), 5000);
       }
     }
-    lastSyncedTreeRef.current = treeFingerprint;
+    lastSyncedTreeRef.current = root;
   }, [root, headers, setDeck]);
 
   const stats = getStats(deck.positions);

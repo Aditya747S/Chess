@@ -18,16 +18,18 @@ import {
 } from "@mantine/core";
 import { IconAlertCircle } from "@tabler/icons-react";
 import { isAbsolute, resolve } from "@tauri-apps/api/path";
-import { save } from "@tauri-apps/plugin-dialog";
-import { exists, readTextFile, writeTextFile } from "@tauri-apps/plugin-fs";
+import { open } from "@tauri-apps/plugin-dialog";
+import { mkdir } from "@tauri-apps/plugin-fs";
 import { useAtomValue } from "jotai";
 import { useEffect, useMemo, useState } from "react";
 import { enginesAtom } from "@/state/atoms";
+import type { OpponentSettings } from "@/components/boards/OpponentForm";
 import { useDocumentDir } from "@/utils/directories";
+import { engineCanPlayVariant } from "@/utils/engineCapabilities";
 import type { LocalEngine } from "@/utils/engines";
+import { type VariantKey, VARIANTS, variantInfo } from "@/utils/variants";
 import {
   computeStandings,
-  createTournamentPgnHeader,
   generateKnockoutRound,
   generateRoundRobinSchedule,
   type TournamentPairing,
@@ -55,14 +57,12 @@ export function EngineEventModal({
   initialMode?: EngineEventMode;
   onClose: () => void;
   onStartMatch: (opts: {
-    white: LocalEngine;
-    black: LocalEngine;
-    minutes: number;
-    increment: number;
+    white: OpponentSettings;
+    black: OpponentSettings;
     label: string;
     gameRule?: TournamentGameRule;
   }) => void;
-  onStartTournament: (plan: TournamentPlan, filePath?: string | null) => void;
+  onStartTournament: (plan: TournamentPlan, dirPath?: string | null) => void;
 }) {
   const engines = useAtomValue(enginesAtom);
   const localEngines = useMemo(
@@ -74,6 +74,25 @@ export function EngineEventModal({
   const [whiteName, setWhiteName] = useState<string | null>(null);
   const [blackName, setBlackName] = useState<string | null>(null);
   const [selectedNames, setSelectedNames] = useState<string[]>([]);
+  const [humanSlots, setHumanSlots] = useState<string[]>(["Player 1", "Player 2"]);
+  const participantData = useMemo(
+    () => [
+      {
+        group: "Engines",
+        items: localEngines.map((engine) => ({ value: engine.name, label: engine.name })),
+      },
+      {
+        group: "Humans",
+        items: humanSlots.map((name) => ({ value: name, label: name })),
+      },
+    ],
+    [localEngines, humanSlots],
+  );
+  const addHuman = () => {
+    const name = `Player ${humanSlots.length + 1}`;
+    setHumanSlots((old) => [...old, name]);
+    if (mode === "tournament") setSelectedNames((old) => [...old, name]);
+  };
   const [doubleRound, setDoubleRound] = useState(true);
   const [minutes, setMinutes] = useState(3);
   const [increment, setIncrement] = useState(2);
@@ -86,6 +105,8 @@ export function EngineEventModal({
   const [savePath, setSavePath] = useState("");
   const [saveError, setSaveError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [validating, setValidating] = useState(false);
+  const [startError, setStartError] = useState("");
   const documentDir = useDocumentDir();
 
   useEffect(() => {
@@ -98,10 +119,15 @@ export function EngineEventModal({
 
   useEffect(() => {
     setMode(initialMode);
-    if (localEngines.length > 0 && !whiteName) {
-      setWhiteName(localEngines[0].name);
-      setBlackName((localEngines[1] ?? localEngines[0]).name);
-      setSelectedNames(localEngines.map((e) => e.name));
+    if (!whiteName) {
+      if (localEngines.length > 0) {
+        setWhiteName(localEngines[0].name);
+        setBlackName((localEngines[1] ?? localEngines[0]).name);
+        setSelectedNames(localEngines.map((e) => e.name));
+      } else {
+        setWhiteName("Player 1");
+        setBlackName("Player 2");
+      }
     }
   }, [initialMode, opened, localEngines, whiteName]);
 
@@ -135,15 +161,41 @@ export function EngineEventModal({
     gameRules.length > 0 &&
     baseSchedule.length > 0 &&
     !invalidCustomPairings;
+  const isEngineName = (name: string | null) =>
+    Boolean(name) && localEngines.some((engine) => engine.name === name);
+  const matchHasEngine = isEngineName(whiteName) || isEngineName(blackName);
 
-  const startPendingPlan = (plan: TournamentPlan, filePath: string | null = null) => {
-    onStartTournament(plan, filePath);
-    setPendingPlan(null);
+  const startPendingPlan = async (plan: TournamentPlan, dirPath: string | null = null) => {
+    if (validating) return;
+    setValidating(true);
+    setStartError("");
+    try {
+      const variants = [...new Set(plan.gameRules.map((rule) => rule.variant))];
+      const humans = new Set(plan.humanPlayers ?? []);
+      for (const variant of variants) {
+        for (const name of plan.engines) {
+          if (humans.has(name)) continue;
+          const engine = localEngines.find((item) => item.name === name);
+          if (!engine) throw new Error(`Engine ${name} is no longer available.`);
+          if (!(await engineCanPlayVariant(engine, variant, variantInfo(variant).startFen()))) {
+            throw new Error(
+              `${engine.name} cannot play ${variantInfo(variant).label}. Choose a compatible engine or change the tournament variant.`,
+            );
+          }
+        }
+      }
+      onStartTournament(plan, dirPath);
+      setPendingPlan(null);
+    } catch (err) {
+      setStartError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setValidating(false);
+    }
   };
 
   const resolveSaveTarget = async (path: string) => {
     if (await isAbsolute(path)) return path;
-    if (!documentDir) throw new Error("Enter an absolute file path.");
+    if (!documentDir) throw new Error("Enter an absolute folder path.");
     return resolve(documentDir, path);
   };
 
@@ -151,20 +203,15 @@ export function EngineEventModal({
     if (!pendingPlan) return;
     const path = savePath.trim();
     if (!path) {
-      setSaveError("Choose a file location first.");
+      setSaveError("Choose a folder first.");
       return;
     }
     setSaving(true);
     setSaveError("");
     try {
       const target = await resolveSaveTarget(path);
-      const header = createTournamentPgnHeader(pendingPlan);
-      const existing = (await exists(target)) ? await readTextFile(target) : "";
-      await writeTextFile(
-        target,
-        existing.trim() ? `${existing.trimEnd()}\n\n${header}` : header,
-      );
-      startPendingPlan(pendingPlan, target);
+      await mkdir(target, { recursive: true });
+      await startPendingPlan(pendingPlan, target);
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -174,7 +221,7 @@ export function EngineEventModal({
 
   const browseSavePath = async () => {
     try {
-      const selected = await save({ defaultPath: savePath || "engine-tournament.pgn" });
+      const selected = await open({ directory: true, defaultPath: savePath || documentDir });
       if (selected) setSavePath(selected);
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : String(err));
@@ -186,16 +233,33 @@ export function EngineEventModal({
     [selectedNames, schedule],
   );
 
+  const resolveOpponent = (name: string): OpponentSettings | null => {
+    const timeControl = { seconds: minutes * 60_000, increment: increment * 1_000 };
+    if (humanSlots.includes(name)) {
+      return { type: "human", name, timeControl, timeUnit: "m", incrementUnit: "s" };
+    }
+    const engine = localEngines.find((e) => e.name === name);
+    if (!engine) return null;
+    return {
+      type: "engine",
+      engine,
+      go: { t: "Time", c: minutes * 60_000 },
+      timeControl,
+      timeUnit: "m",
+      incrementUnit: "s",
+    };
+  };
+
   const launchPairing = (
     wName: string,
     bName: string,
     label: string,
     gameRule?: TournamentGameRule,
   ) => {
-    const w = localEngines.find((e) => e.name === wName);
-    const b = localEngines.find((e) => e.name === bName);
-    if (!w || !b) return;
-    onStartMatch({ white: w, black: b, minutes, increment, label, gameRule });
+    const white = resolveOpponent(wName);
+    const black = resolveOpponent(bName);
+    if (!white || !black) return;
+    onStartMatch({ white, black, label, gameRule });
     onClose();
   };
 
@@ -236,10 +300,21 @@ export function EngineEventModal({
           ]}
         />
 
+        {mode === "tournament" && (
+          <Group justify="flex-end">
+            <Button size="compact-xs" variant="light" onClick={addHuman}>
+              Add human player
+            </Button>
+            <Text size="xs" c="dimmed">
+              {humanSlots.length} human slot{humanSlots.length === 1 ? "" : "s"} available
+            </Text>
+          </Group>
+        )}
+
         {localEngines.length === 0 && (
           <Alert icon={<IconAlertCircle size={16} />} color="blue" title="No local UCI engines">
-            Add at least one local UCI engine in the Engines manager to run real engine matches or
-            tournaments.
+            You can still play a human match or add human players to a tournament. Add a local UCI
+            engine in the Engines manager to include engines.
           </Alert>
         )}
 
@@ -265,39 +340,49 @@ export function EngineEventModal({
         )}
 
         {mode === "match" ? (
-          <Group grow>
-            <Select
-              size="sm"
-              label="White Engine"
-              value={whiteName}
-              onChange={setWhiteName}
-              data={localEngines.map((e) => ({ value: e.name, label: e.name }))}
-            />
-            <Select
-              size="sm"
-              label="Black Engine"
-              value={blackName}
-              onChange={setBlackName}
-              data={localEngines.map((e) => ({ value: e.name, label: e.name }))}
-            />
-          </Group>
+          <>
+            <Group grow>
+              <Select
+                size="sm"
+                label="White"
+                value={whiteName}
+                onChange={setWhiteName}
+                data={participantData}
+              />
+              <Select
+                size="sm"
+                label="Black"
+                value={blackName}
+                onChange={setBlackName}
+                data={participantData}
+              />
+            </Group>
+            {whiteName && blackName && !matchHasEngine && (
+              <Text size="xs" c="red">
+                At least one side must be an engine.
+              </Text>
+            )}
+          </>
         ) : (
           <Stack gap="sm">
-            <MultiSelect
-              size="sm"
-              label="Tournament engines"
-              value={selectedNames}
-              onChange={(vals) => {
-                setSelectedNames(vals);
-                setCustomPairings((old) =>
-                  old.filter(
-                    (pairing) => vals.includes(pairing.white) && vals.includes(pairing.black),
-                  ),
-                );
-              }}
-              data={localEngines.map((e) => ({ value: e.name, label: e.name }))}
-              placeholder="Select 2 or more engines…"
-            />
+            <Group align="flex-end" gap="xs" wrap="nowrap">
+              <MultiSelect
+                size="sm"
+                style={{ flex: 1 }}
+                label="Participants"
+                value={selectedNames}
+                onChange={(vals) => {
+                  setSelectedNames(vals);
+                  setCustomPairings((old) =>
+                    old.filter(
+                      (pairing) => vals.includes(pairing.white) && vals.includes(pairing.black),
+                    ),
+                  );
+                }}
+                data={participantData}
+                placeholder="Select engines or players…"
+              />
+            </Group>
             <Select
               size="sm"
               label="Tournament format"
@@ -486,28 +571,32 @@ export function EngineEventModal({
                       <Group grow align="flex-end">
                         <Select
                           size="xs"
-                          label="Position"
+                          label="Variant"
                           value={rule.variant}
-                          data={[
-                            { value: "standard", label: "Standard chess" },
-                            { value: "chess960", label: "Chess960" },
-                          ]}
+                          data={VARIANTS.map((item) => ({
+                            value: item.key,
+                            label: item.label,
+                          }))}
                           onChange={(v) =>
                             setGameRules((old) =>
-                              old.map((x, i) =>
-                                i === index
-                                  ? {
-                                      ...x,
-                                      variant: (v as TournamentGameRule["variant"]) ?? "standard",
-                                    }
-                                  : x,
-                              ),
+                              old.map((x, i) => {
+                                if (i !== index) return x;
+                                const next = (v as VariantKey | null) ?? "standard";
+                                return {
+                                  ...x,
+                                  variant: next,
+                                  ...(next === "standard" || next === "chess960"
+                                    ? {}
+                                    : { remove: "none" as const }),
+                                };
+                              }),
                             )
                           }
                         />
                         <Select
                           size="xs"
                           label="Remove a piece from"
+                          disabled={rule.variant !== "standard" && rule.variant !== "chess960"}
                           value={rule.remove}
                           data={[
                             { value: "none", label: "No handicap" },
@@ -621,7 +710,7 @@ export function EngineEventModal({
                           <Table.Td>{p.white}</Table.Td>
                           <Table.Td>{p.black}</Table.Td>
                           <Table.Td>
-                            {p.rule.variant === "chess960" ? "960" : "Standard"}
+                            {variantInfo(p.rule.variant).shortLabel}
                             {p.rule.remove !== "none" ? ` · ${p.rule.remove}` : ""} ·{" "}
                             {p.rule.whiteMinutes}+{p.rule.blackMinutes}m
                           </Table.Td>
@@ -647,41 +736,45 @@ export function EngineEventModal({
         {pendingPlan && (
           <Paper withBorder p="sm" radius="sm">
             <Stack gap="xs">
+              {startError && (
+                <Alert color="red" icon={<IconAlertCircle size={16} />} title="Cannot start">
+                  {startError}
+                </Alert>
+              )}
               {saveStep === "ask" ? (
                 <>
                   <Text size="sm" fw={600}>
-                    Save this tournament?
+                    Save tournament games?
                   </Text>
                   <Text size="xs" c="dimmed">
-                    A PGN file that keeps the full plan and receives every finished game.
+                    Every finished game is written as its own PGN file in a folder you choose.
                   </Text>
                   <Group justify="flex-end">
                     <Button
                       size="xs"
                       variant="default"
-                      onClick={() => startPendingPlan(pendingPlan)}
+                      loading={validating}
+                      onClick={() => void startPendingPlan(pendingPlan)}
                     >
                       No, start now
                     </Button>
                     <Button size="xs" onClick={() => setSaveStep("path")}>
-                      Yes, choose file
+                      Yes, choose folder
                     </Button>
                   </Group>
                 </>
               ) : (
                 <>
                   <Text size="sm" fw={600}>
-                    Tournament file
+                    Tournament folder
                   </Text>
                   <Group align="flex-end" wrap="nowrap">
                     <TextInput
                       size="xs"
                       style={{ flex: 1 }}
-                      label="Location"
+                      label="Folder"
                       placeholder={
-                        documentDir
-                          ? `${documentDir}/engine-tournament.pgn`
-                          : "/path/to/engine-tournament.pgn"
+                        documentDir ? `${documentDir}/engine-tournament` : "/path/to/engine-tournament"
                       }
                       value={savePath}
                       error={saveError || undefined}
@@ -727,7 +820,7 @@ export function EngineEventModal({
           {mode === "match" && (
             <Button
               size="sm"
-              disabled={!whiteName || !blackName || localEngines.length === 0}
+              disabled={!whiteName || !blackName || !matchHasEngine}
               onClick={() =>
                 whiteName &&
                 blackName &&
@@ -740,11 +833,12 @@ export function EngineEventModal({
           {mode === "tournament" && (
             <Button
               size="sm"
-              disabled={!canStartTournament || localEngines.length < 2 || pendingPlan !== null}
+              disabled={!canStartTournament || pendingPlan !== null}
               onClick={() => {
                 setPendingPlan({
                   format,
                   engines: selectedNames,
+                  humanPlayers: selectedNames.filter((name) => humanSlots.includes(name)),
                   doubleRound,
                   pairings: baseSchedule,
                   gameRules,

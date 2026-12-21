@@ -3,6 +3,7 @@ import { Box, Group, Text, useMantineTheme } from "@mantine/core";
 import { useElementSize } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
 import {
+  isDrop,
   isNormal,
   makeSquare,
   makeUci,
@@ -11,6 +12,7 @@ import {
   parseSquare,
   parseUci,
   type Role,
+  type Square,
   type SquareName,
 } from "chessops";
 import { chessgroundDests, chessgroundMove } from "chessops/compat";
@@ -57,6 +59,7 @@ import { isAntichessVariant } from "@/utils/antichess";import { getMoveDestinati
 import { coachShapeOverrideAtom } from "@/state/workbench";
 import {
   addPocketPiece,
+  atomicExplosionSquares,
   chessopsError,
   forceEnPassant,
   positionFromFen,
@@ -162,7 +165,14 @@ function Board({
   const coachSettings = useAtomValue(coachAtom);
   const coachShapeOverride = useAtomValue(coachShapeOverrideAtom);
 
-  let dests: Map<SquareName, SquareName[]> = pos ? chessgroundDests(pos) : new Map();
+  const variantDetails = variantInfo(headers.variant);
+  const isChess960 = variantDetails.key === "chess960";
+  const isCrazyhouse = variantDetails.rules === "crazyhouse";
+  const isAtomic = variantDetails.rules === "atomic";
+
+  let dests: Map<SquareName, SquareName[]> = pos
+    ? chessgroundDests(pos, { chess960: isChess960 })
+    : new Map();
   if (forcedEP && pos) {
     dests = forceEnPassant(dests, pos);
   }
@@ -171,8 +181,6 @@ function Board({
   const [dropRole, setDropRole] = useState<Role | null>(null);
 
   const turn = pos?.turn || "white";
-  const variantDetails = variantInfo(headers.variant);
-  const isCrazyhouse = variantDetails.rules === "crazyhouse";
 
   useEffect(() => {
     setDropRole(null);
@@ -200,6 +208,17 @@ function Board({
       setDropRole(null);
     }
   };
+  /** Atomic captures blast the 3x3 around the target square. */
+  const explodeIfCapture = (from: Square, to: Square) => {
+    if (!isAtomic || !pos) return;
+    const capture =
+      pos.board.get(to) !== undefined ||
+      (pos.board.get(from)?.role === "pawn" && to === pos.epSquare);
+    if (!capture) return;
+    const cg = cgRef as React.RefObject<ChessgroundRef> | undefined;
+    cg?.current?.explode(atomicExplosionSquares(to).map((sq) => makeSquare(sq)!));
+  };
+
   const orientation = headers.orientation || "white";
   const toggleOrientation = () =>
     setHeaders({
@@ -310,7 +329,22 @@ function Board({
           let prevSquare = null;
           for (const [ii, uci] of pv.entries()) {
             const m = parseUci(uci);
-            if (!m || !isNormal(m)) break;
+            if (!m) break;
+            if (!isNormal(m)) {
+              const to = makeSquare(m.to)!;
+              // Drops have no origin square, so an arrow can't show them.
+              // Render a translucent ghost piece on the target square instead.
+              if (
+                ii === 0 &&
+                !shapes.find((s) => s.orig === to && s.piece?.role === m.role)
+              ) {
+                shapes.push({
+                  orig: to,
+                  piece: { role: m.role, color: posClone.turn, scale: 0.85 },
+                });
+              }
+              break;
+            }
 
             posClone.play(m);
             const from = makeSquare(m.from)!;
@@ -362,7 +396,15 @@ function Board({
         const uci = moves[0].pv[0];
         if (!uci) continue;
         const m = parseUci(uci);
-        if (!m || !isNormal(m)) continue;
+        if (!m) continue;
+        if (!isNormal(m)) {
+          shapes.push({
+            orig: makeSquare(m.to)!,
+            brush: "red",
+            modifiers: { lineWidth: MEDIUM_BRUSH },
+          });
+          continue;
+        }
         const from = makeSquare(m.from);
         const to = makeSquare(m.to);
         if (from && to) {
@@ -382,20 +424,26 @@ function Board({
   // Variation arrows: show all children moves when there are alternatives
   if (showVariationArrows && !practicing && currentNode.children.length > 1) {
     for (const child of currentNode.children) {
-      if (child.move && isNormal(child.move)) {
-        const m = child.move;
-        const from = makeSquare(m.from);
-        const to = makeSquare(m.to);
-        if (from && to && !shapes.find((s) => s.orig === from && s.dest === to)) {
-          shapes.push({
-            orig: from,
-            dest: to,
-            brush: "variation",
-            modifiers: {
-              lineWidth: MEDIUM_BRUSH,
-            },
-          });
+      if (!child.move) continue;
+      if (!isNormal(child.move)) {
+        const to = makeSquare(child.move.to)!;
+        if (!shapes.find((s) => s.orig === to && s.dest === undefined)) {
+          shapes.push({ orig: to, brush: "variation" });
         }
+        continue;
+      }
+      const m = child.move;
+      const from = makeSquare(m.from);
+      const to = makeSquare(m.to);
+      if (from && to && !shapes.find((s) => s.orig === from && s.dest === to)) {
+        shapes.push({
+          orig: from,
+          dest: to,
+          brush: "variation",
+          modifiers: {
+            lineWidth: MEDIUM_BRUSH,
+          },
+        });
       }
     }
   }
@@ -459,8 +507,10 @@ function Board({
   const square = getMoveDestination(currentNode);
 
   const lastMove =
-    currentNode.move && isNormal(currentNode.move) && square !== undefined
-      ? [chessgroundMove(currentNode.move)[0], makeSquare(square)!]
+    currentNode.move && square !== undefined
+      ? isDrop(currentNode.move)
+        ? [makeSquare(currentNode.move.to)!]
+        : [chessgroundMove(currentNode.move)[0], makeSquare(square)!]
       : undefined;
 
   const variantLine = useMemo(() => {
@@ -477,6 +527,7 @@ function Board({
 
   const hasBottomBar = !!error || moveInput || Boolean(variantLine);
   const { ref: containerRef, height: containerHeight } = useElementSize();
+  const showPocketRail = isCrazyhouse && (pocketPieces || editingMode);
 
   return (
     <>
@@ -503,11 +554,14 @@ function Board({
             // back rank). Keep the board wrapper from clipping those pieces.
             overflow: is3d ? "visible" : "hidden",
             margin: "0 auto",
+            // Board is square, so cap the row at the available height. The
+            // pocket rail sits beside the board and takes 88px + 14px margin,
+            // so add that back or the rail stretches taller than the board.
             maxWidth:
               containerHeight > 0
-                ? hasBottomBar
-                  ? `calc(${containerHeight}px - ${BAR_HEIGHT} - 0.35rem)`
-                  : `${containerHeight}px`
+                ? `calc(${containerHeight}px${
+                    hasBottomBar ? ` - ${BAR_HEIGHT} - 0.35rem` : ""
+                  }${showPocketRail ? " + 102px" : ""})`
                 : undefined,
           }}
         >
@@ -569,6 +623,7 @@ function Board({
                 cancelMove={() => setPendingMove(null)}
                 confirmMove={(p) => {
                   if (pendingMove) {
+                    explodeIfCapture(pendingMove.from, pendingMove.to);
                     makeMove({
                       from: pendingMove.from,
                       to: pendingMove.to,
@@ -613,6 +668,7 @@ function Board({
                               (dest[1] === "1" && turn === "black"))
                           ) {
                             if (autoPromote && !metadata.ctrlKey && !isAntichess) {
+                              explodeIfCapture(from, to);
                               makeMove({
                                 from,
                                 to,
@@ -625,6 +681,7 @@ function Board({
                               });
                             }
                           } else {
+                            explodeIfCapture(from, to);
                             makeMove({
                               from,
                               to,
@@ -684,8 +741,15 @@ function Board({
                   },
                 }}
               />
+              {variantDetails.rules === "racingkings" && (
+                <div
+                  className={classes.variantGoalBand}
+                  data-edge={orientation === "white" ? "top" : "bottom"}
+                  aria-hidden
+                />
+              )}
             </Box>
-            {isCrazyhouse && (pocketPieces || editingMode) && (
+            {showPocketRail && (
               <PocketRail
                 pockets={pocketPieces ?? {}}
                 turn={turn}

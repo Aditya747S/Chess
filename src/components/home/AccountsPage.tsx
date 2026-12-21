@@ -1,6 +1,7 @@
 import { Box, Group, Stack } from "@mantine/core";
 import { useAtomValue } from "jotai";
 import { sessionsAtom } from "@/state/atoms";
+import { ResizableSplit } from "@/components/common/ResizableSplit";
 import Accounts from "./Accounts";
 import Databases from "./Databases";
 
@@ -10,7 +11,6 @@ function AccountsPage() {
   return (
     <Box p="md" h="100%" style={{ overflow: "hidden" }}>
       <Group
-        grow
         px="lg"
         py="md"
         h="100%"
@@ -22,15 +22,17 @@ function AccountsPage() {
           background: "var(--ui-surface)",
         }}
       >
-        <Stack h="100%" style={{ minHeight: 0, overflow: "hidden" }}>
-          <Accounts />
-        </Stack>
+        <ResizableSplit storageKey="accounts" style={{ flex: 1, height: "100%" }}>
+          <Stack h="100%" style={{ minHeight: 0, overflow: "hidden" }}>
+            <Accounts />
+          </Stack>
 
-        {sessions.length > 0 && (
-          <Box h="100%" style={{ minHeight: 0, overflow: "hidden" }}>
-            <Databases />
-          </Box>
-        )}
+          {sessions.length > 0 && (
+            <Box h="100%" style={{ minHeight: 0, overflow: "hidden" }}>
+              <Databases />
+            </Box>
+          )}
+        </ResizableSplit>
       </Group>
     </Box>
   );

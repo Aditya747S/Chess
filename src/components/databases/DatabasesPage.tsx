@@ -48,6 +48,7 @@ import PageSearch from "../common/PageSearch";
 import ConfirmModal from "../common/ConfirmModal";
 import GenericCard from "../common/GenericCard";
 import OpenFolderButton from "../common/OpenFolderButton";
+import { ResizableSplit } from "../common/ResizableSplit";
 import AddDatabase from "./AddDatabase";
 import { PlayerSearchInput } from "./PlayerSearchInput";
 
@@ -156,320 +157,205 @@ export default function DatabasesPage() {
       </Group>
 
       <Group grow flex={1} style={{ overflow: "hidden" }} align="start" px="md" pb="md">
-        <Paper withBorder style={{ borderWidth: 2 }} h="100%">
-          <Stack gap={0} h="100%" style={{ overflow: "hidden" }}>
-            <Group p="xs" gap="xs">
-              <PageSearch value={search} onChange={setSearch} />
-              <Tooltip label={t("Common.AddNew")}>
-                <ActionIcon
-                  variant="default"
-                  size="lg"
-                  onClick={() => setOpen(true)}
-                  disabled={conversionState.inProgress}
-                >
-                  <IconPlus size="1rem" />
-                </ActionIcon>
-              </Tooltip>
-            </Group>
-            <Divider />
-            {conversionState.inProgress && (
-              <>
-                <Group px="xs" py={6} gap="xs" justify="space-between">
-                  <Group gap={6}>
-                    <Loader size="xs" />
-                    <Text size="sm">
-                      {conversionState.sourceFileName || conversionState.targetDatabaseTitle
-                        ? `${t("Databases.Add.Convert")}: ${conversionState.sourceFileName ?? conversionState.targetDatabaseTitle}`
-                        : t("Databases.Add.Convert")}
-                    </Text>
+        <ResizableSplit storageKey="databases" style={{ width: "100%", height: "100%" }}>
+          <Paper withBorder style={{ borderWidth: 2 }} h="100%">
+            <Stack gap={0} h="100%" style={{ overflow: "hidden" }}>
+              <Group p="xs" gap="xs">
+                <PageSearch value={search} onChange={setSearch} />
+                <Tooltip label={t("Common.AddNew")}>
+                  <ActionIcon
+                    variant="default"
+                    size="lg"
+                    onClick={() => setOpen(true)}
+                    disabled={conversionState.inProgress}
+                  >
+                    <IconPlus size="1rem" />
+                  </ActionIcon>
+                </Tooltip>
+              </Group>
+              <Divider />
+              {conversionState.inProgress && (
+                <>
+                  <Group px="xs" py={6} gap="xs" justify="space-between">
+                    <Group gap={6}>
+                      <Loader size="xs" />
+                      <Text size="sm">
+                        {conversionState.sourceFileName || conversionState.targetDatabaseTitle
+                          ? `${t("Databases.Add.Convert")}: ${conversionState.sourceFileName ?? conversionState.targetDatabaseTitle}`
+                          : t("Databases.Add.Convert")}
+                      </Text>
+                    </Group>
+                    {conversionState.totalGames > 0 && (
+                      <Text size="xs" c="dimmed">
+                        {conversionState.totalGames} games
+                        {conversionState.elapsedSeconds > 0
+                          ? ` • ${(conversionState.totalGames / conversionState.elapsedSeconds).toFixed(1)} games/s`
+                          : ""}
+                      </Text>
+                    )}
                   </Group>
-                  {conversionState.totalGames > 0 && (
-                    <Text size="xs" c="dimmed">
-                      {conversionState.totalGames} games
-                      {conversionState.elapsedSeconds > 0
-                        ? ` • ${(conversionState.totalGames / conversionState.elapsedSeconds).toFixed(1)} games/s`
-                        : ""}
-                    </Text>
+                  <Divider />
+                </>
+              )}
+              <ScrollArea flex={1}>
+                <SimpleGrid cols={{ base: 1, md: 2 }} spacing={{ base: "md", md: "sm" }} p="xs">
+                  {isLoading && (
+                    <>
+                      <Skeleton h="8rem" />
+                      <Skeleton h="8rem" />
+                      <Skeleton h="8rem" />
+                    </>
                   )}
-                </Group>
-                <Divider />
-              </>
-            )}
-            <ScrollArea flex={1}>
-              <SimpleGrid cols={{ base: 1, md: 2 }} spacing={{ base: "md", md: "sm" }} p="xs">
-                {isLoading && (
-                  <>
-                    <Skeleton h="8rem" />
-                    <Skeleton h="8rem" />
-                    <Skeleton h="8rem" />
-                  </>
-                )}
-                {!isLoading &&
-                  filteredDatabases?.map((item) => (
-                    <GenericCard
-                      id={item.file}
-                      key={item.filename}
-                      isSelected={selectedDatabase?.filename === item.filename}
-                      setSelected={setSelected}
-                      error={item.type === "error" ? item.error : ""}
-                      onDoubleClick={() => {
-                        if (item.type !== "success") return;
-                        navigate({
-                          to: "/databases/$databaseId",
-                          params: {
-                            databaseId: item.title,
-                          },
-                        });
-                        setActiveDatabase(item);
-                        //setStorageSelected(item);
-                      }}
-                      Header={
-                        <Group wrap="nowrap" justify="space-between">
-                          <Group wrap="nowrap" miw={0}>
-                            <IconDatabase size="1.5rem" />
-                            <Box miw={0}>
-                              <Text fw={500} fz="sm">
-                                {item.type !== "error" ? item.title : item.error}
-                              </Text>
-                              {item.type === "legacy" && (
-                                <Badge color="yellow" size="sm">
-                                  {t("Databases.Conversion.Required")}
-                                </Badge>
-                              )}
-                              <Text size="xs" c="dimmed" style={{ wordWrap: "break-word" }}>
-                                {item.type === "error" ? item.file : item.description}
-                              </Text>
-                            </Box>
+                  {!isLoading &&
+                    filteredDatabases?.map((item) => (
+                      <GenericCard
+                        id={item.file}
+                        key={item.filename}
+                        isSelected={selectedDatabase?.filename === item.filename}
+                        setSelected={setSelected}
+                        error={item.type === "error" ? item.error : ""}
+                        onDoubleClick={() => {
+                          if (item.type !== "success") return;
+                          navigate({
+                            to: "/databases/$databaseId",
+                            params: {
+                              databaseId: item.title,
+                            },
+                          });
+                          setActiveDatabase(item);
+                          //setStorageSelected(item);
+                        }}
+                        Header={
+                          <Group wrap="nowrap" justify="space-between">
+                            <Group wrap="nowrap" miw={0}>
+                              <IconDatabase size="1.5rem" />
+                              <Box miw={0}>
+                                <Text fw={500} fz="sm">
+                                  {item.type !== "error" ? item.title : item.error}
+                                </Text>
+                                {item.type === "legacy" && (
+                                  <Badge color="yellow" size="sm">
+                                    {t("Databases.Conversion.Required")}
+                                  </Badge>
+                                )}
+                                <Text size="xs" c="dimmed" style={{ wordWrap: "break-word" }}>
+                                  {item.type === "error" ? item.file : item.description}
+                                </Text>
+                              </Box>
+                            </Group>
+                            <Rating
+                              readOnly={item.type !== "success"}
+                              value={
+                                item.type === "success" && referenceDatabase === item.file ? 1 : 0
+                              }
+                              count={1}
+                              onChange={() => {
+                                changeReferenceDatabase(item);
+                              }}
+                            />
                           </Group>
-                          <Rating
-                            readOnly={item.type !== "success"}
-                            value={
-                              item.type === "success" && referenceDatabase === item.file ? 1 : 0
-                            }
-                            count={1}
-                            onChange={() => {
-                              changeReferenceDatabase(item);
-                            }}
-                          />
-                        </Group>
-                      }
-                      stats={[
-                        {
-                          label: t("Databases.Card.Games"),
-                          value: item.type !== "error" ? formatNumber(item.game_count) : "???",
-                        },
-                        {
-                          label: t("Databases.Card.Storage"),
-                          value:
-                            item.type !== "error" ? formatBytes(item.storage_size ?? 0) : "???",
-                        },
-                      ]}
-                    />
-                  ))}
-              </SimpleGrid>
-            </ScrollArea>
-            {!isLoading && filteredDatabases.length === 0 && (
+                        }
+                        stats={[
+                          {
+                            label: t("Databases.Card.Games"),
+                            value: item.type !== "error" ? formatNumber(item.game_count) : "???",
+                          },
+                          {
+                            label: t("Databases.Card.Storage"),
+                            value:
+                              item.type !== "error" ? formatBytes(item.storage_size ?? 0) : "???",
+                          },
+                        ]}
+                      />
+                    ))}
+                </SimpleGrid>
+              </ScrollArea>
+              {!isLoading && filteredDatabases.length === 0 && (
+                <Center h="100%">
+                  <Stack align="center" gap="sm">
+                    <ThemeIcon size={64} radius="100%" variant="light" color="gray">
+                      <IconDatabase size={32} />
+                    </ThemeIcon>
+                    <Text c="dimmed" fw={500} ta="center">
+                      {hasSearch ? t("Common.NoResults") : t("Databases.Empty.NoInstalled")}
+                    </Text>
+                    {!hasSearch && (
+                      <Text c="dimmed" size="sm" ta="center">
+                        {t("Databases.Empty.AddHint")}
+                      </Text>
+                    )}
+                  </Stack>
+                </Center>
+              )}
+            </Stack>
+          </Paper>
+
+          {selectedDatabase === null ? (
+            <Paper withBorder style={{ borderWidth: 2 }} p="md" h="100%">
               <Center h="100%">
                 <Stack align="center" gap="sm">
-                  <ThemeIcon size={64} radius="100%" variant="light" color="gray">
-                    <IconDatabase size={32} />
+                  <ThemeIcon size={80} radius="100%" variant="light" color="gray">
+                    <IconDatabase size={40} />
                   </ThemeIcon>
-                  <Text c="dimmed" fw={500} ta="center">
-                    {hasSearch ? t("Common.NoResults") : t("Databases.Empty.NoInstalled")}
+                  <Text c="dimmed" fw={500} size="lg">
+                    {t("Databases.NoSelection")}
                   </Text>
-                  {!hasSearch && (
-                    <Text c="dimmed" size="sm" ta="center">
-                      {t("Databases.Empty.AddHint")}
-                    </Text>
-                  )}
                 </Stack>
               </Center>
-            )}
-          </Stack>
-        </Paper>
-
-        {selectedDatabase === null ? (
-          <Paper withBorder style={{ borderWidth: 2 }} p="md" h="100%">
-            <Center h="100%">
-              <Stack align="center" gap="sm">
-                <ThemeIcon size={80} radius="100%" variant="light" color="gray">
-                  <IconDatabase size={40} />
-                </ThemeIcon>
-                <Text c="dimmed" fw={500} size="lg">
-                  {t("Databases.NoSelection")}
-                </Text>
-              </Stack>
-            </Center>
-          </Paper>
-        ) : (
-          <Paper withBorder style={{ borderWidth: 2 }} p="md" h="100%">
-            <ScrollArea h="100%" offsetScrollbars>
-              <Stack>
-                {selectedDatabase.type === "error" ? (
-                  <>
-                    <Text fz="lg" fw="bold">
-                      {t("Databases.LoadError.Title")}
-                    </Text>
-
-                    <Text>
-                      <Text td="underline" span>
-                        {t("Common.Reason")}:
+            </Paper>
+          ) : (
+            <Paper withBorder style={{ borderWidth: 2 }} p="md" h="100%">
+              <ScrollArea h="100%" offsetScrollbars>
+                <Stack>
+                  {selectedDatabase.type === "error" ? (
+                    <>
+                      <Text fz="lg" fw="bold">
+                        {t("Databases.LoadError.Title")}
                       </Text>
-                      {` ${selectedDatabase.error}`}
-                    </Text>
 
-                    <Text>{t("Databases.LoadError.Description")}</Text>
-                  </>
-                ) : selectedDatabase.type === "legacy" ? (
-                  <>
-                    <Title order={3}>{selectedDatabase.title}</Title>
-                    <Alert color="yellow" title={t("Databases.Conversion.Required")}>
-                      {t("Databases.Conversion.Description")}
-                    </Alert>
-                    <Button
-                      disabled={conversionState.inProgress}
-                      onClick={async () => {
-                        const stem = selectedDatabase.file.replace(/\.[^.]+$/, "");
-                        let destFile = `${stem}.duckdb`;
-                        let suffix = 1;
-                        while (await exists(destFile)) {
-                          destFile = `${stem} (${suffix++}).duckdb`;
-                        }
-                        setConversionState((prev) => ({
-                          ...prev,
-                          inProgress: true,
-                          totalGames: 0,
-                          elapsedSeconds: 0,
-                          targetDatabasePath: destFile,
-                          targetDatabaseTitle: selectedDatabase.title,
-                          sourceFileName: null,
-                        }));
-                        try {
-                          unwrap(
-                            await commands.convertLegacyDatabase(selectedDatabase.file, destFile),
-                          );
-                          setReferenceDatabase((current) =>
-                            current === selectedDatabase.file ? destFile : current,
-                          );
-                          await mutate();
-                          setSelected(destFile);
-                        } catch {
-                        } finally {
-                          setConversionState((prev) => ({
-                            ...prev,
-                            inProgress: false,
-                            totalGames: 0,
-                            elapsedSeconds: 0,
-                            targetDatabasePath: null,
-                            targetDatabaseTitle: null,
-                            sourceFileName: null,
-                          }));
-                        }
-                      }}
-                    >
-                      {t("Databases.Conversion.Convert")}
-                    </Button>
-                  </>
-                ) : (
-                  <>
-                    <Divider variant="dashed" label={t("Common.GeneralSettings")} />
-                    <GeneralSettings
-                      key={selectedDatabase.filename}
-                      selectedDatabase={selectedDatabase}
-                      mutate={mutate}
-                    />
-                    <Checkbox
-                      label={t("Databases.Settings.ReferenceDatabase")}
-                      checked={isReference}
-                      onChange={() => {
-                        changeReferenceDatabase(selectedDatabase);
-                      }}
-                    />
+                      <Text>
+                        <Text td="underline" span>
+                          {t("Common.Reason")}:
+                        </Text>
+                        {` ${selectedDatabase.error}`}
+                      </Text>
 
-                    <Divider variant="dashed" label={t("Common.Data")} />
-                    <Group grow>
-                      <Stack gap={0} justify="center" ta="center">
-                        <Text size="md" tt="uppercase" fw="bold" c="dimmed">
-                          {t("Databases.Card.Games")}
-                        </Text>
-                        <Text fw={700} size="lg">
-                          {formatNumber(selectedDatabase.game_count)}
-                        </Text>
-                      </Stack>
-                      <Stack gap={0} justify="center" ta="center">
-                        <Text size="md" tt="uppercase" fw="bold" c="dimmed">
-                          {t("Databases.Card.Players")}
-                        </Text>
-                        <Text fw={700} size="lg">
-                          {formatNumber(selectedDatabase.player_count)}
-                        </Text>
-                      </Stack>
-                      <Stack gap={0} justify="center" ta="center">
-                        <Text size="md" tt="uppercase" fw="bold" c="dimmed">
-                          {t("Databases.Settings.Events")}
-                        </Text>
-                        <Text fw={700} size="lg">
-                          {formatNumber(selectedDatabase.event_count)}
-                        </Text>
-                      </Stack>
-                    </Group>
-
-                    <div>
-                      {selectedDatabase.type === "success" && (
-                        <Button
-                          component={Link}
-                          to={`/databases/${selectedDatabase.title}`}
-                          onClick={() => setActiveDatabase(selectedDatabase)}
-                          fullWidth
-                          variant="default"
-                          size="lg"
-                          rightSection={<IconArrowRight size="1rem" />}
-                        >
-                          {t("Databases.Settings.Explore")}
-                        </Button>
-                      )}
-                    </div>
-                  </>
-                )}
-
-                <Divider variant="dashed" label={t("Databases.Settings.AdvancedTools")} />
-
-                {selectedDatabase.type === "success" && (
-                  <AdvancedSettings selectedDatabase={selectedDatabase} reload={mutate} />
-                )}
-
-                <Divider variant="dashed" label={t("Databases.Settings.Actions")} />
-                <Group justify="space-between">
-                  {selectedDatabase.type === "success" && (
-                    <Group>
+                      <Text>{t("Databases.LoadError.Description")}</Text>
+                    </>
+                  ) : selectedDatabase.type === "legacy" ? (
+                    <>
+                      <Title order={3}>{selectedDatabase.title}</Title>
+                      <Alert color="yellow" title={t("Databases.Conversion.Required")}>
+                        {t("Databases.Conversion.Description")}
+                      </Alert>
                       <Button
-                        variant="default"
-                        rightSection={<IconPlus size="1rem" />}
+                        disabled={conversionState.inProgress}
                         onClick={async () => {
-                          const selected = await openDialog({
-                            multiple: true,
-                            filters: [{ name: "PGN", extensions: ["pgn", "pgn.zst"] }],
-                          });
-                          if (!selected) return;
-
-                          const files = Array.isArray(selected) ? selected : [selected];
-                          if (files.length === 0) return;
-
-                          const firstFileName = await basename(files[0]);
-                          const sourceFileName =
-                            files.length > 1
-                              ? `${firstFileName} (+${files.length - 1})`
-                              : firstFileName;
+                          const stem = selectedDatabase.file.replace(/\.[^.]+$/, "");
+                          let destFile = `${stem}.duckdb`;
+                          let suffix = 1;
+                          while (await exists(destFile)) {
+                            destFile = `${stem} (${suffix++}).duckdb`;
+                          }
                           setConversionState((prev) => ({
                             ...prev,
                             inProgress: true,
-                            targetDatabasePath: selectedDatabase.file,
+                            totalGames: 0,
+                            elapsedSeconds: 0,
+                            targetDatabasePath: destFile,
                             targetDatabaseTitle: selectedDatabase.title,
-                            sourceFileName,
+                            sourceFileName: null,
                           }));
                           try {
-                            await commands.convertPgn(files, selectedDatabase.file, null, "", null);
-                            mutate();
+                            unwrap(
+                              await commands.convertLegacyDatabase(selectedDatabase.file, destFile),
+                            );
+                            setReferenceDatabase((current) =>
+                              current === selectedDatabase.file ? destFile : current,
+                            );
+                            await mutate();
+                            setSelected(destFile);
+                          } catch {
                           } finally {
                             setConversionState((prev) => ({
                               ...prev,
@@ -483,41 +369,158 @@ export default function DatabasesPage() {
                           }
                         }}
                       >
-                        {t("Databases.Settings.AddGames")}
+                        {t("Databases.Conversion.Convert")}
                       </Button>
-                      <Button
-                        rightSection={<IconArrowRight size="1rem" />}
-                        variant="default"
-                        loading={exportLoading}
-                        onClick={async () => {
-                          const destFile = await save({
-                            filters: [{ name: "PGN", extensions: ["pgn"] }],
-                          });
-                          if (!destFile) return;
-                          setExportLoading(true);
-                          try {
-                            unwrap(await commands.exportToPgn(selectedDatabase.file, destFile));
-                          } finally {
-                            setExportLoading(false);
-                          }
+                    </>
+                  ) : (
+                    <>
+                      <Divider variant="dashed" label={t("Common.GeneralSettings")} />
+                      <GeneralSettings
+                        key={selectedDatabase.filename}
+                        selectedDatabase={selectedDatabase}
+                        mutate={mutate}
+                      />
+                      <Checkbox
+                        label={t("Databases.Settings.ReferenceDatabase")}
+                        checked={isReference}
+                        onChange={() => {
+                          changeReferenceDatabase(selectedDatabase);
                         }}
-                      >
-                        {t("Databases.Settings.ExportPGN")}
-                      </Button>
-                    </Group>
+                      />
+
+                      <Divider variant="dashed" label={t("Common.Data")} />
+                      <Group grow>
+                        <Stack gap={0} justify="center" ta="center">
+                          <Text size="md" tt="uppercase" fw="bold" c="dimmed">
+                            {t("Databases.Card.Games")}
+                          </Text>
+                          <Text fw={700} size="lg">
+                            {formatNumber(selectedDatabase.game_count)}
+                          </Text>
+                        </Stack>
+                        <Stack gap={0} justify="center" ta="center">
+                          <Text size="md" tt="uppercase" fw="bold" c="dimmed">
+                            {t("Databases.Card.Players")}
+                          </Text>
+                          <Text fw={700} size="lg">
+                            {formatNumber(selectedDatabase.player_count)}
+                          </Text>
+                        </Stack>
+                        <Stack gap={0} justify="center" ta="center">
+                          <Text size="md" tt="uppercase" fw="bold" c="dimmed">
+                            {t("Databases.Settings.Events")}
+                          </Text>
+                          <Text fw={700} size="lg">
+                            {formatNumber(selectedDatabase.event_count)}
+                          </Text>
+                        </Stack>
+                      </Group>
+
+                      <div>
+                        {selectedDatabase.type === "success" && (
+                          <Button
+                            component={Link}
+                            to={`/databases/${selectedDatabase.title}`}
+                            onClick={() => setActiveDatabase(selectedDatabase)}
+                            fullWidth
+                            variant="default"
+                            size="lg"
+                            rightSection={<IconArrowRight size="1rem" />}
+                          >
+                            {t("Databases.Settings.Explore")}
+                          </Button>
+                        )}
+                      </div>
+                    </>
                   )}
-                  <Button
-                    onClick={() => toggleDeleteModal()}
-                    color="red"
-                    disabled={conversionState.inProgress}
-                  >
-                    {t("Common.Delete")}
-                  </Button>
-                </Group>
-              </Stack>
-            </ScrollArea>
-          </Paper>
-        )}
+
+                  <Divider variant="dashed" label={t("Databases.Settings.AdvancedTools")} />
+
+                  {selectedDatabase.type === "success" && (
+                    <AdvancedSettings selectedDatabase={selectedDatabase} reload={mutate} />
+                  )}
+
+                  <Divider variant="dashed" label={t("Databases.Settings.Actions")} />
+                  <Group justify="space-between">
+                    {selectedDatabase.type === "success" && (
+                      <Group>
+                        <Button
+                          variant="default"
+                          rightSection={<IconPlus size="1rem" />}
+                          onClick={async () => {
+                            const selected = await openDialog({
+                              multiple: true,
+                              filters: [{ name: "PGN", extensions: ["pgn", "pgn.zst"] }],
+                            });
+                            if (!selected) return;
+
+                            const files = Array.isArray(selected) ? selected : [selected];
+                            if (files.length === 0) return;
+
+                            const firstFileName = await basename(files[0]);
+                            const sourceFileName =
+                              files.length > 1
+                                ? `${firstFileName} (+${files.length - 1})`
+                                : firstFileName;
+                            setConversionState((prev) => ({
+                              ...prev,
+                              inProgress: true,
+                              targetDatabasePath: selectedDatabase.file,
+                              targetDatabaseTitle: selectedDatabase.title,
+                              sourceFileName,
+                            }));
+                            try {
+                              await commands.convertPgn(files, selectedDatabase.file, null, "", null);
+                              mutate();
+                            } finally {
+                              setConversionState((prev) => ({
+                                ...prev,
+                                inProgress: false,
+                                totalGames: 0,
+                                elapsedSeconds: 0,
+                                targetDatabasePath: null,
+                                targetDatabaseTitle: null,
+                                sourceFileName: null,
+                              }));
+                            }
+                          }}
+                        >
+                          {t("Databases.Settings.AddGames")}
+                        </Button>
+                        <Button
+                          rightSection={<IconArrowRight size="1rem" />}
+                          variant="default"
+                          loading={exportLoading}
+                          onClick={async () => {
+                            const destFile = await save({
+                              filters: [{ name: "PGN", extensions: ["pgn"] }],
+                            });
+                            if (!destFile) return;
+                            setExportLoading(true);
+                            try {
+                              unwrap(await commands.exportToPgn(selectedDatabase.file, destFile));
+                            } finally {
+                              setExportLoading(false);
+                            }
+                          }}
+                        >
+                          {t("Databases.Settings.ExportPGN")}
+                        </Button>
+                      </Group>
+                    )}
+                    <Button
+                      onClick={() => toggleDeleteModal()}
+                      color="red"
+                      disabled={conversionState.inProgress}
+                    >
+                      {t("Common.Delete")}
+                    </Button>
+                  </Group>
+                </Stack>
+              </ScrollArea>
+            </Paper>
+          )}
+        </ResizableSplit>
       </Group>
     </Stack>
   );

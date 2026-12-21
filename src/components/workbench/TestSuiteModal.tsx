@@ -6,6 +6,7 @@ import {
   Modal,
   NumberInput,
   ScrollArea,
+  Select,
   Stack,
   Table,
   Text,
@@ -19,6 +20,8 @@ import type { EngineOption } from "@/bindings";
 import { enginesAtom } from "@/state/atoms";
 import type { LocalEngine } from "@/utils/engines";
 import { isEpdHit, parseEpd } from "@/utils/epd";
+import { engineCanPlayVariant } from "@/utils/engineCapabilities";
+import { type VariantKey, rulesFromVariant, variantInfo, VARIANTS } from "@/utils/variants";
 
 const IS_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -50,6 +53,7 @@ export function TestSuiteModal({
 
   const [epdText, setEpdText] = useState(SAMPLE_EPD);
   const [movetimeMs, setMovetimeMs] = useState(1000);
+  const [variant, setVariant] = useState<VariantKey>("standard");
   const [running, setRunning] = useState(false);
   const [results, setResults] = useState<TestResultRow[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -58,16 +62,26 @@ export function TestSuiteModal({
 
   const handleRun = async () => {
     if (!IS_TAURI || !localEngine) return;
+    if (!(await engineCanPlayVariant(localEngine, variant))) {
+      setError(
+        `${localEngine.name} does not advertise support for ${variantInfo(variant).label}.`,
+      );
+      return;
+    }
     setRunning(true);
     setError(null);
     const out: TestResultRow[] = [];
     try {
-      const options: EngineOption[] = (localEngine.settings ?? [])
-        .filter((s) => s.name !== "MultiPV")
-        .map((s) => ({
-          name: s.name,
-          value: s.value?.toString() ?? "",
-        }));
+      const rules = rulesFromVariant(variant);
+      const options: EngineOption[] = [
+        ...(localEngine.settings ?? [])
+          .filter((s) => s.name !== "MultiPV" && s.name.toLowerCase() !== "uci_variant")
+          .map((s) => ({
+            name: s.name,
+            value: s.value?.toString() ?? "",
+          })),
+        ...(rules === "chess" ? [] : [{ name: "UCI_Variant", value: rules }]),
+      ];
 
       for (const entry of entries) {
         const res = await invoke<{ moves: { san: string }[] }>("analyze_all_moves", {
@@ -144,6 +158,14 @@ export function TestSuiteModal({
         />
 
         <Group align="flex-end" gap="sm">
+          <Select
+            size="xs"
+            label="Variant"
+            data={VARIANTS.map((item) => ({ value: item.key, label: item.label }))}
+            value={variant}
+            onChange={(v) => setVariant((v as VariantKey | null) ?? "standard")}
+            w={220}
+          />
           <NumberInput
             size="xs"
             label="Time per position (ms)"

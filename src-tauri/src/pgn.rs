@@ -72,11 +72,7 @@ impl PgnParser {
 
         let mut line = String::new();
         loop {
-            let res = self.reader.read_line(&mut line);
-            if res.is_err() {
-                continue;
-            }
-            let bytes = res.unwrap();
+            let bytes = self.reader.read_line(&mut line)?;
             skipped += bytes;
             if bytes == 0 {
                 break;
@@ -109,11 +105,7 @@ impl PgnParser {
         let mut in_comment = false;
         self.game.clear();
         loop {
-            let res = self.reader.read_line(&mut self.line);
-            if res.is_err() {
-                continue;
-            }
-            let bytes = res.unwrap();
+            let bytes = self.reader.read_line(&mut self.line)?;
             if bytes == 0 {
                 break;
             }

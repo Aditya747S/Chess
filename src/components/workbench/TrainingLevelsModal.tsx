@@ -1,4 +1,5 @@
 import {
+  Alert,
   Button,
   Checkbox,
   Divider,
@@ -14,7 +15,9 @@ import {
 import { useAtom, useAtomValue } from "jotai";
 import { useEffect, useMemo, useState } from "react";
 import { enginesAtom, flipBoardAfterMoveAtom } from "@/state/atoms";
+import { engineCanPlayVariant } from "@/utils/engineCapabilities";
 import type { LocalEngine } from "@/utils/engines";
+import { type VariantKey, variantInfo, VARIANTS } from "@/utils/variants";
 
 export type TrainingLevelMode = "sparring" | "friend" | "handicap";
 export type TrainingSide = "white" | "black" | "random";
@@ -220,6 +223,7 @@ export function TrainingLevelsModal({
     side: TrainingSide;
     opponentType: TrainingOpponentType;
     engine: LocalEngine | null;
+    variant: VariantKey;
   }) => void;
 }) {
   const engines = useAtomValue(enginesAtom);
@@ -236,6 +240,8 @@ export function TrainingLevelsModal({
   const [side, setSide] = useState<TrainingSide>("white");
   const [opponentType, setOpponentType] = useState<TrainingOpponentType>("engine");
   const [engineId, setEngineId] = useState<string | null>(null);
+  const [variant, setVariant] = useState<VariantKey>("standard");
+  const [variantSupport, setVariantSupport] = useState<boolean | null>(null);
 
   useEffect(() => {
     setMode(initialMode);
@@ -249,6 +255,30 @@ export function TrainingLevelsModal({
   }, [opened, engineId, localEngines]);
 
   const selectedEngine = localEngines.find((e) => e.id === engineId) ?? null;
+
+  const variantNeedsEngine = variantInfo(variant).engine === "variant";
+  // Ask the engine itself (its advertised UCI_Variant list), so engines added
+  // through the GUI work without any hardcoded per-engine table.
+  useEffect(() => {
+    const engine = localEngines.find((e) => e.id === engineId) ?? null;
+    if (!opened || opponentType !== "engine" || !engine || !variantNeedsEngine) {
+      setVariantSupport(null);
+      return;
+    }
+    let cancelled = false;
+    setVariantSupport(null);
+    void engineCanPlayVariant(engine, variant).then((supported) => {
+      if (!cancelled) setVariantSupport(supported);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [opened, opponentType, engineId, variant, variantNeedsEngine, localEngines]);
+
+  const variantChecking =
+    variantNeedsEngine && opponentType === "engine" && !!selectedEngine && variantSupport === null;
+  const variantUnsupported =
+    variantNeedsEngine && opponentType === "engine" && !!selectedEngine && variantSupport === false;
 
   const whiteHandicapOption =
     MATERIAL_HANDICAPS.find((p) => p.value === whiteHandicap) ?? MATERIAL_HANDICAPS[0];
@@ -270,7 +300,9 @@ export function TrainingLevelsModal({
   const info = MODE_LABELS[mode];
 
   const resolvedOddsFen =
-    mode === "handicap" ? buildCombinedHandicapFen(whiteHandicap, blackHandicap) : undefined;
+    mode === "handicap" && variant === "standard"
+      ? buildCombinedHandicapFen(whiteHandicap, blackHandicap)
+      : undefined;
 
   const hasAnyHandicap = whiteHandicap !== "none" || blackHandicap !== "none";
   const handicapSummary =
@@ -322,6 +354,20 @@ export function TrainingLevelsModal({
           style={{ background: "var(--ui-surface-subtle)" }}
         >
           <Stack gap="md">
+            <Stack gap={4}>
+              <Select
+                label="Variant"
+                size="xs"
+                radius="xs"
+                data={VARIANTS.map((v) => ({ value: v.key, label: v.label }))}
+                value={variant}
+                onChange={(value) => setVariant((value as VariantKey | null) ?? "standard")}
+                allowDeselect={false}
+              />
+              <Text size="11px" c="dimmed">
+                {variantInfo(variant).summary}
+              </Text>
+            </Stack>
             <Group grow align="flex-end" gap="sm">
               <Stack gap={4}>
                 <Text size="xs" fw={600}>
@@ -378,6 +424,26 @@ export function TrainingLevelsModal({
                   </Text>
                 )}
 
+                {variantChecking && (
+                  <Text size="11px" c="dimmed" mt={-6}>
+                    Checking {selectedEngine?.name} for {variantInfo(variant).label} support…
+                  </Text>
+                )}
+
+                {variantUnsupported && (
+                  <Alert
+                    color="red"
+                    variant="light"
+                    title="Engine does not support this variant"
+                    p="xs"
+                  >
+                    <Text size="xs">
+                      {selectedEngine?.name ?? "The selected engine"} cannot play{" "}
+                      {variantInfo(variant).label}. Pick another variant or engine.
+                    </Text>
+                  </Alert>
+                )}
+
                 <Divider color="var(--ui-border-subtle)" />
 
                 <Stack gap={6}>
@@ -429,7 +495,13 @@ export function TrainingLevelsModal({
               />
             )}
 
-            {mode === "handicap" && (
+            {mode === "handicap" && variant !== "standard" && (
+              <Text size="11px" c="dimmed">
+                Material odds are only available in Standard chess.
+              </Text>
+            )}
+
+            {mode === "handicap" && variant === "standard" && (
               <>
                 <Divider color="var(--ui-border-subtle)" />
                 <Stack gap={6}>
@@ -469,6 +541,7 @@ export function TrainingLevelsModal({
           <Button
             size="xs"
             radius="xs"
+            disabled={variantChecking || variantUnsupported}
             onClick={() => {
               const strengthSuffix = opponentType === "engine" ? ` (${elo})` : " (Human)";
               onStart({
@@ -479,10 +552,11 @@ export function TrainingLevelsModal({
                 side,
                 opponentType,
                 engine: opponentType === "engine" ? selectedEngine : null,
+                variant,
                 label:
-                  mode === "handicap" && hasAnyHandicap
+                  mode === "handicap" && variant === "standard" && hasAnyHandicap
                     ? `${info.title}: W(${whiteHandicapOption.label}) / B(${blackHandicapOption.label})${strengthSuffix}`
-                    : `${info.title}${strengthSuffix}`,
+                    : `${info.title}${variant === "standard" ? "" : ` (${variantInfo(variant).shortLabel})`}${strengthSuffix}`,
               });
               onClose();
             }}

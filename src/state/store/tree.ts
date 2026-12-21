@@ -599,8 +599,11 @@ function makeMove({
     clock?: number;
     sound?: boolean;
 }) {
-    const mainLine = Array.from(treeIteratorMainLine(state.root));
-    const position = last ? mainLine[mainLine.length - 1].position : state.position;
+    let position = state.position;
+    if (last) {
+        const mainLine = Array.from(treeIteratorMainLine(state.root));
+        position = mainLine[mainLine.length - 1].position;
+    }
     const moveNode = getNodeAtPath(state.root, position);
     if (!moveNode) return;
     const [pos] = positionFromFen(moveNode.fen, state.headers.variant);

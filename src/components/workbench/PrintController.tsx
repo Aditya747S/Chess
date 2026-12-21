@@ -1,4 +1,5 @@
 import { Button, Group, Modal } from "@mantine/core";
+import { invoke } from "@tauri-apps/api/core";
 import { useContext, useEffect, useState } from "react";
 import { useStore } from "zustand";
 import { useAtomValue } from "jotai";
@@ -7,6 +8,18 @@ import { is3dAtom, pieceSetAtom } from "@/state/atoms";
 import { getPGN } from "@/utils/chess";
 import { normalizePieceSet } from "@/utils/boardAssets";
 import { escapeHtml, type PrintDocumentKind } from "@/utils/print";
+
+const IS_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+// In the Tauri webview use the native print command so the OS print dialog opens
+// (window.print() is not wired to it on every platform, e.g. macOS).
+function printDocument() {
+  if (IS_TAURI) {
+    invoke("plugin:webview|print").catch(() => window.print());
+  } else {
+    window.print();
+  }
+}
 
 export default function PrintController() {
   const store = useContext(TreeStateContext);
@@ -87,7 +100,7 @@ export default function PrintController() {
     {document && <>
       <link rel="stylesheet" href={`/pieces${is3d ? "-3d" : ""}/${pieceSet}.css`} />
       <Group justify="flex-end" mb="sm" className="print-controls">
-        <Button onClick={() => window.print()} leftSection={<span aria-hidden="true">⎙</span>}>Print / Save as PDF</Button>
+        <Button onClick={printDocument} leftSection={<span aria-hidden="true">⎙</span>}>Print / Save as PDF</Button>
       </Group>
       <div id="print-document" className="print-paper" dangerouslySetInnerHTML={{ __html: document.body }} />
     </>}

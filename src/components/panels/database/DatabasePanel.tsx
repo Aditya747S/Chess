@@ -24,6 +24,7 @@ import { getDatabases, type Opening, query_games, searchPosition } from "@/utils
 import { formatNumber } from "@/utils/format";
 import { convertToNormalized, getLichessGames, getMasterGames } from "@/utils/lichess/api";
 import type { LichessGamesOptions, MasterGamesOptions } from "@/utils/lichess/explorer";
+import { variantKey } from "@/utils/variants";
 import type { GameQuery } from "@/bindings";
 import DatabaseLoader from "./DatabaseLoader";
 import GamesTable from "./GamesTable";
@@ -41,6 +42,7 @@ type DBType =
       options: LichessGamesOptions;
       fen: string;
       token: string;
+      variant: NonNullable<LichessGamesOptions["variant"]>;
     }
   | {
       type: "lch_master";
@@ -53,14 +55,26 @@ export type LocalOptions = Omit<GameQuery, "options"> & {
   path: string | null;
 };
 
+const EXPLORER_VARIANT: Record<string, NonNullable<LichessGamesOptions["variant"]>> = {
+  standard: "standard",
+  chess960: "chess960",
+  antichess: "antichess",
+  atomic: "atomic",
+  crazyhouse: "crazyhouse",
+  horde: "horde",
+  kingOfTheHill: "kingOfTheHill",
+  racingKings: "racingKings",
+  threeCheck: "threeCheck",
+};
+
 function sortOpenings(openings: Opening[]) {
   return openings.sort((a, b) => b.total - a.total);
 }
 
 async function fetchOpening(db: DBType, tab: string) {
   return match(db)
-    .with({ type: "lch_all" }, async ({ fen, options, token }) => {
-      const data = await getLichessGames(fen, options, token);
+    .with({ type: "lch_all" }, async ({ fen, options, token, variant }) => {
+      const data = await getLichessGames(fen, { ...options, variant }, token);
       return {
         openings: data.moves.map((move) => ({
           move: move.san,
@@ -101,6 +115,7 @@ function DatabasePanel() {
 
   const store = useContext(TreeStateContext)!;
   const fen = useStore(store, (s) => s.currentNode().fen);
+  const variant = useStore(store, (s) => s.headers.variant);
   const referenceDatabase = useAtomValue(referenceDbAtom);
   const setReferenceDatabase = useSetAtom(storedReferenceDbAtom);
   const sessions = useAtomValue(sessionsAtom);
@@ -163,6 +178,7 @@ function DatabasePanel() {
       options: lichessOptions,
       fen: debouncedFen,
       token: explorerToken ?? "",
+      variant: EXPLORER_VARIANT[variantKey(variant)] ?? "standard",
     }))
     .with("lch_master", (v) => ({
       type: v,

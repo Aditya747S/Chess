@@ -1,4 +1,4 @@
-use std::{fmt::Display, path::PathBuf, process::Stdio};
+use std::{collections::VecDeque, fmt::Display, path::PathBuf, process::Stdio};
 
 use log::error;
 use serde::Serialize;
@@ -11,7 +11,7 @@ use vampirc_uci::UciMessage;
 
 use crate::error::Error;
 
-use super::{normalize_uci_moves_for_fen, types::GoMode};
+use super::{engine_move_to_uci, normalize_uci_moves_for_fen, parse_uci_line, types::GoMode};
 
 #[cfg(target_os = "windows")]
 pub const CREATE_NO_WINDOW: u32 = 0x08000000;
@@ -25,12 +25,15 @@ pub enum EngineLog {
 
 pub type EngineReader = Lines<BufReader<ChildStdout>>;
 
+// Engine output is unbounded during long analyses, so logs keep only the tail.
+const MAX_LOG_LINES: usize = 5_000;
+
 pub struct BaseEngine {
     pub stdin: ChildStdin,
     pub reader: Option<EngineReader>,
     #[allow(dead_code)]
     child: Child,
-    logs: Vec<EngineLog>,
+    logs: VecDeque<EngineLog>,
 }
 
 impl BaseEngine {
@@ -64,7 +67,7 @@ impl BaseEngine {
             stdin,
             reader: Some(reader),
             child,
-            logs: Vec::new(),
+            logs: VecDeque::new(),
         })
     }
 
@@ -77,15 +80,22 @@ impl BaseEngine {
     }
 
     pub fn get_logs(&self) -> Vec<EngineLog> {
-        self.logs.clone()
+        self.logs.iter().cloned().collect()
+    }
+
+    fn push_log(&mut self, entry: EngineLog) {
+        if self.logs.len() == MAX_LOG_LINES {
+            self.logs.pop_front();
+        }
+        self.logs.push_back(entry);
     }
 
     fn log_gui(&mut self, cmd: &str) {
-        self.logs.push(EngineLog::Gui(format!("{}\n", cmd)));
+        self.push_log(EngineLog::Gui(format!("{}\n", cmd)));
     }
 
     pub fn log_engine(&mut self, line: &str) {
-        self.logs.push(EngineLog::Engine(line.to_string()));
+        self.push_log(EngineLog::Engine(line.to_string()));
     }
 
     pub async fn init_uci(&mut self) -> Result<(), Error> {
@@ -112,7 +122,7 @@ impl BaseEngine {
             let Some(line) = line else {
                 return Err(Error::EngineDisconnected);
             };
-            self.logs.push(EngineLog::Engine(line.clone()));
+            self.log_engine(&line);
             if line.starts_with(expected) {
                 return Ok(());
             }
@@ -159,7 +169,7 @@ impl BaseEngine {
         let reader = self.reader.as_mut().ok_or(Error::EngineDisconnected)?;
         let mut score_cp = None;
         while let Some(line) = reader.next_line().await? {
-            self.logs.push(EngineLog::Engine(line.clone()));
+            self.log_engine(&line);
             let fields: Vec<&str> = line.split_whitespace().collect();
             if let Some(index) = fields.iter().position(|field| *field == "score") {
                 if let Some(kind) = fields.get(index + 1) {
@@ -171,8 +181,8 @@ impl BaseEngine {
                     }
                 }
             }
-            if let UciMessage::BestMove { best_move, .. } = vampirc_uci::parse_one(&line) {
-                return Ok((best_move.to_string(), score_cp));
+            if let UciMessage::BestMove { best_move, .. } = parse_uci_line(&line) {
+                return Ok((engine_move_to_uci(best_move), score_cp));
             }
         }
         Err(Error::EngineDisconnected)

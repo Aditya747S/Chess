@@ -6,6 +6,25 @@
   aspect-ratio: 1;
 }
 
+/* Racing Kings finish line: tint the goal rank like Lichess does. */
+.variantGoalBand {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 12.5%;
+  z-index: 2;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--mantine-primary-color-5) 14%, transparent);
+}
+
+.variantGoalBand[data-edge="top"] {
+  top: 0;
+}
+
+.variantGoalBand[data-edge="bottom"] {
+  bottom: 0;
+}
+
 /* In 3D mode, aspect ratio is controlled by padding-bottom in Chessground */
 .chessboard:global(.is3d) {
   aspect-ratio: auto;

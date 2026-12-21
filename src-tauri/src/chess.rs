@@ -9,6 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use dashmap::DashMap;
 use derivative::Derivative;
 use governor::{Quota, RateLimiter};
 use log::{info, warn};
@@ -20,7 +21,7 @@ use shakmaty::{
 };
 use specta::Type;
 use tauri_specta::Event;
-use tokio::sync::Mutex;
+use tokio::sync::{watch, Mutex};
 use vampirc_uci::{
     parse_one,
     uci::{Score, ScoreValue},
@@ -30,8 +31,9 @@ use vampirc_uci::{
 use crate::{
     db::{is_position_in_db, GameQuery, PositionQueryJs},
     engine::{
-        parse_fen_to_position, parse_game_position_and_apply_moves, variant_from_options,
-        BaseEngine, EngineLog, EngineOption, EngineReader, GamePosition, GoMode,
+        engine_move_to_uci, parse_fen_to_position, parse_game_position_and_apply_moves,
+        parse_uci_line, variant_from_options, BaseEngine, EngineLog, EngineOption, EngineReader,
+        GamePosition, GoMode,
     },
     error::Error,
     progress::update_progress,
@@ -49,6 +51,16 @@ pub struct EngineProcess {
     running: bool,
     real_multipv: u16,
     start: Instant,
+    /// Set while a game owns the process, so analysis leaves the UCI stream alone.
+    game_owner: Option<String>,
+    best_move_tx: watch::Sender<Option<EngineBestMove>>,
+    last_score_cp: Option<i32>,
+}
+
+#[derive(Clone, Debug)]
+pub struct EngineBestMove {
+    pub uci: String,
+    pub score_cp: Option<i32>,
 }
 
 impl EngineProcess {
@@ -56,6 +68,7 @@ impl EngineProcess {
         let mut base = BaseEngine::spawn(path).await?;
         base.init_uci().await?;
         let reader = base.take_reader().ok_or(Error::EngineDisconnected)?;
+        let (best_move_tx, _) = watch::channel(None);
 
         Ok((
             Self {
@@ -69,6 +82,9 @@ impl EngineProcess {
                 go_mode: GoMode::Infinite,
                 running: false,
                 start: Instant::now(),
+                game_owner: None,
+                best_move_tx,
+                last_score_cp: None,
             },
             reader,
         ))
@@ -153,6 +169,7 @@ impl EngineProcess {
 
     async fn go(&mut self, mode: &GoMode) -> Result<(), Error> {
         self.go_mode = mode.clone();
+        self.last_score_cp = None;
         self.base.go(mode).await?;
         self.running = true;
         self.start = Instant::now();
@@ -173,6 +190,50 @@ impl EngineProcess {
 
     pub fn kill_sync(&mut self) {
         self.base.kill_sync();
+    }
+
+    pub(crate) fn get_logs(&self) -> Vec<EngineLog> {
+        self.base.get_logs()
+    }
+
+    /// Claim the process for a game and stop whatever analysis was running.
+    /// Returns a receiver for the engine's acknowledgement and whether a search was active.
+    pub(crate) async fn game_begin(
+        &mut self,
+        game_id: &str,
+    ) -> Result<(watch::Receiver<Option<EngineBestMove>>, bool), Error> {
+        self.game_owner = Some(game_id.to_string());
+        let was_running = self.running;
+        let rx = self.best_move_tx.subscribe();
+        self.best_move_tx.send_replace(None);
+        if let Err(err) = self.stop().await {
+            self.game_owner = None;
+            return Err(err);
+        }
+        Ok((rx, was_running))
+    }
+
+    /// Start the game's search on the shared process.
+    pub(crate) async fn game_search(
+        &mut self,
+        options: EngineOptions,
+        go_mode: &GoMode,
+    ) -> Result<watch::Receiver<Option<EngineBestMove>>, Error> {
+        self.set_options(options).await?;
+        self.best_move_tx.send_replace(None);
+        self.go(go_mode).await?;
+        Ok(self.best_move_tx.subscribe())
+    }
+
+    /// Release the process back to analysis. Only the game that owns it may do this.
+    pub(crate) async fn game_finish(&mut self, game_id: &str) {
+        if self.game_owner.as_deref() != Some(game_id) {
+            return;
+        }
+        self.game_owner = None;
+        if self.running {
+            let _ = self.stop().await;
+        }
     }
 }
 
@@ -218,6 +279,19 @@ fn invert_score(score: Score) -> Score {
     }
 }
 
+fn score_to_cp(score: &Score) -> Option<i32> {
+    match &score.value {
+        ScoreValue::Cp(cp) => Some(*cp),
+        ScoreValue::Mate(mate) => Some(if *mate > 0 {
+            100_000
+        } else if *mate < 0 {
+            -100_000
+        } else {
+            0
+        }),
+    }
+}
+
 fn parse_uci_attrs(
     attrs: Vec<UciInfoAttribute>,
     fen: &Fen,
@@ -233,7 +307,7 @@ fn parse_uci_attrs(
         match a {
             UciInfoAttribute::Pv(m) => {
                 for mv in m {
-                    let uci: UciMove = mv.to_string().parse()?;
+                    let uci: UciMove = engine_move_to_uci(mv).parse()?;
                     let san = pos.uci_to_san_and_play(&uci)?;
                     best_moves.san_moves.push(san.to_string());
                     best_moves.uci_moves.push(uci.to_string());
@@ -289,7 +363,7 @@ pub async fn kill_engines(tab: String, state: tauri::State<'_, AppState>) -> Res
     for key in keys.clone() {
         if key.0.starts_with(&tab) {
             {
-                let process = state.engine_processes.get_mut(&key).unwrap();
+                let process = state.engine_processes.get(&key).unwrap();
                 let mut process = process.lock().await;
                 process.kill().await?;
             }
@@ -344,6 +418,253 @@ pub async fn get_engine_logs(
     }
 }
 
+pub(crate) async fn ensure_engine_process(
+    processes: &Arc<DashMap<(String, String), Arc<Mutex<EngineProcess>>>>,
+    app: &tauri::AppHandle,
+    tab: &str,
+    id: &str,
+    path: &str,
+) -> Result<Arc<Mutex<EngineProcess>>, Error> {
+    let key = (tab.to_string(), id.to_string());
+    if let Some(process) = processes.get(&key) {
+        return Ok(process.value().clone());
+    }
+
+    let (process, reader) = EngineProcess::new(PathBuf::from(path)).await?;
+    let process = Arc::new(Mutex::new(process));
+
+    match processes.entry(key) {
+        dashmap::mapref::entry::Entry::Occupied(existing) => Ok(existing.get().clone()),
+        dashmap::mapref::entry::Entry::Vacant(slot) => {
+            slot.insert(process.clone());
+            spawn_engine_reader(
+                app.clone(),
+                id.to_string(),
+                tab.to_string(),
+                process.clone(),
+                reader,
+                processes.clone(),
+            );
+            Ok(process)
+        }
+    }
+}
+
+/// Reads the engine's UCI stream for the whole life of the process. The game and
+/// the analysis panel share this one process, so all lines (and therefore logs,
+/// eval and coach suggestions) come from the same source.
+fn spawn_engine_reader(
+    app: tauri::AppHandle,
+    id: String,
+    tab: String,
+    process: Arc<Mutex<EngineProcess>>,
+    mut reader: EngineReader,
+    processes: Arc<DashMap<(String, String), Arc<Mutex<EngineProcess>>>>,
+) {
+    tokio::spawn(async move {
+        let lim = RateLimiter::direct(Quota::per_second(nonzero!(5u32)));
+        loop {
+            let line = match reader.next_line().await {
+                Ok(Some(line)) => line,
+                _ => break,
+            };
+            let mut proc = process.lock().await;
+            match parse_uci_line(&line) {
+                UciMessage::Info(attrs) => {
+                    let fen = match proc.options.fen.parse() {
+                        Ok(fen) => fen,
+                        Err(_) => {
+                            proc.base.log_engine(&line);
+                            continue;
+                        }
+                    };
+                    match parse_uci_attrs(
+                        attrs,
+                        &fen,
+                        &proc.options.moves,
+                        variant_from_options(&proc.options.extra_options),
+                    ) {
+                        Ok(best_moves) => {
+                            if best_moves.score.lower_bound == Some(true)
+                                || best_moves.score.upper_bound == Some(true)
+                            {
+                                proc.base.log_engine(&line);
+                                continue;
+                            }
+                            let multipv = best_moves.multipv;
+                            let cur_depth = best_moves.depth;
+                            let cur_nodes = best_moves.nodes;
+                            if multipv as usize == proc.best_moves.len() + 1 {
+                                proc.best_moves.push(best_moves);
+                                if multipv == proc.real_multipv {
+                                    if proc.best_moves.iter().all(|x| x.depth == cur_depth)
+                                        && cur_depth >= proc.last_depth
+                                    {
+                                        let progress = match proc.go_mode {
+                                            GoMode::Depth(depth) => {
+                                                (cur_depth as f64 / depth as f64) * 100.0
+                                            }
+                                            GoMode::Time(time) => {
+                                                (proc.start.elapsed().as_millis() as f64
+                                                    / time as f64)
+                                                    * 100.0
+                                            }
+                                            GoMode::Nodes(nodes) => {
+                                                (cur_nodes as f64 / nodes as f64) * 100.0
+                                            }
+                                            GoMode::PlayersTime(_) => 99.99,
+                                            GoMode::Infinite => 99.99,
+                                        };
+                                        proc.last_depth = cur_depth;
+                                        proc.last_score_cp = proc
+                                            .best_moves
+                                            .first()
+                                            .and_then(|m| score_to_cp(&m.score));
+                                        proc.last_best_moves = proc.best_moves.clone();
+                                        proc.last_progress = progress as f32;
+                                        if lim.check().is_ok() {
+                                            let payload = BestMovesPayload {
+                                                best_lines: proc.best_moves.clone(),
+                                                engine: id.clone(),
+                                                tab: tab.clone(),
+                                                fen: proc.options.fen.clone(),
+                                                moves: proc.options.moves.clone(),
+                                                progress,
+                                            };
+                                            if let Err(err) = payload.emit(&app) {
+                                                warn!("Failed to emit engine lines: {:?}", err);
+                                            }
+                                        }
+                                    }
+                                    proc.best_moves.clear();
+                                }
+                            }
+                        }
+                        Err(e) => match e {
+                            Error::NoMovesFound => {}
+                            _ => {
+                                warn!("Failed to parse info line: {}, error: {:?}", line, e);
+                            }
+                        },
+                    }
+                }
+                UciMessage::BestMove { best_move, .. } => {
+                    let payload = BestMovesPayload {
+                        best_lines: proc.last_best_moves.clone(),
+                        engine: id.clone(),
+                        tab: tab.clone(),
+                        fen: proc.options.fen.clone(),
+                        moves: proc.options.moves.clone(),
+                        progress: 100.0,
+                    };
+                    if let Err(err) = payload.emit(&app) {
+                        warn!("Failed to emit engine best move: {:?}", err);
+                    }
+                    proc.last_progress = 100.0;
+                    proc.running = false;
+                    proc.best_move_tx.send_replace(Some(EngineBestMove {
+                        uci: engine_move_to_uci(best_move),
+                        score_cp: proc.last_score_cp,
+                    }));
+                }
+                _ => {}
+            }
+            proc.base.log_engine(&line);
+        }
+
+        {
+            let mut proc = process.lock().await;
+            proc.running = false;
+            proc.best_move_tx.send_replace(Some(EngineBestMove {
+                uci: String::new(),
+                score_cp: None,
+            }));
+        }
+
+        let key = (tab, id);
+        let is_same = processes
+            .get(&key)
+            .map(|entry| Arc::ptr_eq(entry.value(), &process))
+            .unwrap_or(false);
+        if is_same {
+            processes.remove(&key);
+        }
+        info!("Engine process finished: tab: {}, engine: {}", key.0, key.1);
+    });
+}
+
+/// Spawns a throwaway engine process and plays a very short search on a
+/// variant position. Catches engines that advertise a variant but crash or
+/// reject its FEN/drop notation, without touching any game or analysis process.
+#[tauri::command]
+#[specta::specta]
+pub async fn probe_engine_variant(
+    engine: String,
+    fen: String,
+    uci_options: Vec<EngineOption>,
+    movetime_ms: Option<u32>,
+) -> Result<(), Error> {
+    let variant = variant_from_options(&uci_options);
+    // Validate the FEN locally first: no process is spawned for a bad input.
+    let position = GamePosition::parse_fen_with_variant(&fen, variant)?;
+    if position.legal_moves_len() == 0 {
+        return Ok(());
+    }
+
+    let mut proc = BaseEngine::spawn(PathBuf::from(&engine)).await?;
+    proc.init_uci().await?;
+
+    for option in &uci_options {
+        if option.name.eq_ignore_ascii_case("MultiPV") {
+            continue;
+        }
+        proc.set_option(&option.name, &option.value).await?;
+    }
+
+    let castling_mode = fen
+        .parse::<Fen>()
+        .map(|parsed| CastlingMode::detect(parsed.as_setup()))
+        .unwrap_or(CastlingMode::Standard);
+    if variant == Variant::Chess {
+        let _ = proc
+            .set_option(
+                "UCI_Chess960",
+                if castling_mode.is_chess960() {
+                    "true"
+                } else {
+                    "false"
+                },
+            )
+            .await;
+    }
+
+    proc.set_position(&fen, &[], variant).await?;
+    proc.send("isready").await?;
+    proc.wait_for("readyok").await?;
+
+    let movetime = movetime_ms.unwrap_or(150).clamp(50, 2_000);
+    proc.send(&format!("go movetime {movetime}")).await?;
+
+    let reader = proc.reader_mut().ok_or(Error::EngineDisconnected)?;
+    let wait_for_bestmove = async {
+        while let Some(line) = reader.next_line().await? {
+            if line.starts_with("bestmove") {
+                return Ok::<(), Error>(());
+            }
+        }
+        Err(Error::EngineDisconnected)
+    };
+    tokio::time::timeout(
+        Duration::from_millis(u64::from(movetime) + 5_000),
+        wait_for_bestmove,
+    )
+    .await
+    .map_err(|_| Error::EngineTimeout("variant dry run timed out".to_string()))??;
+
+    let _ = proc.stop().await;
+    Ok(())
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn get_best_moves(
@@ -355,139 +676,47 @@ pub async fn get_best_moves(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
 ) -> Result<Option<(f32, Vec<BestMoves>)>, Error> {
-    let path = PathBuf::from(&engine);
-
-    let key = (tab.clone(), id.clone());
-
     let variant = variant_from_options(&options.extra_options);
     let setup_validation =
         parse_game_position_and_apply_moves(&options.fen, &options.moves, variant);
     if let Err(e) = setup_validation {
         warn!("Invalid position for engine: {:?}", e);
-        if let Some(process) = state.engine_processes.get(&key) {
+        let process = state
+            .engine_processes
+            .get(&(tab.clone(), id.clone()))
+            .map(|process| process.value().clone());
+        if let Some(process) = process {
             process.lock().await.stop().await?;
         }
         return Ok(None);
     }
 
-    if state.engine_processes.contains_key(&key) {
-        {
-            let process = state.engine_processes.get_mut(&key).unwrap();
-            let mut process = process.lock().await;
-            if options == process.options && go_mode == process.go_mode && process.running {
-                return Ok(Some((
-                    process.last_progress,
-                    process.last_best_moves.clone(),
-                )));
-            }
-            process.stop().await?;
+    let process = ensure_engine_process(&state.engine_processes, &app, &tab, &id, &engine).await?;
+
+    {
+        let mut process = process.lock().await;
+        if process.game_owner.is_some() {
+            return Ok(None);
         }
-        // give time for engine to stop and process previous lines
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        {
-            let process = state.engine_processes.get_mut(&key).unwrap();
-            let mut process = process.lock().await;
-            process.set_options(options.clone()).await?;
-            process.go(&go_mode).await?;
+        if options == process.options && go_mode == process.go_mode && process.running {
+            return Ok(Some((
+                process.last_progress,
+                process.last_best_moves.clone(),
+            )));
         }
-        return Ok(None);
+        process.stop().await?;
     }
-
-    let (mut process, mut reader) = EngineProcess::new(path).await?;
-    process.set_options(options.clone()).await?;
-    process.go(&go_mode).await?;
-
-    let process = Arc::new(Mutex::new(process));
-
-    state.engine_processes.insert(key.clone(), process.clone());
-
-    let lim = RateLimiter::direct(Quota::per_second(nonzero!(5u32)));
-
-    while let Some(line) = reader.next_line().await? {
-        let mut proc = process.lock().await;
-        match parse_one(&line) {
-            UciMessage::Info(attrs) => {
-                match parse_uci_attrs(
-                    attrs,
-                    &proc.options.fen.parse()?,
-                    &proc.options.moves,
-                    variant_from_options(&proc.options.extra_options),
-                ) {
-                    Ok(best_moves) => {
-                        if best_moves.score.lower_bound == Some(true)
-                            || best_moves.score.upper_bound == Some(true)
-                        {
-                            continue;
-                        }
-                        let multipv = best_moves.multipv;
-                        let cur_depth = best_moves.depth;
-                        let cur_nodes = best_moves.nodes;
-                        if multipv as usize == proc.best_moves.len() + 1 {
-                            proc.best_moves.push(best_moves);
-                            if multipv == proc.real_multipv {
-                                if proc.best_moves.iter().all(|x| x.depth == cur_depth)
-                                    && cur_depth >= proc.last_depth
-                                {
-                                    let progress = match proc.go_mode {
-                                        GoMode::Depth(depth) => {
-                                            (cur_depth as f64 / depth as f64) * 100.0
-                                        }
-                                        GoMode::Time(time) => {
-                                            (proc.start.elapsed().as_millis() as f64 / time as f64)
-                                                * 100.0
-                                        }
-                                        GoMode::Nodes(nodes) => {
-                                            (cur_nodes as f64 / nodes as f64) * 100.0
-                                        }
-                                        GoMode::PlayersTime(_) => 99.99,
-                                        GoMode::Infinite => 99.99,
-                                    };
-                                    proc.last_depth = cur_depth;
-                                    proc.last_best_moves = proc.best_moves.clone();
-                                    proc.last_progress = progress as f32;
-                                    if lim.check().is_ok() {
-                                        BestMovesPayload {
-                                            best_lines: proc.best_moves.clone(),
-                                            engine: id.clone(),
-                                            tab: tab.clone(),
-                                            fen: proc.options.fen.clone(),
-                                            moves: proc.options.moves.clone(),
-                                            progress,
-                                        }
-                                        .emit(&app)?;
-                                    }
-                                }
-                                proc.best_moves.clear();
-                            }
-                        }
-                    }
-                    Err(e) => match e {
-                        Error::NoMovesFound => {}
-                        _ => {
-                            warn!("Failed to parse info line: {}, error: {:?}", line, e);
-                        }
-                    },
-                }
-            }
-            UciMessage::BestMove { .. } => {
-                BestMovesPayload {
-                    best_lines: proc.last_best_moves.clone(),
-                    engine: id.clone(),
-                    tab: tab.clone(),
-                    fen: proc.options.fen.clone(),
-                    moves: proc.options.moves.clone(),
-                    progress: 100.0,
-                }
-                .emit(&app)?;
-                proc.last_progress = 100.0;
-                proc.running = false;
-            }
-            _ => {}
+    // give time for engine to stop and process previous lines
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    {
+        let mut process = process.lock().await;
+        // A game may have claimed the process while we waited.
+        if process.game_owner.is_some() {
+            return Ok(None);
         }
-        proc.base.log_engine(&line);
+        process.set_options(options).await?;
+        process.go(&go_mode).await?;
     }
-    info!("Engine process finished: tab: {}, engine: {}", tab, engine);
-    state.engine_processes.remove(&key);
     Ok(None)
 }
 
@@ -646,7 +875,7 @@ async fn deep_search_position(
             result = reader.next_line() => {
                 let line = result?.ok_or(Error::EngineDisconnected)?;
                 proc.base.log_engine(&line);
-                match parse_one(&line) {
+                match parse_uci_line(&line) {
                     UciMessage::Info(attrs) => {
                         if let Ok(best) = parse_uci_attrs(attrs, &fen.parse::<Fen>()?, moves, variant_from_options(uci_options)) {
                             latest.insert(best.multipv.max(1), best);
@@ -957,7 +1186,7 @@ pub async fn analyze_game(
                 if cancel_flag.load(Ordering::SeqCst) {
                     return Err(Error::AnalysisCancelled);
                 }
-                match parse_one(&line) {
+                match parse_uci_line(&line) {
                     UciMessage::Info(attrs) => {
                         if let Ok(best_moves) =
                             parse_uci_attrs(attrs, &proc.options.fen.parse()?, moves, variant)

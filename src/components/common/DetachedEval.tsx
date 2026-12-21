@@ -14,11 +14,13 @@ import {
   engineMovesFamily,
   engineProgressFamily,
   enginesAtom,
+  playingEngineIdsAtom,
   tabEngineSettingsFamily,
 } from "@/state/atoms";
 import { getVariationLine } from "@/utils/chess";
 import { positionFromFen, swapMove } from "@/utils/chessops";
 import type { EngineSettings } from "@/utils/engines";
+import { kibitzerInstanceId } from "@/utils/kibitzers";
 import ScoreBubble from "../panels/analysis/ScoreBubble";
 import { TreeStateContext } from "./TreeStateContext";
 
@@ -67,17 +69,22 @@ const DetachedEvalInner = memo(function DetachedEvalInner({
     useShallow((s) => getVariationLine(s.root, s.position, false, s.headers.variant)),
   );
   const theme = useMantineTheme();
+  const playingIds = useAtomValue(playingEngineIdsAtom);
+  // Same binary as a playing engine is fine, but it needs its own process.
+  const isKibitzerAlias = playingIds.has(engineId);
+  const processEngineId = isKibitzerAlias ? kibitzerInstanceId(engineId) : engineId;
 
   const [settings, setSettings] = useAtom(
     tabEngineSettingsFamily({
-      engineId,
+      engineId: processEngineId,
       defaultSettings,
       defaultGo,
+      defaultEnabled: isKibitzerAlias,
       tab: activeTab!,
     }),
   );
 
-  const ev = useAtomValue(engineMovesFamily({ engine: engineId, tab: activeTab! }));
+  const ev = useAtomValue(engineMovesFamily({ engine: processEngineId, tab: activeTab! }));
 
   const [pos] = positionFromFen(rootFen, variant);
   if (pos) {

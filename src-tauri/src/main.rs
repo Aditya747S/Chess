@@ -21,6 +21,7 @@ mod pgn;
 mod progress;
 mod puzzle;
 mod sound;
+mod updater;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -63,7 +64,7 @@ use crate::puzzle::{
 };
 use crate::sound::get_sound_server_port;
 use crate::{
-    chess::get_best_moves,
+    chess::{get_best_moves, probe_engine_variant},
     coach::analyze_all_moves,
     db::{
         delete_duplicated_games, edit_db_info, get_db_info, get_games, get_players, merge_players,
@@ -86,7 +87,8 @@ pub struct AppState {
     position_caches: DashMap<String, Arc<Mutex<db::PositionCache>>>,
     pgn_offsets: DashMap<String, Vec<u64>>,
 
-    engine_processes: DashMap<(String, String), Arc<tokio::sync::Mutex<EngineProcess>>>,
+    engine_processes:
+        Arc<DashMap<(String, String), Arc<tokio::sync::Mutex<EngineProcess>>>>,
     analysis_cancel_flags: DashMap<String, Arc<AtomicBool>>,
     auth: AuthState,
     game_manager: GameManager,
@@ -134,6 +136,7 @@ fn main() {
             close_splashscreen,
             vision::recognize_chess_image,
             get_best_moves,
+            probe_engine_variant,
             analyze_game,
             deep_analyze,
             cancel_analysis,
@@ -196,7 +199,8 @@ fn main() {
             get_game_engine_logs,
             get_progress,
             clear_progress,
-            get_sound_server_port
+            get_sound_server_port,
+            updater::update_channel
         ))
         .events(tauri_specta::collect_events!(
             BestMovesPayload,
@@ -288,6 +292,23 @@ fn main() {
                 .aixchess_extension_path
                 .lock()
                 .expect("aixchess extension path mutex poisoned") = Some(aixchess_extension_path);
+
+            // Keep the bundled opening book in the app data dir, like engines and databases.
+            if let Ok(data_dir) = app.path().app_data_dir() {
+                let openings_dir = data_dir.join("openings");
+                let book_path = openings_dir.join("opening-training-book.pgn");
+                // shortcut: an existing copy is kept, so a newer bundled book only lands on fresh installs.
+                if !book_path.is_file() {
+                    if let Err(err) = std::fs::create_dir_all(&openings_dir).and_then(|_| {
+                        std::fs::copy(
+                            resource_dir.join("openings/opening-training-book.pgn"),
+                            &book_path,
+                        )
+                    }) {
+                        log::warn!("Failed to install default opening book: {err}");
+                    }
+                }
+            }
 
             #[cfg(any(target_os = "linux", windows))]
             {

@@ -121,6 +121,7 @@ export function rulesFromVariant(name?: string | null): Rules {
     case "antichess":
     case "giveaway":
     case "giveawaychess":
+    case "giveaway(antichess)":
     case "suicide":
       return "antichess";
     case "atomic":

@@ -1,11 +1,13 @@
 import type { DrawShape } from "@lichess-org/chessground/draw";
 import {
   type Chess,
+  charToRole,
   type Color,
   isNormal,
   makeSquare,
   makeUci,
   type Move,
+  parseSquare,
   type Role,
   type Square,
 } from "chessops";
@@ -20,8 +22,9 @@ import { chessgroundDests } from "chessops/compat";
 import { makeSan } from "chessops/san";
 import type { BestMoves, ScoreValue } from "@/bindings";
 import { getLegalMoves, isAntichessVariant } from "./antichess";
-import { positionFromFen } from "./chessops";
+import { listDropMoves, positionFromFen } from "./chessops";
 import { getCPLoss, getWinChance, normalizeScore } from "./score";
+import { variantInfo } from "./variants";
 
 function countAttackers(pos: Chess, sq: Square, byColor: Color): number {
   const occupied = pos.board.occupied;
@@ -137,11 +140,11 @@ export interface MoveDescriptor {
 export function describeMove(pos: Chess, move: Move): MoveDescriptor {
   const san = makeSan(pos, move);
   const uci = makeUci(move);
-  const from = isNormal(move) ? makeSquare(move.from) : "";
-  const to = isNormal(move) ? makeSquare(move.to) : "";
+  const from = isNormal(move) ? makeSquare(move.from) : makeSquare(move.to);
+  const to = makeSquare(move.to);
   const movingPiece = isNormal(move) ? pos.board.get(move.from) : undefined;
   const targetPiece = isNormal(move) ? pos.board.get(move.to) : undefined;
-  const piece: Role = movingPiece?.role ?? "pawn";
+  const piece: Role = isNormal(move) ? (movingPiece?.role ?? "pawn") : move.role;
 
   const isCastling = san.startsWith("O-O");
   const side = pos.turn;
@@ -218,6 +221,7 @@ export function describeMove(pos: Chess, move: Move): MoveDescriptor {
   const isFork = attacksAfter.length >= 2;
 
   const tags: string[] = [];
+  if (!isNormal(move)) tags.push("drop");
   if (isCheckmate) tags.push("checkmate");
   else if (isCheck) tags.push("check");
   if (isCapture) tags.push("capture");
@@ -234,6 +238,8 @@ export function describeMove(pos: Chess, move: Move): MoveDescriptor {
   } else {
     if (isCastling) {
       parts.push(san === "O-O" ? "Castles kingside for king safety" : "Castles queenside for king safety");
+    } else if (!isNormal(move)) {
+      parts.push(`Drops ${piece} on ${to}`);
     } else if (isCapture && capturedRole) {
       parts.push(`Captures ${capturedRole}`);
     } else if (isDevelopment) {
@@ -311,7 +317,7 @@ export function listAllLegalMoves(pos: Chess, variant?: string | null): Move[] {
   if (isAntichessVariant(variant)) {
     return getLegalMoves(pos);
   }
-  const dests = chessgroundDests(pos);
+  const dests = chessgroundDests(pos, { chess960: variantInfo(variant).key === "chess960" });
   const moves: Move[] = [];
   for (const [fromStr, toList] of dests.entries()) {
     const from = (fromStr.charCodeAt(1) - 49) * 8 + (fromStr.charCodeAt(0) - 97);
@@ -327,7 +333,7 @@ export function listAllLegalMoves(pos: Chess, variant?: string | null): Move[] {
       }
     }
   }
-  return moves;
+  return moves.concat(listDropMoves(pos));
 }
 
 export interface ThreatenedSquareInfo {
@@ -470,8 +476,10 @@ export function buildCoachHint(
     reason = `${pick.desc.reason} (no engine loaded — heuristic)`;
   }
 
-  const shapes: DrawShape[] =
-    mode === "subtle"
+  const isDropHint = from === to;
+  const shapes: DrawShape[] = isDropHint
+    ? [{ orig: to as DrawShape["orig"], brush: source === "engine" ? "green" : "blue" }]
+    : mode === "subtle"
       ? [{ orig: from as DrawShape["orig"], brush: "blue" }]
       : [
           {
@@ -488,7 +496,9 @@ export function buildCoachHint(
     san,
     reason:
       mode === "subtle"
-        ? `Consider moving the piece on ${from}.`
+        ? isDropHint
+          ? `Consider dropping a piece on ${to}.`
+          : `Consider moving the piece on ${from}.`
         : `${san}: ${reason}`,
     shapes,
     source,
@@ -497,12 +507,32 @@ export function buildCoachHint(
 
 function parseUciLike(pos: Chess, uci: string): Move | null {
   if (uci.length < 4) return null;
+  if (uci[1] === "@") {
+    const role = charToRole(uci[0]);
+    const to = parseSquare(uci.slice(2, 4));
+    if (!role || to === undefined) return null;
+    const drop: Move = { role, to };
+    return pos.isLegal(drop) ? drop : null;
+  }
   const from = (uci.charCodeAt(1) - 49) * 8 + (uci.charCodeAt(0) - 97);
   const to = (uci.charCodeAt(3) - 49) * 8 + (uci.charCodeAt(2) - 97);
   const promoMap: Record<string, Role> = { q: "queen", r: "rook", b: "bishop", n: "knight" };
   const promotion = uci.length >= 5 ? promoMap[uci[4].toLowerCase()] : undefined;
   const mv: Move = promotion ? { from, to, promotion } : { from, to };
   return pos.isLegal(mv) ? mv : null;
+}
+
+/** Builds a board shape for a UCI move; drops become a circle on the target square. */
+export function uciToShape(uci: string, brush: DrawShape["brush"]): DrawShape | null {
+  if (uci.length < 4) return null;
+  if (uci[1] === "@") {
+    return { orig: uci.slice(2, 4) as DrawShape["orig"], brush };
+  }
+  return {
+    orig: uci.slice(0, 2) as DrawShape["orig"],
+    dest: uci.slice(2, 4) as DrawShape["orig"],
+    brush,
+  };
 }
 
 export function buildSpyOverlay(
@@ -521,17 +551,10 @@ export function buildSpyOverlay(
   const top = bestMoves?.[0];
   if (top && top.uciMoves.length >= 2) {
     const replyUci = top.uciMoves[1];
-    const from = replyUci.slice(0, 2);
-    const to = replyUci.slice(2, 4);
     const replySan = top.sanMoves[1] ?? replyUci;
+    const shape = uciToShape(replyUci, "yellow");
     return {
-      shapes: [
-        {
-          orig: from as DrawShape["orig"],
-          dest: to as DrawShape["orig"],
-          brush: "yellow",
-        },
-      ],
+      shapes: shape ? [shape] : [],
       message: `Expected opponent reply: ${replySan}`,
     };
   }
@@ -559,19 +582,15 @@ export function buildSpyOverlay(
 export function buildPlansOverlay(
   fen: string,
   bestMoves: BestMoves[] | undefined,
+  variant?: string | null,
 ): { shapes: DrawShape[]; message: string } {
   const top = bestMoves?.[0];
   if (top && top.uciMoves.length > 0) {
     const shapes: DrawShape[] = [];
     const maxArrows = Math.min(3, top.uciMoves.length);
     for (let i = 0; i < maxArrows; i++) {
-      const uci = top.uciMoves[i];
-      if (uci.length < 4) continue;
-      shapes.push({
-        orig: uci.slice(0, 2) as DrawShape["orig"],
-        dest: uci.slice(2, 4) as DrawShape["orig"],
-        brush: i === 0 ? "green" : i === 1 ? "blue" : "yellow",
-      });
+      const shape = uciToShape(top.uciMoves[i], i === 0 ? "green" : i === 1 ? "blue" : "yellow");
+      if (shape) shapes.push(shape);
     }
     const line = top.sanMoves.slice(0, 4).join(" ");
     return {
@@ -580,7 +599,7 @@ export function buildPlansOverlay(
     };
   }
 
-  const hint = buildCoachHint(fen, undefined, "broad");
+  const hint = buildCoachHint(fen, undefined, "broad", variant);
   if (!hint) return { shapes: [], message: "No legal plans available." };
   return {
     shapes: hint.shapes,

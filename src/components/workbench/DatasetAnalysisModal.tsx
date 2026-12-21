@@ -310,17 +310,26 @@ export function DatasetAnalysisModal() {
   const selectedEngine = localEngines.find((e) => e.id === engineId);
   const selectedVariantEngine = localEngines.find((e) => e.id === variantEngineId);
   const splitEngines = variantScope === "all";
-  const usingDefaultEngines = !splitEngines && useDefaultEngines;
+  const usingDefaultEngines = useDefaultEngines;
+  const primaryEngineLabel = (() => {
+    if (splitEngines) {
+      return usingDefaultEngines ? "Standard fallback engine" : "Standard chess engine";
+    }
+    const scope =
+      variantScope === "variants" ? "Variant" : variantScope === "standard" ? "Standard" : "";
+    if (usingDefaultEngines) return scope ? `${scope} fallback engine` : "Fallback engine";
+    return scope ? `${scope} engine` : "Analysis engine";
+  })();
   const enginesConflict = splitEngines && Boolean(engineId) && engineId === variantEngineId;
   const needsVariantEngine = useMemo(
     () => (scanned ? datasetBucketsIncludeVariants(scanned.buckets, filters) : false),
     [scanned, filters],
   );
   // Which engine actually handles variant games in the current mode, if known.
-  const variantCapableEngine = splitEngines
-    ? selectedVariantEngine
-    : usingDefaultEngines
-      ? null
+  const variantCapableEngine = usingDefaultEngines
+    ? null
+    : splitEngines
+      ? selectedVariantEngine
       : selectedEngine;
   const engineCannotAnalyzeVariants =
     needsVariantEngine &&
@@ -339,13 +348,13 @@ export function DatasetAnalysisModal() {
 
   const engineForGame = (game: NormalizedGame): LocalEngine | undefined => {
     const variant = variantKey(gameVariantName(game));
-    if (splitEngines) {
-      return variant === "standard" ? selectedEngine : selectedVariantEngine;
-    }
     if (usingDefaultEngines) {
       const defaultId = getDefaultEngine(defaultEngines, variant, gameSpeed(game));
       const fromDefaults = localEngines.find((e) => e.id === defaultId);
       if (fromDefaults) return fromDefaults;
+    }
+    if (splitEngines) {
+      return variant === "standard" ? selectedEngine : selectedVariantEngine;
     }
     return selectedEngine;
   };
@@ -593,27 +602,27 @@ export function DatasetAnalysisModal() {
     >
       <div className={classes.content}>
         <Section title="Source">
-          <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
+          <Select
+            label="Dataset"
+            placeholder={databases.length === 0 ? "No local databases found" : "Select database"}
+            data={databases}
+            value={selectedDb || null}
+            onChange={(v) => setSelectedDb(v ?? "")}
+            disabled={running}
+            size="xs"
+            radius="xs"
+          />
+          <Switch
+            size="xs"
+            checked={useDefaultEngines}
+            onChange={(e) => setUseDefaultEngines(e.currentTarget.checked)}
+            disabled={running}
+            label="Use default engines"
+            description="Pick the engine from Settings → Default Engines by variant and time control. Games without a match use the fallback engine(s) below."
+          />
+          <SimpleGrid cols={{ base: 1, sm: splitEngines ? 2 : 1 }} spacing="sm">
             <Select
-              label="Dataset"
-              placeholder={
-                databases.length === 0 ? "No local databases found" : "Select database"
-              }
-              data={databases}
-              value={selectedDb || null}
-              onChange={(v) => setSelectedDb(v ?? "")}
-              disabled={running}
-              size="xs"
-              radius="xs"
-            />
-            <Select
-              label={
-                splitEngines
-                  ? "Standard chess engine"
-                  : usingDefaultEngines
-                    ? "Fallback engine"
-                    : "Analysis engine"
-              }
+              label={primaryEngineLabel}
               placeholder={
                 localEngines.length === 0 ? "Add a local engine first" : "Select engine"
               }
@@ -626,7 +635,7 @@ export function DatasetAnalysisModal() {
             />
             {splitEngines && (
               <Select
-                label="Variant engine"
+                label={usingDefaultEngines ? "Variant fallback engine" : "Variant engine"}
                 placeholder={
                   localEngines.length === 0 ? "Add a local engine first" : "Select engine"
                 }
@@ -639,16 +648,6 @@ export function DatasetAnalysisModal() {
               />
             )}
           </SimpleGrid>
-          {!splitEngines && (
-            <Switch
-              size="xs"
-              checked={useDefaultEngines}
-              onChange={(e) => setUseDefaultEngines(e.currentTarget.checked)}
-              disabled={running}
-              label="Use default engines"
-              description="Pick the engine from Settings → Default Engines by variant and time control. Games without a match use the engine above."
-            />
-          )}
           <div className={classes.summaryLine}>
             {scanned && filtered ? (
               <>

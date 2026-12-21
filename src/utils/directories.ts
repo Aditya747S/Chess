@@ -62,6 +62,12 @@ export async function getEnginesDir(): Promise<string> {
     return ensureDirectory(await resolve(await appDataDir(), "engines"));
 }
 
+export async function getOpeningsDir(): Promise<string> {
+    if (!IS_TAURI) return "/browser/openings";
+
+    return ensureDirectory(await resolve(await appDataDir(), "openings"));
+}
+
 export async function getPuzzlesDir(): Promise<string> {
     const customDir = getStoredDirectory("puzzles-dir");
     if (customDir) {

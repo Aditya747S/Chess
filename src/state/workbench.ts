@@ -1,6 +1,14 @@
 import type { DrawShape } from "@lichess-org/chessground/draw";
 import { atom } from "jotai";
 import { atomWithStorage } from "jotai/utils";
+import {
+    coachAtom,
+    currentDetachedEngineAtom,
+    currentGameStateAtom,
+    currentPlayersAtom,
+    currentTabAtom,
+    currentThreatAtom,
+} from "@/state/atoms";
 import type { OpponentSettings } from "@/components/boards/OpponentForm";
 import type { TournamentRun } from "@/utils/tournament";
 import type { VariantKey } from "@/utils/variants";
@@ -83,6 +91,19 @@ export const pendingGameStartAtom = atom<{
     players: { white: OpponentSettings; black: OpponentSettings };
 } | null>(null);
 export const engineTournamentRunAtom = atom<TournamentRun | null>(null);
+
+/** Dedicated competition chrome while an engine tournament or match is live. */
+export const competitionModeAtom = atom<"tournament" | "match" | null>((get) => {
+    const run = get(engineTournamentRunAtom);
+    if (run) return run.completed ? null : "tournament";
+    const tab = get(currentTabAtom);
+    if (!tab || tab.type !== "play") return null;
+    if (get(currentGameStateAtom) === "gameOver") return null;
+    const players = get(currentPlayersAtom);
+    return players.white.type === "engine" && players.black.type === "engine"
+        ? "match"
+        : null;
+});
 /** One-shot request from the board to open the Game Setup dialog. */
 export const gameSetupRequestAtom = atom<{
     id: number;
@@ -132,6 +153,23 @@ export const assistedCalcOpenAtom = atomWithStorage<boolean>(
     undefined,
     STORAGE_OPTS,
 );
+
+/** Kibitzer processes only run while an engine-backed coach feature is active. */
+export const kibitzerNeededAtom = atom((get) => {
+    const coach = get(coachAtom);
+    return Boolean(
+        coach.enabled ||
+            coach.dynamicHints ||
+            coach.showThreat ||
+            coach.showThreatenedSquares ||
+            coach.showSpy ||
+            coach.showPlans ||
+            get(currentThreatAtom) ||
+            get(explainMovesOpenAtom) ||
+            get(assistedCalcOpenAtom) ||
+            get(currentDetachedEngineAtom),
+    );
+});
 export const analysisBoardOpenAtom = atomWithStorage<boolean>(
     "wb-analysis-board-open",
     false,

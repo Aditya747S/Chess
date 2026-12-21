@@ -12,7 +12,7 @@ import {
   Stack,
   Text,
 } from "@mantine/core";
-import { resolveResource } from "@tauri-apps/api/path";
+import { resolve } from "@tauri-apps/api/path";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useAtom, useAtomValue } from "jotai";
 import { useEffect, useState } from "react";
@@ -28,6 +28,8 @@ import {
   flipBoardAfterMoveAtom,
 } from "@/state/atoms";
 import { speedFromSeconds } from "@/utils/datasetAnalysis";
+import { getOpeningsDir } from "@/utils/directories";
+import { engineCanPlayVariant } from "@/utils/engineCapabilities";
 import { engineSupportsVariant, type LocalEngine } from "@/utils/engines";
 import { type VariantKey, variantInfo, variantKey, VARIANTS } from "@/utils/variants";
 import { DEFAULT_TIME_CONTROL, OpponentForm, type OpponentSettings } from "../boards/OpponentForm";
@@ -105,11 +107,17 @@ export function GameSetupModal({
     setBlack((prev) => (needsEngine(prev) ? { ...prev, engine } : prev));
   }, [opened, variant, defaultEngines, engines]);
 
-  // Default the opening book to the bundled book generated from opening training.
+  // Default the opening book to the bundled book, kept in the app data dir.
   useEffect(() => {
-    if (!opened || !IS_TAURI || openingBookPath) return;
-    void resolveResource("openings/opening-training-book.pgn")
-      .then(setOpeningBookPath)
+    if (!opened || !IS_TAURI) return;
+    void getOpeningsDir()
+      .then((dir) => resolve(dir, "opening-training-book.pgn"))
+      .then((path) => {
+        // Migrate the old bundled-resource path (often a temp dir) to the app data copy.
+        if (!openingBookPath || openingBookPath.endsWith("opening-training-book.pgn")) {
+          if (openingBookPath !== path) setOpeningBookPath(path);
+        }
+      })
       .catch(() => {});
   }, [opened, openingBookPath, setOpeningBookPath]);
 
@@ -135,9 +143,35 @@ export function GameSetupModal({
   const selectedEngineIds = [white, black]
     .filter((player) => player.type === "engine")
     .map((player) => player.engine?.id);
-  const unsupportedEnginePlayers = (engines ?? []).filter(
-    (engine) =>
-      selectedEngineIds.includes(engine.id) && !engineSupportsVariant(engine, variant),
+  const [unsupportedEngineIds, setUnsupportedEngineIds] = useState<string[]>([]);
+
+  // Ask the engines themselves which variants they can play, so custom
+  // engines can be tested without hardcoded names or variant lists.
+  useEffect(() => {
+    if (!opened) return;
+    let cancelled = false;
+    const selected = (engines ?? []).filter(
+      (engine): engine is LocalEngine =>
+        engine.type === "local" && selectedEngineIds.includes(engine.id),
+    );
+    void Promise.all(
+      selected.map(
+        async (engine) =>
+          [engine.id, await engineCanPlayVariant(engine, variant)] as const,
+      ),
+    ).then((results) => {
+      if (cancelled) return;
+      setUnsupportedEngineIds(results.filter(([, ok]) => !ok).map(([id]) => id));
+    });
+    return () => {
+      cancelled = true;
+    };
+    // selectedEngineIds is derived from white/black above.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [opened, variant, engines, white, black]);
+
+  const unsupportedEnginePlayers = (engines ?? []).filter((engine) =>
+    unsupportedEngineIds.includes(engine.id),
   );
 
   return (

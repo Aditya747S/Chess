@@ -1,4 +1,5 @@
 import { Button, Checkbox, Group, Modal, NumberInput, Select, Stack } from "@mantine/core";
+import { notifications } from "@mantine/notifications";
 import { useForm } from "@mantine/form";
 import { useAtom, useAtomValue } from "jotai";
 import { atomWithStorage } from "jotai/utils";
@@ -8,7 +9,9 @@ import { useStore } from "zustand";
 import { commands, type GoMode } from "@/bindings";
 import { TreeStateContext } from "@/components/common/TreeStateContext";
 import { enginesAtom, referenceDbAtom } from "@/state/atoms";
+import { engineCanPlayVariant } from "@/utils/engineCapabilities";
 import type { LocalEngine } from "@/utils/engines";
+import { rulesFromVariant, variantInfo } from "@/utils/variants";
 
 const reportSettingsAtom = atomWithStorage("report-settings", {
   novelty: true,
@@ -43,6 +46,7 @@ function ReportModal({
   );
   const store = useContext(TreeStateContext)!;
   const addAnalysis = useStore(store, (s) => s.addAnalysis);
+  const variant = useStore(store, (s) => s.headers.variant);
 
   const [reportSettings, setReportSettings] = useAtom(reportSettingsAtom);
 
@@ -69,15 +73,30 @@ function ReportModal({
     form.setValues({ ...reportSettings, engine });
   }, [localEngines, reportSettings]);
 
-  function analyze() {
+  async function analyze() {
     setReportSettings(form.values);
     setInProgress(true);
     closeReportingMode();
     const engine = localEngines.find((e) => e.id === form.values.engine);
-    const engineSettings = (engine?.settings ?? []).map((s) => ({
-      ...s,
-      value: s.value?.toString() ?? "",
-    }));
+    if (engine && !(await engineCanPlayVariant(engine, variant ?? "standard", initialFen))) {
+      notifications.show({
+        title: "Engine does not support this variant",
+        message: `${engine.name} cannot analyze ${variantInfo(variant).label}. Choose an engine with UCI_Variant support.`,
+        color: "orange",
+      });
+      setInProgress(false);
+      return;
+    }
+    const rules = rulesFromVariant(variant);
+    const engineSettings = [
+      ...(engine?.settings ?? [])
+        .filter((s) => s.name.toLowerCase() !== "uci_variant")
+        .map((s) => ({
+          ...s,
+          value: s.value?.toString() ?? "",
+        })),
+      ...(rules === "chess" ? [] : [{ name: "UCI_Variant", value: rules }]),
+    ];
 
     commands
       .analyzeGame(

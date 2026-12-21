@@ -26,6 +26,7 @@ import {
 import { keyMapAtom } from "@/state/keybinds";
 import { defaultPGN, getPGN, getVariationLine } from "@/utils/chess";
 import {
+  calculationContextAtom,
   deepAnalysisOpenAtom,
   fullscreenBoardModeAtom,
   showGameSetupDockAtom,
@@ -78,6 +79,12 @@ function BoardAnalysis() {
   const [deepAnalysisOpen, setDeepAnalysisOpen] = useAtom(deepAnalysisOpenAtom);
   const analysisRoot = useStore(store, (s) => s.root);
   const analysisVariant = useStore(store, (s) => s.headers.variant);
+  const currentNodeFen = useStore(store, (s) => s.currentNode().fen);
+  const setCalculationContext = useSetAtom(calculationContextAtom);
+
+  useEffect(() => {
+    setCalculationContext({ fen: currentNodeFen, variant: analysisVariant ?? null });
+  }, [currentNodeFen, analysisVariant, setCalculationContext]);
   const analysisMoves = useStore(
     store,
     useShallow((s) => getVariationLine(s.root, s.position, false, s.headers.variant)),

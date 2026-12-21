@@ -1,6 +1,5 @@
-import { INITIAL_FEN } from "chessops/fen";
 import type { GameResult } from "@/bindings";
-import { generateChess960Fen } from "@/utils/chess960";
+import { type VariantKey, variantInfo } from "@/utils/variants";
 
 export interface TournamentPairing {
     round: number;
@@ -13,7 +12,7 @@ export interface TournamentPairing {
 export type TournamentFormat = "roundRobin" | "knockout" | "custom";
 export type TournamentDrawPath = "nextGame" | "armageddon" | "draw";
 export interface TournamentGameRule {
-    variant: "standard" | "chess960";
+    variant: VariantKey;
     remove: "none" | "whitePawn" | "blackPawn" | "whiteKnight" | "blackKnight";
     whiteMinutes: number;
     blackMinutes: number;
@@ -22,39 +21,12 @@ export interface TournamentGameRule {
 export interface TournamentPlan {
     format: TournamentFormat;
     engines: string[];
+    /** Participant names that are humans rather than engines. */
+    humanPlayers?: string[];
     doubleRound: boolean;
     pairings: TournamentPairing[];
     gameRules: TournamentGameRule[];
     drawPath: TournamentDrawPath;
-}
-
-/**
- * PGN files allow free text between games. The full plan is kept as a comment
- * so custom pairings, rules and draw paths survive even before any game ends.
- */
-export function createTournamentPgnHeader(plan: TournamentPlan): string {
-    const rules = plan.gameRules.map(
-        (rule, index) =>
-            `; Game ${index + 1}: ${rule.variant === "chess960" ? "Chess960" : "Standard"}, handicap ${rule.remove}, ${rule.whiteMinutes}+${rule.blackMinutes} min, +${rule.increment}s`,
-    );
-    const pairings =
-        plan.format === "custom"
-            ? plan.pairings.map(
-                  (pairing) =>
-                      `; Pairing ${pairing.round}/${pairing.board}: ${pairing.white} vs ${pairing.black}`,
-              )
-            : [];
-    return [
-        "; Engine Tournament",
-        `; Format: ${plan.format}${plan.doubleRound ? " (double round)" : ""}`,
-        `; Engines: ${plan.engines.join(", ")}`,
-        ...rules,
-        `; Draw path: ${plan.drawPath}`,
-        ...pairings,
-        `; Plan: ${JSON.stringify(plan)}`,
-        "",
-        "",
-    ].join("\n");
 }
 
 export interface TournamentScheduledGame {
@@ -69,7 +41,7 @@ export interface TournamentRun {
     id: string;
     tabId: string;
     activeGameId: string;
-    filePath: string | null;
+    dirPath: string | null;
     plan: TournamentPlan;
     ruleFens: string[];
     pairings: TournamentPairing[];
@@ -133,7 +105,10 @@ function removeStartingPiece(fen: string, remove: TournamentGameRule["remove"]):
 }
 
 export function createTournamentInitialFen(rule: TournamentGameRule): string {
-    const startFen = rule.variant === "chess960" ? generateChess960Fen() : INITIAL_FEN;
+    const info = variantInfo(rule.variant);
+    const startFen = info.startFen();
+    // Handicaps assume the standard back ranks; other variants start as-is.
+    if (info.key !== "standard" && info.key !== "chess960") return startFen;
     return removeStartingPiece(startFen, rule.remove);
 }
 
@@ -142,7 +117,7 @@ export function createTournamentRun(
     tabId: string,
     activeGameId: string,
     id: string,
-    filePath: string | null = null,
+    dirPath: string | null = null,
 ): TournamentRun {
     if (plan.engines.length < 2) throw new Error("A tournament needs at least two engines.");
     if (plan.gameRules.length === 0) throw new Error("A tournament needs at least one game rule.");
@@ -166,7 +141,7 @@ export function createTournamentRun(
         id,
         tabId,
         activeGameId,
-        filePath,
+        dirPath,
         plan,
         ruleFens: plan.gameRules.map(createTournamentInitialFen),
         pairings,

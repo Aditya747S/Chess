@@ -26,6 +26,12 @@ describe("dynamic engine variant support", () => {
     expect(configSupportsVariant(config, "threeCheck")).toBe(false);
   });
 
+  test("matches engine aliases like giveaway for Antichess", () => {
+    const config = customEngine(["chess", "giveaway", "3check"]);
+    expect(configSupportsVariant(config, "antichess")).toBe(true);
+    expect(configSupportsVariant(config, "threeCheck")).toBe(true);
+  });
+
   test("handles engines without a UCI_Variant option", () => {
     const config: EngineConfig = {
       name: "Plain Engine",

@@ -29,6 +29,7 @@ import {
 } from "@tabler/icons-react";
 import { Chessground } from "@/chessground/Chessground";
 import type { Key } from "@lichess-org/chessground/types";
+import type { DrawShape } from "@lichess-org/chessground/draw";
 import { makeUci, parseSquare, type Move, type Role, type Square } from "chessops";
 import { INITIAL_FEN, makeFen } from "chessops/fen";
 import { makeSan } from "chessops/san";
@@ -36,6 +37,7 @@ import { useAtomValue } from "jotai";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { commands, events, type EngineOption, type GameConfig } from "@/bindings";
 import { enginesAtom } from "@/state/atoms";
+import boardClasses from "@/styles/Chessboard.module.css";
 import { positionFromFen, squareFromBoardPoint } from "@/utils/chessops";
 import type { LocalEngine } from "@/utils/engines";
 import { engineSupportsVariant } from "@/utils/engines";
@@ -158,6 +160,17 @@ export function RatedGameWindow({
 
   const [pos] = useMemo(() => positionFromFen(fen, variantKey), [fen, variantKey]);
   const turn = pos?.turn ?? "white";
+  const variantRules = rulesFromVariant(variantKey);
+  const remainingChecks = pos
+    ? (pos as unknown as { remainingChecks?: { white: number; black: number } }).remainingChecks
+    : undefined;
+  const variantShapes = useMemo<DrawShape[]>(() => {
+    if (variantRules !== "kingofthehill") return [];
+    return (["d4", "e4", "d5", "e5"] as const).map((square) => ({
+      orig: square as DrawShape["orig"],
+      brush: "paleBlue",
+    }));
+  }, [variantRules]);
   const pockets = useMemo(
     () =>
       pos
@@ -201,17 +214,16 @@ export function RatedGameWindow({
       };
       const engineOptions = buildMaxStrengthOptions(engine);
       const rules = rulesFromVariant(variant);
-      if (rules !== "chess") {
-        const existing = engineOptions.findIndex(
-          (o) => o.name.toLowerCase() === "uci_variant",
-        );
-        const variantOption = { name: "UCI_Variant", value: rules };
-        if (existing >= 0) engineOptions[existing] = variantOption;
-        else engineOptions.push(variantOption);
-      }
+      const existing = engineOptions.findIndex(
+        (o) => o.name.toLowerCase() === "uci_variant",
+      );
+      const variantOption = { name: "UCI_Variant", value: rules };
+      if (existing >= 0) engineOptions[existing] = variantOption;
+      else if (rules !== "chess") engineOptions.push(variantOption);
       const engineConfig = {
         type: "engine" as const,
         name: engine.name,
+        id: engine.id,
         path: engine.path,
         options: engineOptions,
         go: null,
@@ -229,6 +241,8 @@ export function RatedGameWindow({
         initialFen: startFen,
         variant: headerName(variantInfo(variant)),
         openingBook: null,
+        // Rated games are their own engine scope so they never fight a tab game for the process.
+        tab: "rated-game",
       };
 
       const res = await commands.startGame(newId, config);
@@ -918,6 +932,7 @@ export function RatedGameWindow({
                   coordinates
                   turnColor={turn}
                   events={{ select: handleBoardSelect }}
+                  drawable={{ enabled: false, visible: true, autoShapes: variantShapes }}
                   movable={{
                     free: false,
                     color: result
@@ -929,6 +944,13 @@ export function RatedGameWindow({
                     events: { after: handleMove },
                   }}
                 />
+                {variantRules === "racingkings" && (
+                  <div
+                    className={boardClasses.variantGoalBand}
+                    data-edge={orientation === "white" ? "top" : "bottom"}
+                    aria-hidden
+                  />
+                )}
                 <PromotionModal
                   pendingMove={pendingPromotion}
                   cancelMove={() => setPendingPromotion(null)}
@@ -995,6 +1017,11 @@ export function RatedGameWindow({
                 <Text size="lg" fw={700} ff="monospace">
                   {formatClock(whiteMs)}
                 </Text>
+                {remainingChecks && (
+                  <Text size="10px" c="dimmed" ff="monospace">
+                    {remainingChecks.white} checks left
+                  </Text>
+                )}
               </Paper>
               <Paper
                 withBorder
@@ -1013,6 +1040,11 @@ export function RatedGameWindow({
                 <Text size="lg" fw={700} ff="monospace">
                   {formatClock(blackMs)}
                 </Text>
+                {remainingChecks && (
+                  <Text size="10px" c="dimmed" ff="monospace">
+                    {remainingChecks.black} checks left
+                  </Text>
+                )}
               </Paper>
             </div>
 

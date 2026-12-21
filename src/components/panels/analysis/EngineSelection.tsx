@@ -1,18 +1,36 @@
-import { Center, Checkbox, Group, Paper, ScrollArea, Stack, Text } from "@mantine/core";
+import { Badge, Center, Checkbox, Group, Paper, ScrollArea, Stack, Text } from "@mantine/core";
 import { IconCloud, IconCpu } from "@tabler/icons-react";
 import { Link } from "@tanstack/react-router";
-import { useAtom, useAtomValue } from "jotai";
+import { useAtom, useAtomValue, getDefaultStore } from "jotai";
 import { memo, useContext, useMemo, useState } from "react";
 import { Trans } from "react-i18next";
 import { useStore } from "zustand";
+import { commands } from "@/bindings";
 import LocalImage from "@/components/common/LocalImage";
 import { TreeStateContext } from "@/components/common/TreeStateContext";
 import { VariantEngineModal } from "@/components/engines/VariantEngineModal";
-import { activeTabAtom, enginesAtom } from "@/state/atoms";
+import {
+  activeTabAtom,
+  currentGameIdAtom,
+  currentGameStateAtom,
+  currentPlayersAtom,
+  enginesAtom,
+  tabEngineSettingsFamily,
+} from "@/state/atoms";
 import { type Engine, engineSupportsVariant, stopEngine } from "@/utils/engines";
 import { rulesFromVariant, variantInfo } from "@/utils/variants";
 
-function EngineBox({ engine, toggleEnabled }: { engine: Engine; toggleEnabled: () => void }) {
+function EngineBox({
+  engine,
+  toggleEnabled,
+  gameColor,
+  onStopGame,
+}: {
+  engine: Engine;
+  toggleEnabled: () => void;
+  gameColor?: "white" | "black";
+  onStopGame: () => void;
+}) {
   const activeTab = useAtomValue(activeTabAtom);
 
   return (
@@ -21,7 +39,16 @@ function EngineBox({ engine, toggleEnabled }: { engine: Engine; toggleEnabled: (
       p="sm"
       w="100%"
       h="3rem"
+      title={
+        gameColor
+          ? `Engine is playing ${gameColor} in this game. Click to stop it.`
+          : undefined
+      }
       onClick={() => {
+        if (gameColor) {
+          onStopGame();
+          return;
+        }
         if (engine.loaded && engine.type === "local") {
           stopEngine(engine, activeTab!);
         }
@@ -30,7 +57,7 @@ function EngineBox({ engine, toggleEnabled }: { engine: Engine; toggleEnabled: (
       style={{ cursor: "pointer" }}
     >
       <Group wrap="nowrap">
-        <Checkbox checked={!!engine.loaded} onChange={() => {}} />
+        <Checkbox checked={!!engine.loaded || !!gameColor} onChange={() => {}} />
         {engine.image ? (
           <LocalImage src={engine.image} alt={engine.name} w="1.5rem" />
         ) : engine.type !== "local" ? (
@@ -41,6 +68,11 @@ function EngineBox({ engine, toggleEnabled }: { engine: Engine; toggleEnabled: (
         <Text lineClamp={1} fz="sm">
           {engine.name}
         </Text>
+        {gameColor && (
+          <Badge size="xs" variant="light" color="teal" ml="auto">
+            Game
+          </Badge>
+        )}
       </Group>
     </Paper>
   );
@@ -52,6 +84,45 @@ function EngineSelection() {
   const variant = useStore(treeStore!, (s) => s.headers.variant);
   const isVariantPosition = rulesFromVariant(variant) !== "chess";
   const [rejectedEngine, setRejectedEngine] = useState<Engine | null>(null);
+  const players = useAtomValue(currentPlayersAtom);
+  const gameState = useAtomValue(currentGameStateAtom);
+  const gameId = useAtomValue(currentGameIdAtom);
+  const activeTab = useAtomValue(activeTabAtom);
+  const jotaiStore = getDefaultStore();
+
+  // Engines the user is currently playing against, so they show as active and can be stopped.
+  const gameColors = useMemo(() => {
+    const colors = new Map<string, "white" | "black">();
+    if (gameState !== "playing") return colors;
+    for (const color of ["white", "black"] as const) {
+      const player = players[color];
+      if (player.type === "engine" && player.engine) {
+        colors.set(player.engine.id, color);
+      }
+    }
+    return colors;
+  }, [players, gameState]);
+
+  function stopGameEngine(engine: Engine, color: "white" | "black") {
+    if (engine.type === "local") {
+      void stopEngine(engine, activeTab!);
+    }
+    setEngines(async (prev) =>
+      (await prev).map((e) => (e.id === engine.id ? { ...e, loaded: false } : e)),
+    );
+    jotaiStore.set(
+      tabEngineSettingsFamily({
+        tab: activeTab!,
+        engineId: engine.id,
+        defaultSettings: engine.type === "local" ? engine.settings ?? [] : undefined,
+        defaultGo: engine.go ?? undefined,
+      }),
+      (prev) => ({ ...prev, enabled: false }),
+    );
+    if (gameId) {
+      void commands.resignGame(gameId, color);
+    }
+  }
 
   const compatibleEngines = useMemo(
     () => (engines ?? []).filter((e) => engineSupportsVariant(e, variant)),
@@ -90,21 +161,32 @@ function EngineSelection() {
 
       <ScrollArea h={250} scrollbars="y">
         <Stack gap="xs" align="center" w="100%">
-          {engines.map((engine) => (
-            <EngineBox
-              key={engine.id}
-              engine={engine}
-              toggleEnabled={() => {
-                if (!engine.loaded && isVariantPosition && !engineSupportsVariant(engine, variant)) {
-                  setRejectedEngine(engine);
-                  return;
-                }
-                setEngines(async (prev) =>
-                  (await prev).map((e) => (e.id === engine.id ? { ...e, loaded: !e.loaded } : e)),
-                );
-              }}
-            />
-          ))}
+          {engines.map((engine) => {
+            const gameColor = gameColors.get(engine.id);
+            return (
+              <EngineBox
+                key={engine.id}
+                engine={engine}
+                gameColor={gameColor}
+                onStopGame={() => gameColor && stopGameEngine(engine, gameColor)}
+                toggleEnabled={() => {
+                  if (
+                    !engine.loaded &&
+                    isVariantPosition &&
+                    !engineSupportsVariant(engine, variant)
+                  ) {
+                    setRejectedEngine(engine);
+                    return;
+                  }
+                  setEngines(async (prev) =>
+                    (await prev).map((e) =>
+                      e.id === engine.id ? { ...e, loaded: !e.loaded } : e,
+                    ),
+                  );
+                }}
+              />
+            );
+          })}
         </Stack>
       </ScrollArea>
     </>

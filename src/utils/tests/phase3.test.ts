@@ -7,12 +7,10 @@ import {
     advanceTournamentRun,
     computeStandings,
     createTournamentInitialFen,
-    createTournamentPgnHeader,
     createTournamentRun,
     generateRoundRobinSchedule,
     getCurrentTournamentGame,
     type TournamentGameRule,
-    type TournamentPlan,
 } from "@/utils/tournament";
 
 describe("Phase 3 training and engine events", () => {
@@ -54,51 +52,6 @@ describe("Phase 3 training and engine events", () => {
         const standings = computeStandings(engines, schedule);
         expect(standings[0].engine).toBe(schedule[0].white);
         expect(standings[0].points).toBeGreaterThanOrEqual(1);
-    });
-
-    test("tournament PGN headers keep every custom format field", () => {
-        const rule: TournamentGameRule = {
-            variant: "chess960",
-            remove: "blackKnight",
-            whiteMinutes: 4,
-            blackMinutes: 3,
-            increment: 2,
-        };
-        const plans: TournamentPlan[] = [
-            {
-                format: "roundRobin",
-                engines: ["Alpha", "Beta", "Gamma"],
-                doubleRound: true,
-                pairings: generateRoundRobinSchedule(["Alpha", "Beta", "Gamma"], true),
-                gameRules: [rule],
-                drawPath: "nextGame",
-            },
-            {
-                format: "knockout",
-                engines: ["Alpha", "Beta"],
-                doubleRound: false,
-                pairings: [{ round: 1, board: 1, white: "Alpha", black: "Beta", result: "*" }],
-                gameRules: [rule, { ...rule, variant: "standard", remove: "none" }],
-                drawPath: "armageddon",
-            },
-            {
-                format: "custom",
-                engines: ["Alpha", "Beta"],
-                doubleRound: false,
-                pairings: [{ round: 3, board: 1, white: "Beta", black: "Alpha", result: "*" }],
-                gameRules: [rule],
-                drawPath: "draw",
-            },
-        ];
-
-        for (const plan of plans) {
-            const header = createTournamentPgnHeader(plan);
-            expect(header).toContain(`; Format: ${plan.format}`);
-            expect(header).toContain(`; Plan: ${JSON.stringify(plan)}`);
-            if (plan.format === "custom") {
-                expect(header).toContain("; Pairing 3/1: Beta vs Alpha");
-            }
-        }
     });
 
     test("custom tournament rules create valid handicapped positions and play the ordered schedule", () => {

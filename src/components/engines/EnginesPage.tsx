@@ -54,6 +54,7 @@ import GenericCard from "../common/GenericCard";
 import GoModeInput from "../common/GoModeInput";
 import LocalImage from "../common/LocalImage";
 import OpenFolderButton from "../common/OpenFolderButton";
+import { ResizableSplit } from "../common/ResizableSplit";
 import LinesSlider from "../panels/analysis/LinesSlider";
 import AddEngine from "./AddEngine";
 
@@ -103,151 +104,153 @@ export default function EnginesPage() {
         <OpenFolderButton base="Engines" folder="engines" />
       </Group>
       <Group grow flex={1} style={{ overflow: "hidden" }} align="start" px="md" pb="md">
-        <Paper withBorder style={{ borderWidth: 2 }} h="100%">
-          <Stack gap={0} h="100%" style={{ overflow: "hidden" }}>
-            <Group p="xs" gap="xs">
-              <PageSearch value={search} onChange={setSearch} />
-              <Tooltip label={t("Common.AddNew")}>
-                <ActionIcon variant="default" size="lg" onClick={() => setOpened(true)}>
-                  <IconPlus size="1rem" />
-                </ActionIcon>
-              </Tooltip>
-            </Group>
-            <Divider />
-            <ScrollArea flex={1}>
-              <SimpleGrid cols={{ base: 1, md: 2 }} spacing={{ base: "md", md: "sm" }} p="xs">
-                {filteredEngines.map(({ item, index }) => {
-                  const stats =
-                    item.type === "local"
-                      ? [
-                          {
-                            label: "ELO",
-                            value: item.elo ? item.elo.toString() : "??",
-                          },
-                        ]
-                      : [{ label: "Type", value: "Cloud" }];
-                  if (item.type === "local" && item.version) {
-                    stats.push({
-                      label: t("Common.Version"),
-                      value: item.version,
-                    });
-                  }
-                  return (
-                    <GenericCard
-                      id={index}
-                      key={item.id}
-                      isSelected={selected === index}
-                      setSelected={setSelected}
-                      error={undefined}
-                      Header={<EngineName engine={item} />}
-                      stats={stats}
-                    />
-                  );
-                })}
-              </SimpleGrid>
-            </ScrollArea>
-            {filteredEngines.length === 0 && (
+        <ResizableSplit storageKey="engines" style={{ width: "100%", height: "100%" }}>
+          <Paper withBorder style={{ borderWidth: 2 }} h="100%">
+            <Stack gap={0} h="100%" style={{ overflow: "hidden" }}>
+              <Group p="xs" gap="xs">
+                <PageSearch value={search} onChange={setSearch} />
+                <Tooltip label={t("Common.AddNew")}>
+                  <ActionIcon variant="default" size="lg" onClick={() => setOpened(true)}>
+                    <IconPlus size="1rem" />
+                  </ActionIcon>
+                </Tooltip>
+              </Group>
+              <Divider />
+              <ScrollArea flex={1}>
+                <SimpleGrid cols={{ base: 1, md: 2 }} spacing={{ base: "md", md: "sm" }} p="xs">
+                  {filteredEngines.map(({ item, index }) => {
+                    const stats =
+                      item.type === "local"
+                        ? [
+                            {
+                              label: "ELO",
+                              value: item.elo ? item.elo.toString() : "??",
+                            },
+                          ]
+                        : [{ label: "Type", value: "Cloud" }];
+                    if (item.type === "local" && item.version) {
+                      stats.push({
+                        label: t("Common.Version"),
+                        value: item.version,
+                      });
+                    }
+                    return (
+                      <GenericCard
+                        id={index}
+                        key={item.id}
+                        isSelected={selected === index}
+                        setSelected={setSelected}
+                        error={undefined}
+                        Header={<EngineName engine={item} />}
+                        stats={stats}
+                      />
+                    );
+                  })}
+                </SimpleGrid>
+              </ScrollArea>
+              {filteredEngines.length === 0 && (
+                <Center h="100%">
+                  <Stack align="center" gap="sm">
+                    <ThemeIcon size={64} radius="100%" variant="light" color="gray">
+                      <IconCpu size={32} />
+                    </ThemeIcon>
+                    <Text c="dimmed" fw={500} ta="center">
+                      {hasSearch ? t("Common.NoResults") : t("Engines.Empty.NoInstalled")}
+                    </Text>
+                    {!hasSearch && !hasEngines && (
+                      <Text c="dimmed" size="sm" ta="center">
+                        {t("Engines.Empty.AddHint")}
+                      </Text>
+                    )}
+                  </Stack>
+                </Center>
+              )}
+            </Stack>
+          </Paper>
+          {!selectedEngine || selected === undefined ? (
+            <Paper withBorder style={{ borderWidth: 2 }} p="md" h="100%">
               <Center h="100%">
                 <Stack align="center" gap="sm">
-                  <ThemeIcon size={64} radius="100%" variant="light" color="gray">
-                    <IconCpu size={32} />
+                  <ThemeIcon size={80} radius="100%" variant="light" color="gray">
+                    <IconCpu size={40} />
                   </ThemeIcon>
-                  <Text c="dimmed" fw={500} ta="center">
-                    {hasSearch ? t("Common.NoResults") : t("Engines.Empty.NoInstalled")}
+                  <Text c="dimmed" fw={500} size="lg">
+                    {t("Engines.Settings.NoEngine")}
                   </Text>
-                  {!hasSearch && !hasEngines && (
-                    <Text c="dimmed" size="sm" ta="center">
-                      {t("Engines.Empty.AddHint")}
-                    </Text>
-                  )}
                 </Stack>
               </Center>
-            )}
-          </Stack>
-        </Paper>
-        {!selectedEngine || selected === undefined ? (
-          <Paper withBorder style={{ borderWidth: 2 }} p="md" h="100%">
-            <Center h="100%">
-              <Stack align="center" gap="sm">
-                <ThemeIcon size={80} radius="100%" variant="light" color="gray">
-                  <IconCpu size={40} />
-                </ThemeIcon>
-                <Text c="dimmed" fw={500} size="lg">
-                  {t("Engines.Settings.NoEngine")}
-                </Text>
-              </Stack>
-            </Center>
-          </Paper>
-        ) : (
-          <Paper withBorder style={{ borderWidth: 2 }} p="md" h="100%">
-            {selectedEngine.type === "local" ? (
-              <EngineSettings selected={selected} setSelected={setSelected} />
-            ) : (
-              <Stack>
-                <Divider variant="dashed" label={t("Common.GeneralSettings")} />
+            </Paper>
+          ) : (
+            <Paper withBorder style={{ borderWidth: 2 }} p="md" h="100%">
+              {selectedEngine.type === "local" ? (
+                <EngineSettings selected={selected} setSelected={setSelected} />
+              ) : (
+                <Stack>
+                  <Divider variant="dashed" label={t("Common.GeneralSettings")} />
 
-                <TextInput
-                  w="50%"
-                  label={t("Common.Name")}
-                  value={selectedEngine.name}
-                  onChange={(e) => {
-                    setEngines(async (prev) => {
-                      const copy = [...(await prev)];
-                      copy[selected].name = e.currentTarget.value;
-                      return copy;
-                    });
-                  }}
-                />
-
-                <Divider variant="dashed" label={t("Engines.Settings.AdvancedSettings")} />
-                <Stack w="50%">
-                  <Text fw="bold">{t("Engines.Settings.NumOfLines")}</Text>
-                  <LinesSlider
-                    value={
-                      Number(
-                        selectedEngine.settings?.find((setting) => setting.name === "MultiPV")
-                          ?.value,
-                      ) || 1
-                    }
-                    setValue={(v) => {
+                  <TextInput
+                    w="50%"
+                    label={t("Common.Name")}
+                    value={selectedEngine.name}
+                    onChange={(e) => {
                       setEngines(async (prev) => {
                         const copy = [...(await prev)];
-                        const setting = copy[selected].settings?.find(
-                          (setting) => setting.name === "MultiPV",
-                        );
-                        if (setting) {
-                          setting.value = v;
-                        } else {
-                          copy[selected].settings?.push({
-                            name: "MultiPV",
-                            value: v,
-                          });
-                        }
+                        copy[selected].name = e.currentTarget.value;
                         return copy;
                       });
                     }}
                   />
-                </Stack>
 
-                <Group justify="right">
-                  <Button
-                    color="red"
-                    onClick={() => {
-                      setEngines(async (prev) => {
-                        const copy = [...(await prev)];
-                        copy.splice(selected, 1);
-                        return copy;
-                      });
-                      setSelected(null);
-                    }}
-                  >
-                    {t("Common.Remove")}
-                  </Button>
-                </Group>
-              </Stack>
-            )}
-          </Paper>
-        )}
+                  <Divider variant="dashed" label={t("Engines.Settings.AdvancedSettings")} />
+                  <Stack w="50%">
+                    <Text fw="bold">{t("Engines.Settings.NumOfLines")}</Text>
+                    <LinesSlider
+                      value={
+                        Number(
+                          selectedEngine.settings?.find((setting) => setting.name === "MultiPV")
+                            ?.value,
+                        ) || 1
+                      }
+                      setValue={(v) => {
+                        setEngines(async (prev) => {
+                          const copy = [...(await prev)];
+                          const setting = copy[selected].settings?.find(
+                            (setting) => setting.name === "MultiPV",
+                          );
+                          if (setting) {
+                            setting.value = v;
+                          } else {
+                            copy[selected].settings?.push({
+                              name: "MultiPV",
+                              value: v,
+                            });
+                          }
+                          return copy;
+                        });
+                      }}
+                    />
+                  </Stack>
+
+                  <Group justify="right">
+                    <Button
+                      color="red"
+                      onClick={() => {
+                        setEngines(async (prev) => {
+                          const copy = [...(await prev)];
+                          copy.splice(selected, 1);
+                          return copy;
+                        });
+                        setSelected(null);
+                      }}
+                    >
+                      {t("Common.Remove")}
+                    </Button>
+                  </Group>
+                </Stack>
+              )}
+            </Paper>
+          )}
+        </ResizableSplit>
       </Group>
     </Stack>
   );

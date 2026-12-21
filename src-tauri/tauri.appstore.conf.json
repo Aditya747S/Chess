@@ -1,0 +1,11 @@
+{
+  "bundle": {
+    "createUpdaterArtifacts": false,
+    "macOS": {
+      "entitlements": "target/mas/Entitlements.plist",
+      "files": {
+        "embedded.provisionprofile": "target/mas/embedded.provisionprofile"
+      }
+    }
+  }
+}

@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   source-archives:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -37,7 +37,17 @@ jobs:
             out/Chess-source.tar.gz
 
   build-linux:
-    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: ubuntu-24.04
+            arch: amd64
+            aix_target: linux_amd64
+          - platform: ubuntu-24.04-arm
+            arch: arm64
+            aix_target: linux_arm64
+    runs-on: ${{ matrix.platform }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -76,6 +86,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: "./src-tauri -> target"
+          key: ${{ matrix.aix_target }}
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -83,16 +94,18 @@ jobs:
       - name: Download Linux aixchess DuckDB extension
         env:
           AIX_EXTENSION_FORCE_DOWNLOAD: "1"
-          AIX_EXTENSION_TARGET: linux_amd64
+          AIX_EXTENSION_TARGET: ${{ matrix.aix_target }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: pnpm prepare:aix-extension
 
       - name: Build Chess (.deb, .rpm, .AppImage)
-        uses: tauri-apps/tauri-action@v0
+        uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           AIX_EXTENSION_FORCE_DOWNLOAD: "0"
-          AIX_EXTENSION_TARGET: linux_amd64
+          AIX_EXTENSION_TARGET: ${{ matrix.aix_target }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           args: --bundles deb,rpm,appimage
           tagName: v__VERSION__
@@ -158,19 +171,19 @@ jobs:
           EOF
           flatpak-builder --user --force-clean --repo=flatpak-repo flatpak-out flatpak-build/app.chess.desktop.json
           mkdir -p out
-          flatpak build-bundle flatpak-repo out/Chess.flatpak app.chess.desktop
+          flatpak build-bundle flatpak-repo out/Chess_${{ matrix.arch }}.flatpak app.chess.desktop
 
       - name: Upload Flatpak artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Chess-flatpak
-          path: out/Chess.flatpak
+          name: Chess-flatpak-${{ matrix.arch }}
+          path: out/Chess_${{ matrix.arch }}.flatpak
 
       - name: Attach Flatpak to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: out/Chess.flatpak
+          files: out/Chess_${{ matrix.arch }}.flatpak
 
   build-desktop:
     strategy:
@@ -178,13 +191,17 @@ jobs:
       matrix:
         include:
           - platform: windows-latest
-            args: ""
+            args: --config src-tauri/target/windows-runtime-x64.json
             aix_target: windows_amd64
             rust_targets: ""
+            msix_arch: x64
+            msix_target: ""
           - platform: windows-latest
-            args: --target aarch64-pc-windows-msvc
+            args: --target aarch64-pc-windows-msvc --config src-tauri/target/windows-runtime-arm64.json
             aix_target: windows_arm64
             rust_targets: aarch64-pc-windows-msvc
+            msix_arch: arm64
+            msix_target: aarch64-pc-windows-msvc
           - platform: macos-latest
             args: --target aarch64-apple-darwin
             aix_target: osx_arm64
@@ -230,16 +247,194 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: pnpm prepare:aix-extension
 
+      - name: Prepare Windows runtime
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/prepare-windows-runtime.ps1 -Architecture ${{ matrix.msix_arch }}
+
+      - name: Configure macOS signing
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [ -z "$APPLE_CERTIFICATE" ]; then
+            echo "No Apple certificate configured; macOS builds stay ad-hoc signed."
+            exit 0
+          fi
+          for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+            value="${!name}"
+            if [ -n "$value" ]; then
+              echo "$name=$value" >> "$GITHUB_ENV"
+            fi
+          done
+
       - name: Build Chess with Tauri
-        uses: tauri-apps/tauri-action@v0
+        uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           AIX_EXTENSION_FORCE_DOWNLOAD: "0"
           AIX_EXTENSION_TARGET: ${{ matrix.aix_target }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           args: ${{ matrix.args }}
+          updaterJsonPreferNsis: true
           tagName: v__VERSION__
           releaseName: "Chess v__VERSION__"
           releaseBody: "Desktop builds for Chess (Linux .deb/.rpm/.AppImage/.flatpak, Windows, macOS) plus source archives (.zip & .tar.gz)."
           releaseDraft: true
           prerelease: false
+
+      - name: Verify macOS signature and notarization
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          if [ -z "$APPLE_CERTIFICATE" ]; then
+            echo "No Apple certificate configured; skipping verification."
+            exit 0
+          fi
+          APP=$(find src-tauri/target -path '*/release/bundle/macos/*.app' -type d | head -1)
+          if [ -z "$APP" ]; then
+            echo "::error::No .app bundle found to verify."
+            exit 1
+          fi
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          codesign -dv --verbose=4 "$APP" 2>&1 | grep -E 'Authority|TeamIdentifier|Runtime'
+          xcrun stapler validate "$APP"
+          spctl --assess --type execute --verbose=4 "$APP" || echo "::warning::Gatekeeper assessment failed"
+
+      - name: Package Windows MSIX (Store)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          MSIX_IDENTITY_NAME: ${{ vars.MSIX_IDENTITY_NAME }}
+          MSIX_PUBLISHER: ${{ vars.MSIX_PUBLISHER }}
+          MSIX_PUBLISHER_DISPLAY_NAME: ${{ vars.MSIX_PUBLISHER_DISPLAY_NAME }}
+        run: ./scripts/build-msix.ps1 -Architecture ${{ matrix.msix_arch }} -Target "${{ matrix.msix_target }}"
+
+      - name: Upload MSIX artifact
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Chess-msix-${{ matrix.msix_arch }}
+          path: src-tauri/target/msix/*.msix
+
+      - name: Attach MSIX to GitHub Release
+        if: runner.os == 'Windows' && startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: src-tauri/target/msix/*.msix
+
+  # Mac App Store package. Enable with the MAS_ENABLED repository variable.
+  # Produces a signed .pkg for App Store Connect; it is not attached to the
+  # GitHub release.
+  build-macos-mas:
+    if: vars.MAS_ENABLED == 'true'
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: "pnpm"
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+          key: mas
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Download macOS aixchess DuckDB extension
+        env:
+          AIX_EXTENSION_FORCE_DOWNLOAD: "1"
+          AIX_EXTENSION_TARGET: osx_arm64
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: pnpm prepare:aix-extension
+
+      - name: Import Apple signing certificates
+        env:
+          MAS_CERTIFICATE: ${{ secrets.MAS_CERTIFICATE }}
+          MAS_CERTIFICATE_PASSWORD: ${{ secrets.MAS_CERTIFICATE_PASSWORD }}
+          MAS_INSTALLER_CERTIFICATE: ${{ secrets.MAS_INSTALLER_CERTIFICATE }}
+          MAS_INSTALLER_CERTIFICATE_PASSWORD: ${{ secrets.MAS_INSTALLER_CERTIFICATE_PASSWORD }}
+        run: |
+          KEYCHAIN="$RUNNER_TEMP/mas-signing.keychain-db"
+          security create-keychain -p "" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "" "$KEYCHAIN"
+          echo "$MAS_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/mas.p12"
+          security import "$RUNNER_TEMP/mas.p12" -k "$KEYCHAIN" -P "$MAS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          echo "$MAS_INSTALLER_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/mas-installer.p12"
+          security import "$RUNNER_TEMP/mas-installer.p12" -k "$KEYCHAIN" -P "$MAS_INSTALLER_CERTIFICATE_PASSWORD" -T /usr/bin/productbuild
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "" "$KEYCHAIN"
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          rm -f "$RUNNER_TEMP/mas.p12" "$RUNNER_TEMP/mas-installer.p12"
+          security find-identity -v -p codesigning "$KEYCHAIN"
+
+      - name: Prepare App Store bundle inputs
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          MAS_PROVISIONING_PROFILE: ${{ secrets.MAS_PROVISIONING_PROFILE }}
+        run: |
+          mkdir -p src-tauri/target/mas
+          echo "$MAS_PROVISIONING_PROFILE" | base64 --decode > src-tauri/target/mas/embedded.provisionprofile
+          sed "s/__TEAM_ID__/${APPLE_TEAM_ID}/g" src-tauri/Entitlements-MAS.plist > src-tauri/target/mas/Entitlements.plist
+
+      - name: Build App Store app bundle
+        env:
+          AIX_EXTENSION_TARGET: osx_arm64
+          APPLE_SIGNING_IDENTITY: ${{ secrets.MAS_SIGNING_IDENTITY }}
+        run: pnpm tauri build --ci --bundles app --config src-tauri/tauri.appstore.conf.json
+
+      - name: Build signed .pkg
+        env:
+          MAS_INSTALLER_IDENTITY: ${{ secrets.MAS_INSTALLER_IDENTITY }}
+        run: |
+          APP=$(find src-tauri/target/release/bundle/macos -maxdepth 1 -name '*.app' -type d | head -1)
+          if [ -z "$APP" ]; then echo "::error::No .app bundle found"; exit 1; fi
+          VERSION=$(node -p "require('./package.json').version")
+          PKG="Chess_${VERSION}_arm64.pkg"
+          xcrun productbuild --sign "$MAS_INSTALLER_IDENTITY" --component "$APP" /Applications "$PKG"
+          echo "PKG=$PKG" >> "$GITHUB_ENV"
+
+      - name: Upload to App Store Connect
+        env:
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+        run: |
+          if [ -z "$APPLE_API_KEY_ID" ]; then
+            echo "No App Store Connect API key; skipping upload."
+            exit 0
+          fi
+          mkdir -p private_keys
+          printf '%s' "$APPLE_API_KEY" > "private_keys/AuthKey_${APPLE_API_KEY_ID}.p8"
+          xcrun altool --upload-app --type macos --file "$PKG" --apiKey "$APPLE_API_KEY_ID" --apiIssuer "$APPLE_API_ISSUER"
+
+      - name: Upload .pkg artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Chess-macos-mas-pkg
+          path: "*.pkg"
+
+      - name: Remove signing keychain
+        if: always()
+        run: security delete-keychain "$RUNNER_TEMP/mas-signing.keychain-db" || true

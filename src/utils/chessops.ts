@@ -1,6 +1,7 @@
 import {
     Chess,
     type Color,
+    type DropMove,
     IllegalSetup,
     Material,
     type Move,
@@ -76,6 +77,21 @@ export function squareToCoordinates(square: Square, orientation: "white" | "blac
     return { file, rank };
 }
 
+/** Squares covered by an Atomic explosion centered on the capture square. */
+export function atomicExplosionSquares(to: Square): Square[] {
+    const file = squareFile(to);
+    const rank = squareRank(to);
+    const squares: Square[] = [];
+    for (let df = -1; df <= 1; df++) {
+        for (let dr = -1; dr <= 1; dr++) {
+            const f = file + df;
+            const r = rank + dr;
+            if (f >= 0 && f < 8 && r >= 0 && r < 8) squares.push(r * 8 + f);
+        }
+    }
+    return squares;
+}
+
 /** Adds a piece to a pocket (crazyhouse hand), optionally removing it from a board square first. */
 export function addPocketPiece(fen: string, color: Color, role: Role, from?: Square): string {
     const setup = parseFen(fen).unwrap();
@@ -98,6 +114,40 @@ export function removePocketPiece(fen: string, color: Color, role: Role): string
     pockets[color][role] -= 1;
     setup.pockets = pockets.isEmpty() ? undefined : pockets;
     return makeFen(setup);
+}
+
+const DROP_ROLES: Role[] = ["queen", "rook", "bishop", "knight", "pawn"];
+
+/** Legal drop squares for the side to move, when the variant has pockets. */
+export function getDropTargets(pos: Chess): SquareSet | undefined {
+    const dropCapable = pos as unknown as {
+        pockets?: { [color: string]: Record<Role, number> };
+        dropDests?: () => SquareSet;
+    };
+    if (!dropCapable.pockets || !dropCapable.dropDests) {
+        return undefined;
+    }
+    return dropCapable.dropDests();
+}
+
+/** All legal drops for the side to move (Crazyhouse-style variants). */
+export function listDropMoves(pos: Chess): DropMove[] {
+    const targets = getDropTargets(pos);
+    if (!targets) {
+        return [];
+    }
+    const pockets = (pos as unknown as { pockets: { [color: string]: Record<Role, number> } })
+        .pockets[pos.turn];
+    const moves: DropMove[] = [];
+    for (const role of DROP_ROLES) {
+        if ((pockets[role] ?? 0) <= 0) {
+            continue;
+        }
+        for (const to of targets) {
+            moves.push({ role, to });
+        }
+    }
+    return moves;
 }
 
 export function chessopsError(error: PositionError | FenError) {

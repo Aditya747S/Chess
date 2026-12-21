@@ -17,8 +17,8 @@ import type { Key } from "@lichess-org/chessground/types";
 import { makeUci, parseSquare, type Move, type NormalMove, type Role } from "chessops";
 import { INITIAL_FEN, makeFen } from "chessops/fen";
 import { makeSan } from "chessops/san";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { positionFromFen } from "@/utils/chessops";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import { positionFromFen, squareFromBoardPoint } from "@/utils/chessops";
 import PromotionModal from "../boards/PromotionModal";
 import { PocketRail, type PocketMaterial } from "../boards/PocketRail";
 import classes from "../Workbench.module.css";
@@ -156,6 +156,7 @@ export function CalculationTrainingWindow({
     "Ready — pieces move mentally while board stays frozen (use Peek Result to reveal)",
   );
   const boardSlotRef = useRef<HTMLDivElement | null>(null);
+  const boardAreaRef = useRef<HTMLDivElement | null>(null);
   const [boardSize, setBoardSize] = useState<number>(520);
 
   useEffect(() => {
@@ -239,6 +240,27 @@ export function CalculationTrainingWindow({
       setChecked(false);
     },
     [cursor],
+  );
+
+  const dropPocketPiece = useCallback(
+    (event: DragEvent<HTMLDivElement>) => {
+      if (!currentPos) return;
+      const role = event.dataTransfer.getData("text/plain") as Role;
+      if (!["queen", "rook", "bishop", "knight", "pawn"].includes(role)) return;
+      event.preventDefault();
+      if (!boardAreaRef.current) return;
+      const rect = boardAreaRef.current.getBoundingClientRect();
+      const to = squareFromBoardPoint(event.clientX, event.clientY, rect, "white");
+      const key =
+        to === undefined
+          ? undefined
+          : ((String.fromCharCode(97 + (to % 8)) + String(Math.floor(to / 8) + 1)) as Key);
+      if (to !== undefined && key && currentPos.isLegal({ role, to })) {
+        pushRawMove({ from: `@${role}`, to: key, role });
+        setDropRole(null);
+      }
+    },
+    [currentPos, pushRawMove],
   );
 
   const handleStepBack = useCallback(() => {
@@ -530,8 +552,13 @@ export function CalculationTrainingWindow({
             }}
           >
             <div
+              ref={boardAreaRef}
               className={calcClasses.boardStack}
               style={{ width: boardSize, height: boardSize }}
+              onDragOver={(event) => {
+                if (currentPos?.pockets) event.preventDefault();
+              }}
+              onDrop={dropPocketPiece}
             >
               {/* Visual frozen layer: ALWAYS shows startFen unless user toggles Peek Result */}
               {!peekBoard && (

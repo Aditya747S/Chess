@@ -5,7 +5,12 @@ import { isNormal } from "chessops";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { BestMoves, EngineOption, ScoreValue } from "@/bindings";
-import { activeTabAtom, engineMovesFamily, enginesAtom } from "@/state/atoms";
+import {
+  activeTabAtom,
+  engineMovesFamily,
+  enginesAtom,
+  playingEngineIdsAtom,
+} from "@/state/atoms";
 import { coachShapeOverrideAtom, explainMovesOpenAtom } from "@/state/workbench";
 import { positionFromFen } from "@/utils/chessops";
 import {
@@ -14,7 +19,7 @@ import {
   listAllLegalMoves,
   type MoveQuality,
 } from "@/utils/coach";
-import { engineSupportsVariant } from "@/utils/engines";
+import { engineCanPlayVariant } from "@/utils/engineCapabilities";
 import { rulesFromVariant, variantInfo } from "@/utils/variants";
 import { formatScore } from "@/utils/score";
 import classes from "./ExplainMovesModal.module.css";
@@ -109,14 +114,20 @@ export function ExplainMovesModal({
   const [opened, setOpened] = useAtom(explainMovesOpenAtom);
   const activeTab = useAtomValue(activeTabAtom);
   const engines = useAtomValue(enginesAtom);
+  const playingIds = useAtomValue(playingEngineIdsAtom);
   const setCoachShapes = useSetAtom(coachShapeOverrideAtom);
-  const localEngine = useMemo(
-    () =>
-      engines?.find((e) => e.type === "local" && e.loaded) ??
-      engines?.find((e) => e.type === "local") ??
-      null,
-    [engines],
-  );
+  // Explain Moves belongs to the engine under test: prefer the engine playing
+  // this game, then any loaded local engine.
+  const localEngine = useMemo(() => {
+    const local = (engines ?? []).filter((e) => e.type === "local");
+    return (
+      local.find((e) => playingIds.has(e.id) && e.loaded) ??
+      local.find((e) => playingIds.has(e.id)) ??
+      local.find((e) => e.loaded) ??
+      local[0] ??
+      null
+    );
+  }, [engines, playingIds]);
 
   const engineMovesMap = useAtomValue(
     engineMovesFamily({
@@ -140,10 +151,10 @@ export function ExplainMovesModal({
   const runAnalysis = useCallback(async () => {
     if (!IS_TAURI || !localEngine || localEngine.type !== "local") return;
     const variantRules = rulesFromVariant(variant);
-    if (variantRules !== "chess" && !engineSupportsVariant(localEngine, variant)) {
+    if (!(await engineCanPlayVariant(localEngine, variant ?? "standard", fen))) {
       setResult(null);
       setError(
-        `This engine only supports standard chess. Install Fairy-Stockfish to analyze ${variantInfo(variant).label} positions.`,
+        `${localEngine.name} does not advertise support for ${variantInfo(variant).label}. Pick a kibitzer with UCI_Variant support for this variant.`,
       );
       return;
     }

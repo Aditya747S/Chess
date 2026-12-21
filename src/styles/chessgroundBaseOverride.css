@@ -43,6 +43,49 @@ cg-board square.last-move {
   will-change: transform;
 }
 
+/* Atomic explosion: a warm flash expanding from each square in the blast
+   radius. Chessground swaps exploding1 for exploding2 after 120ms and
+   recreates the square element, so the second stage starts mid-animation
+   (negative delay) to keep one continuous 240ms burst. */
+cg-board square.exploding1::after,
+cg-board square.exploding2::after {
+  content: "";
+  position: absolute;
+  inset: -22%;
+  border-radius: 50%;
+  pointer-events: none;
+  background: radial-gradient(
+    circle,
+    rgba(255, 251, 235, 0.95) 0%,
+    rgba(255, 214, 112, 0.85) 30%,
+    rgba(255, 140, 40, 0.55) 55%,
+    rgba(190, 40, 10, 0.25) 72%,
+    transparent 80%
+  );
+  box-shadow: 0 0 10px 2px rgba(255, 190, 80, 0.45);
+  animation: cg-atomic-blast 240ms cubic-bezier(0.18, 0.72, 0.35, 1) forwards;
+  will-change: transform, opacity;
+}
+
+cg-board square.exploding2::after {
+  animation-delay: -120ms;
+}
+
+@keyframes cg-atomic-blast {
+  0% {
+    opacity: 0.95;
+    transform: scale(0.3);
+  }
+  55% {
+    opacity: 0.8;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.5);
+  }
+}
+
 .cg-wrap piece {
   position: absolute;
   top: 0;

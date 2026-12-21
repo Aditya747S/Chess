@@ -5,12 +5,14 @@ use serde::{Deserialize, Serialize};
 use shakmaty::{fen::Fen, san::SanPlus, variant::Variant, CastlingMode, Color, Position, Role};
 use specta::Type;
 use vampirc_uci::{
-    parse_one,
     uci::{Score, ScoreValue},
     UciInfoAttribute, UciMessage,
 };
 
-use crate::engine::{variant_from_options, BaseEngine, EngineOption, GamePosition, GoMode};
+use crate::engine::{
+    engine_move_to_uci, parse_uci_line, variant_from_options, BaseEngine, EngineOption,
+    GamePosition, GoMode,
+};
 use crate::error::Error;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -190,7 +192,7 @@ pub async fn analyze_all_moves(
             if !line.starts_with("info") {
                 continue;
             }
-            if let UciMessage::Info(attrs) = parse_one(&line) {
+            if let UciMessage::Info(attrs) = parse_uci_line(&line) {
                 let mut multipv: u16 = 1;
                 let mut cur_depth: u32 = 0;
                 let mut nodes: u64 = 0;
@@ -211,7 +213,7 @@ pub async fn analyze_all_moves(
                             has_score = true;
                         }
                         UciInfoAttribute::Pv(pv) => {
-                            uci_moves = pv.iter().map(|m| m.to_string()).collect();
+                            uci_moves = pv.iter().map(|m| engine_move_to_uci(*m)).collect();
                         }
                         _ => {}
                     }

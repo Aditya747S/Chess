@@ -13,6 +13,7 @@ export default defineConfig({
     plugins: [
         tanstackRouter({
             target: "react",
+            autoCodeSplitting: true,
         }),
         react({ compiler: true }),
     ],
@@ -32,7 +33,7 @@ export default defineConfig({
         },
     },
     build: {
-        minify: isDebug ? false : "esbuild",
+        minify: isDebug ? false : "oxc",
         sourcemap: isDebug ? "inline" : false,
         target: process.env.TAURI_ENV_PLATFORM == "windows" ? "chrome105" : "safari13",
         // Desktop app loads from disk, so one big vendor chunk is fine.

@@ -9,7 +9,6 @@ import { error } from "@tauri-apps/plugin-log";
 import { platform } from "@tauri-apps/plugin-os";
 import { exit, relaunch } from "@tauri-apps/plugin-process";
 import { openPath } from "@tauri-apps/plugin-opener";
-import { check } from "@tauri-apps/plugin-updater";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useHotkeys } from "react-hotkeys-hook";
@@ -25,6 +24,7 @@ import { gameSetupRequestAtom, ribbonCollapsedAtom, showStatusBarAtom } from "@/
 import { openFile } from "@/utils/files";
 import { dispatchHotkey } from "@/utils/hotkeys";
 import { createTab } from "@/utils/tabs";
+import { checkForUpdate } from "@/utils/updater";
 
 type MenuGroup = {
   label: string;
@@ -146,22 +146,30 @@ function RootLayout() {
     if (updateInProgress.current) return;
     updateInProgress.current = true;
     try {
-      const update = await check();
-      if (update) {
-        const yes = await ask("Do you want to install the new version now?", {
-          title: "New version available",
-        });
-        if (yes) {
-          await update.downloadAndInstall();
-          await relaunch();
-        }
-      } else {
+      const result = await checkForUpdate();
+      if (result.status === "managed") {
+        await message(
+          result.channel === "store"
+            ? "Updates for this installation are managed by your app store."
+            : "Updates for this installation are managed by your package manager.",
+        );
+        return;
+      }
+      if (result.status === "none") {
         await message("No updates available");
+        return;
+      }
+      const yes = await ask("Do you want to install the new version now?", {
+        title: "New version available",
+      });
+      if (yes) {
+        await result.update.downloadAndInstall();
+        await relaunch();
       }
     } catch (cause) {
-      const message = cause instanceof Error ? cause.message : String(cause);
-      void error(message).catch(console.error);
-      notifications.show({ title: t("Common.Error"), message, color: "red" });
+      const text = cause instanceof Error ? cause.message : String(cause);
+      void error(text).catch(console.error);
+      notifications.show({ title: t("Common.Error"), message: text, color: "red" });
     } finally {
       updateInProgress.current = false;
     }

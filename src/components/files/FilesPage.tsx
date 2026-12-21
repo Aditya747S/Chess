@@ -23,6 +23,7 @@ import { capitalize } from "@/utils/format";
 import PageSearch from "../common/PageSearch";
 import ConfirmModal from "../common/ConfirmModal";
 import OpenFolderButton from "../common/OpenFolderButton";
+import { ResizableSplit } from "../common/ResizableSplit";
 import DirectoryTree from "./DirectoryTree";
 import { DragContext } from "./DirectoryTree";
 import FileCard from "./FileCard";
@@ -252,116 +253,118 @@ function FilesPage() {
       </Group>
 
       <Group grow flex={1} style={{ overflow: "hidden" }} px="md" pb="md">
-        <Paper withBorder style={{ borderWidth: 2 }} h="100%">
-          <Stack ref={dropzoneRef} gap={0} h="100%" style={{ overflow: "hidden" }}>
-            <Group p="xs" gap="xs">
-              <PageSearch value={search} onChange={setSearch} />
-              <Tooltip label={t("Files.CreateFile.Title")}>
-                <ActionIcon variant="default" size="lg" onClick={() => toggleCreateModal()}>
-                  <IconFilePlus size="1rem" />
-                </ActionIcon>
-              </Tooltip>
-              <Tooltip label={t("Files.CreateDirectory.Title")}>
-                <ActionIcon variant="default" size="lg" onClick={() => toggleCreateDirModal()}>
-                  <IconFolderPlus size="1rem" />
-                </ActionIcon>
-              </Tooltip>
-            </Group>
-            <Divider />
-            <Group px="xs" py={6} gap={4} wrap="wrap">
-              {FILE_TYPES.map((type) => (
-                <Chip
-                  variant="outline"
-                  key={type}
-                  size="sm"
-                  checked={filter === type}
-                  onChange={(checked) => setFilter(checked ? type : null)}
-                >
-                  {t(`Files.FileType.${capitalize(type)}`)}
-                </Chip>
-              ))}
-            </Group>
-            <Divider />
-            <ScrollArea flex={1}>
-              {error ? (
-                <Center h="100%">
-                  <Text c="red">{t("Files.LoadingFailed")}</Text>
-                </Center>
-              ) : isLoading ? (
-                <Center h="100%">
-                  <Text c="dimmed">{t("Common.Loading")}</Text>
-                </Center>
-              ) : (
-                <DragContext.Provider value={dragContextValue}>
-                  <DirectoryTree
-                    files={files}
-                    refreshDirectory={refreshDirectory}
-                    selectedFile={selected}
-                    setSelectedFile={setSelected}
-                    onRequestDelete={requestDelete}
-                    search={search}
-                    filter={filter || ""}
-                  />
-                </DragContext.Provider>
-              )}
-            </ScrollArea>
-          </Stack>
-        </Paper>
-
-        {selected ? (
-          <>
-            <ConfirmModal
-              title={t("Files.Delete.Title")}
-              description={t("Files.Delete.Message", {
-                fileName: selected.name,
-              })}
-              opened={deleteModal}
-              onClose={toggleDeleteModal}
-              onConfirm={handleConfirmDelete}
-            />
-            {selected.type === "file" ? (
-              <Paper withBorder style={{ borderWidth: 2 }} pt="md" h="100%">
-                <FileCard
-                  selected={selected}
-                  games={games}
-                  setGames={setGames}
-                  toggleEditModal={toggleEditModal}
-                />
-              </Paper>
-            ) : (
-              <Paper withBorder style={{ borderWidth: 2 }} p="md" h="100%">
-                <Center h="100%">
-                  <Stack align="center" gap="xs">
-                    <ThemeIcon size={80} radius="100%" variant="light" color="gray">
-                      <IconFolder size={40} />
-                    </ThemeIcon>
-                    <Text fw={600} size="lg">
-                      {selected.name}
-                    </Text>
-                    <Text c="dimmed" size="sm">
-                      {(selected as Directory).children.length === 1
-                        ? "1 item"
-                        : `${(selected as Directory).children.length} items`}
-                    </Text>
-                  </Stack>
-                </Center>
-              </Paper>
-            )}
-          </>
-        ) : (
-          <Paper withBorder style={{ borderWidth: 2 }} p="md" h="100%">
-            <Center h="100%">
-              <Stack align="center" gap="sm">
-                <ThemeIcon size={80} radius="100%" variant="light" color="gray">
-                  <IconFileDescription size={40} />
-                </ThemeIcon>
-                <Text c="dimmed" fw={500} size="lg">
-                  {t("Files.NoSelection")}
-                </Text>
-              </Stack>
-            </Center>
+        <ResizableSplit storageKey="files" style={{ width: "100%", height: "100%" }}>
+          <Paper withBorder style={{ borderWidth: 2 }} h="100%">
+            <Stack ref={dropzoneRef} gap={0} h="100%" style={{ overflow: "hidden" }}>
+              <Group p="xs" gap="xs">
+                <PageSearch value={search} onChange={setSearch} />
+                <Tooltip label={t("Files.CreateFile.Title")}>
+                  <ActionIcon variant="default" size="lg" onClick={() => toggleCreateModal()}>
+                    <IconFilePlus size="1rem" />
+                  </ActionIcon>
+                </Tooltip>
+                <Tooltip label={t("Files.CreateDirectory.Title")}>
+                  <ActionIcon variant="default" size="lg" onClick={() => toggleCreateDirModal()}>
+                    <IconFolderPlus size="1rem" />
+                  </ActionIcon>
+                </Tooltip>
+              </Group>
+              <Divider />
+              <Group px="xs" py={6} gap={4} wrap="wrap">
+                {FILE_TYPES.map((type) => (
+                  <Chip
+                    variant="outline"
+                    key={type}
+                    size="sm"
+                    checked={filter === type}
+                    onChange={(checked) => setFilter(checked ? type : null)}
+                  >
+                    {t(`Files.FileType.${capitalize(type)}`)}
+                  </Chip>
+                ))}
+              </Group>
+              <Divider />
+              <ScrollArea flex={1}>
+                {error ? (
+                  <Center h="100%">
+                    <Text c="red">{t("Files.LoadingFailed")}</Text>
+                  </Center>
+                ) : isLoading ? (
+                  <Center h="100%">
+                    <Text c="dimmed">{t("Common.Loading")}</Text>
+                  </Center>
+                ) : (
+                  <DragContext.Provider value={dragContextValue}>
+                    <DirectoryTree
+                      files={files}
+                      refreshDirectory={refreshDirectory}
+                      selectedFile={selected}
+                      setSelectedFile={setSelected}
+                      onRequestDelete={requestDelete}
+                      search={search}
+                      filter={filter || ""}
+                    />
+                  </DragContext.Provider>
+                )}
+              </ScrollArea>
+            </Stack>
           </Paper>
-        )}
+
+          {selected ? (
+            <>
+              <ConfirmModal
+                title={t("Files.Delete.Title")}
+                description={t("Files.Delete.Message", {
+                  fileName: selected.name,
+                })}
+                opened={deleteModal}
+                onClose={toggleDeleteModal}
+                onConfirm={handleConfirmDelete}
+              />
+              {selected.type === "file" ? (
+                <Paper withBorder style={{ borderWidth: 2 }} pt="md" h="100%">
+                  <FileCard
+                    selected={selected}
+                    games={games}
+                    setGames={setGames}
+                    toggleEditModal={toggleEditModal}
+                  />
+                </Paper>
+              ) : (
+                <Paper withBorder style={{ borderWidth: 2 }} p="md" h="100%">
+                  <Center h="100%">
+                    <Stack align="center" gap="xs">
+                      <ThemeIcon size={80} radius="100%" variant="light" color="gray">
+                        <IconFolder size={40} />
+                      </ThemeIcon>
+                      <Text fw={600} size="lg">
+                        {selected.name}
+                      </Text>
+                      <Text c="dimmed" size="sm">
+                        {(selected as Directory).children.length === 1
+                          ? "1 item"
+                          : `${(selected as Directory).children.length} items`}
+                      </Text>
+                    </Stack>
+                  </Center>
+                </Paper>
+              )}
+            </>
+          ) : (
+            <Paper withBorder style={{ borderWidth: 2 }} p="md" h="100%">
+              <Center h="100%">
+                <Stack align="center" gap="sm">
+                  <ThemeIcon size={80} radius="100%" variant="light" color="gray">
+                    <IconFileDescription size={40} />
+                  </ThemeIcon>
+                  <Text c="dimmed" fw={500} size="lg">
+                    {t("Files.NoSelection")}
+                  </Text>
+                </Stack>
+              </Center>
+            </Paper>
+          )}
+        </ResizableSplit>
       </Group>
     </Stack>
   );

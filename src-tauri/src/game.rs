@@ -27,9 +27,10 @@ use tokio::{
 };
 
 use crate::{
+    chess::{ensure_engine_process, EngineBestMove, EngineOptions, EngineProcess},
     engine::{
-        parse_fen_to_position, variant_from_name, variant_from_options, BaseEngine, EngineLog,
-        EngineOption, GamePosition, GoMode, PlayersTime,
+        parse_fen_to_position, variant_from_name, variant_from_options, EngineLog, EngineOption,
+        GamePosition, GoMode, PlayersTime,
     },
     error::Error,
 };
@@ -61,6 +62,8 @@ pub enum PlayerConfig {
     },
     Engine {
         name: String,
+        #[serde(default)]
+        id: String,
         path: String,
         #[serde(default)]
         options: Vec<EngineOption>,
@@ -88,6 +91,9 @@ pub struct GameConfig {
     #[serde(default)]
     pub variant: Option<String>,
     pub opening_book: Option<OpeningBookConfig>,
+    /// Frontend tab that owns the shared engine process for this game.
+    #[serde(default)]
+    pub tab: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Type)]
@@ -206,8 +212,8 @@ struct GameController {
     position_history: HashMap<String, u32>,
     status: GameStatus,
     clock: Option<ClockState>,
-    white_engine: Option<Arc<Mutex<BaseEngine>>>,
-    black_engine: Option<Arc<Mutex<BaseEngine>>>,
+    white_engine: Option<Arc<Mutex<EngineProcess>>>,
+    black_engine: Option<Arc<Mutex<EngineProcess>>>,
     shutdown_tx: Option<watch::Sender<bool>>,
     move_notify_tx: Option<tokio::sync::mpsc::Sender<()>>,
     engine_thinking: bool,
@@ -641,6 +647,7 @@ impl GameManager {
         &self,
         game_id: GameId,
         config: GameConfig,
+        engine_processes: Arc<DashMap<(String, String), Arc<Mutex<EngineProcess>>>>,
         app: AppHandle,
     ) -> Result<GameState, Error> {
         if let Some((_, old_game)) = self.games.remove(&game_id) {
@@ -655,65 +662,31 @@ impl GameManager {
             polyglot_book,
             polyglot_max_ply,
         } = apply_opening_book(config)?;
-        let castling_mode = CastlingMode::detect(
-            config
-                .clone()
-                .initial_fen
-                .unwrap_or_default()
-                .parse::<Fen>()
-                .unwrap_or_default()
-                .as_setup(),
-        );
 
         let mut controller = GameController::new(game_id.clone(), config.clone())?;
         controller.polyglot_book = polyglot_book;
         controller.polyglot_max_ply = polyglot_max_ply;
 
-        let variant = config_variant(&config);
-        if let PlayerConfig::Engine { path, options, .. } = &config.white {
-            let mut engine = BaseEngine::spawn(PathBuf::from(path)).await?;
-            engine.init_uci().await?;
-            if variant != Variant::Chess {
-                engine.set_option("UCI_Variant", variant.uci()).await?;
-                engine.set_option("UCI_Chess960", "false").await?;
-            }
-            for opt in options {
-                if opt.name == "UCI_Chess960" || opt.name.eq_ignore_ascii_case("UCI_Variant") {
-                    continue;
-                }
-                engine.set_option(&opt.name, &opt.value).await?;
-            }
-            if variant == Variant::Chess {
-                if castling_mode.is_chess960() {
-                    engine.set_option("UCI_Chess960", "true").await?;
-                } else {
-                    engine.set_option("UCI_Chess960", "false").await?;
-                }
-            }
-            controller.white_engine = Some(Arc::new(Mutex::new(engine)));
+        // The game and the analysis panel share one engine process per (tab, engine),
+        // so logs, eval and coach suggestions all come from the engine that is playing.
+        let tab = config.tab.clone().unwrap_or_else(|| game_id.clone());
+        if let PlayerConfig::Engine { id, path, .. } = &config.white {
+            let engine_id = if id.is_empty() {
+                path.as_str()
+            } else {
+                id.as_str()
+            };
+            controller.white_engine =
+                Some(ensure_engine_process(&engine_processes, &app, &tab, engine_id, path).await?);
         }
-
-        if let PlayerConfig::Engine { path, options, .. } = &config.black {
-            let mut engine = BaseEngine::spawn(PathBuf::from(path)).await?;
-            engine.init_uci().await?;
-            if variant != Variant::Chess {
-                engine.set_option("UCI_Variant", variant.uci()).await?;
-                engine.set_option("UCI_Chess960", "false").await?;
-            }
-            for opt in options {
-                if opt.name == "UCI_Chess960" || opt.name.eq_ignore_ascii_case("UCI_Variant") {
-                    continue;
-                }
-                engine.set_option(&opt.name, &opt.value).await?;
-            }
-            if variant == Variant::Chess {
-                if castling_mode.is_chess960() {
-                    engine.set_option("UCI_Chess960", "true").await?;
-                } else {
-                    engine.set_option("UCI_Chess960", "false").await?;
-                }
-            }
-            controller.black_engine = Some(Arc::new(Mutex::new(engine)));
+        if let PlayerConfig::Engine { id, path, .. } = &config.black {
+            let engine_id = if id.is_empty() {
+                path.as_str()
+            } else {
+                id.as_str()
+            };
+            controller.black_engine =
+                Some(ensure_engine_process(&engine_processes, &app, &tab, engine_id, path).await?);
         }
 
         controller.reset_clock();
@@ -893,11 +866,11 @@ impl GameManager {
 
             if let Some(engine) = &controller.white_engine {
                 let mut proc = engine.lock().await;
-                let _ = proc.quit().await;
+                proc.game_finish(game_id).await;
             }
             if let Some(engine) = &controller.black_engine {
                 let mut proc = engine.lock().await;
-                let _ = proc.quit().await;
+                proc.game_finish(game_id).await;
             }
         }
         Ok(())
@@ -1417,11 +1390,11 @@ async fn game_loop(
         let ctrl = controller.read().await;
         if let Some(engine) = &ctrl.white_engine {
             let mut proc = engine.lock().await;
-            let _ = proc.quit().await;
+            proc.game_finish(&game_id).await;
         }
         if let Some(engine) = &ctrl.black_engine {
             let mut proc = engine.lock().await;
-            let _ = proc.quit().await;
+            proc.game_finish(&game_id).await;
         }
     }
 
@@ -1466,6 +1439,66 @@ fn try_polyglot_book_move(controller: &GameController) -> Option<String> {
     let weights = legal_moves.iter().map(|(_, w)| *w).collect::<Vec<_>>();
     let selected = choose_weighted_index(&weights, &mut rng);
     Some(legal_moves[selected].0.clone())
+}
+
+async fn wait_for_engine_bestmove(
+    rx: &mut watch::Receiver<Option<EngineBestMove>>,
+) -> Result<EngineBestMove, Error> {
+    loop {
+        if let Some(value) = rx.borrow_and_update().as_ref().cloned() {
+            if value.uci.is_empty() {
+                return Err(Error::EngineDisconnected);
+            }
+            return Ok(value);
+        }
+        rx.changed().await.map_err(|_| Error::EngineDisconnected)?;
+    }
+}
+
+/// Plays one move on the shared engine process. The process is handed back to
+/// analysis afterwards, no matter how the search ends.
+async fn search_game_engine(
+    engine: Arc<Mutex<EngineProcess>>,
+    game_id: &str,
+    options: EngineOptions,
+    go_mode: GoMode,
+) -> Result<EngineBestMove, Error> {
+    let (mut stopped_rx, was_running) = {
+        let mut proc = engine.lock().await;
+        proc.game_begin(game_id).await?
+    };
+
+    if was_running {
+        // Wait for the interrupted search to acknowledge the stop before reusing the stream.
+        let _ = tokio::time::timeout(Duration::from_millis(500), async {
+            loop {
+                let is_stopped = { stopped_rx.borrow().is_some() };
+                if is_stopped {
+                    break;
+                }
+                if stopped_rx.changed().await.is_err() {
+                    break;
+                }
+            }
+        })
+        .await;
+    }
+
+    let result: Result<EngineBestMove, Error> = async {
+        let mut rx = {
+            let mut proc = engine.lock().await;
+            proc.game_search(options, &go_mode).await?
+        };
+        wait_for_engine_bestmove(&mut rx).await
+    }
+    .await;
+
+    {
+        let mut proc = engine.lock().await;
+        proc.game_finish(game_id).await;
+    }
+
+    result
 }
 
 async fn request_engine_move(
@@ -1513,7 +1546,7 @@ async fn request_engine_move(
         }
     }
 
-    let (engine_arc, go_mode, initial_fen, moves, turn, variant) = {
+    let (engine_arc, go_mode, initial_fen, moves, turn, variant, extra_options) = {
         let ctrl = controller.read().await;
 
         if ctrl.status != GameStatus::Playing {
@@ -1533,8 +1566,8 @@ async fn request_engine_move(
             None => return Err(Error::EngineNotInitialized),
         };
 
-        let go = match player_config {
-            PlayerConfig::Engine { go, .. } => go,
+        let (go, extra_options) = match player_config {
+            PlayerConfig::Engine { go, options, .. } => (go, options),
             _ => return Err(Error::NotEngineTurn),
         };
 
@@ -1562,15 +1595,47 @@ async fn request_engine_move(
             go.unwrap_or(GoMode::Depth(20))
         };
 
-        (engine, go_mode, initial_fen, moves, turn, variant)
+        (
+            engine,
+            go_mode,
+            initial_fen,
+            moves,
+            turn,
+            variant,
+            extra_options,
+        )
     };
 
-    let (best_move, engine_score_cp) = {
-        let mut engine = engine_arc.lock().await;
-        engine.set_position(&initial_fen, &moves, variant).await?;
-        engine.go(&go_mode).await?;
-        engine.wait_for_bestmove_with_score().await?
+    let mut extra_options = extra_options;
+    // The game only needs the best line; this also keeps the shared process's
+    // line bookkeeping in sync if analysis had MultiPV enabled.
+    extra_options.retain(|o| !o.name.eq_ignore_ascii_case("MultiPV"));
+    extra_options.push(EngineOption {
+        name: "MultiPV".to_string(),
+        value: "1".to_string(),
+    });
+    if variant != Variant::Chess
+        && !extra_options
+            .iter()
+            .any(|o| o.name.eq_ignore_ascii_case("UCI_Variant"))
+    {
+        extra_options.push(EngineOption {
+            name: "UCI_Variant".to_string(),
+            value: variant.uci().to_string(),
+        });
+    }
+    let engine_options = EngineOptions {
+        fen: initial_fen,
+        moves,
+        extra_options,
     };
+
+    let EngineBestMove {
+        uci: best_move,
+        score_cp,
+    } = search_game_engine(engine_arc, game_id, engine_options, go_mode).await?;
+    // Scores are reported from White's side; the draw offer wants the engine's own view.
+    let engine_score_cp = score_cp.map(|score| if turn == Color::Black { -score } else { score });
 
     let mut ctrl = controller.write().await;
     ctrl.engine_thinking = false;
@@ -1628,7 +1693,11 @@ pub async fn start_game(
     state: tauri::State<'_, crate::AppState>,
 ) -> Result<GameState, Error> {
     info!("Starting game with ID {}", game_id);
-    state.game_manager.start_game(game_id, config, app).await
+    let engine_processes = state.engine_processes.clone();
+    state
+        .game_manager
+        .start_game(game_id, config, engine_processes, app)
+        .await
 }
 
 #[tauri::command]

@@ -41,6 +41,19 @@ package-lock.json
 .env.local
 .env.*.local
 
+# Signing keys & certificates (never commit these)
+*.key
+*.pem
+*.pfx
+*.p12
+*.p8
+*.cer
+*.jks
+*.keystore
+*.mobileprovision
+*.provisionprofile
+.tauri/
+
 # Editor & OS files
 .vscode/
 .idea/

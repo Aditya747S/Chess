@@ -31,7 +31,8 @@
       "exceptionDomain": "",
       "frameworks": [],
       "providerShortName": null,
-      "signingIdentity": "-"
+      "signingIdentity": "-",
+      "hardenedRuntime": true
     },
     "resources": {
       "../sound/": "sound/",
@@ -40,7 +41,7 @@
       "resources/vision/": "vision/"
     },
     "targets": "all",
-    "createUpdaterArtifacts": false
+    "createUpdaterArtifacts": true
   },
   "build": {
     "beforeDevCommand": "pnpm prepare:aix-extension && pnpm start-vite",
@@ -69,8 +70,10 @@
       ]
     },
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDdGOTBFNjg2MzFGM0RDODUKUldTRjNQTXhodWFRZjc2MTNVeXRONGJkRjdGUXlCeW1MSlZESUczT0U4eE5hKzBmY3M2S0U2L0oK",
-      "endpoints": []
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDdGNzM0QTM3MDM5Q0UwMkYKUldRdjRKd0ROMHB6ZitUSnhXemU4T205cGlqTmlycG9zeDgwalozenBCSEJPRStCT2FKV3JBUTQK",
+      "endpoints": [
+        "https://github.com/Aditya747S/Chess/releases/latest/download/latest.json"
+      ]
     }
   },
   "app": {

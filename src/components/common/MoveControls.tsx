@@ -13,7 +13,7 @@ import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 import type { BestMoves } from "@/bindings";
 import { useDeleteMove } from "@/hooks/useDeleteMove";
-import { activeTabAtom, engineMovesFamily, enginesAtom } from "@/state/atoms";
+import { activeTabAtom, engineMovesFamily, primaryKibitzerFamily } from "@/state/atoms";
 import { keyMapAtom } from "@/state/keybinds";
 import { coachShapeOverrideAtom, lastActionAtom } from "@/state/workbench";
 import { getVariationLine } from "@/utils/chess";
@@ -39,17 +39,10 @@ function MoveControls({ readOnly }: { readOnly?: boolean }) {
 
   const keyMap = useAtomValue(keyMapAtom);
   const activeTab = useAtomValue(activeTabAtom);
-  const engines = useAtomValue(enginesAtom);
+  const variant = useStore(store, (s) => s.headers.variant);
+  const primaryEngine = useAtomValue(primaryKibitzerFamily(variant));
   const setCoachShapes = useSetAtom(coachShapeOverrideAtom);
   const setLastAction = useSetAtom(lastActionAtom);
-
-  const primaryEngine = useMemo(
-    () =>
-      engines?.find((e) => e.type === "local" && e.loaded) ??
-      engines?.find((e) => e.type === "local") ??
-      null,
-    [engines],
-  );
   const rootFen = useStore(store, (s) => s.root.fen);
   const variationMoves = useStore(
     store,
@@ -79,8 +72,8 @@ function MoveControls({ readOnly }: { readOnly?: boolean }) {
   }, [armedFen, currentNode.fen]);
 
   const predicted = useMemo(
-    () => buildCoachHint(currentNode.fen, bestLines, "broad"),
-    [currentNode.fen, bestLines],
+    () => buildCoachHint(currentNode.fen, bestLines, "broad", variant),
+    [currentNode.fen, bestLines, variant],
   );
 
   const handleEngineGo = () => {

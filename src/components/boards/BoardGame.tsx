@@ -5,10 +5,12 @@ import { IconX } from "@tabler/icons-react";
 import type { Piece } from "chessops";
 import { makeUci, parseUci } from "chessops";
 import { INITIAL_FEN } from "chessops/fen";
-import { exists, readTextFile, writeTextFile } from "@tauri-apps/plugin-fs";
+import { join } from "@tauri-apps/api/path";
+import { writeTextFile } from "@tauri-apps/plugin-fs";
 import { getDefaultStore, useAtom, useAtomValue, useSetAtom } from "jotai";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "zustand";
+import { useShallow } from "zustand/react/shallow";
 import type { Outcome } from "@/bindings";
 import {
   commands,
@@ -35,26 +37,29 @@ import {
   gamePlayer1SettingsAtom,
   gamePlayer2SettingsAtom,
   tabsAtom,
+  tabEngineSettingsFamily,
 } from "@/state/atoms";
 import {
   calculationContextAtom,
+  deepAnalysisOpenAtom,
   engineTournamentRunAtom,
   fullscreenBoardModeAtom,
   gameCommandAtom,
   gameSetupRequestAtom,
+  kibitzerNeededAtom,
   lastActionAtom,
   pendingGameStartAtom,
   showGameSetupDockAtom,
   showMoveControlsDockAtom,
   workbenchLiveClocksAtom,
 } from "@/state/workbench";
-import { isAntichessVariant } from "@/utils/antichess";
-import { getPGN } from "@/utils/chess";
+import { getPGN, getVariationLine } from "@/utils/chess";
 import { positionFromFen } from "@/utils/chessops";
 import { speedFromSeconds } from "@/utils/datasetAnalysis";
 import { getDefaultEngine } from "@/utils/defaultEngines";
 import { useDocumentDir } from "@/utils/directories";
 import { createTab, saveToFile } from "@/utils/tabs";
+import { findCompatibleKibitzers, findDefaultKibitzer } from "@/utils/kibitzers";
 import { type LocalEngine, engineSupportsVariant } from "@/utils/engines";
 import {
   advanceTournamentRun,
@@ -62,7 +67,13 @@ import {
   getCurrentTournamentGame,
 } from "@/utils/tournament";
 import { defaultTree, type GameHeaders } from "@/utils/treeReducer";
-import { isVariantEngineRequired, variantInfo, variantKey } from "@/utils/variants";
+import {
+  headerName,
+  isVariantEngineRequired,
+  rulesFromVariant,
+  variantInfo,
+  variantKey,
+} from "@/utils/variants";
 import { unwrap } from "@/utils/unwrap";
 import EngineLogsView from "../common/EngineLogsView";
 import { LiveStateSync } from "../workbench/LiveStateSync";
@@ -80,6 +91,7 @@ import PrintController from "../workbench/PrintController";
 import { DEFAULT_TIME_CONTROL, type OpponentSettings } from "./OpponentForm";
 import Board from "./Board";
 import BoardControls from "./BoardControls";
+import DeepAnalysisModal from "./DeepAnalysisModal";
 import EditingCard from "./EditingCard";
 import EvalListener from "./EvalListener";
 
@@ -100,10 +112,8 @@ function mapBackendMoves(moves: { uci: string; clock: bigint | null }[]): Backen
   }));
 }
 
-async function appendTournamentPgn(filePath: string, pgn: string) {
-  const existing = (await exists(filePath)) ? await readTextFile(filePath) : "";
-  const separator = existing.trim().length > 0 ? "\n\n" : "";
-  await writeTextFile(filePath, `${existing.trimEnd()}${separator}${pgn.trim()}\n`);
+async function saveTournamentGame(dirPath: string, fileName: string, pgn: string) {
+  await writeTextFile(await join(dirPath, fileName), `${pgn.trim()}\n`);
 }
 
 function BoardGame() {
@@ -126,6 +136,11 @@ function BoardGame() {
   const [tabs, setTabs] = useAtom(tabsAtom);
   const autoFlipBoard = useAtomValue(flipBoardAfterMoveAtom);
   const setCalculationContext = useSetAtom(calculationContextAtom);
+  const [deepAnalysisOpen, setDeepAnalysisOpen] = useAtom(deepAnalysisOpenAtom);
+  const deepAnalysisMoves = useStore(
+    store,
+    useShallow((s) => getVariationLine(s.root, s.position, false, s.headers.variant)),
+  );
 
   useEffect(() => {
     const node = store.getState().currentNode();
@@ -217,6 +232,7 @@ function BoardGame() {
   const [pendingGameStart, setPendingGameStart] = useAtom(pendingGameStartAtom);
   const [tournamentRun, setTournamentRun] = useAtom(engineTournamentRunAtom);
   const engines = useAtomValue(enginesAtom);
+  const kibitzersNeeded = useAtomValue(kibitzerNeededAtom);
   const fullscreenBoardMode = useAtomValue(fullscreenBoardModeAtom);
   const showGameSetupDock = useAtomValue(showGameSetupDockAtom);
   const showMoveControlsDock = useAtomValue(showMoveControlsDockAtom);
@@ -355,7 +371,7 @@ function BoardGame() {
     }
   }, [gameState, isHumanVsHuman, autoFlipBoard, pos, headers.orientation, store]);
 
-  function toPlayerConfig(settings: OpponentSettings, antichess = false): PlayerConfig {
+  function toPlayerConfig(settings: OpponentSettings, variant?: string): PlayerConfig {
     if (settings.type === "human") {
       return {
         type: "human",
@@ -368,15 +384,15 @@ function BoardGame() {
         name: s.name,
         value: s.value?.toString() ?? "",
       }));
-    const options = antichess
-      ? [
-          ...baseOptions.filter((o) => o.name.toLowerCase() !== "uci_variant"),
-          { name: "UCI_Variant", value: "antichess" },
-        ]
-      : baseOptions;
+    const rules = rulesFromVariant(variant);
+    const options = [
+      ...baseOptions.filter((o) => o.name.toLowerCase() !== "uci_variant"),
+      ...(rules === "chess" ? [] : [{ name: "UCI_Variant", value: rules }]),
+    ];
     return {
       type: "engine",
       name: settings.engine?.name ?? "Engine",
+      id: settings.engine?.id ?? "",
       path: settings.engine?.path ?? "",
       options,
       go: settings.timeControl ? null : settings.go,
@@ -530,7 +546,47 @@ function BoardGame() {
     };
     setPlayers(playerSettings);
 
-    const startingAntichess = isAntichessVariant(activeVariant);
+    // Keep the engines you play against active in the analysis panel so the eval bar tracks the game.
+    const playedEngines = [playerSettings.white, playerSettings.black].flatMap((player) =>
+      player.type === "engine" && player.engine ? [player.engine] : [],
+    );
+    if (playedEngines.length > 0 && activeTab) {
+      const playedIds = new Set(playedEngines.map((engine) => engine.id));
+      const currentEngines = engines ?? [];
+      const fallbackKibitzer =
+        kibitzersNeeded &&
+        findCompatibleKibitzers(currentEngines, playedIds, activeVariant).length === 0
+          ? findDefaultKibitzer(currentEngines, playedIds, activeVariant ?? null, defaultEngines)
+          : null;
+
+      jotaiStore.set(enginesAtom, async (prev) => {
+        const list = await prev;
+        const missing = playedEngines.filter((engine) => !list.some((e) => e.id === engine.id));
+        return [...list, ...missing].map((engine) => {
+          if (playedIds.has(engine.id)) return { ...engine, loaded: true };
+          if (fallbackKibitzer && engine.id === fallbackKibitzer.id) {
+            return { ...engine, loaded: true };
+          }
+          return engine;
+        });
+      });
+
+      const enabledEngines = fallbackKibitzer
+        ? [...playedEngines, fallbackKibitzer]
+        : playedEngines;
+      for (const engine of enabledEngines) {
+        jotaiStore.set(
+          tabEngineSettingsFamily({
+            tab: activeTab,
+            engineId: engine.id,
+            defaultSettings: engine.settings ?? [],
+            defaultGo: engine.go ?? undefined,
+          }),
+          (prev) => ({ ...prev, enabled: true }),
+        );
+      }
+    }
+
     const enginePlayers = [playerSettings.white, playerSettings.black].filter(
       (p) => p.type === "engine",
     );
@@ -558,8 +614,8 @@ function BoardGame() {
     const initialMoves = options.initialFen ? [] : getTreeMoves();
 
     const config: GameConfig = {
-      white: toPlayerConfig(playerSettings.white, startingAntichess),
-      black: toPlayerConfig(playerSettings.black, startingAntichess),
+      white: toPlayerConfig(playerSettings.white, activeVariant ?? undefined),
+      black: toPlayerConfig(playerSettings.black, activeVariant ?? undefined),
       whiteTimeControl: playerSettings.white.timeControl
         ? {
             initialTime: playerSettings.white.timeControl.seconds,
@@ -579,6 +635,7 @@ function BoardGame() {
         openingBookEnabled && openingBookPath
           ? { path: openingBookPath, maxPly: Math.max(1, openingBookMaxPly) }
           : null,
+      tab: activeTab ?? null,
     } as GameConfig;
 
     setGameId(newGameId);
@@ -650,7 +707,7 @@ function BoardGame() {
 
       handledTournamentGameRef.current = gameId;
       const finishedPairing = tournamentRun.pairings[tournamentRun.pairingIndex];
-      if (tournamentRun.filePath && finishedPairing) {
+      if (tournamentRun.dirPath && finishedPairing) {
         const { root, headers } = store.getState();
         const pgn = getPGN(root, {
           headers: {
@@ -673,7 +730,9 @@ function BoardGame() {
           glyphs: true,
           variations: false,
         });
-        void appendTournamentPgn(tournamentRun.filePath, pgn).catch((err) => {
+        const safeName = (name: string) => name.replace(/[^a-zA-Z0-9._-]+/g, "_");
+        const fileName = `${String(tournamentRun.completedGames.length + 1).padStart(3, "0")}-r${finishedPairing.round}b${finishedPairing.board}-${safeName(finishedPairing.white)}-vs-${safeName(finishedPairing.black)}${tournamentRun.isTiebreak ? "-armageddon" : ""}.pgn`;
+        void saveTournamentGame(tournamentRun.dirPath, fileName, pgn).catch((err) => {
           notifications.show({
             title: "Tournament save failed",
             message: err instanceof Error ? err.message : String(err),
@@ -703,27 +762,36 @@ function BoardGame() {
       const localEngines = (engines ?? []).filter(
         (engine): engine is LocalEngine => engine.type === "local",
       );
-      const whiteEngine = localEngines.find((engine) => engine.name === nextGame.pairing.white);
-      const blackEngine = localEngines.find((engine) => engine.name === nextGame.pairing.black);
-      if (!whiteEngine || !blackEngine) {
+      const humans = new Set(nextRun.plan.humanPlayers ?? []);
+      const missingEngine = [nextGame.pairing.white, nextGame.pairing.black].find(
+        (name) => !humans.has(name) && !localEngines.some((engine) => engine.name === name),
+      );
+      if (missingEngine) {
         setTournamentRun(null);
-        setLastAction("Tournament stopped: a selected engine is no longer available.");
+        setLastAction(`Tournament stopped: engine ${missingEngine} is no longer available.`);
         return;
       }
 
       const nextGameId = `${nextRun.tabId}-tournament-${nextRun.completedGames.length + 1}`;
       const activeRun = { ...nextRun, activeGameId: nextGameId };
-      const makePlayer = (engine: typeof whiteEngine, minutes: number): OpponentSettings => ({
-        type: "engine",
-        engine,
-        go: { t: "Time", c: minutes * 60_000 },
-        timeControl: {
+      const makePlayer = (name: string, minutes: number): OpponentSettings => {
+        const timeControl = {
           seconds: minutes * 60_000,
           increment: nextGame.rule.increment * 1_000,
-        },
-        timeUnit: "m",
-        incrementUnit: "s",
-      });
+        };
+        if (humans.has(name)) {
+          return { type: "human", name, timeControl, timeUnit: "m", incrementUnit: "s" };
+        }
+        const engine = localEngines.find((item) => item.name === name)!;
+        return {
+          type: "engine",
+          engine,
+          go: { t: "Time", c: minutes * 60_000 },
+          timeControl,
+          timeUnit: "m",
+          incrementUnit: "s",
+        };
+      };
 
       setTournamentRun(activeRun);
       store
@@ -731,7 +799,9 @@ function BoardGame() {
         .setState(
           defaultTree(
             nextGame.initialFen,
-            nextGame.rule.variant === "chess960" ? "Chess960" : undefined,
+            nextGame.rule.variant === "standard"
+              ? undefined
+              : headerName(variantInfo(nextGame.rule.variant)),
           ),
         );
       setGameState("settingUp");
@@ -742,10 +812,13 @@ function BoardGame() {
         tab: activeRun.tabId,
         gameId: nextGameId,
         initialFen: nextGame.initialFen,
-        variant: nextGame.rule.variant === "chess960" ? "Chess960" : undefined,
+        variant:
+          nextGame.rule.variant === "standard"
+            ? undefined
+            : headerName(variantInfo(nextGame.rule.variant)),
         players: {
-          white: makePlayer(whiteEngine, nextGame.rule.whiteMinutes),
-          black: makePlayer(blackEngine, nextGame.rule.blackMinutes),
+          white: makePlayer(nextGame.pairing.white, nextGame.rule.whiteMinutes),
+          black: makePlayer(nextGame.pairing.black, nextGame.rule.blackMinutes),
         },
       });
       setLastAction(
@@ -999,6 +1072,13 @@ function BoardGame() {
   return (
     <>
       <PrintController />
+      <DeepAnalysisModal
+        opened={deepAnalysisOpen}
+        onClose={() => setDeepAnalysisOpen(false)}
+        fen={root.fen}
+        moves={deepAnalysisMoves}
+        variant={headers.variant}
+      />
       <EvalListener />
       <LiveStateSync manageClocks={false} />
       <OpeningTrainingController />

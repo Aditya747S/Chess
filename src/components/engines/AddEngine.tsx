@@ -275,7 +275,8 @@ function EngineCard({
           </Text>
           {engine.name.toLowerCase().includes("fairy") && (
             <Text size="11px" c="dimmed" mb="xs">
-              Standard · Chess960 · Giveaway (Antichess)
+              Standard · Chess960 · Crazyhouse · Atomic · Horde · King of the Hill ·
+              Racing Kings · Three-check · Giveaway (Antichess)
             </Text>
           )}
           <Group wrap="nowrap" gap="xs" fz="xs">

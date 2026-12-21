@@ -1,6 +1,7 @@
 import { Chessground as NativeChessground } from "@lichess-org/chessground";
 import type { Api } from "@lichess-org/chessground/api";
 import type { Config } from "@lichess-org/chessground/config";
+import type { Key } from "@lichess-org/chessground/types";
 import { Box } from "@mantine/core";
 import { useAtomValue } from "jotai";
 import { type Ref, useEffect, useImperativeHandle, useRef, useState } from "react";
@@ -79,6 +80,7 @@ export function pieceAnimation(
 export interface ChessgroundRef {
   playPremove: () => boolean;
   cancelPremove: () => void;
+  explode: (keys: Key[]) => void;
 }
 
 interface ChessgroundProps extends Config {
@@ -100,6 +102,7 @@ export function Chessground({ ref, ...props }: ChessgroundProps) {
     () => ({
       playPremove: () => api?.playPremove() ?? false,
       cancelPremove: () => api?.cancelPremove(),
+      explode: (keys: Key[]) => api?.explode(keys),
     }),
     [api],
   );

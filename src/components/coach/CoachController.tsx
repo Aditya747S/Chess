@@ -1,4 +1,5 @@
 import { Badge, Button, Divider, Group, Modal, Paper, SimpleGrid, Stack, Text } from "@mantine/core";
+import { notifications } from "@mantine/notifications";
 import { IconAlertTriangle, IconArrowBackUp, IconBulb, IconEye, IconX } from "@tabler/icons-react";
 import { isNormal } from "chessops";
 import { makeSan } from "chessops/san";
@@ -6,7 +7,12 @@ import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { useContext, useEffect, useMemo, useRef } from "react";
 import { useStore, type StoreApi } from "zustand";
 import type { BestMoves } from "@/bindings";
-import { activeTabAtom, coachAtom, engineMovesFamily, enginesAtom } from "@/state/atoms";
+import {
+  activeTabAtom,
+  coachAtom,
+  engineMovesFamily,
+  primaryKibitzerFamily,
+} from "@/state/atoms";
 import type { TreeStoreState } from "@/state/store/tree";
 import {
   analysisBoardOpenAtom,
@@ -26,22 +32,14 @@ import {
   evaluateCoachWatch,
   getThreatenedSquares,
   listAllLegalMoves,
+  uciToShape,
 } from "@/utils/coach";
 import { playSound } from "@/utils/sound";
 import { rulesFromVariant } from "@/utils/variants";
 import { TreeStateContext } from "../common/TreeStateContext";
 import { ExplainMovesModal } from "../panels/analysis/ExplainMovesModal";
 import { AssistedCalculationModal } from "../workbench/AssistedCalculationModal";
-
-export type CoachAction = "hint" | "suggestion" | "spy" | "plans" | "clear";
-
-export function dispatchCoachAction(action: CoachAction) {
-  window.dispatchEvent(new CustomEvent("ag-coach-action", { detail: { action } }));
-}
-
-export function dispatchInsertNullMove() {
-  window.dispatchEvent(new CustomEvent("ag-insert-null-move"));
-}
+import type { CoachAction } from "./coachActions";
 
 export function CoachController() {
   const store = useContext(TreeStateContext);
@@ -67,14 +65,7 @@ function CoachControllerInner({ store }: { store: StoreApi<TreeStoreState> }) {
   const variant = useStore(store, (s) => s.headers.variant);
 
   const activeTab = useAtomValue(activeTabAtom);
-  const engines = useAtomValue(enginesAtom);
-  const primaryEngine = useMemo(
-    () =>
-      engines?.find((e) => e.type === "local" && e.loaded) ??
-      engines?.find((e) => e.type === "local") ??
-      null,
-    [engines],
-  );
+  const primaryEngine = useAtomValue(primaryKibitzerFamily(variant));
   const engineMovesMap = useAtomValue(
     engineMovesFamily({
       tab: activeTab ?? "",
@@ -110,7 +101,7 @@ function CoachControllerInner({ store }: { store: StoreApi<TreeStoreState> }) {
       return;
     }
     if (coachSettings.showPlans) {
-      const plans = buildPlansOverlay(fen, bestLines);
+      const plans = buildPlansOverlay(fen, bestLines, variant);
       setCoachShapes(plans.shapes);
       setCoachMessage(plans.message);
       return;
@@ -145,6 +136,14 @@ function CoachControllerInner({ store }: { store: StoreApi<TreeStoreState> }) {
         setCoachMessage(null);
         return;
       }
+      if (!primaryEngine) {
+        notifications.show({
+          id: "coach-no-kibitzer",
+          title: "No kibitzer available",
+          message: "Load an engine in Kibitzers to get engine advice. Using static heuristics for now.",
+          color: "orange",
+        });
+      }
       if (detail.action === "hint") {
         const res = buildCoachHint(fen, bestLines, "subtle", variant);
         if (res) {
@@ -173,7 +172,7 @@ function CoachControllerInner({ store }: { store: StoreApi<TreeStoreState> }) {
         return;
       }
       if (detail.action === "plans") {
-        const plans = buildPlansOverlay(fen, bestLines);
+        const plans = buildPlansOverlay(fen, bestLines, variant);
         setCoachShapes(plans.shapes);
         setCoachMessage(plans.message);
         setLastAction(plans.message);
@@ -181,7 +180,7 @@ function CoachControllerInner({ store }: { store: StoreApi<TreeStoreState> }) {
     };
     window.addEventListener("ag-coach-action", onAction);
     return () => window.removeEventListener("ag-coach-action", onAction);
-  }, [fen, variant, bestLines, setCoachShapes, setCoachMessage, setLastAction]);
+  }, [fen, variant, bestLines, primaryEngine, setCoachShapes, setCoachMessage, setLastAction]);
 
   // Coach Is Watching: checks live engine evals AND real tactical threats (mate-in-1 / hanging pieces)
   const lastAlertKeyRef = useRef<string>("");
@@ -455,14 +454,9 @@ function CoachControllerInner({ store }: { store: StoreApi<TreeStoreState> }) {
                     }
                     const lines = engineMovesMap.get(parentEngineKey) ?? [];
                     const uci = lines[0]?.uciMoves[0];
-                    if (uci && uci.length >= 4) {
-                      setCoachShapes([
-                        {
-                          orig: uci.slice(0, 2) as any,
-                          dest: uci.slice(2, 4) as any,
-                          brush: "green",
-                        },
-                      ]);
+                    const shape = uci ? uciToShape(uci, "green") : null;
+                    if (shape) {
+                      setCoachShapes([shape]);
                     }
                     setCoachAlert(null);
                   }}
