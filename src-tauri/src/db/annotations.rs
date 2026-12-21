@@ -3,10 +3,28 @@ use serde::{Deserialize, Serialize};
 use shakmaty::{san::SanPlus, Chess, Position};
 use std::collections::BTreeMap;
 
+/// Magic prefix of a stored variant game: plain PGN movetext follows
+/// `variant name\n`, because the aix format only describes standard chess.
+pub const VARIANT_PGN_MAGIC: &[u8] = b"CHESSVPGN1\n";
+
+/// SQL predicate excluding variant PGN blobs from aix-only position search.
+pub const STANDARD_MOVEDATA_SQL: &str =
+    "(movedata IS NULL OR substr(movedata, 1, 10) <> 'CHESSVPGN1'::BLOB)";
+
+pub fn decode_variant_pgn(bytes: &[u8]) -> Option<(&str, &str)> {
+    let rest = bytes.strip_prefix(VARIANT_PGN_MAGIC)?;
+    let text = std::str::from_utf8(rest).ok()?;
+    let (variant, movetext) = text.split_once('\n')?;
+    Some((variant, movetext))
+}
+
 /// Render the new format's LOW-compressed move stream. Save the previous-move
 /// position in each variation frame as well as the current position: sibling
 /// variations branch from the same parent even after a nested variation ends.
 pub fn decode_movetext(bytes: &[u8], fen: Option<&str>) -> Result<String, String> {
+    if let Some((_, movetext)) = decode_variant_pgn(bytes) {
+        return Ok(movetext.to_string());
+    }
     let game = EncodedGame::from_bytes(bytes).map_err(|e| e.to_string())?;
     let Decoder::Naive(mut decoder) =
         Decoder::new_with_initial_fen(&game, fen).map_err(|e| e.to_string())?

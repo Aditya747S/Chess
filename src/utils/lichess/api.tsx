@@ -17,6 +17,11 @@ import {
 } from "@/bindings";
 import { parsePGN, uciNormalize } from "@/utils/chess";
 import { positionFromFen } from "@/utils/chessops";
+import {
+  buildLichessDownloadUrl,
+  type DownloadOptions,
+  isDownloadOptionsValid,
+} from "@/utils/downloadOptions";
 import { apiHeaders } from "@/utils/http";
 import {
   getLichessGamesQueryParams,
@@ -237,7 +242,10 @@ export async function getBestMoves(
   _goMode: GoMode,
   options: EngineOptions,
 ): Promise<[number, BestMoves[]] | null> {
-  const [pos] = positionFromFen(options.fen);
+  const variant =
+    options.extraOptions.find((option) => option.name.toLowerCase() === "uci_variant")?.value ??
+    null;
+  const [pos] = positionFromFen(options.fen, variant);
   if (!pos) {
     return null;
   }
@@ -381,15 +389,15 @@ export async function getPlayerGames(fen: string, player: string, color: Color, 
 
 export async function downloadLichess(
   player: string,
-  timestamp: number | null,
+  options: DownloadOptions,
   games: number,
   setProgress: (progress: number) => void,
   token?: string,
 ) {
-  let url = `${baseURL}/games/user/${player}?perfType=ultraBullet,bullet,blitz,rapid,classical,correspondence,chess960,antichess,atomic,crazyhouse,horde,kingOfTheHill,racingKings,threeCheck&rated=true&sort=dateAsc&clocks=true`;
-  if (timestamp) {
-    url += `&since=${timestamp}`;
+  if (!isDownloadOptionsValid(options)) {
+    throw new Error("Select at least one variant, speed and game type");
   }
+  const url = buildLichessDownloadUrl(baseURL, player, options);
   const path = await resolve(await getDatabasesDir(), `${player}_lichess.pgn`);
 
   unwrap(

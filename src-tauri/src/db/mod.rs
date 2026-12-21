@@ -662,20 +662,27 @@ fn build_game_where_clauses(query: &GameQuery) -> Vec<String> {
     }
 
     if let Some(position) = query.position.as_ref() {
-        if position.type_ == "exact"
+        let position_clause = if position.type_ == "exact"
             && position.fen.split_whitespace().count() >= 2
             && Fen::from_ascii(position.fen.as_bytes()).is_ok()
         {
-            clauses.push(format!(
+            Some(format!(
                 "matches_fen(movedata, {}, fen)",
                 sql_literal(&position.fen)
-            ));
+            ))
         } else if position.type_ == "scoutfish" {
             // position.fen contains the scoutfish JSON query string
-            clauses.push(format!(
+            Some(format!(
                 "scoutfish_query(movedata, {}, fen)",
                 sql_literal(&position.fen)
-            ));
+            ))
+        } else {
+            None
+        };
+        if let Some(position_clause) = position_clause {
+            // The aix position functions only understand standard games.
+            clauses.push(annotations::STANDARD_MOVEDATA_SQL.to_owned());
+            clauses.push(position_clause);
         }
     }
 
@@ -705,9 +712,20 @@ fn parse_normalized_game(row: &duckdb::Row) -> duckdb::Result<NormalizedGame> {
 
     let initial_fen = row.get::<_, Option<String>>("fen")?;
     let fen = initial_fen.clone().unwrap_or(Fen::default().to_string());
-    let bare_moves =
-        annotations::decode_movetext(&row.get::<_, Vec<u8>>("movedata")?, initial_fen.as_deref())
-            .map_err(duckdb::Error::InvalidParameterName)?;
+    let movedata = row.get::<_, Vec<u8>>("movedata")?;
+    let variant = annotations::decode_variant_pgn(&movedata).map(|(name, _)| name.to_owned());
+    let bare_moves = annotations::decode_movetext(&movedata, initial_fen.as_deref())
+        .map_err(duckdb::Error::InvalidParameterName)?;
+    let moves = if variant.is_some() {
+        // Variant PGN already carries its comments and variations.
+        bare_moves
+    } else {
+        annotations::restore_movetext(
+            &bare_moves,
+            row.get::<_, Option<Vec<u8>>>("annotations")?.as_deref(),
+        )
+        .map_err(duckdb::Error::InvalidParameterName)?
+    };
 
     Ok(NormalizedGame {
         id: row.get("id")?,
@@ -726,16 +744,13 @@ fn parse_normalized_game(row: &duckdb::Row) -> duckdb::Result<NormalizedGame> {
         ply_count: row.get("ply_count")?,
         date: row.get("date")?,
         time: row.get("time")?,
-        moves: annotations::restore_movetext(
-            &bare_moves,
-            row.get::<_, Option<Vec<u8>>>("annotations")?.as_deref(),
-        )
-        .map_err(duckdb::Error::InvalidParameterName)?,
+        moves,
         time_control: row.get("time_control")?,
         other: Some(
             [
                 ("WhiteTitle", row.get::<_, Option<String>>("white_title")?),
                 ("BlackTitle", row.get::<_, Option<String>>("black_title")?),
+                ("Variant", variant),
             ]
             .into_iter()
             .filter_map(|(key, value)| value.map(|value| (key.to_owned(), value)))
@@ -1374,7 +1389,10 @@ pub async fn delete_empty_games(
 
 fn remove_empty_games(db: &Connection) -> duckdb::Result<()> {
     db.execute(
-        "DELETE FROM games WHERE ply_count = 0 AND annotations IS NULL;",
+        &format!(
+            "DELETE FROM games WHERE ply_count = 0 AND annotations IS NULL AND {};",
+            annotations::STANDARD_MOVEDATA_SQL
+        ),
         [],
     )?;
     Ok(())
@@ -1420,15 +1438,23 @@ fn export_game(row: &duckdb::Row) -> duckdb::Result<String> {
         tags.insert("FEN".into(), fen);
         tags.insert("SetUp".into(), "1".into());
     }
+    if let Some(variant) = game.other.as_ref().and_then(|other| other.get("Variant")) {
+        tags.insert("Variant".into(), variant.clone());
+    }
     let result = row
         .get::<_, Option<String>>("result")?
         .unwrap_or_else(|| "*".into());
     tags.insert("Result".into(), result.clone());
+    let moves = game.moves.trim_end();
+    let movetext = if moves.ends_with(result.as_str()) {
+        moves.to_string()
+    } else {
+        format!("{moves} {result}")
+    };
     Ok(format!(
-        "{}\n{} {}\n\n",
+        "{}\n{}\n\n",
         annotations::write_tags(&tags),
-        game.moves,
-        result
+        movetext
     ))
 }
 

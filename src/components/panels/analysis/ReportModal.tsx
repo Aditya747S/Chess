@@ -134,7 +134,7 @@ function ReportModal({
             allowDeselect={false}
             withAsterisk
             label={t("Common.Engine")}
-            placeholder="Pick one"
+            placeholder={t("Report.PickOne")}
             data={
               localEngines.map((engine) => {
                 return {

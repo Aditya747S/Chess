@@ -3,6 +3,7 @@ import { IconBook, IconSearch } from "@tabler/icons-react";
 import { Chess } from "chessops";
 import { parseSan } from "chessops/san";
 import { useContext, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
 import { TreeStateContext } from "@/components/common/TreeStateContext";
 import openingTrainingData from "@/data/openingTraining.json";
@@ -51,6 +52,7 @@ function SqliteOpeningBookInner({
   query: string;
   setQuery: (q: string) => void;
 }) {
+  const { t } = useTranslation();
   const root = useStore(store, (s: any) => s.root);
   const position = useStore(store, (s: any) => s.position);
   const makeMove = useStore(store, (s: any) => s.makeMove);
@@ -143,7 +145,7 @@ function SqliteOpeningBookInner({
       <TextInput
         size="xs"
         leftSection={<IconSearch size={13} />}
-        placeholder="Filter opening name, ECO, or moves…"
+        placeholder={t("Board.Database.FilterOpening")}
         value={query}
         onChange={(e) => setQuery(e.currentTarget.value)}
       />

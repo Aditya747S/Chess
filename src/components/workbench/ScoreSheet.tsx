@@ -1,6 +1,7 @@
 import { ScrollArea } from "@mantine/core";
 import { useAtomValue } from "jotai";
 import { useContext, useMemo } from "react";
+import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
 import { TreeStateContext } from "@/components/common/TreeStateContext";
 import { moveNotationTypeAtom } from "@/state/atoms";
@@ -82,6 +83,7 @@ function ScoreGrid({
 
 /** Classic over-the-board scoresheet: player/detail header plus 20-move columns. */
 export function ScoreSheet() {
+  const { t } = useTranslation();
   const store = useContext(TreeStateContext)!;
   const root = useStore(store, (s) => s.root);
   const position = useStore(store, (s) => s.position);
@@ -123,10 +125,10 @@ export function ScoreSheet() {
   }, [root, position, moveNotationType]);
 
   const blocks = Math.max(1, Math.ceil(rows.length / MOVES_PER_BLOCK));
-  const whiteName = playerLabel(headers.white, headers.white_elo) || "White";
-  const blackName = playerLabel(headers.black, headers.black_elo) || "Black";
+  const whiteName = playerLabel(headers.white, headers.white_elo) || t("Fen.White");
+  const blackName = playerLabel(headers.black, headers.black_elo) || t("Fen.Black");
   const resultLabel = headers.result && headers.result !== "*" ? headers.result : "–";
-  const eventLabel = headers.event || "Casual Game";
+  const eventLabel = headers.event || t("ScoreSheet.CasualGame");
   const roundLabel = headers.round || "–";
   const dateLabel = headers.date && headers.date !== "????.??.??" ? headers.date : "–";
   const ecoLabel = [headers.eco, opening].filter(Boolean).join("  ");
@@ -147,27 +149,27 @@ export function ScoreSheet() {
           </div>
 
           <div className={classes.scoreFieldRow}>
-            <span className={classes.scoreFieldLabel}>Tournament</span>
+            <span className={classes.scoreFieldLabel}>{t("ScoreSheet.Tournament")}</span>
             <span className={classes.scoreFieldValue}>{eventLabel}</span>
           </div>
 
           <div className={classes.scoreFieldSplit}>
             <div className={classes.scoreFieldRow}>
-              <span className={classes.scoreFieldLabel}>Round</span>
+              <span className={classes.scoreFieldLabel}>{t("ScoreSheet.Round")}</span>
               <span className={classes.scoreFieldValue}>{roundLabel}</span>
             </div>
             <div className={classes.scoreFieldRow}>
-              <span className={classes.scoreFieldLabel}>Date</span>
+              <span className={classes.scoreFieldLabel}>{t("Common.Date")}</span>
               <span className={classes.scoreFieldValue}>{dateLabel}</span>
             </div>
             <div className={classes.scoreFieldRow}>
-              <span className={classes.scoreFieldLabel}>Result</span>
+              <span className={classes.scoreFieldLabel}>{t("ScoreSheet.Result")}</span>
               <span className={classes.scoreFieldValue}>{resultLabel}</span>
             </div>
           </div>
 
           <div className={classes.scoreFieldRow}>
-            <span className={classes.scoreFieldLabel}>ECO</span>
+            <span className={classes.scoreFieldLabel}>{t("ScoreSheet.ECO")}</span>
             <span className={classes.scoreFieldValue}>{ecoLabel || "–"}</span>
           </div>
 

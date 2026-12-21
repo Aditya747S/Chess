@@ -185,7 +185,7 @@ jobs:
         with:
           files: out/Chess_${{ matrix.arch }}.flatpak
 
-  build-desktop:
+  build-windows:
     strategy:
       fail-fast: false
       matrix:
@@ -202,6 +202,89 @@ jobs:
             rust_targets: aarch64-pc-windows-msvc
             msix_arch: arm64
             msix_target: aarch64-pc-windows-msvc
+
+    runs-on: ${{ matrix.platform }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: "pnpm"
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_targets }}
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+          key: ${{ matrix.aix_target }}
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Download platform aixchess DuckDB extension
+        env:
+          AIX_EXTENSION_FORCE_DOWNLOAD: "1"
+          AIX_EXTENSION_TARGET: ${{ matrix.aix_target }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: pnpm prepare:aix-extension
+
+      - name: Prepare Windows runtime
+        shell: pwsh
+        run: ./scripts/prepare-windows-runtime.ps1 -Architecture ${{ matrix.msix_arch }}
+
+      - name: Build Chess with Tauri
+        uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          AIX_EXTENSION_FORCE_DOWNLOAD: "0"
+          AIX_EXTENSION_TARGET: ${{ matrix.aix_target }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          args: ${{ matrix.args }}
+          updaterJsonPreferNsis: true
+          tagName: v__VERSION__
+          releaseName: "Chess v__VERSION__"
+          releaseBody: "Desktop builds for Chess (Linux .deb/.rpm/.AppImage/.flatpak, Windows, macOS) plus source archives (.zip & .tar.gz)."
+          releaseDraft: true
+          prerelease: false
+
+      - name: Package Windows MSIX (Store)
+        shell: pwsh
+        env:
+          MSIX_IDENTITY_NAME: ${{ vars.MSIX_IDENTITY_NAME }}
+          MSIX_PUBLISHER: ${{ vars.MSIX_PUBLISHER }}
+          MSIX_PUBLISHER_DISPLAY_NAME: ${{ vars.MSIX_PUBLISHER_DISPLAY_NAME }}
+        run: ./scripts/build-msix.ps1 -Architecture ${{ matrix.msix_arch }} -Target "${{ matrix.msix_target }}"
+
+      - name: Upload MSIX artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Chess-msix-${{ matrix.msix_arch }}
+          path: src-tauri/target/msix/*.msix
+
+      - name: Attach MSIX to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: src-tauri/target/msix/*.msix
+
+  build-macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
           - platform: macos-latest
             args: --target aarch64-apple-darwin
             aix_target: osx_arm64
@@ -247,13 +330,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: pnpm prepare:aix-extension
 
-      - name: Prepare Windows runtime
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: ./scripts/prepare-windows-runtime.ps1 -Architecture ${{ matrix.msix_arch }}
-
       - name: Configure macOS signing
-        if: runner.os == 'macOS'
         shell: bash
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
@@ -284,7 +361,6 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           args: ${{ matrix.args }}
-          updaterJsonPreferNsis: true
           tagName: v__VERSION__
           releaseName: "Chess v__VERSION__"
           releaseBody: "Desktop builds for Chess (Linux .deb/.rpm/.AppImage/.flatpak, Windows, macOS) plus source archives (.zip & .tar.gz)."
@@ -292,7 +368,6 @@ jobs:
           prerelease: false
 
       - name: Verify macOS signature and notarization
-        if: runner.os == 'macOS'
         shell: bash
         run: |
           if [ -z "$APPLE_CERTIFICATE" ]; then
@@ -308,28 +383,6 @@ jobs:
           codesign -dv --verbose=4 "$APP" 2>&1 | grep -E 'Authority|TeamIdentifier|Runtime'
           xcrun stapler validate "$APP"
           spctl --assess --type execute --verbose=4 "$APP" || echo "::warning::Gatekeeper assessment failed"
-
-      - name: Package Windows MSIX (Store)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        env:
-          MSIX_IDENTITY_NAME: ${{ vars.MSIX_IDENTITY_NAME }}
-          MSIX_PUBLISHER: ${{ vars.MSIX_PUBLISHER }}
-          MSIX_PUBLISHER_DISPLAY_NAME: ${{ vars.MSIX_PUBLISHER_DISPLAY_NAME }}
-        run: ./scripts/build-msix.ps1 -Architecture ${{ matrix.msix_arch }} -Target "${{ matrix.msix_target }}"
-
-      - name: Upload MSIX artifact
-        if: runner.os == 'Windows'
-        uses: actions/upload-artifact@v4
-        with:
-          name: Chess-msix-${{ matrix.msix_arch }}
-          path: src-tauri/target/msix/*.msix
-
-      - name: Attach MSIX to GitHub Release
-        if: runner.os == 'Windows' && startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: src-tauri/target/msix/*.msix
 
   # Mac App Store package. Enable with the MAS_ENABLED repository variable.
   # Produces a signed .pkg for App Store Connect; it is not attached to the

@@ -91,10 +91,28 @@ export const RULE_LABELS: Record<ConditionRuleType, string> = {
     pass: "Pass (any)",
 };
 
+/** Translation keys for RULE_LABELS; resolved at the render site. */
+export const RULE_LABEL_KEYS: Record<ConditionRuleType, string> = {
+    material: "Scoutfish.Rule.Material",
+    imbalance: "Scoutfish.Rule.Imbalance",
+    "sub-fen": "Scoutfish.Rule.SubFen",
+    "white-move": "Scoutfish.Rule.WhiteMove",
+    "black-move": "Scoutfish.Rule.BlackMove",
+    moved: "Scoutfish.Rule.Moved",
+    captured: "Scoutfish.Rule.Captured",
+    stm: "Scoutfish.Rule.SideToMove",
+    pass: "Scoutfish.Rule.Pass",
+};
+
 export const STM_OPTIONS = [
     { value: "white", label: "White" },
     { value: "black", label: "Black" },
 ];
+
+export const STM_OPTION_KEYS: Record<string, string> = {
+    white: "Common.White",
+    black: "Common.Black",
+};
 
 export function getAvailableRuleTypes(rules: ConditionRule[]): ConditionRuleType[] {
     return (Object.keys(RULE_LABELS) as ConditionRuleType[]).filter(

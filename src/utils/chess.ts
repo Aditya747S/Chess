@@ -19,6 +19,7 @@ import { ANNOTATION_INFO, isBasicAnnotation, NAG_INFO } from "./annotation";
 import { parseSanOrUci, positionFromFen, swapMove } from "./chessops";
 import { harmonicMean, isPrefix, mean } from "./misc";
 import { formatScore, getAccuracy, getCPLoss, INITIAL_SCORE, resolveMateScore } from "./score";
+import { startFenForVariant, variantKey } from "./variants";
 import {
     createNode,
     defaultTree,
@@ -535,8 +536,15 @@ export async function parsePGN(
     const headers = getPgnHeaders(tokens);
     const fen = initialFen?.trim() || headers.fen.trim();
     const gameVariant = variant ?? headers.variant;
+    // Horde and Racing Kings start from their own position when the PGN has
+    // no FEN tag. Chess960 is excluded: its start is random and must come
+    // from the PGN.
+    const startFen =
+        fen === INITIAL_FEN && gameVariant && variantKey(gameVariant) !== "chess960"
+            ? startFenForVariant(gameVariant)
+            : fen;
 
-    const tree = innerParsePGN(tokens, fen, undefined, gameVariant);
+    const tree = innerParsePGN(tokens, startFen, undefined, gameVariant);
     tree.headers = gameVariant ? { ...headers, variant: gameVariant } : headers;
     tree.position = headers.start ?? [];
     return tree;

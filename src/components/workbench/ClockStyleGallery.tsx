@@ -1,6 +1,7 @@
 import { Menu, Stack, Text, UnstyledButton } from "@mantine/core";
 import { IconChevronDown, IconClock } from "@tabler/icons-react";
 import { useAtom } from "jotai";
+import { useTranslation } from "react-i18next";
 import { CLOCK_STYLES, clockStyleAtom, type ClockStyle } from "@/state/workbench";
 import { ClockFace } from "./ClockFace";
 
@@ -48,11 +49,12 @@ export function ClockStyleGalleryButton({
   onSelect?: (message: string) => void;
 }) {
   const [clockStyle, setClockStyle] = useAtom(clockStyleAtom);
+  const { t } = useTranslation();
 
   return (
     <Menu shadow="md" width={236} position="bottom-start" offset={2}>
       <Menu.Target>
-        <button type="button" className={className} title="Select a clock style">
+        <button type="button" className={className} title={t("Workbench.SelectClockStyle")}>
           <span className={iconClassName}>
             <IconClock size={26} stroke={1.75} />
           </span>
@@ -60,13 +62,13 @@ export function ClockStyleGalleryButton({
             className={labelClassName}
             style={{ display: "inline-flex", alignItems: "center", gap: 2 }}
           >
-            Clock Style <IconChevronDown size={10} />
+            {t("Workbench.ClockStyle")} <IconChevronDown size={10} />
           </span>
         </button>
       </Menu.Target>
       <Menu.Dropdown p={6}>
         <Text size="xs" fw={600} c="dimmed" px={4} mb={6}>
-          Select a clock style
+          {t("Workbench.SelectClockStyle")}
         </Text>
         <Stack gap={6}>
           {CLOCK_STYLES.map((item) => {

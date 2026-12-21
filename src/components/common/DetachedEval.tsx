@@ -4,6 +4,7 @@ import { parseUci } from "chessops";
 import { INITIAL_FEN, makeFen } from "chessops/fen";
 import { useAtom, useAtomValue } from "jotai";
 import { memo, useContext, useDeferredValue, useMemo } from "react";
+import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 import type { GoMode } from "@/bindings";
@@ -59,6 +60,7 @@ const DetachedEvalInner = memo(function DetachedEvalInner({
   defaultGo?: GoMode;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const activeTab = useAtomValue(activeTabAtom);
   const threat = useAtomValue(currentThreatAtom);
   const store = useContext(TreeStateContext)!;
@@ -161,7 +163,7 @@ const DetachedEvalInner = memo(function DetachedEvalInner({
             </Text>
           )}
         </Group>
-        <Tooltip label="Unpin engine">
+        <Tooltip label={t("Analysis.UnpinEngine")}>
           <ActionIcon size="sm" variant="subtle" onClick={onClose}>
             <IconPinnedOff size="0.875rem" />
           </ActionIcon>

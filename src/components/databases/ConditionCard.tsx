@@ -20,19 +20,25 @@ import {
   IconPlus,
   IconTrash,
 } from "@tabler/icons-react";
+import { useTranslation } from "react-i18next";
 import type { ConditionRule, ConditionRuleType, ScoutfishCondition } from "./scoutfishQuery";
 import {
   createEmptyRule,
   getAvailableRuleTypes,
   getDuplicateRuleTypes,
   RULE_LABELS,
+  RULE_LABEL_KEYS,
+  STM_OPTION_KEYS,
   STM_OPTIONS,
 } from "./scoutfishQuery";
 import { SubFenEditor } from "./SubFenEditor";
 import { PieceCountEditor, PieceToggleBar } from "./PieceInput";
 import classes from "./ScoutfishQueryModal.module.css";
 
-const RULE_OPTIONS = Object.entries(RULE_LABELS).map(([value, label]) => ({ value, label }));
+const RULE_OPTIONS = (Object.keys(RULE_LABELS) as ConditionRuleType[]).map((value) => ({
+  value,
+  labelKey: RULE_LABEL_KEYS[value],
+}));
 
 interface ConditionCardProps {
   condition: ScoutfishCondition;
@@ -55,13 +61,14 @@ function RuleEditor({
   onChange: (updated: ConditionRule) => void;
   onRemove?: () => void;
 }) {
+  const { t } = useTranslation();
   const [boardOpen, { toggle: toggleBoard }] = useDisclosure(false);
 
   const renderValueEditor = () => {
     if (rule.type === "pass") {
       return (
         <Text size="sm" c="dimmed" fs="italic">
-          Matches any position
+          {t("Scoutfish.MatchesAnyPosition")}
         </Text>
       );
     }
@@ -70,14 +77,14 @@ function RuleEditor({
       return (
         <Group gap="xs" wrap="nowrap">
           <TagsInput
-            placeholder="Type a sub-FEN pattern and press Enter"
+            placeholder={t("Scoutfish.SubFenPlaceholder")}
             value={rule.values}
             onChange={(values) => onChange({ ...rule, values })}
             size="xs"
             style={{ flex: 1, minWidth: 0 }}
           />
           <Button size="compact-xs" variant="default" onClick={toggleBoard}>
-            {boardOpen ? "Hide board" : "Edit board"}
+            {boardOpen ? t("Scoutfish.HideBoard") : t("Scoutfish.EditBoard")}
           </Button>
         </Group>
       );
@@ -106,8 +113,8 @@ function RuleEditor({
         <TagsInput
           placeholder={
             rule.type === "white-move"
-              ? "e.g. e8=Q, O-O — press Enter to add"
-              : "e.g. O-O-O, Rac1 — press Enter to add"
+              ? t("Scoutfish.WhiteMovePlaceholder")
+              : t("Scoutfish.BlackMovePlaceholder")
           }
           value={rule.values}
           onChange={(values) => onChange({ ...rule, values })}
@@ -119,8 +126,11 @@ function RuleEditor({
     if (rule.type === "stm") {
       return (
         <Select
-          placeholder="Select..."
-          data={STM_OPTIONS}
+          placeholder={t("Scoutfish.SelectPlaceholder")}
+          data={STM_OPTIONS.map((option) => ({
+            ...option,
+            label: t(STM_OPTION_KEYS[option.value] ?? option.label),
+          }))}
           value={rule.values[0] ?? null}
           onChange={(value) => onChange({ ...rule, values: value ? [value] : [] })}
           size="xs"
@@ -139,10 +149,9 @@ function RuleEditor({
     >
       <Select
         data={RULE_OPTIONS.map((option) => ({
-          ...option,
-          disabled:
-            option.value !== rule.type &&
-            !availableTypes.includes(option.value as ConditionRuleType),
+          value: option.value,
+          label: t(option.labelKey),
+          disabled: option.value !== rule.type && !availableTypes.includes(option.value),
         }))}
         error={duplicate}
         value={rule.type}
@@ -160,7 +169,7 @@ function RuleEditor({
       <Box className={classes.ruleValue}>{renderValueEditor()}</Box>
       <Box className={classes.ruleRemove}>
         {onRemove && (
-          <Tooltip label="Remove rule">
+          <Tooltip label={t("Scoutfish.RemoveRule")}>
             <ActionIcon variant="subtle" color="red" size="sm" onClick={onRemove}>
               <IconTrash size="0.875rem" />
             </ActionIcon>
@@ -186,6 +195,7 @@ export function ConditionCard({
   onChange,
   onRemove,
 }: ConditionCardProps) {
+  const { t } = useTranslation();
   const [collapseRequested, { toggle }] = useDisclosure(false);
   const isStep = index !== undefined;
   const collapsed = isStep && collapseRequested;
@@ -215,8 +225,10 @@ export function ConditionCard({
   const rulesSummary = condition.rules
     .map((rule) => {
       const value =
-        rule.type === "captured" && !rule.values[0] ? "Quiet move" : rule.values.join(" / ");
-      return `${RULE_LABELS[rule.type]}${value ? `: ${value}` : ""}`;
+        rule.type === "captured" && !rule.values[0]
+          ? t("Scoutfish.QuietMove")
+          : rule.values.join(" / ");
+      return `${t(RULE_LABEL_KEYS[rule.type])}${value ? `: ${value}` : ""}`;
     })
     .join(" · ");
 
@@ -233,7 +245,7 @@ export function ConditionCard({
       <Group justify="space-between" gap="xs" wrap="nowrap" mb={collapsed ? 0 : 4}>
         <Group gap={6} wrap="nowrap" className={classes.conditionHeading}>
           {dragHandleProps && (
-            <Tooltip label="Drag to reorder step">
+            <Tooltip label={t("Scoutfish.DragToReorder")}>
               <Box {...dragHandleProps} c="dimmed" style={{ display: "flex", cursor: "grab" }}>
                 <IconGripVertical size="1rem" />
               </Box>
@@ -251,13 +263,13 @@ export function ConditionCard({
                 flexShrink: 0,
               }}
             >
-              Step {index + 1}
+              {t("Scoutfish.Step", { number: index + 1 })}
             </Text>
           )}
           <Text size="xs" c="dimmed" className={classes.conditionSummary}>
             {collapsed
               ? rulesSummary
-              : `${condition.rules.length} ${condition.rules.length === 1 ? "rule" : "rules"}`}
+              : t("Scoutfish.RuleCount", { count: condition.rules.length })}
           </Text>
         </Group>
         <Group gap={4} wrap="nowrap">
@@ -269,11 +281,11 @@ export function ConditionCard({
               onClick={addRule}
               disabled={availableTypes.length === 0}
             >
-              Add rule
+              {t("Scoutfish.AddRule")}
             </Button>
           )}
           {isStep && (
-            <Tooltip label={collapsed ? "Expand" : "Collapse"}>
+            <Tooltip label={collapsed ? t("Scoutfish.Expand") : t("Scoutfish.Collapse")}>
               <ActionIcon variant="subtle" size="sm" onClick={toggle} aria-expanded={!collapsed}>
                 {collapsed ? (
                   <IconChevronDown size="0.875rem" />
@@ -284,7 +296,7 @@ export function ConditionCard({
             </Tooltip>
           )}
           {onRemove && (
-            <Tooltip label="Remove condition">
+            <Tooltip label={t("Scoutfish.RemoveCondition")}>
               <ActionIcon variant="subtle" color="red" size="sm" onClick={onRemove}>
                 <IconTrash size="0.875rem" />
               </ActionIcon>

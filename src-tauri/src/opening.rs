@@ -62,9 +62,15 @@ pub fn get_opening_from_name(name: &str) -> Result<String, Error> {
         .ok_or_else(|| Error::NoOpeningFound)
 }
 
+/// Parses the bundled opening table ahead of the first lookup, so the first
+/// move does not pay for it.
+pub fn warm_openings() {
+    lazy_static::initialize(&OPENINGS);
+}
+
 #[tauri::command]
 #[specta::specta]
-pub fn get_opening_from_fens(fens: Vec<String>) -> Result<String, Error> {
+pub async fn get_opening_from_fens(fens: Vec<String>) -> Result<String, Error> {
     for fen in fens.into_iter().rev() {
         if let Ok(opening) = get_opening_from_fen(&fen) {
             return Ok(opening);

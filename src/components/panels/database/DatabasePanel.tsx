@@ -301,7 +301,12 @@ function DatabasePanel() {
           header={header}
           missingExplorerToken={missingExplorerToken}
         >
-          <OpeningsTable openings={openingData?.openings || []} loading={isLoading} fen={fen} />
+          <OpeningsTable
+            openings={openingData?.openings || []}
+            loading={isLoading}
+            fen={fen}
+            variant={variant}
+          />
         </PanelWithError>
         <PanelWithError
           value="games"

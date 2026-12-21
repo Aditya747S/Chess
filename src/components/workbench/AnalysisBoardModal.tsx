@@ -4,6 +4,7 @@ import { Chess } from "chessops";
 import { chessgroundDests } from "chessops/compat";
 import { makeFen } from "chessops/fen";
 import { useEffect, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { Chessground } from "@/chessground/Chessground";
 import { positionFromFen } from "@/utils/chessops";
 
@@ -16,6 +17,7 @@ export function AnalysisBoardModal({
   mainFen: string;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const [history, setHistory] = useState<string[]>([mainFen]);
   const [orientation, setOrientation] = useState<"white" | "black">("white");
 
@@ -53,10 +55,10 @@ export function AnalysisBoardModal({
       title={
         <Group gap="xs">
           <Text fw={700} size="md">
-            Analysis Board (Scratchpad)
+            {t("Workbench.AnalysisBoardScratchpad")}
           </Text>
           <Badge size="xs" variant="light">
-            {history.length - 1} moves
+            {t("Workbench.MovesCount", { count: history.length - 1 })}
           </Badge>
         </Group>
       }
@@ -66,7 +68,7 @@ export function AnalysisBoardModal({
     >
       <Stack gap="sm">
         <Text size="xs" c="dimmed">
-          Experiment freely with variations here — your main game notation is never modified.
+          {t("Workbench.ScratchpadHint")}
         </Text>
 
         <div
@@ -97,23 +99,23 @@ export function AnalysisBoardModal({
 
         <Group justify="space-between">
           <Group gap="xs">
-            <Tooltip label="Undo move">
+            <Tooltip label={t("Workbench.UndoMove")}>
               <ActionIcon
                 variant="default"
                 size="md"
                 disabled={history.length <= 1}
                 onClick={() => setHistory((prev) => (prev.length > 1 ? prev.slice(0, -1) : prev))}
-                aria-label="Undo move"
+                aria-label={t("Workbench.UndoMove")}
               >
                 <IconArrowBackUp size={16} />
               </ActionIcon>
             </Tooltip>
-            <Tooltip label="Flip board">
+            <Tooltip label={t("Workbench.FlipBoard")}>
               <ActionIcon
                 variant="default"
                 size="md"
                 onClick={() => setOrientation((o) => (o === "white" ? "black" : "white"))}
-                aria-label="Flip board"
+                aria-label={t("Workbench.FlipBoard")}
               >
                 <IconArrowsExchange size={16} />
               </ActionIcon>
@@ -124,7 +126,7 @@ export function AnalysisBoardModal({
               leftSection={<IconRefresh size={13} />}
               onClick={() => setHistory([mainFen])}
             >
-              Sync Main Board
+              {t("Workbench.SyncMainBoard")}
             </Button>
           </Group>
           <Button
@@ -132,7 +134,7 @@ export function AnalysisBoardModal({
             variant="default"
             onClick={() => setHistory([makeFen(Chess.default().toSetup())])}
           >
-            Start Pos
+            {t("Workbench.StartPos")}
           </Button>
         </Group>
       </Stack>

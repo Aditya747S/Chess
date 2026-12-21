@@ -1,16 +1,17 @@
 import { Box, Button, Group, NumberInput, Stack, Text } from "@mantine/core";
 import { useId } from "react";
+import { useTranslation } from "react-i18next";
 import classes from "./PieceInput.module.css";
 
 type PieceRole = "K" | "Q" | "R" | "B" | "N" | "P";
 
-const PIECES: { role: PieceRole; symbol: string; label: string }[] = [
-  { role: "K", symbol: "♔", label: "King" },
-  { role: "Q", symbol: "♕", label: "Queen" },
-  { role: "R", symbol: "♖", label: "Rook" },
-  { role: "B", symbol: "♗", label: "Bishop" },
-  { role: "N", symbol: "♘", label: "Knight" },
-  { role: "P", symbol: "♙", label: "Pawn" },
+const PIECES: { role: PieceRole; symbol: string; labelKey: string }[] = [
+  { role: "K", symbol: "♔", labelKey: "Scoutfish.Piece.King" },
+  { role: "Q", symbol: "♕", labelKey: "Scoutfish.Piece.Queen" },
+  { role: "R", symbol: "♖", labelKey: "Scoutfish.Piece.Rook" },
+  { role: "B", symbol: "♗", labelKey: "Scoutfish.Piece.Bishop" },
+  { role: "N", symbol: "♘", labelKey: "Scoutfish.Piece.Knight" },
+  { role: "P", symbol: "♙", labelKey: "Scoutfish.Piece.Pawn" },
 ];
 const COUNTED_PIECES = PIECES.filter((piece) => piece.role !== "K");
 
@@ -70,6 +71,7 @@ export function PieceToggleBar({
   onChange: (v: string) => void;
   excludeKing?: boolean;
 }) {
+  const { t } = useTranslation();
   const counts = parsePieceCounts(value);
   const pieces = PIECES.filter((piece) => !excludeKing || piece.role !== "K");
   return (
@@ -81,7 +83,7 @@ export function PieceToggleBar({
             variant={counts[piece.role] ? "light" : "default"}
             size="compact-xs"
             className={classes.pieceToggle}
-            title={piece.label}
+            title={t(piece.labelKey)}
             aria-pressed={!!counts[piece.role]}
             onClick={() =>
               onChange(serializeCounts({ ...counts, [piece.role]: counts[piece.role] ? 0 : 1 }))
@@ -97,12 +99,12 @@ export function PieceToggleBar({
           disabled={!value}
           onClick={() => onChange("")}
         >
-          Clear
+          {t("Scoutfish.Clear")}
         </Button>
       </Group>
       {!value && excludeKing && (
         <Text size="xs" c="dimmed">
-          Quiet move
+          {t("Scoutfish.QuietMove")}
         </Text>
       )}
     </Stack>
@@ -118,6 +120,7 @@ export function PieceCountEditor({
   value: string;
   onChange: (value: string) => void;
 }) {
+  const { t } = useTranslation();
   const { whiteCounts, blackCounts } =
     type === "material" ? parseMaterial(value) : parseImbalance(value);
   const build = type === "material" ? buildMaterial : buildImbalance;
@@ -127,8 +130,8 @@ export function PieceCountEditor({
     <Group gap={8} align="flex-start" wrap="nowrap" className={classes.countEditor}>
       <Box className={classes.countGrid}>
         {[
-          { side: "White", counts: whiteCounts, onChange: onWhiteChange },
-          { side: "Black", counts: blackCounts, onChange: onBlackChange },
+          { side: t("Databases.Side.White"), counts: whiteCounts, onChange: onWhiteChange },
+          { side: t("Databases.Side.Black"), counts: blackCounts, onChange: onBlackChange },
         ].map(({ side, counts, onChange }) => (
           <Box key={side} className={classes.sideRow}>
             <Text size="xs" fw={600} className={classes.sideLabel}>
@@ -139,7 +142,7 @@ export function PieceCountEditor({
                 <PieceCountCell
                   key={piece.role}
                   symbol={piece.symbol}
-                  label={piece.label}
+                  label={t(piece.labelKey)}
                   count={counts[piece.role] ?? 0}
                   onChange={(count) => onChange({ ...counts, [piece.role]: count })}
                 />
@@ -156,7 +159,7 @@ export function PieceCountEditor({
         disabled={!value}
         onClick={() => onChange("")}
       >
-        Clear
+        {t("Scoutfish.Clear")}
       </Button>
     </Group>
   );

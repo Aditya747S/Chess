@@ -11,6 +11,7 @@ import {
 } from "@tabler/icons-react";
 import { useAtomValue, useSetAtom } from "jotai";
 import { useState } from "react";
+import { useTranslation } from "react-i18next";
 import { currentGameIdAtom, currentPlayersAtom } from "@/state/atoms";
 import { keyMapAtom } from "@/state/keybinds";
 import {
@@ -32,6 +33,7 @@ function formatClock(seconds: number | null | undefined): string {
 }
 
 export function CompetitionRibbon() {
+  const { t } = useTranslation();
   const mode = useAtomValue(competitionModeAtom);
   const players = useAtomValue(currentPlayersAtom);
   const clocks = useAtomValue(workbenchLiveClocksAtom);
@@ -49,7 +51,9 @@ export function CompetitionRibbon() {
   const standings = run ? computeStandings(run.plan.engines, run.completedGames) : [];
   const humanPlayers = run?.plan.humanPlayers ?? [];
   const playerName = (player: (typeof players)["white"]) =>
-    player.type === "human" ? (player.name ?? "Player") : (player.engine?.name ?? "Engine");
+    player.type === "human"
+      ? (player.name ?? t("Competition.Player"))
+      : (player.engine?.name ?? t("Common.Engine"));
   const whiteName = current?.pairing.white ?? playerName(players.white);
   const blackName = current?.pairing.black ?? playerName(players.black);
   const variantLabel = variantInfo(current?.rule.variant ?? context.variant).label;
@@ -65,10 +69,10 @@ export function CompetitionRibbon() {
 
   return (
     <>
-    <section className={classes.ribbon} aria-label="Competition ribbon">
+    <section className={classes.ribbon} aria-label={t("Competition.Ribbon")}>
       <div className={classes.ribbonTabs}>
         <button type="button" className={classes.ribbonTab} data-active="true">
-          {mode === "tournament" ? "Engine Tournament" : "Engine Match"}
+          {mode === "tournament" ? t("Competition.EngineTournament") : t("Competition.EngineMatch")}
         </button>
         <div className={classes.ribbonTabsSpacer} />
         <Badge size="xs" variant="light">
@@ -78,9 +82,9 @@ export function CompetitionRibbon() {
           type="button"
           className={classes.ribbonStyleBtn}
           onClick={stop}
-          title="Stop competition"
+          title={t("Competition.Stop")}
         >
-          <IconPlayerStop size={12} /> Stop
+          <IconPlayerStop size={12} /> {t("Common.Stop")}
         </button>
       </div>
 
@@ -95,7 +99,7 @@ export function CompetitionRibbon() {
               >
                 <IconPlayerStop size={26} stroke={1.8} />
               </span>
-              <span className={classes.ribbonBigLabel}>Stop</span>
+              <span className={classes.ribbonBigLabel}>{t("Common.Stop")}</span>
             </button>
             <button
               type="button"
@@ -105,10 +109,10 @@ export function CompetitionRibbon() {
               <span className={classes.ribbonBigIcon} data-flat="true">
                 <IconArrowsExchange size={26} stroke={1.8} />
               </span>
-              <span className={classes.ribbonBigLabel}>Flip Board</span>
+              <span className={classes.ribbonBigLabel}>{t("Menu.View.FlipBoard")}</span>
             </button>
           </div>
-          <div className={classes.ribbonGroupLabel}>Game</div>
+          <div className={classes.ribbonGroupLabel}>{t("Competition.Game")}</div>
         </div>
 
         <div className={classes.ribbonGroup}>
@@ -122,7 +126,7 @@ export function CompetitionRibbon() {
                 <span className={classes.ribbonSmallIcon}>
                   <IconChevronsLeft size={14} />
                 </span>
-                <span>First</span>
+                <span>{t("Competition.First")}</span>
               </button>
               <button
                 type="button"
@@ -132,7 +136,7 @@ export function CompetitionRibbon() {
                 <span className={classes.ribbonSmallIcon}>
                   <IconChevronLeft size={14} />
                 </span>
-                <span>Back</span>
+                <span>{t("Competition.Back")}</span>
               </button>
               <button
                 type="button"
@@ -142,7 +146,7 @@ export function CompetitionRibbon() {
                 <span className={classes.ribbonSmallIcon}>
                   <IconChevronRight size={14} />
                 </span>
-                <span>Forward</span>
+                <span>{t("Competition.Forward")}</span>
               </button>
               <button
                 type="button"
@@ -152,11 +156,11 @@ export function CompetitionRibbon() {
                 <span className={classes.ribbonSmallIcon}>
                   <IconChevronsRight size={14} />
                 </span>
-                <span>Last</span>
+                <span>{t("Competition.Last")}</span>
               </button>
             </div>
           </div>
-          <div className={classes.ribbonGroupLabel}>Navigation</div>
+          <div className={classes.ribbonGroupLabel}>{t("Competition.Navigation")}</div>
         </div>
 
         <div className={classes.ribbonGroup}>
@@ -164,7 +168,7 @@ export function CompetitionRibbon() {
             <Group gap="xs" px="xs" wrap="nowrap">
               <div>
                 <Text size="10px" c="dimmed" tt="uppercase" fw={600}>
-                  White
+                  {t("Fen.White")}
                 </Text>
                 <Text size="sm" fw={700} ff="monospace">
                   {whiteName}
@@ -176,7 +180,7 @@ export function CompetitionRibbon() {
               <IconCpu size={18} />
               <div>
                 <Text size="10px" c="dimmed" tt="uppercase" fw={600}>
-                  Black
+                  {t("Fen.Black")}
                 </Text>
                 <Text size="sm" fw={700} ff="monospace">
                   {blackName}
@@ -187,7 +191,7 @@ export function CompetitionRibbon() {
               </div>
             </Group>
           </div>
-          <div className={classes.ribbonGroupLabel}>Engines</div>
+          <div className={classes.ribbonGroupLabel}>{t("Competition.Engines")}</div>
         </div>
 
         {run && (
@@ -201,15 +205,18 @@ export function CompetitionRibbon() {
                 <span className={classes.ribbonBigIcon} data-flat="true">
                   <IconTrophy size={26} stroke={1.8} />
                 </span>
-                <span className={classes.ribbonBigLabel}>Standings</span>
+                <span className={classes.ribbonBigLabel}>{t("Competition.Standings")}</span>
               </button>
               <Group gap="xs" px="xs" wrap="nowrap">
                 <div>
                   <Text size="xs" fw={600}>
-                    Round {current?.pairing.round ?? "-"} · Game {current?.gameNumber ?? "-"}
+                    {t("Competition.RoundGame", {
+                      round: current?.pairing.round ?? "-",
+                      game: current?.gameNumber ?? "-",
+                    })}
                   </Text>
                   <Text size="xs" c="dimmed">
-                    {run.completedGames.length} games completed
+                    {t("Competition.GamesCompleted", { count: run.completedGames.length })}
                   </Text>
                 </div>
                 <Group gap={4}>
@@ -221,7 +228,7 @@ export function CompetitionRibbon() {
                 </Group>
               </Group>
             </div>
-            <div className={classes.ribbonGroupLabel}>Tournament</div>
+            <div className={classes.ribbonGroupLabel}>{t("Competition.Tournament")}</div>
           </div>
         )}
       </div>
@@ -229,7 +236,7 @@ export function CompetitionRibbon() {
     <Modal
       opened={standingsOpen}
       onClose={() => setStandingsOpen(false)}
-      title="Tournament standings"
+      title={t("Competition.TournamentStandings")}
       size="lg"
       centered
     >
@@ -238,12 +245,12 @@ export function CompetitionRibbon() {
           <Table.Thead>
             <Table.Tr>
               <Table.Th>#</Table.Th>
-              <Table.Th>Participant</Table.Th>
+              <Table.Th>{t("Competition.Participant")}</Table.Th>
               <Table.Th>P</Table.Th>
               <Table.Th>W</Table.Th>
               <Table.Th>D</Table.Th>
               <Table.Th>L</Table.Th>
-              <Table.Th>Pts</Table.Th>
+              <Table.Th>{t("Competition.Pts")}</Table.Th>
               <Table.Th>%</Table.Th>
             </Table.Tr>
           </Table.Thead>
@@ -258,7 +265,7 @@ export function CompetitionRibbon() {
                     </Text>
                     {humanPlayers.includes(standing.engine) && (
                       <Badge size="xs" variant="light" color="teal">
-                        Human
+                        {t("Board.Opponent.Human")}
                       </Badge>
                     )}
                   </Group>

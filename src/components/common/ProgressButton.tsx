@@ -1,6 +1,7 @@
 import { ActionIcon, Box, Button, Group, Progress } from "@mantine/core";
 import { IconX } from "@tabler/icons-react";
 import { memo, useCallback, useEffect, useRef } from "react";
+import { useTranslation } from "react-i18next";
 import { useProgress } from "@/hooks/useProgress";
 import classes from "./ProgressButton.module.css";
 
@@ -36,6 +37,7 @@ function ProgressButton({
   inProgress,
   setInProgress,
 }: Props) {
+  const { t } = useTranslation();
   const { progress, finished, isActive, clear } = useProgress(id);
   const completed = initInstalled || finished;
 
@@ -93,7 +95,7 @@ function ProgressButton({
         )}
       </Button>
       {showProgress && onCancel && (
-        <ActionIcon variant="default" size="lg" onClick={handleCancel} title="Cancel">
+        <ActionIcon variant="default" size="lg" onClick={handleCancel} title={t("Common.Cancel")}>
           <IconX size="1rem" />
         </ActionIcon>
       )}

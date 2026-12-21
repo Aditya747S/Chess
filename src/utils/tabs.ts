@@ -118,7 +118,8 @@ export async function createTab({
     const id = presetId ?? genID();
 
     if (pgn !== undefined) {
-        const tree = await parsePGN(pgn, headers?.fen);
+        const variant = headers?.variant ?? headers?.other?.Variant ?? headers?.other?.variant;
+        const tree = await parsePGN(pgn, headers?.fen, variant);
         if (headers) {
             tree.headers = {
                 ...tree.headers,

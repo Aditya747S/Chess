@@ -3,6 +3,7 @@ import { Chess } from "chessops";
 import { parseSan } from "chessops/san";
 import { useAtom, useAtomValue } from "jotai";
 import { useContext, useEffect, useMemo, useRef } from "react";
+import { Trans, useTranslation } from "react-i18next";
 import { useStore, type StoreApi } from "zustand";
 import { commands } from "@/bindings";
 import { activeTabAtom, currentGameIdAtom } from "@/state/atoms";
@@ -42,6 +43,7 @@ export function OpeningTrainingController() {
 }
 
 function OpeningTrainingInner({ store }: { store: StoreApi<TreeStoreState> }) {
+  const { t } = useTranslation();
   const activeTab = useAtomValue(activeTabAtom);
   const [gameId, setGameId] = useAtom(currentGameIdAtom);
   const [session, setSession] = useAtom(openingTrainingSessionAtom);
@@ -294,7 +296,7 @@ function OpeningTrainingInner({ store }: { store: StoreApi<TreeStoreState> }) {
         title={
           <Group gap="xs">
             <Text fw={700} size="sm">
-              Opening Training — Coach
+              {t("OpeningTraining.CoachTitle")}
             </Text>
             <Badge size="xs" variant="light">
               {session.eco}
@@ -307,28 +309,27 @@ function OpeningTrainingInner({ store }: { store: StoreApi<TreeStoreState> }) {
       >
         <Stack gap="md">
           <Text size="sm">
-            You played{" "}
-            <Text span fw={700} ff="monospace">
-              {session.wrongMove}
-            </Text>
-            , which leaves{" "}
-            <Text span fw={600}>
-              {session.name}
-            </Text>
-            .
+            <Trans
+              i18nKey="OpeningTraining.Deviation"
+              values={{ move: session.wrongMove, name: session.name }}
+              components={{
+                move: <Text span fw={700} ff="monospace" />,
+                name: <Text span fw={600} />,
+              }}
+            />
           </Text>
           <Text size="xs" c="dimmed">
-            What would you like to do?
+            {t("OpeningTraining.WhatToDo")}
           </Text>
           <Group justify="flex-end" gap="xs">
             <Button variant="default" size="xs" onClick={handleIgnore}>
-              Ignore
+              {t("OpeningTraining.Ignore")}
             </Button>
             <Button variant="light" size="xs" onClick={handleShowMove}>
-              Show move
+              {t("OpeningTraining.ShowMove")}
             </Button>
             <Button size="xs" onClick={handleTakeBack}>
-              Take back
+              {t("OpeningTraining.TakeBack")}
             </Button>
           </Group>
         </Stack>
@@ -341,7 +342,7 @@ function OpeningTrainingInner({ store }: { store: StoreApi<TreeStoreState> }) {
         title={
           <Group gap="xs">
             <Text fw={700} size="sm">
-              Opening Complete
+              {t("OpeningTraining.CompleteTitle")}
             </Text>
             <Badge size="xs" color="green" variant="light">
               {session.eco}
@@ -353,24 +354,26 @@ function OpeningTrainingInner({ store }: { store: StoreApi<TreeStoreState> }) {
       >
         <Stack gap="md">
           <Text size="sm">
-            Nice! You completed{" "}
-            <Text span fw={700}>
-              {session.name}
-            </Text>{" "}
-            ({session.pgn}) playing as{" "}
-            <Text span fw={600}>
-              {session.userSide === "white" ? "White" : "Black"}
-            </Text>
-            .
+            <Trans
+              i18nKey="OpeningTraining.Completed"
+              values={{
+                name: session.name,
+                pgn: session.pgn,
+                side: session.userSide === "white" ? t("Fen.White") : t("Fen.Black"),
+              }}
+              components={{ name: <Text span fw={700} />, side: <Text span fw={600} /> }}
+            />
           </Text>
           <Group justify="flex-end" gap="xs">
             <Button variant="default" size="xs" onClick={handleIgnore}>
-              Keep playing
+              {t("OpeningTraining.KeepPlaying")}
             </Button>
             <Button size="xs" onClick={handleRestart}>
               {session.changeSides
-                ? `Practice as ${session.userSide === "white" ? "Black" : "White"}`
-                : "Practice again"}
+                ? t("OpeningTraining.PracticeAs", {
+                    side: session.userSide === "white" ? t("Fen.Black") : t("Fen.White"),
+                  })
+                : t("OpeningTraining.PracticeAgain")}
             </Button>
           </Group>
         </Stack>

@@ -320,8 +320,8 @@ function Puzzles({ id }: { id: string }) {
             setPuzzleDbs={setPuzzleDbs}
           />
           <ConfirmModal
-            title="Delete Puzzle Database"
-            description="Are you sure you want to delete this puzzle database?"
+            title={t("Puzzle.DeleteDatabaseTitle")}
+            description={t("Puzzle.DeleteDatabaseMessage")}
             opened={deleteModalOpened}
             onClose={() => setDeleteModalOpened(false)}
             onConfirm={async () => {
@@ -358,7 +358,7 @@ function Puzzles({ id }: { id: string }) {
               }}
             />
             <Group gap="xs">
-              <Tooltip label="Delete database">
+              <Tooltip label={t("Puzzle.DeleteDatabase")}>
                 <ActionIcon
                   color="red"
                   disabled={!selectedDb}
@@ -385,10 +385,10 @@ function Puzzles({ id }: { id: string }) {
                   {themesTableMissing && (
                     <Alert
                       icon={<IconAlertTriangle />}
-                      title="Puzzle database outdated"
+                      title={t("Puzzle.OutdatedTitle")}
                       color="yellow"
                     >
-                      This database does not support themes. Update to the latest puzzle DB.
+                      {t("Puzzle.OutdatedMessage")}
                     </Alert>
                   )}
                   <div>
@@ -410,8 +410,8 @@ function Puzzles({ id }: { id: string }) {
                     />
                   </div>
                   <Select
-                    label="Theme"
-                    placeholder="All themes"
+                    label={t("Puzzle.Theme")}
+                    placeholder={t("Puzzle.AllThemes")}
                     data={availableThemes.map((theme) => ({
                       label: formatThemeLabel(theme),
                       value: theme,

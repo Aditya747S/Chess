@@ -15,6 +15,7 @@ import {
 } from "@mantine/core";
 import { IconPlus, IconSearch, IconTrash } from "@tabler/icons-react";
 import { useState } from "react";
+import { useTranslation } from "react-i18next";
 import { ConditionCard } from "./ConditionCard";
 import {
   type QueryMode,
@@ -35,6 +36,7 @@ interface ScoutfishQueryModalProps {
 }
 
 export function ScoutfishQueryModal({ opened, onClose, onApply }: ScoutfishQueryModalProps) {
+  const { t } = useTranslation();
   const [state, setState] = useState<ScoutfishQueryState>(() => getDefaultQueryState());
   const [showJsonPreview, setShowJsonPreview] = useState(false);
 
@@ -93,7 +95,7 @@ export function ScoutfishQueryModal({ opened, onClose, onApply }: ScoutfishQuery
         <Group gap="xs">
           <IconSearch size="1.25rem" />
           <Text fw={600} size="lg">
-            Advanced Search
+            {t("Databases.Game.Filters.AdvancedScoutfishSearch")}
           </Text>
         </Group>
       }
@@ -118,34 +120,31 @@ export function ScoutfishQueryModal({ opened, onClose, onApply }: ScoutfishQuery
         <Box>
           <Group gap="sm">
             <Text size="sm" fw={500}>
-              Query Mode
+              {t("Scoutfish.QueryMode")}
             </Text>
             <SegmentedControl
               data={[
                 {
                   value: "simple",
                   label: (
-                    <Tooltip label="All rules combined into one condition" withArrow>
-                      <Text size="sm">Simple</Text>
+                    <Tooltip label={t("Scoutfish.SimpleHint")} withArrow>
+                      <Text size="sm">{t("Scoutfish.Simple")}</Text>
                     </Tooltip>
                   ),
                 },
                 {
                   value: "sequence",
                   label: (
-                    <Tooltip
-                      label="Conditions matched in order at any later point in the game"
-                      withArrow
-                    >
-                      <Text size="sm">Sequence</Text>
+                    <Tooltip label={t("Scoutfish.SequenceHint")} withArrow>
+                      <Text size="sm">{t("Scoutfish.Sequence")}</Text>
                     </Tooltip>
                   ),
                 },
                 {
                   value: "streak",
                   label: (
-                    <Tooltip label="Conditions must match on consecutive half-moves" withArrow>
-                      <Text size="sm">Streak</Text>
+                    <Tooltip label={t("Scoutfish.StreakHint")} withArrow>
+                      <Text size="sm">{t("Scoutfish.Streak")}</Text>
                     </Tooltip>
                   ),
                 },
@@ -156,11 +155,9 @@ export function ScoutfishQueryModal({ opened, onClose, onApply }: ScoutfishQuery
             />
           </Group>
           <Text size="xs" c="dimmed" mt={4}>
-            {state.mode === "simple" && "All rules must match the same position."}
-            {state.mode === "sequence" &&
-              "Each step must match in order, but can occur at any later point in the game. Useful for finding piece paths and maneuvers."}
-            {state.mode === "streak" &&
-              "Each step must match on consecutive half-moves. Useful for finding capture sequences or specific move patterns."}
+            {state.mode === "simple" && t("Scoutfish.SimpleDesc")}
+            {state.mode === "sequence" && t("Scoutfish.SequenceDesc")}
+            {state.mode === "streak" && t("Scoutfish.StreakDesc")}
           </Text>
         </Box>
 
@@ -168,8 +165,9 @@ export function ScoutfishQueryModal({ opened, onClose, onApply }: ScoutfishQuery
 
         {hasDuplicates && (
           <Text size="xs" c="red">
-            Each rule type can appear only once {isOrderedMode ? "per step" : "in Simple mode"}.{" "}
-            Remove or change the highlighted duplicates to apply the search.
+            {t("Scoutfish.DuplicatesWarning", {
+              scope: isOrderedMode ? t("Scoutfish.PerStep") : t("Scoutfish.InSimpleMode"),
+            })}
           </Text>
         )}
 
@@ -226,7 +224,7 @@ export function ScoutfishQueryModal({ opened, onClose, onApply }: ScoutfishQuery
             size="compact-sm"
             className={classes.addCondition}
           >
-            Add Step
+            {t("Scoutfish.AddStep")}
           </Button>
         )}
 
@@ -236,15 +234,15 @@ export function ScoutfishQueryModal({ opened, onClose, onApply }: ScoutfishQuery
           <Box>
             <Group gap="xs" mb={4}>
               <Text size="sm" fw={500}>
-                Query Preview
+                {t("Scoutfish.QueryPreview")}
               </Text>
               {isValid ? (
                 <Badge color="green" size="xs" variant="light">
-                  Valid
+                  {t("Scoutfish.Valid")}
                 </Badge>
               ) : (
                 <Badge color={hasDuplicates ? "red" : "gray"} size="xs" variant="light">
-                  {hasDuplicates ? "Duplicates" : "Empty"}
+                  {hasDuplicates ? t("Scoutfish.Duplicates") : t("Scoutfish.Empty")}
                 </Badge>
               )}
             </Group>
@@ -252,8 +250,8 @@ export function ScoutfishQueryModal({ opened, onClose, onApply }: ScoutfishQuery
               {queryJson
                 ? JSON.stringify(queryJson, null, 2)
                 : hasDuplicates
-                  ? "// Resolve duplicate rule types above"
-                  : "// Empty query — add rules above"}
+                  ? t("Scoutfish.ResolveDuplicates")
+                  : t("Scoutfish.EmptyQuery")}
             </Code>
           </Box>
         )}
@@ -267,15 +265,15 @@ export function ScoutfishQueryModal({ opened, onClose, onApply }: ScoutfishQuery
               onClick={clearAll}
               size="sm"
             >
-              Clear All
+              {t("Scoutfish.ClearAll")}
             </Button>
             <Button variant="default" onClick={() => setShowJsonPreview((prev) => !prev)} size="sm">
-              {showJsonPreview ? "Hide Query" : "Show Query"}
+              {showJsonPreview ? t("Scoutfish.HideQuery") : t("Scoutfish.ShowQuery")}
             </Button>
           </Group>
           <Group>
             <Button variant="default" onClick={onClose} size="sm">
-              Cancel
+              {t("Common.Cancel")}
             </Button>
             <Button
               leftSection={<IconSearch size="1rem" />}
@@ -283,7 +281,7 @@ export function ScoutfishQueryModal({ opened, onClose, onApply }: ScoutfishQuery
               disabled={!isValid}
               size="sm"
             >
-              Apply Search
+              {t("Scoutfish.ApplySearch")}
             </Button>
           </Group>
         </Group>

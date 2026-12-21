@@ -17,15 +17,17 @@ function OpeningsTable({
   openings,
   loading,
   fen,
+  variant,
 }: {
   openings: Opening[];
   loading: boolean;
   fen: string;
+  variant?: string | null;
 }) {
   const store = useContext(TreeStateContext)!;
   const makeMove = useStore(store, (s) => s.makeMove);
   const [moveNotationType] = useAtom(moveNotationTypeAtom);
-  const [pos] = positionFromFen(fen);
+  const [pos] = positionFromFen(fen, variant);
   function displayMove(move: string) {
     if (move === "*" || move === "Total") return move;
     if (moveNotationType !== "lan" || !pos) return move;

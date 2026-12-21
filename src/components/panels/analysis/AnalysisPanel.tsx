@@ -26,6 +26,7 @@ import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 import { TreeStateContext } from "@/components/common/TreeStateContext";
+import MonteCarloIcon from "@/components/icons/MonteCarloIcon";
 import {
   activeTabAtom,
   allEnabledAtom,
@@ -43,6 +44,7 @@ import BestMoves, { arrowColors } from "./BestMoves";
 import classes from "./AnalysisPanel.module.css";
 import EngineSelection from "./EngineSelection";
 import LogsPanel from "./LogsPanel";
+import MonteCarloPanel from "./MonteCarloPanel";
 import ReportPanel from "./ReportPanel";
 import ScoreBubble from "./ScoreBubble";
 import TablebaseInfo from "./TablebaseInfo";
@@ -103,7 +105,7 @@ function AnalysisPanel() {
           disabled={loadedEngines.length === 0}
           onClick={() => enable(!allEnabled)}
         >
-          {allEnabled ? "Stop" : "Go"}
+          {allEnabled ? t("Common.Stop") : t("Appearance.Go")}
         </Button>
         <Button
           size="compact-xs"
@@ -111,6 +113,14 @@ function AnalysisPanel() {
           onClick={() => setTab("report")}
         >
           {t("Board.Analysis.Report")}
+        </Button>
+        <Button
+          size="compact-xs"
+          variant={tab === "montecarlo" ? "default" : "subtle"}
+          leftSection={<MonteCarloIcon size="0.75rem" />}
+          onClick={() => setTab("montecarlo")}
+        >
+          {t("Board.Analysis.MonteCarlo")}
         </Button>
         <Button
           size="compact-xs"
@@ -127,11 +137,11 @@ function AnalysisPanel() {
             onClick={() => navigate({ to: "/engines" })}
             leftSection={<IconSettings size="0.75rem" />}
           >
-            Engines
+            {t("Engines.Title")}
           </Button>
           <Popover width={250} position="top-end" shadow="md">
             <Popover.Target>
-              <ActionIcon variant="default" size="sm" title="Select engine">
+              <ActionIcon variant="default" size="sm" title={t("Appearance.SelectEngine")}>
                 <IconSelector size="0.8rem" />
               </ActionIcon>
             </Popover.Target>
@@ -269,7 +279,7 @@ function AnalysisPanel() {
               </Accordion>
               {loadedEngines.length === 0 && (
                 <Text size="xs" c="dimmed" ta="center" py="md">
-                  No engine loaded. Click Engines to add or enable a UCI engine.
+                  {t("Appearance.NoEngineLoaded")}
                 </Text>
               )}
             </Stack>
@@ -286,6 +296,18 @@ function AnalysisPanel() {
           }}
         >
           <ReportPanel />
+        </Tabs.Panel>
+        <Tabs.Panel
+          value="montecarlo"
+          p={6}
+          style={{
+            overflow: "hidden",
+            display: tab === "montecarlo" ? "flex" : "none",
+            flexDirection: "column",
+            flex: 1,
+          }}
+        >
+          <MonteCarloPanel />
         </Tabs.Panel>
         <Tabs.Panel
           value="logs"

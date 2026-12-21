@@ -21,6 +21,7 @@ import {
   IconKeyboard,
   IconMouse,
   IconReload,
+  IconRobot,
   IconSearch,
   IconVolume,
 } from "@tabler/icons-react";
@@ -63,6 +64,7 @@ import FileInput from "../common/FileInput";
 import BoardSelect from "./BoardSelect";
 import ColorControl from "./ColorControl";
 import DefaultEngineSettings from "./DefaultEngineSettings";
+import DefaultKibitzerSettings from "./DefaultKibitzerSettings";
 import DimensionToggle from "./DimensionToggle";
 import FontSizeSlider from "./FontSizeSlider";
 import KeybindInput from "./KeybindInput";
@@ -82,6 +84,7 @@ type SettingCategory =
   | "keybinds"
   | "directories"
   | "engines"
+  | "kibitzers"
   | "repertoire";
 
 interface SettingItem {
@@ -442,6 +445,7 @@ export default function Page() {
               { value: "de_DE", label: "Deutsch" },
               { value: "cs_CZ", label: "Čeština" },
               { value: "ar_EG", label: "العربية" },
+              { value: "hi_IN", label: "हिन्दी" },
             ]}
             value={i18n.language.replace("-", "_")}
             onChange={(val) => {
@@ -560,6 +564,16 @@ export default function Page() {
         keywords: ["engine", "default", "variant", "time control", "blitz", "rapid"],
         align: "flex-start",
         render: () => <DefaultEngineSettings />,
+      },
+      {
+        id: "default-kibitzer",
+        category: "kibitzers",
+        title: "Default Kibitzer",
+        description:
+          "Choose the kibitzer engine used by default for each variant and time control.",
+        keywords: ["kibitzer", "engine", "default", "variant", "analysis", "coach"],
+        align: "flex-start",
+        render: () => <DefaultKibitzerSettings />,
       },
       // Sound settings
       {
@@ -732,6 +746,11 @@ export default function Page() {
         description: "Default engine per variant and time control.",
         icon: <IconCpu size="1rem" />,
       },
+      kibitzers: {
+        title: "Kibitzers",
+        description: "Analysis engines used by the coach alongside a game.",
+        icon: <IconRobot size="1rem" />,
+      },
       repertoire: {
         title: t("Settings.Repertoire"),
         description: t("Settings.Repertoire.Desc"),
@@ -803,7 +822,7 @@ export default function Page() {
   const renderCategorySettings = (category: SettingCategory) => {
     const categorySettings = settings.filter((s) => s.category === category);
     return categorySettings.map((setting) =>
-      setting.id === "default-engine" ? (
+      setting.id === "default-engine" || setting.id === "default-kibitzer" ? (
         <div key={setting.id} className={classes.item}>
           {setting.render()}
         </div>
@@ -876,6 +895,9 @@ export default function Page() {
             <Tabs.Tab value="engines" leftSection={<IconCpu size="1rem" />}>
               Engines
             </Tabs.Tab>
+            <Tabs.Tab value="kibitzers" leftSection={<IconRobot size="1rem" />}>
+              Kibitzers
+            </Tabs.Tab>
             <Tabs.Tab value="keybinds" leftSection={<IconKeyboard size="1rem" />}>
               {t("Settings.Keybinds")}
             </Tabs.Tab>
@@ -939,6 +961,17 @@ export default function Page() {
                     play a variant are skipped and reported.
                   </Text>
                   {renderCategorySettings("engines")}
+                </Tabs.Panel>
+
+                <Tabs.Panel value="kibitzers">
+                  <Text size="lg" fw={500} className={classes.title}>
+                    Kibitzers
+                  </Text>
+                  <Text size="xs" c="dimmed" mt={3} mb="lg">
+                    Pick the engine kibitzers use by default. Turn off "Same as default engines"
+                    to choose separately for each variant and time control.
+                  </Text>
+                  {renderCategorySettings("kibitzers")}
                 </Tabs.Panel>
 
                 <Tabs.Panel value="keybinds">

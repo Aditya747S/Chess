@@ -77,11 +77,11 @@ export function SideBar() {
     <Box className={classes.railInner}>
       {/* Vertical open-tab strip — zero vertical height taken from the chessboard */}
       <Stack gap={2} align="center" className={classes.tabList}>
-        <Tooltip label="New tab" position="right">
+        <Tooltip label={t("Tab.NewTab")} position="right">
           <button
             type="button"
             className={classes.tabAddBtn}
-            aria-label="New tab"
+            aria-label={t("Tab.NewTab")}
             onClick={() => {
               navigate({ to: "/" });
               void createTab({
@@ -115,7 +115,7 @@ export function SideBar() {
                   <button
                     type="button"
                     className={classes.tabCloseBtn}
-                    aria-label={`Close ${tab.name}`}
+                    aria-label={t("Common.CloseTab", { name: tab.name })}
                     onClick={(e) => {
                       e.stopPropagation();
                       handleCloseTab(tab.value);

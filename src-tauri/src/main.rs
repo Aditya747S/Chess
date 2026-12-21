@@ -9,6 +9,7 @@ mod db;
 mod engine;
 mod error;
 mod game;
+mod simulation;
 mod vision;
 
 mod fs;
@@ -62,6 +63,7 @@ use crate::puzzle::{
     delete_puzzle_database, get_puzzle, get_puzzle_db_info, get_puzzle_themes,
     get_themes_for_puzzle,
 };
+use crate::simulation::{cancel_simulation, run_simulation, SimulationUpdateEvent};
 use crate::sound::get_sound_server_port;
 use crate::{
     chess::{get_best_moves, probe_engine_variant},
@@ -93,6 +95,7 @@ pub struct AppState {
     auth: AuthState,
     game_manager: GameManager,
     progress_state: ProgressStore,
+    simulations: DashMap<String, Arc<simulation::SimulationHandle>>,
 }
 
 #[tauri::command]
@@ -200,6 +203,8 @@ fn main() {
             get_progress,
             clear_progress,
             get_sound_server_port,
+            run_simulation,
+            cancel_simulation,
             updater::update_channel
         ))
         .events(tauri_specta::collect_events!(
@@ -208,7 +213,8 @@ fn main() {
             ProgressEvent,
             GameMoveEvent,
             ClockUpdateEvent,
-            GameOverEvent
+            GameOverEvent,
+            SimulationUpdateEvent
         ));
 
     #[cfg(debug_assertions)]
@@ -274,6 +280,9 @@ fn main() {
         .manage(AppState::default())
         .setup(move |app| {
             log::info!("Setting up application");
+
+            // Parse the opening table while the window is still loading.
+            let _ = std::thread::spawn(opening::warm_openings);
 
             let resource_dir = app
                 .path()

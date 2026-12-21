@@ -473,6 +473,29 @@ export const defaultEngineMatrixAtom = atomWithStorage<DefaultEngineMatrix>(
   { getOnInit: true },
 );
 
+/** Default kibitzer engine per variant key and game speed; falls back to the engine matrix. */
+export const defaultKibitzerMatrixAtom = atomWithStorage<DefaultEngineMatrix>(
+  "default-kibitzer-matrix-v1",
+  {},
+  undefined,
+  { getOnInit: true },
+);
+
+/** When on, kibitzers follow the default engine matrix instead of their own. */
+export const kibitzerSameAsEnginesAtom = atomWithStorage<boolean>(
+  "kibitzer-same-as-engines-v1",
+  true,
+  undefined,
+  { getOnInit: true },
+);
+
+/** The matrix the kibitzer pickers use. */
+export const resolvedKibitzerMatrixAtom = atom((get) =>
+  get(kibitzerSameAsEnginesAtom)
+    ? get(defaultEngineMatrixAtom)
+    : get(defaultKibitzerMatrixAtom),
+);
+
 export const gameOpeningBookPathAtom = atomWithStorage<string | null>(
   "game-opening-book-path",
   null,
@@ -661,7 +684,7 @@ export const kibitzerEnginesFamily = atomFamily(
         get(enginesAtom) ?? [],
         get(playingEngineIdsAtom),
         variant,
-        get(defaultEngineMatrixAtom),
+        get(resolvedKibitzerMatrixAtom),
       ),
     ),
   (a, b) => a === b,

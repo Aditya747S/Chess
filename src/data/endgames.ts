@@ -7,6 +7,66 @@ export interface EndgameEntry {
   goal: string;
 }
 
+/** Translation keys for the catalog fields; resolved at the render site. */
+export const ENDGAME_CATEGORY_KEYS: Record<EndgameEntry["category"], string> = {
+  "Basic Mates": "Endgame.Category.BasicMates",
+  "Pawn Endings": "Endgame.Category.PawnEndings",
+  "Rook Endings": "Endgame.Category.RookEndings",
+  "Minor Piece Endings": "Endgame.Category.MinorPieceEndings",
+};
+
+export const ENDGAME_CATEGORY_SHORT_KEYS: Record<EndgameEntry["category"], string> = {
+  "Basic Mates": "Endgame.CategoryShort.BasicMates",
+  "Pawn Endings": "Endgame.CategoryShort.PawnEndings",
+  "Rook Endings": "Endgame.CategoryShort.RookEndings",
+  "Minor Piece Endings": "Endgame.CategoryShort.MinorPieceEndings",
+};
+
+export const ENDGAME_TITLE_KEYS: Record<string, string> = {
+  kqk: "Endgame.Kqk.Title",
+  krk: "Endgame.Krk.Title",
+  kbbk: "Endgame.Kbbk.Title",
+  kbnk: "Endgame.Kbnk.Title",
+  "kpk-opposition": "Endgame.KpkOpposition.Title",
+  "pawn-square": "Endgame.PawnSquare.Title",
+  lucena: "Endgame.Lucena.Title",
+  philidor: "Endgame.Philidor.Title",
+  "rook-vs-pawn": "Endgame.RookVsPawn.Title",
+  "bishop-vs-rook": "Endgame.BishopVsRook.Title",
+  "knight-vs-pawn": "Endgame.KnightVsPawn.Title",
+  "queen-vs-pawn-7th": "Endgame.QueenVsPawn7th.Title",
+};
+
+export const ENDGAME_DESCRIPTION_KEYS: Record<string, string> = {
+  kqk: "Endgame.Kqk.Description",
+  krk: "Endgame.Krk.Description",
+  kbbk: "Endgame.Kbbk.Description",
+  kbnk: "Endgame.Kbnk.Description",
+  "kpk-opposition": "Endgame.KpkOpposition.Description",
+  "pawn-square": "Endgame.PawnSquare.Description",
+  lucena: "Endgame.Lucena.Description",
+  philidor: "Endgame.Philidor.Description",
+  "rook-vs-pawn": "Endgame.RookVsPawn.Description",
+  "bishop-vs-rook": "Endgame.BishopVsRook.Description",
+  "knight-vs-pawn": "Endgame.KnightVsPawn.Description",
+  "queen-vs-pawn-7th": "Endgame.QueenVsPawn7th.Description",
+};
+
+export const ENDGAME_GOAL_KEYS: Record<string, string> = {
+  kqk: "Endgame.Kqk.Goal",
+  krk: "Endgame.Krk.Goal",
+  kbbk: "Endgame.Kbbk.Goal",
+  kbnk: "Endgame.Kbnk.Goal",
+  "kpk-opposition": "Endgame.KpkOpposition.Goal",
+  "pawn-square": "Endgame.PawnSquare.Goal",
+  lucena: "Endgame.Lucena.Goal",
+  philidor: "Endgame.Philidor.Goal",
+  "rook-vs-pawn": "Endgame.RookVsPawn.Goal",
+  "bishop-vs-rook": "Endgame.BishopVsRook.Goal",
+  "knight-vs-pawn": "Endgame.KnightVsPawn.Goal",
+  "queen-vs-pawn-7th": "Endgame.QueenVsPawn7th.Goal",
+};
+
 export const ENDGAME_CATALOG: EndgameEntry[] = [
   {
     id: "kqk",

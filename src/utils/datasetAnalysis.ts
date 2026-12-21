@@ -73,6 +73,16 @@ export const GAME_SPEEDS: { value: GameSpeed; label: string }[] = [
   { value: "correspondence", label: "Correspondence" },
 ];
 
+/** Translation keys for GameSpeed labels; resolved at the render site. */
+export const GAME_SPEED_KEYS: Record<GameSpeed, string> = {
+  bullet: "TimeControl.Bullet",
+  blitz: "TimeControl.Blitz",
+  rapid: "TimeControl.Rapid",
+  classical: "TimeControl.Classical",
+  correspondence: "TimeControl.Correspondence",
+  unknown: "Common.Unknown",
+};
+
 export interface DatasetBucket {
   games: number;
   analyzed: number;

@@ -2,6 +2,7 @@ import { Flex, Menu, ScrollArea, SimpleGrid, Text, UnstyledButton } from "@manti
 import { IconChessKnight, IconChevronDown, IconLayoutGrid } from "@tabler/icons-react";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 import {
   boardImageAtom,
   customBoardColorsAtom,
@@ -74,11 +75,12 @@ export function BoardSquareGalleryButton({
   const setCustomBoardTextures = useSetAtom(customBoardTexturesAtom);
   const is3d = useAtomValue(is3dAtom);
   const items = is3d ? BOARD_GALLERY_3D : BOARD_GALLERY_2D;
+  const { t } = useTranslation();
 
   return (
     <Menu shadow="sm" width={286} position="bottom-start" offset={2}>
       <Menu.Target>
-        <button type="button" className={className} title="Choose a board color preset">
+        <button type="button" className={className} title={t("Workbench.ChooseBoardColorPreset")}>
           <span
             className={iconClassName}
             style={{
@@ -98,13 +100,13 @@ export function BoardSquareGalleryButton({
             className={labelClassName}
             style={{ display: "inline-flex", alignItems: "center", gap: 2 }}
           >
-            Color Presets <IconChevronDown size={10} />
+            {t("Workbench.ColorPresets")} <IconChevronDown size={10} />
           </span>
         </button>
       </Menu.Target>
       <Menu.Dropdown p="xs">
         <Text size="sm" fw={600} c="dimmed" mb={6}>
-          {is3d ? "3D Surface Presets" : "Board Color Presets"}
+          {is3d ? t("Workbench.SurfacePresets3D") : t("Workbench.BoardColorPresets")}
         </Text>
         <ScrollArea.Autosize mah={250} offsetScrollbars scrollbarSize={6}>
           <SimpleGrid cols={3} spacing={5}>
@@ -172,6 +174,7 @@ export function PieceGalleryButton({
   const [pieceSet, setPieceSet] = useAtom(pieceSetAtom);
   const is3d = useAtomValue(is3dAtom);
   const items = is3d ? PIECE_GALLERY_3D : PIECE_GALLERY_2D;
+  const { t } = useTranslation();
   // 3D piece artwork fills its whole square, so it needs a larger cell to read.
   const previewSize = is3d ? 42 : 30;
   const [hovered, setHovered] = useState<string | null>(null);
@@ -194,7 +197,7 @@ export function PieceGalleryButton({
   return (
     <Menu shadow="sm" width={is3d ? 330 : 260} position="bottom-start" offset={2}>
       <Menu.Target>
-        <button type="button" className={className} title="Choose piece set">
+        <button type="button" className={className} title={t("Workbench.ChoosePieceSet")}>
           <span className={iconClassName}>
             <IconChessKnight size={30} stroke={1.65} />
           </span>
@@ -202,13 +205,13 @@ export function PieceGalleryButton({
             className={labelClassName}
             style={{ display: "inline-flex", alignItems: "center", gap: 2 }}
           >
-            Pieces <IconChevronDown size={10} />
+            {t("Workbench.Pieces")} <IconChevronDown size={10} />
           </span>
         </button>
       </Menu.Target>
       <Menu.Dropdown p="xs" onMouseLeave={() => setHovered(null)}>
         <Text size="sm" fw={600} c="dimmed" mb={6}>
-          {is3d ? "3D Piece Sets" : "2D Piece Sets"}
+          {is3d ? t("Workbench.PieceSets3D") : t("Workbench.PieceSets2D")}
         </Text>
         <Flex
           gap={2}

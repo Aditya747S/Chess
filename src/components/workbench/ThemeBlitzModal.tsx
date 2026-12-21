@@ -8,6 +8,7 @@ import {
   Text,
 } from "@mantine/core";
 import { useState } from "react";
+import { useTranslation } from "react-i18next";
 import { Chessground } from "@/chessground/Chessground";
 import openingTrainingData from "@/data/openingTraining.json";
 
@@ -25,6 +26,7 @@ export function ThemeBlitzModal({
   onClose: () => void;
   onStart: (opts: { name: string; pgn: string; minutes: number; increment: number; side: "white" | "black" }) => void;
 }) {
+  const { t } = useTranslation();
   const [selectedPgn, setSelectedPgn] = useState(THEME_OPTIONS[0]?.value ?? "1. e4 e5");
   const [minutes, setMinutes] = useState(3);
   const [increment, setIncrement] = useState(2);
@@ -38,7 +40,7 @@ export function ThemeBlitzModal({
       onClose={onClose}
       title={
         <Text fw={700} size="md">
-          Theme Blitz
+          {t("Training.ThemeBlitz")}
         </Text>
       }
       size={460}
@@ -47,12 +49,12 @@ export function ThemeBlitzModal({
     >
       <Stack gap="sm">
         <Text size="xs" c="dimmed">
-          Play rapid blitz games starting from a chosen opening theme position.
+          {t("Training.ThemeBlitzDesc")}
         </Text>
 
         <Select
           size="sm"
-          label="Opening theme"
+          label={t("Training.OpeningTheme")}
           searchable
           value={selectedPgn}
           onChange={(v) => v && setSelectedPgn(v)}
@@ -62,7 +64,7 @@ export function ThemeBlitzModal({
         <Group grow>
           <NumberInput
             size="sm"
-            label="Minutes"
+            label={t("Training.Minutes")}
             min={1}
             max={60}
             value={minutes}
@@ -70,7 +72,7 @@ export function ThemeBlitzModal({
           />
           <NumberInput
             size="sm"
-            label="Increment (s)"
+            label={t("Training.IncrementSecondsShort")}
             min={0}
             max={30}
             value={increment}
@@ -80,12 +82,12 @@ export function ThemeBlitzModal({
 
         <Select
           size="sm"
-          label="Play as"
+          label={t("Training.PlayAs")}
           value={side}
           onChange={(v) => setSide((v as "white" | "black") || "white")}
           data={[
-            { value: "white", label: "White" },
-            { value: "black", label: "Black" },
+            { value: "white", label: t("Fen.White") },
+            { value: "black", label: t("Fen.Black") },
           ]}
         />
 
@@ -95,13 +97,13 @@ export function ThemeBlitzModal({
 
         <Group justify="flex-end" mt="xs">
           <Button variant="default" size="sm" onClick={onClose}>
-            Cancel
+            {t("Common.Cancel")}
           </Button>
           <Button
             size="sm"
             onClick={() => {
               onStart({
-                name: chosen?.label ?? "Theme Blitz",
+                name: chosen?.label ?? t("Training.ThemeBlitz"),
                 pgn: selectedPgn,
                 minutes,
                 increment,
@@ -110,7 +112,7 @@ export function ThemeBlitzModal({
               onClose();
             }}
           >
-            Start Blitz
+            {t("Training.StartBlitz")}
           </Button>
         </Group>
       </Stack>

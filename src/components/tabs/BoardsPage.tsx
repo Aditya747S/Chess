@@ -259,6 +259,7 @@ function DockWindow({
 }
 
 function MaterialBalancePanel() {
+  const { t } = useTranslation();
   const store = useContext(TreeStateContext)!;
   const currentNode = useZustandStore(store, (state) => state.currentNode());
   const materialDisplay = useAtomValue(materialDisplayAtom);
@@ -274,24 +275,27 @@ function MaterialBalancePanel() {
   const materialDiff = getMaterialDiff(currentNode.fen)?.diff ?? 0;
 
   return (
-    <Stack p="sm" gap="sm" aria-label="Material balance">
-      <Text size="xs" c="dimmed">Current material balance</Text>
+    <Stack p="sm" gap="sm" aria-label={t("Board.MaterialBalance")}>
+      <Text size="xs" c="dimmed">{t("Board.CurrentMaterialBalance")}</Text>
       {materialDisplay === "none" ? (
-        <Text size="sm" c="dimmed">Material display is disabled in Settings.</Text>
+        <Text size="sm" c="dimmed">{t("Board.MaterialDisplayDisabled")}</Text>
       ) : (
         <Text size="sm" fw={600}>
           {materialDiff === 0
-            ? "Material is even"
-            : `${materialDiff > 0 ? "White" : "Black"} ahead by ${Math.abs(materialDiff)}`}
+            ? t("Board.MaterialEven")
+            : t("Board.MaterialAhead", {
+                color: materialDiff > 0 ? t("Common.White") : t("Common.Black"),
+                count: Math.abs(materialDiff),
+              })}
         </Text>
       )}
       <Group justify="space-between" wrap="nowrap">
-        <Text size="sm" fw={600}>White</Text>
+        <Text size="sm" fw={600}>{t("Common.White")}</Text>
         <ShowMaterial fen={currentNode.fen} color="white" mode={materialDisplay} />
       </Group>
       <Divider />
       <Group justify="space-between" wrap="nowrap">
-        <Text size="sm" fw={600}>Black</Text>
+        <Text size="sm" fw={600}>{t("Common.Black")}</Text>
         <ShowMaterial fen={currentNode.fen} color="black" mode={materialDisplay} />
       </Group>
     </Stack>
@@ -649,6 +653,7 @@ const fullscreenWindowsStateAtom = atomWithStorage<WindowsState>(
 );
 
 function TabSwitch({ tab }: { tab: Tab }) {
+  const { t } = useTranslation();
   const { ref: containerRef, width } = useElementSize();
   const setIsCompactLayout = useSetAtom(isCompactLayoutAtom);
   const activeEngine = useAtomValue(workbenchActiveEngineAtom);
@@ -763,28 +768,28 @@ function TabSwitch({ tab }: { tab: Tab }) {
     (id: ViewId, path: MosaicBranch[]) => {
       if (id === "left") {
         return (
-          <DockWindow title="Board" path={path} board>
+          <DockWindow title={t("Workbench.Board")} path={path} board>
             <div id="left" className="boardCanvas" />
           </DockWindow>
         );
       }
       if (id === "clocks") {
         return (
-          <DockWindow title="Clocks" path={path} narrow={clockStyle === "vertical"} onClose={() => setShowClocks(false)}>
+          <DockWindow title={t("Workbench.Clocks")} path={path} narrow={clockStyle === "vertical"} onClose={() => setShowClocks(false)}>
             <ClocksDock />
           </DockWindow>
         );
       }
       if (id === "explainMoves") {
         return (
-          <DockWindow title="Explain Moves" path={path} onClose={() => setShowExplainMoves(false)}>
+          <DockWindow title={t("Workbench.ExplainMoves")} path={path} onClose={() => setShowExplainMoves(false)}>
             <div id="explainMoves" className="dockBody" />
           </DockWindow>
         );
       }
       if (id === "analysisBoard") {
         return (
-          <DockWindow title="Analysis Board" path={path} onClose={() => setShowAnalysisBoard(false)}>
+          <DockWindow title={t("Workbench.AnalysisBoard")} path={path} onClose={() => setShowAnalysisBoard(false)}>
             <AnalysisBoardDock />
           </DockWindow>
         );
@@ -805,7 +810,7 @@ function TabSwitch({ tab }: { tab: Tab }) {
       }
       if (id === "evalChart") {
         return (
-          <DockWindow title="Evaluation Chart" path={path} onClose={() => setShowEvalPanel(false)}>
+          <DockWindow title={t("Workbench.EvaluationChart")} path={path} onClose={() => setShowEvalPanel(false)}>
             <EvalHistoryPanel />
           </DockWindow>
         );
@@ -814,7 +819,7 @@ function TabSwitch({ tab }: { tab: Tab }) {
         const source = evalSources[id === "evalBarWhite" ? 0 : 1];
         if (!source) return null;
         return (
-          <DockWindow title="Eval" path={path} narrow onClose={() => setShowEvalBar(false)}>
+          <DockWindow title={t("Board.Eval")} path={path} narrow onClose={() => setShowEvalBar(false)}>
             <EvalBarPanel
               engineId={source.engine?.id ?? null}
               engineName={source.engine?.name ?? "No engine"}
@@ -824,7 +829,7 @@ function TabSwitch({ tab }: { tab: Tab }) {
         );
       }
       return (
-        <DockWindow title="Material Balance" path={path} onClose={() => setShowMaterial(false)}>
+        <DockWindow title={t("Board.MaterialBalance")} path={path} onClose={() => setShowMaterial(false)}>
           <MaterialBalancePanel />
         </DockWindow>
       );

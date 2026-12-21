@@ -112,6 +112,19 @@ export const VARIANTS: VariantInfo[] = [
   },
 ];
 
+/** Translation keys for the one-line variant summaries; resolved at the render site. */
+export const VARIANT_SUMMARY_KEYS: Record<VariantKey, string> = {
+  standard: "Variant.Standard.Summary",
+  chess960: "Variant.Chess960.Summary",
+  antichess: "Variant.Antichess.Summary",
+  atomic: "Variant.Atomic.Summary",
+  crazyhouse: "Variant.Crazyhouse.Summary",
+  horde: "Variant.Horde.Summary",
+  kingOfTheHill: "Variant.KingOfTheHill.Summary",
+  racingKings: "Variant.RacingKings.Summary",
+  threeCheck: "Variant.ThreeCheck.Summary",
+};
+
 const normalize = (name?: string | null) =>
   (name ?? "").trim().toLowerCase().replace(/[\s_-]+/g, "");
 

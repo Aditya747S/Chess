@@ -5,6 +5,7 @@ import {
   FileInput,
   Group,
   Modal,
+  Select,
   SimpleGrid,
   Stack,
   Text,
@@ -28,6 +29,7 @@ import { createFile, openFile } from "@/utils/files";
 import { getGameFromUrl } from "@/utils/import";
 import { isInTempDir, type Tab } from "@/utils/tabs";
 import { defaultTree, getGameName } from "@/utils/treeReducer";
+import { headerName, VARIANTS, type VariantKey, variantInfo } from "@/utils/variants";
 import { unwrap } from "@/utils/unwrap";
 import GenericCard from "../common/GenericCard";
 import ImportImageButton from "../common/ImportImageButton";
@@ -64,6 +66,7 @@ export default function ImportModal({
   const [loading, setLoading] = useState(false);
   const [importTab, setCurrentTab] = useAtom(currentTabAtom);
   const [fenError, setFenError] = useState("");
+  const [fenVariant, setFenVariant] = useState<VariantKey>("standard");
 
   const [save, setSave] = useState(false);
   const [filename, setFilename] = useState("");
@@ -85,7 +88,9 @@ export default function ImportModal({
     const parsedFen = makeFen(res.value);
     const currentTab = store.get(tabsAtom).find((tab) => tab.value === importTab?.value);
     if (!currentTab || currentTab.type !== "new") return;
-    const tree = defaultTree(parsedFen);
+    const variant =
+      fenVariant === "standard" ? undefined : headerName(variantInfo(fenVariant));
+    const tree = defaultTree(parsedFen, variant);
     tree.headers.fen = parsedFen;
     sessionStorage.setItem(currentTab.value, JSON.stringify({ version: 0, state: tree }));
     store.set(boardEditingFamily(currentTab.value), editingMode);
@@ -294,24 +299,34 @@ export default function ImportModal({
       />
     ))
     .with("FEN", () => (
-      <TextInput
-        value={fen}
-        onChange={(event) => setFen(event.currentTarget.value)}
-        error={fenError}
-        label="FEN"
-        disabled={loading}
-        rightSection={
-          <ImportImageButton
-            onImport={(fen) => openPosition(fen, true)}
-            onLoadingChange={setLoading}
-          />
-        }
-        rightSectionPointerEvents="auto"
-        data-autofocus
-        onKeyDown={(e) => {
-          if (e.key === "Enter") handleSubmit();
-        }}
-      />
+      <Stack gap="xs">
+        <Select
+          label={t("Board.Variant")}
+          data={VARIANTS.map((variant) => ({ value: variant.key, label: variant.label }))}
+          value={fenVariant}
+          onChange={(value) => setFenVariant((value as VariantKey | null) ?? "standard")}
+          allowDeselect={false}
+          disabled={loading}
+        />
+        <TextInput
+          value={fen}
+          onChange={(event) => setFen(event.currentTarget.value)}
+          error={fenError}
+          label="FEN"
+          disabled={loading}
+          rightSection={
+            <ImportImageButton
+              onImport={(fen) => openPosition(fen, true)}
+              onLoadingChange={setLoading}
+            />
+          }
+          rightSectionPointerEvents="auto"
+          data-autofocus
+          onKeyDown={(e) => {
+            if (e.key === "Enter") handleSubmit();
+          }}
+        />
+      </Stack>
     ))
     .exhaustive();
 

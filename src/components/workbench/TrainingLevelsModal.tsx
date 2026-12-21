@@ -14,12 +14,13 @@ import {
 } from "@mantine/core";
 import { useAtom, useAtomValue } from "jotai";
 import { useEffect, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { enginesAtom, flipBoardAfterMoveAtom } from "@/state/atoms";
 import { engineCanPlayVariant } from "@/utils/engineCapabilities";
 import type { LocalEngine } from "@/utils/engines";
-import { type VariantKey, variantInfo, VARIANTS } from "@/utils/variants";
+import { type VariantKey, VARIANT_SUMMARY_KEYS, variantInfo, VARIANTS } from "@/utils/variants";
 
-export type TrainingLevelMode = "sparring" | "friend" | "handicap";
+export type TrainingLevelMode = "sparring" | "friend" | "fun" | "handicap";
 export type TrainingSide = "white" | "black" | "random";
 export type TrainingOpponentType = "engine" | "human";
 
@@ -199,10 +200,52 @@ const MODE_LABELS: Record<TrainingLevelMode, { title: string; desc: string }> = 
     title: "Friend Mode",
     desc: "Adaptive opponent whose playing strength scales smoothly around your selected Elo target.",
   },
-  handicap: {
+  fun: {
     title: "Handicap & Fun",
-    desc: "Configure reduced engine strength, depth cap, or a classic material-odds starting position.",
+    desc: "Configure reduced engine strength and depth cap for a fun opponent.",
   },
+  handicap: {
+    title: "Handicap Position",
+    desc: "Start from a material-odds position with the chosen pieces removed.",
+  },
+};
+
+const MODE_KEYS: Record<TrainingLevelMode, { title: string; desc: string }> = {
+  sparring: { title: "Training.Sparring", desc: "Training.SparringDesc" },
+  friend: { title: "Training.FriendMode", desc: "Training.FriendModeDesc" },
+  fun: { title: "Training.HandicapFun", desc: "Training.HandicapFunDesc" },
+  handicap: {
+    title: "Training.HandicapPosition",
+    desc: "Training.HandicapPositionDesc",
+  },
+};
+
+const HANDICAP_KEYS: Record<string, string> = {
+  none: "Training.HandicapNone",
+  "pawn-f": "Training.HandicapPawnF",
+  "pawns-fg": "Training.HandicapPawnsFg",
+  "pawns-ah": "Training.HandicapPawnsAh",
+  "no-pawns": "Training.HandicapNoPawns",
+  "knight-b": "Training.HandicapKnightB",
+  "knight-g": "Training.HandicapKnightG",
+  "bishop-c": "Training.HandicapBishopC",
+  "bishop-f": "Training.HandicapBishopF",
+  "two-knights": "Training.HandicapTwoKnights",
+  "no-minors": "Training.HandicapNoMinors",
+  "rook-a": "Training.HandicapRookA",
+  "rook-h": "Training.HandicapRookH",
+  "rook-pawn": "Training.HandicapRookPawn",
+  "rook-knight": "Training.HandicapRookKnight",
+  "two-rooks": "Training.HandicapTwoRooks",
+  queen: "Training.HandicapQueen",
+  "queen-rook": "Training.HandicapQueenRook",
+};
+
+const HANDICAP_GROUP_KEYS: Record<string, string> = {
+  Standard: "Training.HandicapGroupStandard",
+  "Pawn Odds": "Training.HandicapGroupPawn",
+  "Minor Piece Odds": "Training.HandicapGroupMinor",
+  "Major Piece Odds": "Training.HandicapGroupMajor",
 };
 
 export function TrainingLevelsModal({
@@ -226,6 +269,7 @@ export function TrainingLevelsModal({
     variant: VariantKey;
   }) => void;
 }) {
+  const { t } = useTranslation();
   const engines = useAtomValue(enginesAtom);
   const [flipBoardAfterMove, setFlipBoardAfterMove] = useAtom(flipBoardAfterMoveAtom);
   const localEngines = useMemo(
@@ -287,14 +331,14 @@ export function TrainingLevelsModal({
 
   const groupedSelectData = useMemo(
     () =>
-      ["Standard", "Pawn Odds", "Minor Piece Odds", "Major Piece Odds"].map((group) => ({
-        group,
+      Object.entries(HANDICAP_GROUP_KEYS).map(([group, key]) => ({
+        group: t(key),
         items: MATERIAL_HANDICAPS.filter((p) => p.group === group).map((p) => ({
           value: p.value,
-          label: p.label,
+          label: t(HANDICAP_KEYS[p.value] ?? p.label),
         })),
       })),
-    [],
+    [t],
   );
 
   const info = MODE_LABELS[mode];
@@ -307,10 +351,18 @@ export function TrainingLevelsModal({
   const hasAnyHandicap = whiteHandicap !== "none" || blackHandicap !== "none";
   const handicapSummary =
     whiteHandicap === "none" && blackHandicap === "none"
-      ? "Equal starting position — adjust material odds for White, Black, or both."
+      ? t("Training.EqualPosition")
       : [
-          whiteHandicap !== "none" ? `White drops: ${whiteHandicapOption.label}` : null,
-          blackHandicap !== "none" ? `Black drops: ${blackHandicapOption.label}` : null,
+          whiteHandicap !== "none"
+            ? t("Training.WhiteDrops", {
+                piece: t(HANDICAP_KEYS[whiteHandicapOption.value] ?? whiteHandicapOption.label),
+              })
+            : null,
+          blackHandicap !== "none"
+            ? t("Training.BlackDrops", {
+                piece: t(HANDICAP_KEYS[blackHandicapOption.value] ?? blackHandicapOption.label),
+              })
+            : null,
         ]
           .filter(Boolean)
           .join(" · ");
@@ -321,7 +373,7 @@ export function TrainingLevelsModal({
       onClose={onClose}
       title={
         <Text fw={600} size="sm" lts={0.2}>
-          Training Levels
+          {t("Training.LevelsTitle")}
         </Text>
       }
       size={500}
@@ -337,14 +389,15 @@ export function TrainingLevelsModal({
           value={mode}
           onChange={(v) => setMode(v as TrainingLevelMode)}
           data={[
-            { label: "Sparring", value: "sparring" },
-            { label: "Friend Mode", value: "friend" },
-            { label: "Handicap & Fun", value: "handicap" },
+            { label: t("Training.Sparring"), value: "sparring" },
+            { label: t("Training.FriendMode"), value: "friend" },
+            { label: t("Training.HandicapFun"), value: "fun" },
+            { label: t("Training.HandicapPosition"), value: "handicap" },
           ]}
         />
 
         <Text size="xs" c="dimmed" lh={1.45}>
-          {info.desc}
+          {t(MODE_KEYS[mode].desc)}
         </Text>
 
         <Paper
@@ -356,7 +409,7 @@ export function TrainingLevelsModal({
           <Stack gap="md">
             <Stack gap={4}>
               <Select
-                label="Variant"
+                label={t("Training.Variant")}
                 size="xs"
                 radius="xs"
                 data={VARIANTS.map((v) => ({ value: v.key, label: v.label }))}
@@ -365,13 +418,13 @@ export function TrainingLevelsModal({
                 allowDeselect={false}
               />
               <Text size="11px" c="dimmed">
-                {variantInfo(variant).summary}
+                {t(VARIANT_SUMMARY_KEYS[variant])}
               </Text>
             </Stack>
             <Group grow align="flex-end" gap="sm">
               <Stack gap={4}>
                 <Text size="xs" fw={600}>
-                  Play as
+                  {t("Training.PlayAs")}
                 </Text>
                 <SegmentedControl
                   fullWidth
@@ -380,15 +433,15 @@ export function TrainingLevelsModal({
                   value={side}
                   onChange={(v) => setSide(v as TrainingSide)}
                   data={[
-                    { label: "White", value: "white" },
-                    { label: "Black", value: "black" },
-                    { label: "Random", value: "random" },
+                    { label: t("Fen.White"), value: "white" },
+                    { label: t("Fen.Black"), value: "black" },
+                    { label: t("Training.Random"), value: "random" },
                   ]}
                 />
               </Stack>
               <Stack gap={4}>
                 <Text size="xs" fw={600}>
-                  Opponent
+                  {t("Training.Opponent")}
                 </Text>
                 <SegmentedControl
                   fullWidth
@@ -397,8 +450,8 @@ export function TrainingLevelsModal({
                   value={opponentType}
                   onChange={(v) => setOpponentType(v as TrainingOpponentType)}
                   data={[
-                    { label: "Engine", value: "engine" },
-                    { label: "Human", value: "human" },
+                    { label: t("Training.Engine"), value: "engine" },
+                    { label: t("Training.Human"), value: "human" },
                   ]}
                 />
               </Stack>
@@ -407,26 +460,31 @@ export function TrainingLevelsModal({
             {opponentType === "engine" ? (
               <>
                 <Select
-                  label="Opponent Engine"
-                  placeholder={localEngines.length > 0 ? "Select engine" : "No local engine"}
+                  label={t("Training.OpponentEngine")}
+                  placeholder={
+                    localEngines.length > 0 ? t("Training.SelectEngine") : t("Training.NoLocalEngine")
+                  }
                   size="xs"
                   radius="xs"
                   disabled={localEngines.length === 0}
                   data={localEngines.map((e) => ({ value: e.id, label: e.name }))}
                   value={engineId}
                   onChange={setEngineId}
-                  nothingFoundMessage="No engines found"
+                  nothingFoundMessage={t("Training.NoEnginesFound")}
                 />
 
                 {localEngines.length === 0 && (
                   <Text size="11px" c="dimmed" mt={-6}>
-                    No local UCI engine configured yet. Add one in Engines to play against it.
+                    {t("Training.NoEngineHint")}
                   </Text>
                 )}
 
                 {variantChecking && (
                   <Text size="11px" c="dimmed" mt={-6}>
-                    Checking {selectedEngine?.name} for {variantInfo(variant).label} support…
+                    {t("Training.CheckingVariantSupport", {
+                      engine: selectedEngine?.name,
+                      variant: variantInfo(variant).label,
+                    })}
                   </Text>
                 )}
 
@@ -434,12 +492,14 @@ export function TrainingLevelsModal({
                   <Alert
                     color="red"
                     variant="light"
-                    title="Engine does not support this variant"
+                    title={t("Training.VariantUnsupported")}
                     p="xs"
                   >
                     <Text size="xs">
-                      {selectedEngine?.name ?? "The selected engine"} cannot play{" "}
-                      {variantInfo(variant).label}. Pick another variant or engine.
+                      {t("Training.VariantUnsupportedPick", {
+                        engine: selectedEngine?.name ?? t("Training.SelectedEngine"),
+                        variant: variantInfo(variant).label,
+                      })}
                     </Text>
                   </Alert>
                 )}
@@ -449,10 +509,10 @@ export function TrainingLevelsModal({
                 <Stack gap={6}>
                   <Group justify="space-between" align="baseline">
                     <Text size="xs" fw={600}>
-                      Target Strength (UCI Elo)
+                      {t("Training.TargetStrength")}
                     </Text>
                     <Text size="xs" fw={700} ff="monospace">
-                      {elo} Elo
+                      {t("Training.EloValue", { elo })}
                     </Text>
                   </Group>
                   <Slider
@@ -477,10 +537,10 @@ export function TrainingLevelsModal({
                 <Stack gap={6}>
                   <Group justify="space-between" align="baseline">
                     <Text size="xs" fw={600}>
-                      Search Depth Cap
+                      {t("Training.SearchDepthCap")}
                     </Text>
                     <Text size="xs" fw={700} ff="monospace">
-                      Depth {depth}
+                      {t("Training.DepthValue", { depth })}
                     </Text>
                   </Group>
                   <Slider size="sm" min={1} max={14} step={1} value={depth} onChange={setDepth} />
@@ -489,7 +549,7 @@ export function TrainingLevelsModal({
             ) : (
               <Checkbox
                 size="xs"
-                label="Automatically flip the board after each turn in player vs. player games"
+                label={t("Training.FlipAfterEachTurn")}
                 checked={flipBoardAfterMove}
                 onChange={(event) => setFlipBoardAfterMove(event.currentTarget.checked)}
               />
@@ -497,7 +557,7 @@ export function TrainingLevelsModal({
 
             {mode === "handicap" && variant !== "standard" && (
               <Text size="11px" c="dimmed">
-                Material odds are only available in Standard chess.
+                {t("Training.MaterialStandardOnly")}
               </Text>
             )}
 
@@ -507,7 +567,7 @@ export function TrainingLevelsModal({
                 <Stack gap={6}>
                   <Group grow align="flex-start" gap="sm">
                     <Select
-                      label="Material handicap for White"
+                      label={t("Training.MaterialHandicapWhite")}
                       size="xs"
                       radius="xs"
                       searchable
@@ -516,7 +576,7 @@ export function TrainingLevelsModal({
                       onChange={(v) => setWhiteHandicap(v ?? "none")}
                     />
                     <Select
-                      label="Material handicap for Black"
+                      label={t("Training.MaterialHandicapBlack")}
                       size="xs"
                       radius="xs"
                       searchable
@@ -536,7 +596,7 @@ export function TrainingLevelsModal({
 
         <Group justify="flex-end" gap="xs" pt={4}>
           <Button variant="default" size="xs" radius="xs" onClick={onClose}>
-            Cancel
+            {t("Common.Cancel")}
           </Button>
           <Button
             size="xs"
@@ -561,7 +621,7 @@ export function TrainingLevelsModal({
               onClose();
             }}
           >
-            Start Game
+            {t("Training.StartGame")}
           </Button>
         </Group>
       </Stack>

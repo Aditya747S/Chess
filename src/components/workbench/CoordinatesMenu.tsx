@@ -1,15 +1,10 @@
 import { Menu, Stack, Text, UnstyledButton } from "@mantine/core";
 import { IconChevronDown } from "@tabler/icons-react";
 import { useAtom } from "jotai";
+import { useTranslation } from "react-i18next";
 import { showCoordinatesAtom } from "@/state/atoms";
 
 type CoordMode = "no" | "edge" | "all";
-
-const COORD_OPTIONS: { value: CoordMode; label: string; description: string }[] = [
-  { value: "no", label: "Off", description: "Clean board without labels" },
-  { value: "edge", label: "Edge", description: "a–h and 1–8 along the border" },
-  { value: "all", label: "All Squares", description: "Subtle label on every square" },
-];
 
 function CoordMiniBoard({ mode, size = 32 }: { mode: CoordMode; size?: number }) {
   const half = size / 2;
@@ -146,11 +141,30 @@ export function CoordinatesMenuButton({
   onSelect?: (message: string) => void;
 }) {
   const [showCoords, setShowCoords] = useAtom(showCoordinatesAtom);
+  const { t } = useTranslation();
+
+  const coordOptions: { value: CoordMode; label: string; description: string }[] = [
+    {
+      value: "no",
+      label: t("Workbench.Coordinates.Off"),
+      description: t("Workbench.Coordinates.Off.Desc"),
+    },
+    {
+      value: "edge",
+      label: t("Workbench.Coordinates.Edge"),
+      description: t("Workbench.Coordinates.Edge.Desc"),
+    },
+    {
+      value: "all",
+      label: t("Workbench.Coordinates.AllSquares"),
+      description: t("Workbench.Coordinates.AllSquares.Desc"),
+    },
+  ];
 
   return (
     <Menu shadow="md" width={230} position="bottom-start" offset={2}>
       <Menu.Target>
-        <button type="button" className={className} title="Board coordinates">
+        <button type="button" className={className} title={t("Workbench.BoardCoordinates")}>
           <span
             className={iconClassName}
             style={{
@@ -173,16 +187,16 @@ export function CoordinatesMenuButton({
               whiteSpace: "nowrap",
             }}
           >
-            Coordinates <IconChevronDown size={10} style={{ flexShrink: 0 }} />
+            {t("Workbench.Coordinates")} <IconChevronDown size={10} style={{ flexShrink: 0 }} />
           </span>
         </button>
       </Menu.Target>
       <Menu.Dropdown p={6}>
         <Text size="xs" fw={600} c="dimmed" px={4} mb={6}>
-          Board Coordinates
+          {t("Workbench.BoardCoordinates")}
         </Text>
         <Stack gap={4}>
-          {COORD_OPTIONS.map((opt) => {
+          {coordOptions.map((opt) => {
             const selected = showCoords === opt.value;
             return (
               <UnstyledButton

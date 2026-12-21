@@ -18,7 +18,9 @@ import { makeUci, parseSquare, type Move, type NormalMove, type Role } from "che
 import { INITIAL_FEN, makeFen } from "chessops/fen";
 import { makeSan } from "chessops/san";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import { useTranslation } from "react-i18next";
 import { positionFromFen, squareFromBoardPoint } from "@/utils/chessops";
+import { rulesFromVariant } from "@/utils/variants";
 import PromotionModal from "../boards/PromotionModal";
 import { PocketRail, type PocketMaterial } from "../boards/PocketRail";
 import classes from "../Workbench.module.css";
@@ -36,7 +38,12 @@ interface CalcMoveEntry {
 
 type RawMove = { from: string; to: string; promotion?: Role; role?: Role };
 
-function evaluateCalculatedLine(startFen: string, rawMoves: RawMove[], variant?: string | null) {
+function evaluateCalculatedLine(
+  startFen: string,
+  rawMoves: RawMove[],
+  t: (key: string) => string,
+  variant?: string | null,
+) {
   const [pos, err] = positionFromFen(startFen, variant);
   if (!pos || err) {
     return {
@@ -63,7 +70,9 @@ function evaluateCalculatedLine(startFen: string, rawMoves: RawMove[], variant?:
         uci: `${raw.from}${raw.to}`,
         san: `${raw.from}${raw.to}`,
         legal: false,
-        error: broken ? "Earlier move in line was illegal" : "Invalid square",
+        error: broken
+          ? t("Calculation.Training.EarlierMoveIllegal")
+          : t("Calculation.Training.InvalidSquare"),
         resultingFen: currentFen,
       });
       continue;
@@ -82,7 +91,7 @@ function evaluateCalculatedLine(startFen: string, rawMoves: RawMove[], variant?:
           uci: `${raw.from}${raw.to}`,
           san: `${raw.from}${raw.to}`,
           legal: false,
-          error: "Invalid square",
+          error: t("Calculation.Training.InvalidSquare"),
           resultingFen: currentFen,
         });
         continue;
@@ -106,7 +115,7 @@ function evaluateCalculatedLine(startFen: string, rawMoves: RawMove[], variant?:
         uci: makeUci(move),
         san: `${raw.from}-${raw.to}?`,
         legal: false,
-        error: "Illegal move from visualized position",
+        error: t("Calculation.Training.IllegalFromPosition"),
         resultingFen: currentFen,
       });
       continue;
@@ -145,6 +154,7 @@ export function CalculationTrainingWindow({
   onClose: () => void;
 }) {
   const startFen = initialFen || INITIAL_FEN;
+  const { t } = useTranslation();
   const [rawMoves, setRawMoves] = useState<RawMove[]>([]);
   const [cursor, setCursor] = useState<number>(0);
   const [checked, setChecked] = useState<boolean>(false);
@@ -152,9 +162,7 @@ export function CalculationTrainingWindow({
   const [collapsed, setCollapsed] = useState<boolean>(false);
   const [dropRole, setDropRole] = useState<Role | null>(null);
   const [pendingPromotion, setPendingPromotion] = useState<NormalMove | null>(null);
-  const [statusMsg, setStatusMsg] = useState(
-    "Ready — pieces move mentally while board stays frozen (use Peek Result to reveal)",
-  );
+  const [statusMsg, setStatusMsg] = useState(() => t("Calculation.Training.Ready"));
   const boardSlotRef = useRef<HTMLDivElement | null>(null);
   const boardAreaRef = useRef<HTMLDivElement | null>(null);
   const [boardSize, setBoardSize] = useState<number>(520);
@@ -182,12 +190,12 @@ export function CalculationTrainingWindow({
     setPeekBoard(false);
     setDropRole(null);
     setPendingPromotion(null);
-    setStatusMsg("Ready — pieces move mentally while board stays frozen (use Peek Result to reveal)");
-  }, [opened, startFen]);
+    setStatusMsg(t("Calculation.Training.Ready"));
+  }, [opened, startFen, t]);
 
   const evaluated = useMemo(
-    () => evaluateCalculatedLine(startFen, rawMoves, variant),
-    [startFen, rawMoves, variant],
+    () => evaluateCalculatedLine(startFen, rawMoves, t, variant),
+    [startFen, rawMoves, t, variant],
   );
 
   // The REAL underlying position at the current cursor (advances with every move!).
@@ -282,39 +290,41 @@ export function CalculationTrainingWindow({
       return next;
     });
     setChecked(false);
-    setStatusMsg("Move retracted");
-  }, [cursor]);
+    setStatusMsg(t("Calculation.Training.MoveRetracted"));
+  }, [cursor, t]);
 
   const handleReset = useCallback(() => {
     setRawMoves([]);
     setCursor(0);
     setChecked(false);
     setPeekBoard(false);
-    setStatusMsg("Calculation cleared");
-  }, []);
+    setStatusMsg(t("Calculation.Training.Cleared"));
+  }, [t]);
 
   const handleCheckLegality = useCallback(() => {
     setChecked(true);
     if (rawMoves.length === 0) {
-      setStatusMsg("Enter moves first before checking legality");
+      setStatusMsg(t("Calculation.Training.EnterMovesFirst"));
       return;
     }
     if (evaluated.allLegal) {
-      setStatusMsg(`All ${rawMoves.length} calculated moves are legal`);
+      setStatusMsg(t("Calculation.Training.AllLegal", { count: rawMoves.length }));
       notifications.show({
-        title: "Calculation legal",
-        message: `All ${rawMoves.length} calculated move${rawMoves.length === 1 ? "" : "s"} are legal.`,
+        title: t("Calculation.Training.LegalTitle"),
+        message: t("Calculation.Training.AllLegalNotification", { count: rawMoves.length }),
         color: "green",
       });
     } else {
-      setStatusMsg(`${evaluated.illegalCount} illegal move(s) found`);
+      setStatusMsg(t("Calculation.Training.IllegalFound", { count: evaluated.illegalCount }));
       notifications.show({
-        title: "Illegal move found",
-        message: `${evaluated.illegalCount} move${evaluated.illegalCount === 1 ? "" : "s"} could not be played legally.`,
+        title: t("Calculation.Training.IllegalTitle"),
+        message: t("Calculation.Training.IllegalNotification", {
+          count: evaluated.illegalCount,
+        }),
         color: "red",
       });
     }
-  }, [evaluated.allLegal, evaluated.illegalCount, rawMoves.length]);
+  }, [evaluated.allLegal, evaluated.illegalCount, rawMoves.length, t]);
 
   const handleCopyLine = useCallback(() => {
     const text = evaluated.entries
@@ -324,10 +334,14 @@ export function CalculationTrainingWindow({
       })
       .join(" ");
     void navigator.clipboard.writeText(text).then(() => {
-      setStatusMsg("Calculated line copied to clipboard");
-      notifications.show({ title: "Copied", message: text || "Empty line copied.", color: "teal" });
+      setStatusMsg(t("Calculation.Training.LineCopied"));
+      notifications.show({
+        title: t("Common.Copied"),
+        message: text || t("Calculation.Training.EmptyLineCopied"),
+        color: "teal",
+      });
     });
-  }, [evaluated.entries]);
+  }, [evaluated.entries, t]);
 
   useEffect(() => {
     if (!opened) return;
@@ -367,11 +381,11 @@ export function CalculationTrainingWindow({
     <div
       className={classes.workbench}
       role="dialog"
-      aria-label="Calculation Training"
+      aria-label={t("Calculation.Training.Title")}
       style={{ position: "fixed", inset: 0, zIndex: 900 }}
     >
       {/* Exact Main-Window Style Single Ribbon */}
-      <section className={classes.ribbon} aria-label="Calculation Training Ribbon">
+      <section className={classes.ribbon} aria-label={t("Calculation.Training.Ribbon")}>
         <div className={classes.ribbonTabs}>
           <button
             type="button"
@@ -381,18 +395,18 @@ export function CalculationTrainingWindow({
               if (collapsed) setCollapsed(false);
             }}
             onDoubleClick={() => setCollapsed((v) => !v)}
-            title="Double-click to collapse or expand ribbon"
+            title={t("Calculation.Ribbon.ToggleCollapsed")}
           >
-            Calculation Training
+            {t("Calculation.Training.Title")}
           </button>
           <div className={classes.ribbonTabsSpacer} />
           <button
             type="button"
             className={classes.ribbonStyleBtn}
             onClick={onClose}
-            title="Quit Calculation Training (Esc)"
+            title={t("Calculation.Training.CloseHint")}
           >
-            <IconX size={12} /> Close
+            <IconX size={12} /> {t("Calculation.Close")}
           </button>
         </div>
 
@@ -410,7 +424,7 @@ export function CalculationTrainingWindow({
                   <span className={classes.ribbonBigIcon} data-flat="true">
                     <IconArrowLeft size={26} stroke={1.8} />
                   </span>
-                  <span className={classes.ribbonBigLabel}>Back</span>
+                  <span className={classes.ribbonBigLabel}>{t("Calculation.Back")}</span>
                 </button>
                 <button
                   type="button"
@@ -421,7 +435,7 @@ export function CalculationTrainingWindow({
                   <span className={classes.ribbonBigIcon} data-flat="true">
                     <IconArrowRight size={26} stroke={1.8} />
                   </span>
-                  <span className={classes.ribbonBigLabel}>Forward</span>
+                  <span className={classes.ribbonBigLabel}>{t("Calculation.Forward")}</span>
                 </button>
                 <div className={classes.ribbonSmallList}>
                   <button
@@ -433,7 +447,7 @@ export function CalculationTrainingWindow({
                     <span className={classes.ribbonSmallIcon}>
                       <IconChevronsLeft size={14} />
                     </span>
-                    <span>Start</span>
+                    <span>{t("Calculation.Start")}</span>
                   </button>
                   <button
                     type="button"
@@ -444,11 +458,11 @@ export function CalculationTrainingWindow({
                     <span className={classes.ribbonSmallIcon}>
                       <IconArrowBackUp size={14} />
                     </span>
-                    <span>Retract Move</span>
+                    <span>{t("Calculation.RetractMove")}</span>
                   </button>
                 </div>
               </div>
-              <div className={classes.ribbonGroupLabel}>Navigation</div>
+              <div className={classes.ribbonGroupLabel}>{t("Calculation.Navigation")}</div>
             </div>
 
             {/* Verify */}
@@ -466,7 +480,7 @@ export function CalculationTrainingWindow({
                   >
                     <IconCheck size={28} stroke={2} />
                   </span>
-                  <span className={classes.ribbonBigLabel}>Check Legality</span>
+                  <span className={classes.ribbonBigLabel}>{t("Calculation.CheckLegality")}</span>
                 </button>
                 <button
                   type="button"
@@ -482,7 +496,7 @@ export function CalculationTrainingWindow({
                     )}
                   </span>
                   <span className={classes.ribbonBigLabel}>
-                    {peekBoard ? "Hide Result" : "Peek Result"}
+                    {peekBoard ? t("Calculation.HideResult") : t("Calculation.PeekResult")}
                   </span>
                 </button>
                 <div className={classes.ribbonSmallList}>
@@ -495,11 +509,11 @@ export function CalculationTrainingWindow({
                     <span className={classes.ribbonSmallIcon}>
                       <IconCopy size={14} />
                     </span>
-                    <span>Copy Line</span>
+                    <span>{t("Calculation.CopyLine")}</span>
                   </button>
                 </div>
               </div>
-              <div className={classes.ribbonGroupLabel}>Verification</div>
+              <div className={classes.ribbonGroupLabel}>{t("Calculation.Verification")}</div>
             </div>
 
             {/* Session */}
@@ -509,7 +523,7 @@ export function CalculationTrainingWindow({
                   <span className={classes.ribbonBigIcon} data-flat="true">
                     <IconRefresh size={26} stroke={1.8} />
                   </span>
-                  <span className={classes.ribbonBigLabel}>New Calculation</span>
+                  <span className={classes.ribbonBigLabel}>{t("Calculation.NewCalculation")}</span>
                 </button>
                 <button type="button" className={classes.ribbonBig} onClick={onClose}>
                   <span
@@ -519,10 +533,10 @@ export function CalculationTrainingWindow({
                   >
                     <IconX size={26} stroke={2} />
                   </span>
-                  <span className={classes.ribbonBigLabel}>Quit Training</span>
+                  <span className={classes.ribbonBigLabel}>{t("Calculation.QuitTraining")}</span>
                 </button>
               </div>
-              <div className={classes.ribbonGroupLabel}>Session</div>
+              <div className={classes.ribbonGroupLabel}>{t("Calculation.Session")}</div>
             </div>
           </div>
         )}
@@ -608,8 +622,8 @@ export function CalculationTrainingWindow({
                         pushRawMove({ from: orig, to: dest });
                         setStatusMsg(
                           peekBoard
-                            ? `Played ${orig}-${dest}`
-                            : `Played ${orig}-${dest} (visualization frozen — click Peek Result to reveal)`,
+                            ? t("Calculation.Training.Played", { from: orig, to: dest })
+                            : t("Calculation.Training.PlayedFrozen", { from: orig, to: dest }),
                         );
                       },
                     },
@@ -642,6 +656,7 @@ export function CalculationTrainingWindow({
                 }}
                 turn={currentTurn}
                 orientation="white"
+                allowKing={rulesFromVariant(variant) === "antichess"}
               />
             </div>
             {currentPos?.pockets && (
@@ -679,18 +694,17 @@ export function CalculationTrainingWindow({
               }}
             >
               <Text fw={600} size="xs">
-                Calculation Notation
+                {t("Calculation.Notation")}
               </Text>
               <Badge size="xs" variant="light">
-                {rawMoves.length} {rawMoves.length === 1 ? "ply" : "plies"}
+                {t("Calculation.PlyCount", { count: rawMoves.length })}
               </Badge>
             </div>
             <ScrollArea style={{ flex: 1, minHeight: 0 }} p="xs">
               <Stack gap={6}>
                 {evaluated.entries.length === 0 ? (
                   <Text size="xs" c="dimmed" py="md" ta="center">
-                    Move pieces on the board normally — they move in the real position while the
-                    board stays visually frozen until you click Peek Result.
+                    {t("Calculation.Training.EmptyNotation")}
                   </Text>
                 ) : (
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
@@ -725,12 +739,14 @@ export function CalculationTrainingWindow({
         <span className={classes.statusItem}>{statusMsg}</span>
         <span className={classes.statusSpacer} />
         <span className={classes.statusItem}>
-          {currentTurn === "white" ? "White to move" : "Black to move"}
+          {currentTurn === "white" ? t("Fen.WhiteToMove") : t("Fen.BlackToMove")}
         </span>
         <span className={classes.statusItem}>
-          {peekBoard ? "Peeking at Result" : "Visualization Frozen"}
+          {peekBoard ? t("Calculation.Training.Peeking") : t("Calculation.Training.Frozen")}
         </span>
-        <span className={classes.statusItem}>{rawMoves.length} ply</span>
+        <span className={classes.statusItem}>
+          {t("Calculation.PlyCount", { count: rawMoves.length })}
+        </span>
       </footer>
     </div>
   );

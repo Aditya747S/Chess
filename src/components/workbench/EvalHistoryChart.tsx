@@ -3,6 +3,7 @@ import { ScatterChart, Scatter, XAxis, YAxis, ZAxis, CartesianGrid, ReferenceLin
 import { makeUci } from "chessops";
 import { useAtomValue } from "jotai";
 import { useMemo } from "react";
+import { useTranslation } from "react-i18next";
 import type { BestMoves } from "@/bindings";
 import { activeTabAtom, engineMovesFamily } from "@/state/atoms";
 import { uciNormalize } from "@/utils/chess";
@@ -70,6 +71,7 @@ function EngineSeries({ engine, positions, rootFen, color }: {
 }
 
 export function EvalHistoryChart({ root, engines, variant }: { root: TreeNode; engines: Engine[]; variant?: string | null }) {
+  const { t } = useTranslation();
   const theme = useMantineTheme();
   const positions = useMemo(() => mainlinePositions(root, variant), [root, variant]);
   const loadedEngines = engines.filter((engine) => engine.loaded).slice(0, 4);
@@ -78,13 +80,13 @@ export function EvalHistoryChart({ root, engines, variant }: { root: TreeNode; e
   return (
     <Box h="100%" w="100%" p="sm" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
       <Group justify="space-between" align="center">
-        <Text fw={700} size="sm">Evaluation by move</Text>
-        <Text c="dimmed" size="xs">White advantage · pawns</Text>
+        <Text fw={700} size="sm">{t("Board.EvaluationByMove")}</Text>
+        <Text c="dimmed" size="xs">{t("Board.WhiteAdvantagePawns")}</Text>
       </Group>
       {loadedEngines.length === 0 ? (
         <Box flex={1} style={{ display: "grid", placeItems: "center" }}>
           <Text c="dimmed" size="sm" ta="center" maw={360}>
-            No engine evaluations are available for these moves. This chart fills as an engine analyzes positions.
+            {t("Board.NoEngineEvaluations")}
           </Text>
         </Box>
       ) : (

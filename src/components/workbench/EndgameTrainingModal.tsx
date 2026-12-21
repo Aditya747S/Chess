@@ -10,8 +10,17 @@ import {
   UnstyledButton,
 } from "@mantine/core";
 import { useState } from "react";
+import { useTranslation } from "react-i18next";
 import { Chessground } from "@/chessground/Chessground";
-import { ENDGAME_CATALOG, type EndgameEntry } from "@/data/endgames";
+import {
+  ENDGAME_CATALOG,
+  ENDGAME_CATEGORY_KEYS,
+  ENDGAME_CATEGORY_SHORT_KEYS,
+  ENDGAME_DESCRIPTION_KEYS,
+  ENDGAME_GOAL_KEYS,
+  ENDGAME_TITLE_KEYS,
+  type EndgameEntry,
+} from "@/data/endgames";
 
 export function EndgameTrainingModal({
   opened,
@@ -22,6 +31,7 @@ export function EndgameTrainingModal({
   onClose: () => void;
   onStart: (entry: EndgameEntry, changeSides: boolean) => void;
 }) {
+  const { t } = useTranslation();
   const [selectedId, setSelectedId] = useState(ENDGAME_CATALOG[0].id);
   const [changeSides, setChangeSides] = useState(false);
 
@@ -39,7 +49,7 @@ export function EndgameTrainingModal({
       onClose={onClose}
       title={
         <Text fw={600} size="sm" lts={0.2}>
-          Endgame Training
+          {t("Training.EndgameTraining")}
         </Text>
       }
       size={720}
@@ -72,10 +82,10 @@ export function EndgameTrainingModal({
               }}
             >
               <Text size="xs" fw={600}>
-                Endgame Catalog
+                {t("Training.EndgameCatalog")}
               </Text>
               <Text size="11px" c="dimmed" ff="monospace">
-                {ENDGAME_CATALOG.length} positions
+                {t("Training.Positions", { count: ENDGAME_CATALOG.length })}
               </Text>
             </div>
             <ScrollArea h={336} offsetScrollbars scrollbarSize={6}>
@@ -108,7 +118,7 @@ export function EndgameTrainingModal({
                           whiteSpace: "nowrap",
                         }}
                       >
-                        {item.title}
+                        {t(ENDGAME_TITLE_KEYS[item.id] ?? item.title)}
                       </span>
                       <span
                         style={{
@@ -118,7 +128,7 @@ export function EndgameTrainingModal({
                           flex: "none",
                         }}
                       >
-                        {item.category.split(" ")[0]}
+                        {t(ENDGAME_CATEGORY_SHORT_KEYS[item.category])}
                       </span>
                     </UnstyledButton>
                   );
@@ -156,17 +166,19 @@ export function EndgameTrainingModal({
             >
               <Group justify="space-between" mb={2} wrap="nowrap">
                 <Text size="xs" fw={600} truncate>
-                  {selected.title}
+                  {t(ENDGAME_TITLE_KEYS[selected.id] ?? selected.title)}
                 </Text>
                 <Text size="10.5px" c="dimmed" ff="monospace" style={{ flex: "none" }}>
-                  {selected.category}
+                  {t(ENDGAME_CATEGORY_KEYS[selected.category])}
                 </Text>
               </Group>
               <Text size="11px" c="dimmed" mb={4} lh={1.4}>
-                {selected.description}
+                {t(ENDGAME_DESCRIPTION_KEYS[selected.id] ?? selected.description)}
               </Text>
               <Text size="11px" fw={600}>
-                Goal: {selected.goal}
+                {t("Training.Goal", {
+                  goal: t(ENDGAME_GOAL_KEYS[selected.id] ?? selected.goal),
+                })}
               </Text>
             </Paper>
           </Stack>
@@ -176,16 +188,16 @@ export function EndgameTrainingModal({
           <Checkbox
             size="xs"
             radius="xs"
-            label="Change sides (flip board and practice opposite side)"
+            label={t("Training.ChangeSides")}
             checked={changeSides}
             onChange={(e) => setChangeSides(e.currentTarget.checked)}
           />
           <Group gap="xs">
             <Button variant="default" size="xs" radius="xs" onClick={onClose}>
-              Cancel
+              {t("Common.Cancel")}
             </Button>
             <Button size="xs" radius="xs" onClick={handleConfirm}>
-              Start Drill
+              {t("Training.StartDrill")}
             </Button>
           </Group>
         </Group>

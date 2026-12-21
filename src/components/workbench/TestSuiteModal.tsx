@@ -16,6 +16,7 @@ import { IconAlertCircle, IconPlayerPlay } from "@tabler/icons-react";
 import { invoke } from "@tauri-apps/api/core";
 import { useAtomValue } from "jotai";
 import { useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 import type { EngineOption } from "@/bindings";
 import { enginesAtom } from "@/state/atoms";
 import type { LocalEngine } from "@/utils/engines";
@@ -42,6 +43,7 @@ export function TestSuiteModal({
   opened: boolean;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const engines = useAtomValue(enginesAtom);
   const localEngine = useMemo(
     () =>
@@ -64,7 +66,10 @@ export function TestSuiteModal({
     if (!IS_TAURI || !localEngine) return;
     if (!(await engineCanPlayVariant(localEngine, variant))) {
       setError(
-        `${localEngine.name} does not advertise support for ${variantInfo(variant).label}.`,
+        t("Training.EngineNoVariantSupport", {
+          engine: localEngine.name,
+          variant: variantInfo(variant).label,
+        }),
       );
       return;
     }
@@ -120,11 +125,11 @@ export function TestSuiteModal({
       title={
         <Group gap="xs">
           <Text fw={700} size="md">
-            EPD Test Suite Runner
+            {t("Training.TestSuiteTitle")}
           </Text>
           {results.length > 0 && (
             <Badge size="xs" color={hits === results.length ? "green" : "blue"} variant="light">
-              {hits} / {results.length} passed
+              {t("Training.Passed", { hits, total: results.length })}
             </Badge>
           )}
         </Group>
@@ -135,21 +140,20 @@ export function TestSuiteModal({
     >
       <Stack gap="sm">
         {(!IS_TAURI || !localEngine) && (
-          <Alert icon={<IconAlertCircle size={16} />} color="blue" title="Desktop UCI engine required">
-            EPD test suite execution runs through your local UCI engine in the desktop app. No
-            simulated results are shown.
+          <Alert icon={<IconAlertCircle size={16} />} color="blue" title={t("Training.DesktopEngineRequired")}>
+            {t("Training.DesktopEngineRequiredDesc")}
           </Alert>
         )}
 
         {error && (
-          <Alert icon={<IconAlertCircle size={16} />} color="red" title="Error">
+          <Alert icon={<IconAlertCircle size={16} />} color="red" title={t("Common.Error")}>
             {error}
           </Alert>
         )}
 
         <Textarea
-          label={`EPD positions (${entries.length} parsed)`}
-          description="One EPD line per position using bm (best move) or am (avoid move)."
+          label={t("Training.EpdPositions", { parsed: entries.length })}
+          description={t("Training.EpdDescription")}
           minRows={4}
           maxRows={7}
           styles={{ input: { fontFamily: "var(--ui-mono)", fontSize: 12 } }}
@@ -160,7 +164,7 @@ export function TestSuiteModal({
         <Group align="flex-end" gap="sm">
           <Select
             size="xs"
-            label="Variant"
+            label={t("Training.Variant")}
             data={VARIANTS.map((item) => ({ value: item.key, label: item.label }))}
             value={variant}
             onChange={(v) => setVariant((v as VariantKey | null) ?? "standard")}
@@ -168,7 +172,7 @@ export function TestSuiteModal({
           />
           <NumberInput
             size="xs"
-            label="Time per position (ms)"
+            label={t("Training.TimePerPosition")}
             min={200}
             max={10000}
             step={200}
@@ -183,7 +187,7 @@ export function TestSuiteModal({
             disabled={!IS_TAURI || !localEngine || entries.length === 0}
             onClick={() => void handleRun()}
           >
-            Run Suite
+            {t("Training.RunSuite")}
           </Button>
         </Group>
 
@@ -192,10 +196,10 @@ export function TestSuiteModal({
             <Table striped fz="xs">
               <Table.Thead>
                 <Table.Tr>
-                  <Table.Th>ID</Table.Th>
-                  <Table.Th>Expected</Table.Th>
-                  <Table.Th>Engine Move</Table.Th>
-                  <Table.Th>Result</Table.Th>
+                  <Table.Th>{t("Training.Id")}</Table.Th>
+                  <Table.Th>{t("Training.Expected")}</Table.Th>
+                  <Table.Th>{t("Training.EngineMove")}</Table.Th>
+                  <Table.Th>{t("Training.Result")}</Table.Th>
                 </Table.Tr>
               </Table.Thead>
               <Table.Tbody>
@@ -206,7 +210,7 @@ export function TestSuiteModal({
                     <Table.Td ff="monospace">{r.played}</Table.Td>
                     <Table.Td>
                       <Badge size="xs" color={r.hit ? "green" : "red"} variant="light">
-                        {r.hit ? "Hit" : "Miss"}
+                        {r.hit ? t("Training.Hit") : t("Training.Miss")}
                       </Badge>
                     </Table.Td>
                   </Table.Tr>
@@ -218,7 +222,7 @@ export function TestSuiteModal({
 
         <Group justify="flex-end">
           <Button variant="default" size="sm" onClick={onClose}>
-            Close
+            {t("Training.Close")}
           </Button>
         </Group>
       </Stack>

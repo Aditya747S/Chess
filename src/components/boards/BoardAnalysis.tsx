@@ -358,9 +358,9 @@ function BoardAnalysis() {
             }}
           >
             <Tabs.List>
-              <Tabs.Tab value="notation">Notation</Tabs.Tab>
-              <Tabs.Tab value="scoresheet">Score sheet</Tabs.Tab>
-              <Tabs.Tab value="database">Openings Book</Tabs.Tab>
+              <Tabs.Tab value="notation">{t("Board.Tabs.Notation")}</Tabs.Tab>
+              <Tabs.Tab value="scoresheet">{t("Board.Tabs.ScoreSheet")}</Tabs.Tab>
+              <Tabs.Tab value="database">{t("Workbench.OpeningsBook")}</Tabs.Tab>
               <Tabs.Tab value="annotate">{t("Board.Tabs.Annotate")}</Tabs.Tab>
               <Tabs.Tab value="info">{t("Board.Tabs.Info")}</Tabs.Tab>
               {isRepertoire && <Tabs.Tab value="practice">{t("Board.Tabs.Practice")}</Tabs.Tab>}

@@ -1,15 +1,17 @@
 import { Portal, ScrollArea } from "@mantine/core";
-import { IconAlertCircle, IconInfoCircle, IconRefresh } from "@tabler/icons-react";
-import { invoke } from "@tauri-apps/api/core";
-import { isNormal } from "chessops";
+import { IconInfoCircle } from "@tabler/icons-react";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { BestMoves, EngineOption, ScoreValue } from "@/bindings";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import type { BestMoves, EngineOption, GoMode, ScoreValue } from "@/bindings";
 import {
   activeTabAtom,
   engineMovesFamily,
+  engineProgressFamily,
   enginesAtom,
   playingEngineIdsAtom,
+  primaryKibitzerFamily,
+  tabEngineSettingsFamily,
 } from "@/state/atoms";
 import { coachShapeOverrideAtom, explainMovesOpenAtom } from "@/state/workbench";
 import { positionFromFen } from "@/utils/chessops";
@@ -19,38 +21,12 @@ import {
   listAllLegalMoves,
   type MoveQuality,
 } from "@/utils/coach";
-import { engineCanPlayVariant } from "@/utils/engineCapabilities";
-import { rulesFromVariant, variantInfo } from "@/utils/variants";
+import { getEngineConfigCached } from "@/utils/engineCapabilities";
+import { getBestMoves, type LocalEngine } from "@/utils/engines";
+import { isKibitzerInstance } from "@/utils/kibitzers";
 import { formatScore } from "@/utils/score";
+import { rulesFromVariant } from "@/utils/variants";
 import classes from "./ExplainMovesModal.module.css";
-
-const IS_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
-
-interface CoachMoveAnalysis {
-  uci: string;
-  san: string;
-  multipv: number;
-  depth: number;
-  nodes: number;
-  scoreType: "cp" | "mate";
-  scoreValue: number;
-  sanMoves: string[];
-  uciMoves: string[];
-  isCapture: boolean;
-  isCheck: boolean;
-  isCheckmate: boolean;
-  isPromotion: boolean;
-  isCastling: boolean;
-  tags: string[];
-}
-
-interface ExplainAllMovesResult {
-  fen: string;
-  totalLegalMoves: number;
-  analyzedCount: number;
-  depth: number;
-  moves: CoachMoveAnalysis[];
-}
 
 interface DisplayMoveRow {
   uci: string;
@@ -67,27 +43,35 @@ interface DisplayMoveRow {
 
 const QUALITY_META: Record<
   MoveQuality,
-  { label: string; dotClass: string; scoreClass: string }
+  { labelKey: string; dotClass: string; scoreClass: string }
 > = {
-  best: { label: "Best", dotClass: classes.dotBest, scoreClass: classes.scoreBest },
+  best: {
+    labelKey: "ExplainMoves.Quality.Best",
+    dotClass: classes.dotBest,
+    scoreClass: classes.scoreBest,
+  },
   sacrifice: {
-    label: "Sacrifice",
+    labelKey: "ExplainMoves.Quality.Sacrifice",
     dotClass: classes.dotSacrifice,
     scoreClass: classes.scoreSacrifice,
   },
-  good: { label: "Good", dotClass: classes.dotGood, scoreClass: classes.scoreGood },
+  good: {
+    labelKey: "ExplainMoves.Quality.Good",
+    dotClass: classes.dotGood,
+    scoreClass: classes.scoreGood,
+  },
   inaccuracy: {
-    label: "Inaccuracy",
+    labelKey: "ExplainMoves.Quality.Inaccuracy",
     dotClass: classes.dotInaccuracy,
     scoreClass: classes.scoreInaccuracy,
   },
   mistake: {
-    label: "Mistake",
+    labelKey: "ExplainMoves.Quality.Mistake",
     dotClass: classes.dotMistake,
     scoreClass: classes.scoreMistake,
   },
   blunder: {
-    label: "Blunder",
+    labelKey: "ExplainMoves.Quality.Blunder",
     dotClass: classes.dotBlunder,
     scoreClass: classes.scoreBlunder,
   },
@@ -102,6 +86,11 @@ const GROUP_ORDER: MoveQuality[] = [
   "blunder",
 ];
 
+/**
+ * Explains the lines the tab's engine is currently producing. It never sends
+ * anything to the engine, so an infinite analysis or a game keeps calculating
+ * while the panel updates.
+ */
 export function ExplainMovesModal({
   fen,
   engineKey,
@@ -111,13 +100,13 @@ export function ExplainMovesModal({
   engineKey?: string;
   variant?: string | null;
 }) {
-  const [opened, setOpened] = useAtom(explainMovesOpenAtom);
+  const { t } = useTranslation();
+  const opened = useAtomValue(explainMovesOpenAtom);
   const activeTab = useAtomValue(activeTabAtom);
   const engines = useAtomValue(enginesAtom);
   const playingIds = useAtomValue(playingEngineIdsAtom);
   const setCoachShapes = useSetAtom(coachShapeOverrideAtom);
-  // Explain Moves belongs to the engine under test: prefer the engine playing
-  // this game, then any loaded local engine.
+  // Prefer the engine playing this game, then any loaded local engine.
   const localEngine = useMemo(() => {
     const local = (engines ?? []).filter((e) => e.type === "local");
     return (
@@ -135,71 +124,61 @@ export function ExplainMovesModal({
       engine: localEngine?.id ?? "",
     }),
   );
+  // The analysis board may stream lines from a different (kibitzer) engine.
+  const primaryEngine = useAtomValue(primaryKibitzerFamily(variant));
+  const primaryEngineMovesMap = useAtomValue(
+    engineMovesFamily({
+      tab: activeTab ?? "",
+      engine: primaryEngine?.id ?? "",
+    }),
+  );
 
-  // Pull any live engine lines already computed in EvalListener
-  const cachedBestLines: BestMoves[] = useMemo(() => {
-    return engineMovesMap.get(engineKey ?? `${fen}:`) ?? [];
-  }, [engineMovesMap, engineKey, fen]);
+  // The engine whose process produces the explanations: the one playing this
+  // game, or the primary kibitzer used by the analysis board.
+  const targetEngine = useMemo(() => {
+    if (playingIds.size > 0 && localEngine) return localEngine;
+    return primaryEngine ?? localEngine;
+  }, [playingIds, localEngine, primaryEngine]);
 
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<ExplainAllMovesResult | null>(null);
+  const [tabSettings] = useAtom(
+    tabEngineSettingsFamily({
+      tab: activeTab ?? "",
+      engineId: targetEngine?.id ?? "",
+      defaultSettings: targetEngine?.settings ?? undefined,
+      defaultGo: targetEngine?.go ?? undefined,
+      defaultEnabled: targetEngine ? isKibitzerInstance(targetEngine.id) : false,
+    }),
+  );
+
+  // The shared engine process streams its MultiPV lines into these atoms.
+  const linesKey = engineKey ?? `${fen}:`;
+  const localLines = engineMovesMap.get(`${fen}:`) ?? engineMovesMap.get(linesKey);
+  const primaryLines = primaryEngineMovesMap.get(`${fen}:`) ?? primaryEngineMovesMap.get(linesKey);
+  const liveLines: BestMoves[] = useMemo(
+    () => (localLines?.length ? localLines : primaryLines?.length ? primaryLines : []),
+    [localLines, primaryLines],
+  );
+
+  // A finished search reports 100% progress. The panel is only an observer:
+  // when the main engine stops, the explanations stop updating with it.
+  const localProgress = useAtomValue(
+    engineProgressFamily({ tab: activeTab ?? "", engine: localEngine?.id ?? "" }),
+  );
+  const primaryProgress = useAtomValue(
+    engineProgressFamily({ tab: activeTab ?? "", engine: primaryEngine?.id ?? "" }),
+  );
+  const sourceProgress = localLines?.length
+    ? localProgress
+    : primaryLines?.length
+      ? primaryProgress
+      : Math.min(localProgress, primaryProgress);
+  const engineRunning = sourceProgress < 100;
+
   const [hoveredUci, setHoveredUci] = useState<string | null>(null);
   const [filterQuality, setFilterQuality] = useState<MoveQuality | "all">("all");
-  const requestIdRef = useRef(0);
-
-  const runAnalysis = useCallback(async () => {
-    if (!IS_TAURI || !localEngine || localEngine.type !== "local") return;
-    const variantRules = rulesFromVariant(variant);
-    if (!(await engineCanPlayVariant(localEngine, variant ?? "standard", fen))) {
-      setResult(null);
-      setError(
-        `${localEngine.name} does not advertise support for ${variantInfo(variant).label}. Pick a kibitzer with UCI_Variant support for this variant.`,
-      );
-      return;
-    }
-    const reqId = ++requestIdRef.current;
-    setLoading(true);
-    setError(null);
-    setResult(null);
-    try {
-      const options: EngineOption[] = (localEngine.settings ?? [])
-        .filter(
-          (s) => s.name !== "MultiPV" && s.name.toLowerCase() !== "uci_variant",
-        )
-        .map((s) => ({
-          name: s.name,
-          value: s.value?.toString() ?? "",
-        }));
-      if (variantRules !== "chess") {
-        options.push({ name: "UCI_Variant", value: variantRules });
-      }
-      const res = await invoke<ExplainAllMovesResult>("analyze_all_moves", {
-        fen,
-        enginePath: localEngine.path,
-        options,
-        limit: 12,
-        movetimeMs: 1200,
-        depth: null,
-      });
-      // Ignore stale responses if the user already played another move
-      if (reqId === requestIdRef.current) {
-        setResult(res);
-      }
-    } catch (err) {
-      if (reqId === requestIdRef.current) {
-        setError(String(err));
-      }
-    } finally {
-      if (reqId === requestIdRef.current) {
-        setLoading(false);
-      }
-    }
-  }, [fen, localEngine, variant]);
 
   useEffect(() => {
     if (!opened) {
-      requestIdRef.current += 1;
       setCoachShapes([]);
       setHoveredUci(null);
       return;
@@ -207,82 +186,137 @@ export function ExplainMovesModal({
     setCoachShapes([]);
     setHoveredUci(null);
     setFilterQuality("all");
-    if (IS_TAURI && localEngine) {
-      void runAnalysis();
-    } else {
-      setResult(null);
-    }
-  }, [opened, fen, localEngine, runAnalysis, setCoachShapes]);
+  }, [opened, fen, setCoachShapes]);
 
   const [pos] = useMemo(() => positionFromFen(fen, variant), [fen, variant]);
 
+  const legalMoveCount = useMemo(
+    () => Math.max(1, pos ? listAllLegalMoves(pos, variant).length : 1),
+    [pos, variant],
+  );
+
+  // While explanations are open, restart the shared search with MultiPV at the
+  // effective maximum (one line per legal move). Closing restores the tab's
+  // original engine options.
+  const overrideRef = useRef<{
+    engine: LocalEngine;
+    tab: string;
+    fen: string;
+    go: GoMode;
+    restoreOptions: EngineOption[];
+  } | null>(null);
+
+  useEffect(() => {
+    if (!opened) return;
+    const engine = targetEngine;
+    const tab = activeTab;
+    if (!engine || engine.type !== "local" || !tab) return;
+
+    const baseOptions: EngineOption[] = (tabSettings.settings ?? [])
+      .filter((s) => s.name.toLowerCase() !== "uci_variant")
+      .map((s) => ({ name: s.name, value: s.value?.toString() ?? "" }));
+    const rules = rulesFromVariant(variant);
+    const variantOptions: EngineOption[] =
+      rules === "chess" ? [] : [{ name: "UCI_Variant", value: rules }];
+    // Always put MultiPV back explicitly, even when the tab never set one.
+    const tabMultiPv = baseOptions.find((o) => o.name.toLowerCase() === "multipv")?.value ?? "1";
+    const restoreOptions: EngineOption[] = [
+      ...baseOptions.filter((o) => o.name.toLowerCase() !== "multipv"),
+      ...variantOptions,
+      { name: "MultiPV", value: tabMultiPv },
+    ];
+
+    let cancelled = false;
+    void (async () => {
+      const config = await getEngineConfigCached(engine.path);
+      if (cancelled) return;
+
+      let engineMax = legalMoveCount;
+      const multipvOption = config?.options.find(
+        (o) => o.type === "spin" && o.value.name.toLowerCase() === "multipv",
+      );
+      if (multipvOption?.type === "spin" && multipvOption.value.max !== null) {
+        engineMax = Number(multipvOption.value.max);
+      }
+      // The reader only completes a set when all requested lines arrive, so
+      // never ask for more than the engine can produce.
+      const maxPv = Math.max(1, Math.min(engineMax, legalMoveCount));
+      const explainOptions: EngineOption[] = [
+        ...baseOptions.filter((o) => o.name.toLowerCase() !== "multipv"),
+        ...variantOptions,
+        { name: "MultiPV", value: String(maxPv) },
+      ];
+
+      const previous = overrideRef.current;
+      overrideRef.current = { engine, tab, fen, go: tabSettings.go, restoreOptions };
+      if (previous && previous.engine.id !== engine.id) {
+        await getBestMoves(previous.engine, previous.tab, previous.go, {
+          fen: previous.fen,
+          moves: [],
+          extraOptions: previous.restoreOptions,
+        });
+      }
+      await getBestMoves(engine, tab, tabSettings.go, {
+        fen,
+        moves: [],
+        extraOptions: explainOptions,
+      });
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [opened, fen, targetEngine, activeTab, tabSettings, variant, legalMoveCount]);
+
+  const restoreEngine = () => {
+    const previous = overrideRef.current;
+    overrideRef.current = null;
+    if (!previous) return;
+    void getBestMoves(previous.engine, previous.tab, previous.go, {
+      fen: previous.fen,
+      moves: [],
+      extraOptions: previous.restoreOptions,
+    });
+  };
+
+  useEffect(() => {
+    if (opened) return;
+    restoreEngine();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [opened]);
+
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => () => restoreEngine(), []);
+
   const rows: DisplayMoveRow[] = useMemo(() => {
-    if (!pos) return [];
+    if (!pos || liveLines.length === 0) return [];
     const turn = pos.turn;
+    // Engine scores are White-POV; show them from the side to move.
+    const pov = turn === "black" ? -1 : 1;
+    const toPov = (score: ScoreValue): ScoreValue =>
+      pov === 1 ? score : { type: score.type, value: -score.value };
 
-    if (result && result.moves.length > 0) {
-      const bestScore: ScoreValue = {
-        type: result.moves[0].scoreType,
-        value: result.moves[0].scoreValue,
+    const bestScore = liveLines[0].score.value;
+    const descriptors = listAllLegalMoves(pos, variant).map((lm) => describeMove(pos, lm));
+
+    return liveLines.map((line) => {
+      const uci = line.uciMoves[0] ?? "";
+      const desc = descriptors.find((d) => d.uci === uci) ?? null;
+      const quality = classifyMoveQuality(line.score.value, bestScore, turn, desc ?? undefined);
+      return {
+        uci,
+        san: line.sanMoves[0] ?? desc?.san ?? uci,
+        from: desc?.from ?? uci.slice(0, 2),
+        to: desc?.to ?? uci.slice(2, 4),
+        quality,
+        scoreText: formatScore(toPov(line.score.value)),
+        depth: line.depth,
+        pv: line.sanMoves.slice(0, 5).join(" "),
+        reason: desc?.reason ?? t("ExplainMoves.EngineCandidate"),
+        tags: desc?.tags ?? [],
       };
-      return result.moves.map((m) => {
-        const from = m.uci.slice(0, 2);
-        const to = m.uci.slice(2, 4);
-        const scoreObj: ScoreValue = { type: m.scoreType, value: m.scoreValue };
-        const legal = listAllLegalMoves(pos, variant).find(
-          (lm) =>
-            isNormal(lm) &&
-            lm.from === (from.charCodeAt(1) - 49) * 8 + (from.charCodeAt(0) - 97) &&
-            lm.to === (to.charCodeAt(1) - 49) * 8 + (to.charCodeAt(0) - 97),
-        );
-        const desc = legal ? describeMove(pos, legal) : null;
-        const quality = classifyMoveQuality(scoreObj, bestScore, turn, desc ?? undefined);
-        return {
-          uci: m.uci,
-          san: m.san || desc?.san || m.uci,
-          from,
-          to,
-          quality,
-          scoreText: formatScore(scoreObj),
-          depth: m.depth,
-          pv: m.sanMoves.slice(0, 5).join(" "),
-          reason: desc?.reason ?? (m.tags.length > 0 ? m.tags.join(", ") : "Engine candidate"),
-          tags: desc?.tags ?? m.tags,
-        };
-      });
-    }
-
-    if (cachedBestLines.length > 0) {
-      const bestScore = cachedBestLines[0].score.value;
-      return cachedBestLines.map((line) => {
-        const uci = line.uciMoves[0] ?? "";
-        const from = uci.slice(0, 2);
-        const to = uci.slice(2, 4);
-        const legal = listAllLegalMoves(pos, variant).find(
-          (lm) =>
-            isNormal(lm) &&
-            lm.from === (from.charCodeAt(1) - 49) * 8 + (from.charCodeAt(0) - 97) &&
-            lm.to === (to.charCodeAt(1) - 49) * 8 + (to.charCodeAt(0) - 97),
-        );
-        const desc = legal ? describeMove(pos, legal) : null;
-        const quality = classifyMoveQuality(line.score.value, bestScore, turn, desc ?? undefined);
-        return {
-          uci,
-          san: line.sanMoves[0] ?? desc?.san ?? uci,
-          from,
-          to,
-          quality,
-          scoreText: formatScore(line.score.value),
-          depth: line.depth,
-          pv: line.sanMoves.slice(0, 5).join(" "),
-          reason: desc?.reason ?? "Engine candidate",
-          tags: desc?.tags ?? [],
-        };
-      });
-    }
-
-    return [];
-  }, [pos, result, cachedBestLines]);
+    });
+  }, [pos, liveLines, variant, t]);
 
   const positionalFallbackRows: DisplayMoveRow[] = useMemo(() => {
     if (!pos || rows.length > 0) return [];
@@ -314,7 +348,7 @@ export function ExplainMovesModal({
         tags: desc.tags,
       };
     });
-  }, [pos, rows.length]);
+  }, [pos, rows.length, variant]);
 
   const activeRows = rows.length > 0 ? rows : positionalFallbackRows;
 
@@ -325,9 +359,7 @@ export function ExplainMovesModal({
       map.get(row.quality)?.push(row);
     }
     return GROUP_ORDER.filter(
-      (q) =>
-        (map.get(q)?.length ?? 0) > 0 &&
-        (filterQuality === "all" || filterQuality === q),
+      (q) => (map.get(q)?.length ?? 0) > 0 && (filterQuality === "all" || filterQuality === q),
     ).map((q) => ({
       quality: q,
       items: map.get(q)!,
@@ -357,13 +389,12 @@ export function ExplainMovesModal({
 
   const hasEngineData = rows.length > 0;
   const sideToMove = pos?.turn === "black" ? "Black" : "White";
-  void activeTab;
 
   if (!opened) return null;
 
   return (
     <Portal target="#explainMoves">
-      <aside aria-label="Explain All Moves" className={classes.panel}>
+      <aside aria-label={t("ExplainMoves.Title")} className={classes.panel}>
         <div className={classes.header}>
           <div className={classes.turnIndicator}>
             <span
@@ -372,25 +403,27 @@ export function ExplainMovesModal({
               }`}
               aria-hidden="true"
             />
-            <span className={classes.turnLabel}>{sideToMove} to move</span>
+            <span className={classes.turnLabel}>
+              {t(sideToMove === "White" ? "Fen.WhiteToMove" : "Fen.BlackToMove")}
+            </span>
           </div>
-          {loading ? (
-            <span className={classes.metaText}>
-              Analyzing with {localEngine?.name ?? "engine"}…
-            </span>
-          ) : result ? (
-            <span className={classes.metaText} title={localEngine?.name ?? "engine"}>
-              d{result.depth} · {result.analyzedCount}/{result.totalLegalMoves} moves
-            </span>
-          ) : hasEngineData ? (
-            <span className={classes.metaText}>Live engine lines</span>
-          ) : (
-            <span className={classes.metaText}>No engine</span>
-          )}
+          <span className={classes.metaText}>
+            {!localEngine
+              ? t("ExplainMoves.NoEngine")
+              : !engineRunning
+                ? t("ExplainMoves.EngineStopped")
+                : hasEngineData
+                  ? t("ExplainMoves.LiveLines")
+                  : t("ExplainMoves.WaitingFor", { engine: localEngine.name })}
+          </span>
         </div>
 
-        {!loading && hasEngineData && (
-          <div className={classes.filterBar} role="group" aria-label="Filter moves by quality">
+        {hasEngineData && (
+          <div
+            className={classes.filterBar}
+            role="group"
+            aria-label={t("ExplainMoves.FilterByQuality")}
+          >
             <button
               type="button"
               aria-pressed={filterQuality === "all"}
@@ -399,7 +432,7 @@ export function ExplainMovesModal({
               }`}
               onClick={() => setFilterQuality("all")}
             >
-              <span>All</span>
+              <span>{t("ExplainMoves.All")}</span>
               <span className={classes.filterCount}>{rows.length}</span>
             </button>
             {GROUP_ORDER.filter((q) => rows.some((r) => r.quality === q)).map((q) => {
@@ -411,16 +444,14 @@ export function ExplainMovesModal({
                   type="button"
                   data-quality={q}
                   aria-pressed={isActive}
-                  className={`${classes.filterChip} ${
-                    isActive ? classes.filterChipActive : ""
-                  }`}
+                  className={`${classes.filterChip} ${isActive ? classes.filterChipActive : ""}`}
                   onClick={() => setFilterQuality(q)}
                 >
                   <span
                     className={`${classes.qualityDot} ${QUALITY_META[q].dotClass}`}
                     aria-hidden="true"
                   />
-                  <span>{QUALITY_META[q].label}</span>
+                  <span>{t(QUALITY_META[q].labelKey)}</span>
                   <span className={classes.filterCount}>{count}</span>
                 </button>
               );
@@ -429,46 +460,18 @@ export function ExplainMovesModal({
         )}
 
         <ScrollArea className={classes.scrollArea} offsetScrollbars scrollbarSize={6}>
-          {loading && (
-            <div className={classes.skeletonWrap} aria-live="polite" aria-busy="true">
-              {[0, 1, 2, 3, 4].map((idx) => (
-                <div key={idx} className={classes.skeletonRow}>
-                  <div className={classes.skeletonTop}>
-                    <div className={classes.skeletonBar} style={{ width: "22%" }} />
-                    <div className={classes.skeletonBar} style={{ width: "16%" }} />
-                  </div>
-                  <div className={classes.skeletonBar} style={{ width: `${78 - idx * 6}%`, height: 8 }} />
-                </div>
-              ))}
-            </div>
-          )}
-
-          {!loading && error && (
-            <div className={`${classes.notice} ${classes.noticeError}`} role="alert">
-              <IconAlertCircle size={15} className={classes.noticeIcon} />
-              <div>
-                <div className={classes.noticeTitle}>Analysis failed</div>
-                <div>{error}</div>
-              </div>
-            </div>
-          )}
-
-          {!loading && !hasEngineData && (
+          {!hasEngineData && (
             <div className={classes.notice}>
               <IconInfoCircle size={15} className={classes.noticeIcon} />
-              <div>
-                Showing tactical and positional tags only. Load a local UCI engine for
-                scored MultiPV lines.
-              </div>
+              <div>{t("ExplainMoves.FallbackNotice")}</div>
             </div>
           )}
 
-          {!loading && activeRows.length === 0 && !error && (
-            <div className={classes.emptyState}>No candidate moves available for this position.</div>
+          {activeRows.length === 0 && (
+            <div className={classes.emptyState}>{t("ExplainMoves.NoCandidates")}</div>
           )}
 
-          {!loading &&
-            activeRows.length > 0 &&
+          {activeRows.length > 0 &&
             grouped.map(({ quality, items }) => {
               const meta = QUALITY_META[quality];
               return (
@@ -479,7 +482,7 @@ export function ExplainMovesModal({
                         className={`${classes.qualityDot} ${meta.dotClass}`}
                         aria-hidden="true"
                       />
-                      <span className={classes.groupLabel}>{meta.label}</span>
+                      <span className={classes.groupLabel}>{t(meta.labelKey)}</span>
                     </span>
                     <span className={classes.groupCount}>{items.length}</span>
                   </div>
@@ -490,9 +493,7 @@ export function ExplainMovesModal({
                         key={row.uci}
                         type="button"
                         data-quality={quality}
-                        className={`${classes.moveRow} ${
-                          isActive ? classes.moveRowActive : ""
-                        }`}
+                        className={`${classes.moveRow} ${isActive ? classes.moveRowActive : ""}`}
                         onMouseEnter={() => previewArrow(row)}
                         onMouseLeave={() => previewArrow(null)}
                         onFocus={() => previewArrow(row)}
@@ -553,16 +554,9 @@ export function ExplainMovesModal({
         </ScrollArea>
 
         <div className={classes.footer}>
-          <button
-            type="button"
-            className={classes.actionBtn}
-            disabled={loading || !IS_TAURI || !localEngine}
-            onClick={() => void runAnalysis()}
-          >
-            <IconRefresh size={12} className={loading ? classes.spin : undefined} />
-            <span>Re-analyze</span>
-          </button>
-          <span className={classes.footerHint}>Updates on every move</span>
+          <span className={classes.footerHint}>
+            {engineRunning ? t("ExplainMoves.FooterHint") : t("ExplainMoves.FooterStopped")}
+          </span>
         </div>
       </aside>
     </Portal>

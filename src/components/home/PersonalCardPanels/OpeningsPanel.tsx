@@ -204,7 +204,10 @@ function OpeningsPanel({
 
     const tabId = await createTab({
       tab: {
-        name: `${playerName} ${color === "white" ? "White" : "Black"} Database`,
+        name: t("OpeningsPanel.DatabaseTabName", {
+          player: playerName,
+          color: color === "white" ? t("Fen.White") : t("Fen.Black"),
+        }),
         type: "analysis",
       },
       setTabs,
@@ -269,7 +272,7 @@ function OpeningsPanel({
         </div>
 
         <div className={classes.toolbarRow}>
-          <div className={classes.breadcrumb} aria-label="Opening line">
+          <div className={classes.breadcrumb} aria-label={t("OpeningsPanel.OpeningLine")}>
             <button
               type="button"
               className={`${classes.crumbBtn} ${
@@ -277,7 +280,7 @@ function OpeningsPanel({
               }`}
               onClick={() => handleJumpTo(-1)}
             >
-              Start
+              {t("OpeningsPanel.Start")}
             </button>
             {history.map((step, idx) => (
               <span key={`${step.san}-${idx}`} style={{ display: "inline-flex", alignItems: "center" }}>
@@ -296,7 +299,10 @@ function OpeningsPanel({
           </div>
           {totalGames > 0 && (
             <span className={classes.summaryText}>
-              {totalGames.toLocaleString()} {totalGames === 1 ? "game" : "games"}
+              {t("OpeningsPanel.GameCount", {
+                count: totalGames,
+                games: totalGames.toLocaleString(),
+              })}
             </span>
           )}
         </div>
@@ -311,7 +317,7 @@ function OpeningsPanel({
                 leftSection={<IconArrowLeft size={12} aria-hidden="true" />}
                 onClick={() => handleJumpTo(history.length - 2)}
               >
-                Back
+                {t("OpeningsPanel.Back")}
               </Button>
             )}
           </div>
@@ -320,9 +326,7 @@ function OpeningsPanel({
 
       <ScrollArea className={classes.scrollArea} type="auto" offsetScrollbars="y" scrollbarSize={6}>
         {sources.length === 0 && (
-          <div className={classes.emptyState}>
-            No database available for this player yet.
-          </div>
+          <div className={classes.emptyState}>{t("OpeningsPanel.NoDatabase")}</div>
         )}
 
         {sources.length > 0 && isLoading && (
@@ -347,7 +351,10 @@ function OpeningsPanel({
 
         {sources.length > 0 && !isLoading && !error && entries.length === 0 && (
           <div className={classes.emptyState}>
-            No opening moves found for {playerName} as {color} from this position.
+            {t("OpeningsPanel.NoMoves", {
+              player: playerName,
+              color: color === "white" ? t("Fen.White") : t("Fen.Black"),
+            })}
           </div>
         )}
 

@@ -17,6 +17,7 @@ import { save } from "@tauri-apps/plugin-dialog";
 import { writeTextFile } from "@tauri-apps/plugin-fs";
 import { useAtomValue } from "jotai";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import type { EngineLog } from "@/bindings";
 import { fontSizeAtom } from "@/state/atoms";
 
@@ -33,6 +34,7 @@ export default function EngineLogsView({
   onRefresh,
   additionalControls,
 }: EngineLogsViewProps) {
+  const { t } = useTranslation();
   const [filter, setFilter] = useState<LogsFilter>("all");
   const [search, setSearch] = useState("");
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -76,13 +78,13 @@ export default function EngineLogsView({
       <Group w="100%" gap="xs" wrap="nowrap" pr="sm">
         <ActionIcon.Group style={{ flexShrink: 0 }}>
           {onRefresh && (
-            <Tooltip label="Refresh logs">
+            <Tooltip label={t("EngineLogs.Refresh")}>
               <ActionIcon size="lg" variant="default" onClick={onRefresh}>
                 <IconRefresh size="1.1rem" />
               </ActionIcon>
             </Tooltip>
           )}
-          <Tooltip label="Export logs">
+          <Tooltip label={t("EngineLogs.Export")}>
             <ActionIcon size="lg" variant="default" onClick={exportLogs}>
               <IconFileExport size="1.1rem" />
             </ActionIcon>
@@ -100,7 +102,7 @@ export default function EngineLogsView({
         />
 
         <TextInput
-          placeholder="Filter logs..."
+          placeholder={t("EngineLogs.Filter")}
           leftSection={<IconFilter size="0.9rem" />}
           value={search}
           onChange={(e) => setSearch(e.currentTarget.value)}

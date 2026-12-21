@@ -152,7 +152,11 @@ impl GamePosition {
 /// shakmaty variant. Giveaway is the app's name for Antichess.
 pub fn variant_from_name(name: &str) -> Option<Variant> {
     let trimmed = name.trim();
-    if trimmed.eq_ignore_ascii_case("giveaway") || trimmed.eq_ignore_ascii_case("giveaway chess") {
+    if trimmed.eq_ignore_ascii_case("giveaway")
+        || trimmed.eq_ignore_ascii_case("giveaway chess")
+        || trimmed.eq_ignore_ascii_case("giveaway (antichess)")
+        || trimmed.eq_ignore_ascii_case("suicide")
+    {
         return Some(Variant::Antichess);
     }
     Variant::from_ascii(trimmed.as_bytes()).ok()

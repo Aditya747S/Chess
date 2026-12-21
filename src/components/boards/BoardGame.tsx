@@ -9,6 +9,7 @@ import { join } from "@tauri-apps/api/path";
 import { writeTextFile } from "@tauri-apps/plugin-fs";
 import { getDefaultStore, useAtom, useAtomValue, useSetAtom } from "jotai";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 import type { Outcome } from "@/bindings";
@@ -117,6 +118,7 @@ async function saveTournamentGame(dirPath: string, fileName: string, pgn: string
 }
 
 function BoardGame() {
+  const { t } = useTranslation();
   const [activeTab, setActiveTab] = useAtom(activeTabAtom);
   const documentDir = useDocumentDir();
 
@@ -1152,11 +1154,11 @@ function BoardGame() {
               }}
             >
               <Tabs.List>
-                <Tabs.Tab value="notation">Notation</Tabs.Tab>
-                <Tabs.Tab value="scoresheet">Score sheet</Tabs.Tab>
-                <Tabs.Tab value="database">Openings Book</Tabs.Tab>
-                <Tabs.Tab value="annotate">Annotate</Tabs.Tab>
-                <Tabs.Tab value="info">Info</Tabs.Tab>
+                <Tabs.Tab value="notation">{t("Board.Tabs.Notation")}</Tabs.Tab>
+                <Tabs.Tab value="scoresheet">{t("Board.Tabs.ScoreSheet")}</Tabs.Tab>
+                <Tabs.Tab value="database">{t("Workbench.OpeningsBook")}</Tabs.Tab>
+                <Tabs.Tab value="annotate">{t("Board.Tabs.Annotate")}</Tabs.Tab>
+                <Tabs.Tab value="info">{t("Board.Tabs.Info")}</Tabs.Tab>
               </Tabs.List>
               <Tabs.Panel
                 value="notation"

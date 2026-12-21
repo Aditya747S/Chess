@@ -9,6 +9,12 @@ import { ChildNode, defaultGame, makePgn, type PgnNodeData } from "chessops/pgn"
 import { makeSan } from "chessops/san";
 import { z } from "zod";
 import { events } from "@/bindings";
+import {
+  chessComGameMatches,
+  type DownloadOptions,
+  ensureVariantTag,
+  isDownloadOptionsValid,
+} from "@/utils/downloadOptions";
 import { apiHeaders } from "@/utils/http";
 import { getDatabasesDir } from "../directories";
 import { decodeTCN } from "./tcn";
@@ -52,6 +58,7 @@ const ChessComGames = z.object({
       url: z.string(),
       pgn: z.string().nullish(),
       time_control: z.string(),
+      time_class: z.string().nullish(),
       end_time: z.number(),
       rated: z.boolean(),
       initial_setup: z.string(),
@@ -99,9 +106,14 @@ async function getGameArchives(player: string) {
   return (await response.json()) as Archive;
 }
 
-export async function downloadChessCom(player: string, timestamp: number | null) {
-  const timestampDate = new Date(timestamp ?? 0);
-  const approximateDate = new Date(timestampDate.getFullYear(), timestampDate.getMonth(), 1);
+export async function downloadChessCom(player: string, options: DownloadOptions) {
+  if (!isDownloadOptionsValid(options)) {
+    throw new Error("Select at least one variant, speed and game type");
+  }
+  const from = options.since === null ? null : new Date(options.since);
+  const to = options.until === null ? null : new Date(options.until);
+  const firstMonth = from ? new Date(from.getFullYear(), from.getMonth(), 1) : null;
+  const lastMonth = to ? new Date(to.getFullYear(), to.getMonth(), 1) : null;
   const archives = await getGameArchives(player);
   const file = await resolve(await getDatabasesDir(), `${player}_chesscom.pgn`);
   info(`Found ${archives.archives.length} archives for ${player}`);
@@ -111,7 +123,9 @@ export async function downloadChessCom(player: string, timestamp: number | null)
   const filteredArchives = archives.archives.filter((archive) => {
     const [year, month] = archive.split("/").slice(-2);
     const archiveDate = new Date(Number.parseInt(year), Number.parseInt(month) - 1);
-    return archiveDate >= approximateDate;
+    if (firstMonth && archiveDate < firstMonth) return false;
+    if (lastMonth && archiveDate > lastMonth) return false;
+    return true;
   });
 
   for (const archive of filteredArchives) {
@@ -133,7 +147,11 @@ export async function downloadChessCom(player: string, timestamp: number | null)
       return;
     }
 
-    writeTextFile(file, games.data.games.map((g) => g.pgn).join("\n"), {
+    const pgns = games.data.games
+      .filter((g) => chessComGameMatches(g, options))
+      .map((g) => ensureVariantTag(g.pgn, g.rules))
+      .filter((pgn): pgn is string => pgn !== null);
+    writeTextFile(file, pgns.join("\n"), {
       append: true,
     });
     events.progressEvent.emit({

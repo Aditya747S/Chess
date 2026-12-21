@@ -4,6 +4,7 @@ import type { NormalMove } from "chessops";
 import { chessgroundDests } from "chessops/compat";
 import { makeFen } from "chessops/fen";
 import { useContext, useEffect, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
 import { Chessground } from "@/chessground/Chessground";
 import { TreeStateContext } from "@/components/common/TreeStateContext";
@@ -12,6 +13,7 @@ import { rulesFromVariant, variantInfo } from "@/utils/variants";
 import PromotionModal from "../boards/PromotionModal";
 
 export function AnalysisBoardDock() {
+  const { t } = useTranslation();
   const tree = useContext(TreeStateContext)!;
   const variant = useStore(tree, (state) => state.headers.variant);
   const mainFen = useStore(tree, (state) => state.currentNode().fen);
@@ -54,35 +56,35 @@ export function AnalysisBoardDock() {
     <Stack h="100%" gap={4} p={6} style={{ minHeight: 0, overflow: "hidden" }}>
       <Group justify="space-between" gap={4} wrap="nowrap">
         <Text size="xs" c="dimmed" truncate>
-          Scratchpad · {history.length - 1} moves
+          {t("Workbench.ScratchpadMoves", { count: history.length - 1 })}
         </Text>
         <Group gap={2} wrap="nowrap">
-          <Tooltip label="Undo move">
+          <Tooltip label={t("Workbench.UndoMove")}>
             <ActionIcon
               size="sm"
               variant="subtle"
               disabled={history.length <= 1}
-              aria-label="Undo move"
+              aria-label={t("Workbench.UndoMove")}
               onClick={() => setHistory((prev) => prev.slice(0, -1))}
             >
               <IconArrowBackUp size={14} />
             </ActionIcon>
           </Tooltip>
-          <Tooltip label="Flip board">
+          <Tooltip label={t("Menu.View.FlipBoard")}>
             <ActionIcon
               size="sm"
               variant="subtle"
-              aria-label="Flip board"
+              aria-label={t("Menu.View.FlipBoard")}
               onClick={() => setOrientation((side) => (side === "white" ? "black" : "white"))}
             >
               <IconArrowsExchange size={14} />
             </ActionIcon>
           </Tooltip>
-          <Tooltip label="Sync with main board">
+          <Tooltip label={t("Workbench.SyncWithMainBoard")}>
             <ActionIcon
               size="sm"
               variant="subtle"
-              aria-label="Sync Main Board"
+              aria-label={t("Workbench.SyncMainBoard")}
               onClick={() => setHistory([mainFen])}
             >
               <IconRefresh size={14} />

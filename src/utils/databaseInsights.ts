@@ -81,6 +81,9 @@ export interface GameAccuracySummary {
   blackAccuracy: number | null;
   whiteAcpl: number | null;
   blackAcpl: number | null;
+  /** Average win chance (0-100) after each evaluated move, per side. */
+  whiteAvgWinChance: number | null;
+  blackAvgWinChance: number | null;
   evalCount: number;
   whiteCounts: MoveQualityCounts;
   blackCounts: MoveQualityCounts;
@@ -179,9 +182,16 @@ export interface RatingPoint {
   score: number;
   expected: number;
   performance: number;
+  /** Average win expectancy of the player's analyzed moves, or null if unanalyzed. */
+  evalScore: number | null;
+  /** The player's accuracy for this game, shown as a diagnostic. */
+  accuracy: number | null;
   rollingScore: number;
   rollingExpected: number;
+  /** Shrunk maximum-likelihood Elo of the trailing window. */
   rollingPerformance: number;
+  /** Approximate half-width of the 95% interval of `rollingPerformance`. */
+  rollingPerfError: number;
 }
 
 export interface PieceErrorStat {
@@ -373,9 +383,50 @@ interface RatingGame {
   date: string;
   opponentElo: number;
   score: number;
+  /** Average win expectancy (0-1) after the player's evaluated moves, if analyzed. */
+  evalScore: number | null;
+  /** The player's accuracy for this game, if analyzed. */
+  accuracy: number | null;
+  /** The player's own rating in this game, if known. */
+  playerElo: number | null;
 }
 
 const ROLLING_WINDOW = 10;
+/** How much an analyzed game's win expectancy counts against its result. */
+const ANALYSIS_WEIGHT = 0.5;
+/** Games of prior weight given to the player's own rating when shrinking. */
+const PRIOR_GAMES = 10;
+
+function expectedScore(opponentElo: number, rating: number): number {
+  return 1 / (1 + 10 ** ((opponentElo - rating) / 400));
+}
+
+/** Elo whose expected score against `games` matches `scores` (bisection). */
+function fitElo(games: RatingGame[], scores: number[]): number {
+  if (games.length === 0) return 0;
+  const totalScore = scores.reduce((sum, score) => sum + score, 0);
+  let lo = games.reduce((min, game) => Math.min(min, game.opponentElo), Infinity) - 1000;
+  let hi = games.reduce((max, game) => Math.max(max, game.opponentElo), -Infinity) + 1000;
+  for (let i = 0; i < 100; i += 1) {
+    const mid = (lo + hi) / 2;
+    const expectedTotal = games.reduce(
+      (sum, game) => sum + expectedScore(game.opponentElo, mid),
+      0,
+    );
+    if (expectedTotal < totalScore) lo = mid;
+    else hi = mid;
+  }
+  return (lo + hi) / 2;
+}
+
+/** Standard error of a window's Elo, from the variance of its mean score. */
+function eloStandardError(scores: number[]): number {
+  const n = scores.length;
+  if (n === 0) return 0;
+  const mean = scores.reduce((sum, score) => sum + score, 0) / n;
+  const p = Math.min(0.99, Math.max(0.01, mean));
+  return 400 / (Math.LN10 * Math.sqrt(n * p * (1 - p)));
+}
 
 /** Elo fit by matching total expected score, plus a rolling performance curve. */
 function buildRatingCurve(games: RatingGame[]): {
@@ -384,30 +435,47 @@ function buildRatingCurve(games: RatingGame[]): {
 } {
   if (games.length === 0) return { curve: [], estimatedRating: null };
 
-  const totalScore = games.reduce((sum, game) => sum + game.score, 0);
-  const expectedTotal = (rating: number) =>
-    games.reduce((sum, game) => sum + 1 / (1 + 10 ** ((game.opponentElo - rating) / 400)), 0);
-  let lo = Math.min(...games.map((game) => game.opponentElo)) - 1000;
-  let hi = Math.max(...games.map((game) => game.opponentElo)) + 1000;
-  for (let i = 0; i < 100; i += 1) {
-    const mid = (lo + hi) / 2;
-    if (expectedTotal(mid) < totalScore) lo = mid;
-    else hi = mid;
-  }
-  const estimatedRating = Math.round((lo + hi) / 2);
+  // The database query is newest-first; the curve is chronological.
+  const ordered = [...games].sort((a, b) => {
+    const byDate = (parseInsightsDate(a.date) ?? 0) - (parseInsightsDate(b.date) ?? 0);
+    return byDate !== 0 ? byDate : a.index - b.index;
+  });
 
-  const expected = (opponentElo: number) =>
-    1 / (1 + 10 ** ((opponentElo - estimatedRating) / 400));
+  // An analyzed game's average win expectancy is a second estimate of the
+  // player's score; blending it with the result damps single-game noise.
+  const effectiveScore = (game: RatingGame) =>
+    game.evalScore === null
+      ? game.score
+      : (1 - ANALYSIS_WEIGHT) * game.score + ANALYSIS_WEIGHT * game.evalScore;
+  const scores = ordered.map(effectiveScore);
+  const estimatedRating = Math.round(fitElo(ordered, scores));
+
+  const expected = (opponentElo: number) => expectedScore(opponentElo, estimatedRating);
   const performance = (game: RatingGame) => {
-    const clamped = Math.min(0.99, Math.max(0.01, game.score));
+    const clamped = Math.min(0.99, Math.max(0.01, effectiveScore(game)));
     return game.opponentElo + 400 * Math.log10(clamped / (1 - clamped));
   };
   const round3 = (value: number) => Math.round(value * 1000) / 1000;
 
-  const curve = games.map((game, index) => {
-    const window = games.slice(Math.max(0, index - ROLLING_WINDOW + 1), index + 1);
+  const curve = ordered.map((game, index) => {
+    const window = ordered.slice(Math.max(0, index - ROLLING_WINDOW + 1), index + 1);
+    const windowScores = window.map(effectiveScore);
     const average = (pick: (item: RatingGame) => number) =>
       window.reduce((sum, item) => sum + pick(item), 0) / window.length;
+
+    // MLE of this window, shrunk toward the player's own rating.
+    const localElo = fitElo(window, windowScores);
+    const playerElos = window
+      .map((item) => item.playerElo)
+      .filter((elo): elo is number => elo !== null);
+    const priorElo =
+      playerElos.length > 0
+        ? playerElos.reduce((sum, elo) => sum + elo, 0) / playerElos.length
+        : null;
+    const weight = priorElo === null ? 1 : window.length / (window.length + PRIOR_GAMES);
+    const rollingPerformance =
+      priorElo === null ? localElo : weight * localElo + (1 - weight) * priorElo;
+
     return {
       index: index + 1,
       date: game.date,
@@ -415,9 +483,12 @@ function buildRatingCurve(games: RatingGame[]): {
       score: game.score,
       expected: round3(expected(game.opponentElo)),
       performance: Math.round(performance(game)),
+      evalScore: game.evalScore === null ? null : round3(game.evalScore),
+      accuracy: game.accuracy === null ? null : round3(game.accuracy),
       rollingScore: round3(average((item) => item.score)),
       rollingExpected: round3(average((item) => expected(item.opponentElo))),
-      rollingPerformance: Math.round(average(performance)),
+      rollingPerformance: Math.round(rollingPerformance),
+      rollingPerfError: Math.round(1.96 * weight * eloStandardError(windowScores)),
     };
   });
 
@@ -499,6 +570,14 @@ function buildTimePressure(samples: ClockSample[]): {
   return { buckets, lowestLosses, restLosses };
 }
 
+/** Short translation keys for the clock quartile bucket names; resolved at the render site. */
+export const CLOCK_BUCKET_KEYS: Record<string, string> = {
+  "Lowest clock quartile": "Insights.ClockBucket.Lowest",
+  "Low clock quartile": "Insights.ClockBucket.Low",
+  "Medium clock quartile": "Insights.ClockBucket.Medium",
+  "High clock quartile": "Insights.ClockBucket.High",
+};
+
 /**
  * Compares one slice of games with the remaining games using a pooled
  * standardized difference, so no metric-specific cutoffs are needed.
@@ -532,6 +611,14 @@ function contrastObservation(
     ciHigh,
   };
 }
+
+/** Translation keys for the trend measure labels; unknown labels fall back to English. */
+export const TREND_LABEL_KEYS: Record<string, string> = {
+  "Accuracy over games": "Insights.Trend.AccuracyOverGames",
+  "Accuracy vs opponent rating": "Insights.Trend.AccuracyVsRating",
+  "Centipawn loss vs clock": "Insights.Trend.CpLossVsClock",
+  "Score vs opponent rating": "Insights.Trend.ScoreVsRating",
+};
 
 export interface TrendStat {
   label: string;
@@ -801,6 +888,9 @@ export function computeGameAccuracy(movesPgn: string): GameAccuracySummary {
   return computeGameAccuracyFromPlies(parseMainlineAnnotations(movesPgn));
 }
 
+/** Fewer evaluated moves than this are too noisy to describe a game. */
+const MIN_ANALYSIS_MOVES = 5;
+
 function computeGameAccuracyFromPlies(plies: ParsedPly[]): GameAccuracySummary {
   const whiteCounts = emptyCounts();
   const blackCounts = emptyCounts();
@@ -811,9 +901,13 @@ function computeGameAccuracyFromPlies(plies: ParsedPly[]): GameAccuracySummary {
   let whiteAccSum = 0;
   let whiteAcplSum = 0;
   let whiteEvalMoves = 0;
+  let whiteWinSum = 0;
+  let whiteWinMoves = 0;
   let blackAccSum = 0;
   let blackAcplSum = 0;
   let blackEvalMoves = 0;
+  let blackWinSum = 0;
+  let blackWinMoves = 0;
 
   let prevEval: ScoreValue | null = null;
 
@@ -828,6 +922,14 @@ function computeGameAccuracyFromPlies(plies: ParsedPly[]): GameAccuracySummary {
     const evalAfter = ply.evalAfter ? resolveMateZero(ply.evalAfter, ply.color) : null;
     if (evalAfter) {
       evalCount += 1;
+      const winChanceAfter = getWinChance(normalizeScore(evalAfter, ply.color));
+      if (ply.color === "white") {
+        whiteWinSum += winChanceAfter;
+        whiteWinMoves += 1;
+      } else {
+        blackWinSum += winChanceAfter;
+        blackWinMoves += 1;
+      }
     }
 
     const evalBefore = prevEval ?? (idx === 0 && evalAfter ? INITIAL_SCORE.value : null);
@@ -879,6 +981,10 @@ function computeGameAccuracyFromPlies(plies: ParsedPly[]): GameAccuracySummary {
     blackAccuracy: blackEvalMoves > 0 ? round1(blackAccSum / blackEvalMoves) : null,
     whiteAcpl: whiteEvalMoves > 0 ? round1(whiteAcplSum / whiteEvalMoves) : null,
     blackAcpl: blackEvalMoves > 0 ? round1(blackAcplSum / blackEvalMoves) : null,
+    whiteAvgWinChance:
+      whiteWinMoves >= MIN_ANALYSIS_MOVES ? round1(whiteWinSum / whiteWinMoves) : null,
+    blackAvgWinChance:
+      blackWinMoves >= MIN_ANALYSIS_MOVES ? round1(blackWinSum / blackWinMoves) : null,
     evalCount,
     whiteCounts,
     blackCounts,
@@ -1027,6 +1133,23 @@ export function classifyTermination(game: NormalizedGame): string {
   if (game.result === "1-0" || game.result === "0-1") return "Decisive (unknown)";
   return "Unknown";
 }
+
+/** Translation keys for classifyTermination buckets; unknown buckets fall back to English. */
+export const TERMINATION_KEYS: Record<string, string> = {
+  "Time forfeit": "Insights.Termination.TimeForfeit",
+  Resignation: "Insights.Termination.Resignation",
+  Checkmate: "Common.Checkmate",
+  Abandoned: "Insights.Termination.Abandoned",
+  Stalemate: "Common.Stalemate",
+  "Insufficient material": "Insights.Termination.InsufficientMaterial",
+  Repetition: "Insights.Termination.Repetition",
+  "Draw agreement": "Insights.Termination.DrawAgreement",
+  "50-move rule": "Insights.Termination.FiftyMoveRule",
+  Draw: "Insights.Termination.Draw",
+  "Normal finish": "Insights.Termination.NormalFinish",
+  "Decisive (unknown)": "Insights.Termination.DecisiveUnknown",
+  Unknown: "Common.Unknown",
+};
 
 /** FIDE-style performance rating from the opponent average and the player's score percentage. */
 export function computePerformanceRating(opponentAvgElo: number, scorePct: number): number {
@@ -1232,16 +1355,6 @@ export function computePlayerInsights(
     }
 
     const opponentElo = isWhite ? game.black_elo : game.white_elo;
-    const gameScore =
-      outcome === "win" ? 1 : outcome === "draw" ? 0.5 : outcome === "loss" ? 0 : null;
-    if (gameScore !== null && opponentElo && opponentElo > 0) {
-      ratingGames.push({
-        index: ratingGames.length,
-        date: game.date ?? "",
-        opponentElo,
-        score: gameScore,
-      });
-    }
     if (opponentElo && opponentElo > 0) {
       opponentEloSum += opponentElo;
       opponentEloCount += 1;
@@ -1263,6 +1376,23 @@ export function computePlayerInsights(
     const sideAcpl = color === "white" ? summary.whiteAcpl : summary.blackAcpl;
     const sideCounts = color === "white" ? summary.whiteCounts : summary.blackCounts;
     const sidePhases = color === "white" ? summary.whitePhases : summary.blackPhases;
+
+    const gameScore =
+      outcome === "win" ? 1 : outcome === "draw" ? 0.5 : outcome === "loss" ? 0 : null;
+    const sideWinChance =
+      color === "white" ? summary.whiteAvgWinChance : summary.blackAvgWinChance;
+    const playerElo = isWhite ? game.white_elo : game.black_elo;
+    if (gameScore !== null && opponentElo && opponentElo > 0) {
+      ratingGames.push({
+        index: ratingGames.length,
+        date: game.date ?? "",
+        opponentElo,
+        score: gameScore,
+        evalScore: sideWinChance === null ? null : sideWinChance / 100,
+        accuracy: sideAccuracy,
+        playerElo: playerElo && playerElo > 0 ? playerElo : null,
+      });
+    }
 
     moveCounts.brilliant += sideCounts.brilliant;
     moveCounts.good += sideCounts.good;
@@ -1968,6 +2098,13 @@ export const INSIGHT_AGGREGATIONS: { key: InsightAggregation; label: string }[] 
   { key: "games", label: "Games" },
 ];
 
+/** Translation keys for the labels above; resolved at the render site. */
+export const INSIGHT_AGGREGATION_KEYS: Record<InsightAggregation, string> = {
+  average: "Insights.Aggregation.Average",
+  median: "Insights.Aggregation.Median",
+  games: "Insights.Aggregation.Games",
+};
+
 export interface InsightMetricInfo {
   key: InsightMetricKey;
   label: string;
@@ -1988,6 +2125,19 @@ export const INSIGHT_METRICS: InsightMetricInfo[] = [
   { key: "worstLoss", label: "Worst loss (cp)", format: (v) => `${round1(v)}`, supportsPhase: false },
 ];
 
+export const INSIGHT_METRIC_KEYS: Record<InsightMetricKey, string> = {
+  accuracy: "Insights.Metric.Accuracy",
+  acpl: "Insights.Metric.AvgCentipawnLoss",
+  score: "Insights.Score",
+  blunders: "Insights.Metric.BlundersPerGame",
+  mistakes: "Insights.Metric.MistakesPerGame",
+  misses: "Insights.Metric.MissedWinsPerGame",
+  fastShare: "Insights.Metric.FastMoveShare",
+  peakWinChance: "Insights.Metric.PeakWinChance",
+  finalWinChance: "Insights.Metric.FinalWinChance",
+  worstLoss: "Insights.Metric.WorstLoss",
+};
+
 export const INSIGHT_DIMENSIONS: { key: InsightDimensionKey; label: string }[] = [
   { key: "opening", label: "Opening" },
   { key: "phase", label: "Game phase" },
@@ -2000,6 +2150,19 @@ export const INSIGHT_DIMENSIONS: { key: InsightDimensionKey; label: string }[] =
   { key: "result", label: "Result" },
   { key: "month", label: "Month" },
 ];
+
+export const INSIGHT_DIMENSION_KEYS: Record<InsightDimensionKey, string> = {
+  opening: "Insights.Opening",
+  phase: "Insights.Dimension.GamePhase",
+  opponentRating: "Insights.Dimension.OpponentRating",
+  speed: "Insights.Dimension.TimeControl",
+  color: "Insights.Dimension.Color",
+  termination: "Insights.Dimension.Termination",
+  firstMove: "Insights.Dimension.FirstMove",
+  form: "Insights.Dimension.RecentForm",
+  result: "Board.Analysis.Result",
+  month: "Insights.Dimension.Month",
+};
 
 export interface InsightChartPoint {
   label: string;
@@ -2188,3 +2351,29 @@ export function buildInsightChart(
   }
   return points.sort((a, b) => b.value - a.value || b.games - a.games);
 }
+
+/**
+ * Translation keys for the category labels produced by buildInsightChart.
+ * Labels that are already user data (opening names, rating ranges, dates) are absent
+ * and fall back to the raw label at the render site.
+ */
+export const INSIGHT_CHART_LABEL_KEYS: Record<string, string> = {
+  White: "Common.White",
+  Black: "Common.Black",
+  Win: "Insights.Result.Win",
+  Draw: "Insights.Result.Draw",
+  Loss: "Insights.Result.Loss",
+  Opening: "Insights.Opening",
+  Middlegame: "Board.Analysis.Middlegame",
+  Endgame: "Board.Analysis.Endgame",
+  "Earlier games": "Insights.Group.EarlierGames",
+  "Recent games": "Insights.Group.RecentGames",
+  "Stronger opponents": "Insights.Group.StrongerOpponents",
+  "Weaker opponents": "Insights.Group.WeakerOpponents",
+  bullet: "TimeControl.Bullet",
+  blitz: "TimeControl.Blitz",
+  rapid: "TimeControl.Rapid",
+  classical: "TimeControl.Classical",
+  correspondence: "TimeControl.Correspondence",
+  ...TERMINATION_KEYS,
+};

@@ -11,17 +11,12 @@ import {
   Text,
 } from "@mantine/core";
 import { IconCloud } from "@tabler/icons-react";
-import * as Flags from "mantine-flagpack";
 import { useTranslation } from "react-i18next";
 import useSWR from "swr/immutable";
+import { CountryFlag } from "@/components/common/CountryFlag";
 import { getFidePlayer } from "@/utils/lichess/api";
 
 import COUNTRIES from "./countries.json";
-
-const flags = Object.entries(Flags).map(([key, value]) => ({
-  key: key.replace("Flag", ""),
-  component: value,
-}));
 
 function FideInfo({
   opened,
@@ -43,7 +38,6 @@ function FideInfo({
 
   const country = COUNTRIES.find((c) => c.ioc === player?.federation);
 
-  const Flag = player?.federation ? flags.find((f) => f.key === country?.a2)?.component : undefined;
 
   return (
     <Modal
@@ -84,9 +78,9 @@ function FideInfo({
                 </Text>
                 {player.title && <Badge>{player.title}</Badge>}
               </Group>
-              {Flag && country?.name && (
+              {country?.name && (
                 <Group gap="xs">
-                  <Flag w={30} />
+                  <CountryFlag code={country.a2} w={30} />
                   <Text c="dimmed">{country.name}</Text>
                 </Group>
               )}

@@ -16,6 +16,7 @@ import { resolve } from "@tauri-apps/api/path";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useAtom, useAtomValue } from "jotai";
 import { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 import {
   defaultEngineMatrixAtom,
   enginesAtom,
@@ -31,7 +32,13 @@ import { speedFromSeconds } from "@/utils/datasetAnalysis";
 import { getOpeningsDir } from "@/utils/directories";
 import { engineCanPlayVariant } from "@/utils/engineCapabilities";
 import { engineSupportsVariant, type LocalEngine } from "@/utils/engines";
-import { type VariantKey, variantInfo, variantKey, VARIANTS } from "@/utils/variants";
+import {
+  type VariantKey,
+  VARIANT_SUMMARY_KEYS,
+  variantInfo,
+  variantKey,
+  VARIANTS,
+} from "@/utils/variants";
 import { DEFAULT_TIME_CONTROL, OpponentForm, type OpponentSettings } from "../boards/OpponentForm";
 
 const IS_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -63,6 +70,7 @@ export function GameSetupModal({
     variant: VariantKey,
   ) => void;
 }) {
+  const { t } = useTranslation();
   const [savedWhite, setSavedWhite] = useAtom(gamePlayer1SettingsAtom);
   const [savedBlack, setSavedBlack] = useAtom(gamePlayer2SettingsAtom);
   const [savedSameTime, setSavedSameTime] = useAtom(gameSameTimeControlAtom);
@@ -84,10 +92,10 @@ export function GameSetupModal({
   useEffect(() => {
     if (!opened) return;
     const timeControl = preset ? PRESET_TIME[preset] : undefined;
-    setWhite(named(timeControl ? { ...savedWhite, timeControl } : savedWhite, "White"));
-    setBlack(named(timeControl ? { ...savedBlack, timeControl } : savedBlack, "Black"));
+    setWhite(named(timeControl ? { ...savedWhite, timeControl } : savedWhite, t("Fen.White")));
+    setBlack(named(timeControl ? { ...savedBlack, timeControl } : savedBlack, t("Fen.Black")));
     setSameTime(timeControl ? true : savedSameTime);
-  }, [opened, preset, savedWhite, savedBlack, savedSameTime]);
+  }, [opened, preset, savedWhite, savedBlack, savedSameTime, t]);
 
   useEffect(() => {
     if (!opened) return;
@@ -125,7 +133,7 @@ export function GameSetupModal({
     if (!IS_TAURI) return;
     const selected = await open({
       multiple: false,
-      filters: [{ name: "Opening Book", extensions: ["pgn", "epd", "bin", "zip"] }],
+      filters: [{ name: t("Training.OpeningBook"), extensions: ["pgn", "epd", "bin", "zip"] }],
     });
     if (typeof selected === "string") {
       setOpeningBookPath(selected);
@@ -175,15 +183,14 @@ export function GameSetupModal({
   );
 
   return (
-    <Modal opened={opened} onClose={onClose} title="Game Setup" size="xl" centered>
+    <Modal opened={opened} onClose={onClose} title={t("Training.GameSetup")} size="xl" centered>
       <ScrollArea.Autosize mah="68vh" offsetScrollbars>
         <Stack gap="sm" pr={4}>
           <Text size="xs" c="dimmed">
-            Set up players, clocks and opening book here. The right-hand dock stays dedicated to
-            notation and navigation.
+            {t("Training.GameSetupDesc")}
           </Text>
           <Select
-            label="Variant"
+            label={t("Training.Variant")}
             size="xs"
             radius="xs"
             data={VARIANTS.map((item) => ({ value: item.key, label: item.label }))}
@@ -191,19 +198,20 @@ export function GameSetupModal({
             onChange={(value) => setVariant((value as VariantKey | null) ?? "standard")}
           />
           <Text size="xs" c="dimmed" mt={-6}>
-            {variantInfo(variant).summary}
+            {t(VARIANT_SUMMARY_KEYS[variant])}
           </Text>
           {unsupportedEnginePlayers.length > 0 && (
-            <Alert color="red" variant="light" title="Engine does not support this variant">
-              {unsupportedEnginePlayers.map((engine) => engine.name).join(", ")} only supports
-              standard chess and Chess960. Install Fairy-Stockfish or choose a different
-              opponent to play {variantInfo(variant).label}.
+            <Alert color="red" variant="light" title={t("Training.VariantUnsupported")}>
+              {t("Training.VariantUnsupportedBody", {
+                engines: unsupportedEnginePlayers.map((engine) => engine.name).join(", "),
+                variant: variantInfo(variant).label,
+              })}
             </Alert>
           )}
           <Group align="flex-start" gap="md" wrap="nowrap">
             <Stack gap={6} flex={1} miw={0}>
               <Text size="sm" fw={700} c="blue.8">
-                White
+                {t("Fen.White")}
               </Text>
               <OpponentForm
                 sameTimeControl={sameTime}
@@ -215,7 +223,7 @@ export function GameSetupModal({
             <Divider orientation="vertical" />
             <Stack gap={6} flex={1} miw={0}>
               <Text size="sm" fw={700} c="blue.8">
-                Black
+                {t("Fen.Black")}
               </Text>
               <OpponentForm
                 sameTimeControl={sameTime}
@@ -227,7 +235,7 @@ export function GameSetupModal({
           </Group>
           <Divider />
           <Checkbox
-            label="Use the same time control for both sides"
+            label={t("Training.SameTimeControl")}
             checked={sameTime}
             onChange={(e) => {
               const checked = e.currentTarget.checked;
@@ -244,22 +252,22 @@ export function GameSetupModal({
           />
           <Divider />
           <Checkbox
-            label="Automatically flip the board after each turn in player vs. player games"
+            label={t("Training.FlipAfterEachTurn")}
             checked={flipBoardAfterMove}
             onChange={(event) => setFlipBoardAfterMove(event.currentTarget.checked)}
           />
           <Divider />
           <Checkbox
-            label="Use an opening book"
+            label={t("Training.UseOpeningBook")}
             checked={openingBookEnabled}
             onChange={(e) => setOpeningBookEnabled(e.currentTarget.checked)}
           />
           {openingBookEnabled && (
             <>
               <FileInput
-                label="Opening book (.pgn / .epd / .bin / .zip)"
+                label={t("Training.OpeningBookFile")}
                 placeholder={
-                  openingBookPath || (IS_TAURI ? "Choose a file" : "Available in the desktop app")
+                  openingBookPath || (IS_TAURI ? t("Training.ChooseFile") : t("Training.DesktopOnly"))
                 }
                 value={null}
                 onClick={selectOpeningBook}
@@ -267,8 +275,8 @@ export function GameSetupModal({
               />
               {openingBookPath?.includes(".bin") && (
                 <NumberInput
-                  label="Polyglot max plies"
-                  description="Maximum plies from the starting position where the opening book is used."
+                  label={t("Training.PolyglotMaxPlies")}
+                  description={t("Training.PolyglotMaxPliesDesc")}
                   min={1}
                   value={openingBookMaxPly}
                   onChange={(value) => {
@@ -282,10 +290,10 @@ export function GameSetupModal({
           )}
           <Group justify="flex-end" gap="xs" pt={4}>
             <Button variant="default" onClick={onClose}>
-              Cancel
+              {t("Common.Cancel")}
             </Button>
             <Button onClick={startGame} disabled={unsupportedEnginePlayers.length > 0}>
-              Start Game
+              {t("Training.StartGame")}
             </Button>
           </Group>
         </Stack>

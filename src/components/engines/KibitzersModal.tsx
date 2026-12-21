@@ -23,14 +23,15 @@ import {
 } from "@tabler/icons-react";
 import { useAtom, useAtomValue, getDefaultStore } from "jotai";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 import LocalImage from "@/components/common/LocalImage";
 import EngineSettingsForm, { type Settings } from "@/components/panels/analysis/EngineSettingsForm";
 import {
   activeTabAtom,
-  defaultEngineMatrixAtom,
   enginesAtom,
   kibitzerEnginesFamily,
   playingEngineIdsAtom,
+  resolvedKibitzerMatrixAtom,
   tabEngineSettingsFamily,
 } from "@/state/atoms";
 import { calculationContextAtom } from "@/state/workbench";
@@ -57,6 +58,7 @@ function EngineRow({
   onToggle: () => void;
   rightSection?: React.ReactNode;
 }) {
+  const { t } = useTranslation();
   const supports = engineSupportsVariant(engine, variant);
   return (
     <Paper
@@ -80,17 +82,17 @@ function EngineRow({
         {rightSection}
         {playing && (
           <Badge size="xs" variant="light" color="teal">
-            Playing
+            {t("Kibitzers.Playing")}
           </Badge>
         )}
         {!playing && isDefault && (
           <Badge size="xs" variant="light" color="blue">
-            Default
+            {t("Kibitzers.Default")}
           </Badge>
         )}
         {!playing && !supports && (
           <Badge size="xs" variant="light" color="gray">
-            No {variantInfo(variant).label}
+            {t("Kibitzers.NoVariant", { variant: variantInfo(variant).label })}
           </Badge>
         )}
       </Group>
@@ -99,6 +101,7 @@ function EngineRow({
 }
 
 function KibitzerSettings({ engine }: { engine: Engine }) {
+  const { t } = useTranslation();
   const activeTab = useAtomValue(activeTabAtom);
   const [, setEngines] = useAtom(enginesAtom);
   const [settings, setSettings2] = useAtom(
@@ -143,7 +146,7 @@ function KibitzerSettings({ engine }: { engine: Engine }) {
         <ActionIcon
           variant="subtle"
           size="sm"
-          aria-label={`${engine.name} settings`}
+          aria-label={t("Kibitzers.EngineSettings", { engine: engine.name })}
           onClick={(event) => event.stopPropagation()}
         >
           <IconSettings size="0.9rem" />
@@ -163,10 +166,11 @@ function KibitzerSettings({ engine }: { engine: Engine }) {
 }
 
 export function KibitzersModal({ opened, onClose }: { opened: boolean; onClose: () => void }) {
+  const { t } = useTranslation();
   const [engines, setEngines] = useAtom(enginesAtom);
   const playingIds = useAtomValue(playingEngineIdsAtom);
   const context = useAtomValue(calculationContextAtom);
-  const defaultMatrix = useAtomValue(defaultEngineMatrixAtom);
+  const defaultMatrix = useAtomValue(resolvedKibitzerMatrixAtom);
   const activeTab = useAtomValue(activeTabAtom);
   const jotaiStore = getDefaultStore();
   const variant = context.variant;
@@ -272,7 +276,7 @@ export function KibitzersModal({ opened, onClose }: { opened: boolean; onClose: 
     const instance: Engine = {
       ...engine,
       id,
-      name: `${engine.name} (Kibitzer)`,
+      name: t("Kibitzers.InstanceName", { engine: engine.name }),
       loaded: true,
     };
     void setEngines(async (prev) => [...(await prev), instance]);
@@ -288,28 +292,32 @@ export function KibitzersModal({ opened, onClose }: { opened: boolean; onClose: 
   const available = (engines ?? []).filter((engine) => !playingIds.has(engine.id));
 
   return (
-    <Modal opened={opened} onClose={onClose} title="Kibitzers" size="lg" centered>
+    <Modal opened={opened} onClose={onClose} title={t("Kibitzers.Title")} size="lg" centered>
       <Stack gap="sm">
         <Text size="sm" c="dimmed">
-          Kibitzers analyze alongside the game engine without interrupting its search. Use several
-          for a second opinion, but remember they share your processor.
-          {variant ? ` Current variant: ${variantInfo(variant).label}.` : ""}
+          {t("Kibitzers.Description")}
+          {variant
+            ? ` ${t("Kibitzers.CurrentVariant", { variant: variantInfo(variant).label })}`
+            : ""}
         </Text>
 
         {compatibleKibitzers.length === 0 && !fallbackKibitzer && coachKibitzers.length === 0 && (
-          <Alert color="orange" icon={<IconAlertTriangle />} title="No kibitzer available">
-            Select an engine below, or install one in the Engine Manager first.
+          <Alert
+            color="orange"
+            icon={<IconAlertTriangle />}
+            title={t("Kibitzers.NoKibitzerAvailable")}
+          >
+            {t("Kibitzers.SelectOrInstall")}
           </Alert>
         )}
         {compatibleKibitzers.length === 0 && fallbackKibitzer && (
           <Alert color="blue" icon={<IconCpu />}>
-            No kibitzer selected - using the default engine: {fallbackKibitzer.name}.
+            {t("Kibitzers.UsingDefault", { engine: fallbackKibitzer.name })}
           </Alert>
         )}
         {compatibleKibitzers.length === 0 && !fallbackKibitzer && coachKibitzers.length > 0 && (
           <Alert color="blue" icon={<IconCpu />}>
-            No separate kibitzer selected - coach will run {coachKibitzers[0].name} as a second
-            process.
+            {t("Kibitzers.CoachSecondProcess", { engine: coachKibitzers[0].name })}
           </Alert>
         )}
 
@@ -333,8 +341,8 @@ export function KibitzersModal({ opened, onClose }: { opened: boolean; onClose: 
                     <Tooltip
                       label={
                         hasInstance
-                          ? "A kibitzer instance of this engine already exists"
-                          : "Run this engine again as a kibitzer"
+                          ? t("Kibitzers.InstanceExists")
+                          : t("Kibitzers.RunAsKibitzer")
                       }
                     >
                       <ActionIcon
@@ -367,7 +375,7 @@ export function KibitzersModal({ opened, onClose }: { opened: boolean; onClose: 
                   <>
                     {engine.loaded && <KibitzerSettings engine={engine} />}
                     {engine.id.endsWith("::kibitzer") && (
-                      <Tooltip label="Remove this kibitzer instance">
+                      <Tooltip label={t("Kibitzers.RemoveInstance")}>
                         <ActionIcon
                           variant="subtle"
                           color="red"
@@ -395,9 +403,9 @@ export function KibitzersModal({ opened, onClose }: { opened: boolean; onClose: 
             onClick={removeAllKibitzers}
             disabled={kibitzers.length === 0}
           >
-            Remove all kibitzers
+            {t("Kibitzers.RemoveAll")}
           </Button>
-          <Button onClick={onClose}>Done</Button>
+          <Button onClick={onClose}>{t("Kibitzers.Done")}</Button>
         </Group>
       </Stack>
     </Modal>

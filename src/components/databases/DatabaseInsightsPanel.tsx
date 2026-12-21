@@ -20,10 +20,12 @@ import {
 import { useDebouncedValue } from "@mantine/hooks";
 import { IconAlertTriangle, IconInfoCircle } from "@tabler/icons-react";
 import { useContext, useEffect, useMemo, useState } from "react";
+import { Trans, useTranslation } from "react-i18next";
 import {
   Bar,
   BarChart,
   CartesianGrid,
+  ErrorBar,
   Line,
   LineChart,
   ResponsiveContainer,
@@ -36,11 +38,16 @@ import { useStore } from "zustand";
 import type { NormalizedGame } from "@/bindings";
 import {
   buildInsightChart,
+  CLOCK_BUCKET_KEYS,
   computePlayerInsights,
   detectAccountPlayer,
   formatInsightsDate,
+  INSIGHT_AGGREGATION_KEYS,
   INSIGHT_AGGREGATIONS,
+  INSIGHT_CHART_LABEL_KEYS,
+  INSIGHT_DIMENSION_KEYS,
   INSIGHT_DIMENSIONS,
+  INSIGHT_METRIC_KEYS,
   INSIGHT_METRICS,
   type InsightAggregation,
   type InsightDimensionKey,
@@ -49,10 +56,13 @@ import {
   parseInsightsDate,
   type OpeningPerformance,
   type PhaseAccuracy,
+  TERMINATION_KEYS,
+  TREND_LABEL_KEYS,
 } from "@/utils/databaseInsights";
 import { MAX_ELO, query_games } from "@/utils/db";
 import {
   type GameSpeed,
+  GAME_SPEED_KEYS,
   GAME_SPEEDS,
   matchesDatasetFilters,
 } from "@/utils/datasetAnalysis";
@@ -64,6 +74,15 @@ const PAGE_SIZE = 500;
 const DAY_MS = 86_400_000;
 
 type ScopeMode = "recent" | "all" | "range";
+
+const PIECE_ROLE_KEYS: Record<string, string> = {
+  king: "Scoutfish.Piece.King",
+  queen: "Scoutfish.Piece.Queen",
+  rook: "Scoutfish.Piece.Rook",
+  bishop: "Scoutfish.Piece.Bishop",
+  knight: "Scoutfish.Piece.Knight",
+  pawn: "Scoutfish.Piece.Pawn",
+};
 
 function accuracyColor(value: number | null): string {
   if (value === null) return "gray";
@@ -89,6 +108,72 @@ function formatClock(totalSeconds: number): string {
 
 function truncate(value: string, max = 18): string {
   return value.length > max ? `${value.slice(0, max - 1)}…` : value;
+}
+
+function formatDay(offset: number, start: number) {
+  return new Date(start + offset * DAY_MS).toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+}
+
+function DateRangeSlider({
+  startMs,
+  maxDay,
+  value,
+  onChangeEnd,
+}: {
+  startMs: number;
+  maxDay: number;
+  value: [number, number];
+  onChangeEnd: (value: [number, number]) => void;
+}) {
+  const { t } = useTranslation();
+  // Keep the drag local so moving the thumbs does not re-render the whole insights panel.
+  const [draft, setDraft] = useState<[number, number]>(value);
+
+  useEffect(() => setDraft(value), [value]);
+
+  return (
+    <Stack gap={2}>
+      <Group justify="space-between">
+        <Text size="xs" c="dimmed">
+          {t("Insights.SelectedPeriod")}
+        </Text>
+        <Text size="xs" c="dimmed" ff="monospace">
+          {formatDay(draft[0], startMs)} – {formatDay(Math.min(draft[1], maxDay), startMs)}
+        </Text>
+      </Group>
+      {maxDay > 0 && (
+        <RangeSlider
+          pt="xs"
+          pb="xs"
+          size="xs"
+          color="gray.6"
+          thumbSize={12}
+          thumbFromLabel={t("Common.StartDate")}
+          thumbToLabel={t("Common.EndDate")}
+          label={(offset) => formatDay(offset, startMs)}
+          value={[Math.min(draft[0], maxDay), Math.min(draft[1], maxDay)]}
+          onChange={setDraft}
+          onChangeEnd={onChangeEnd}
+          min={0}
+          max={maxDay}
+          step={1}
+          minRange={1}
+          styles={{
+            thumb: { borderWidth: 1, backgroundColor: "var(--mantine-color-body)" },
+            root: {
+              paddingLeft: "0.5rem",
+              paddingRight: "0.5rem",
+            },
+          }}
+        />
+      )}
+    </Stack>
+  );
 }
 
 function scorePctOf(record: { wins: number; draws: number; losses: number }): number {
@@ -193,6 +278,7 @@ function PhaseBar({
   sublabel: string;
   phase: PhaseAccuracy;
 }) {
+  const { t } = useTranslation();
   const color = accuracyColor(phase.accuracy);
   return (
     <div className={classes.phaseRow}>
@@ -207,8 +293,12 @@ function PhaseBar({
         </Group>
         <Text size="xs" ff="monospace" c={phase.accuracy !== null ? color : "dimmed"}>
           {phase.accuracy !== null
-            ? `${phase.accuracy.toFixed(1)}% · ${phase.acpl?.toFixed(1) ?? "—"} ACPL · ${phase.moveCount} moves`
-            : "No data"}
+            ? t("Insights.PhaseStats", {
+                accuracy: phase.accuracy.toFixed(1),
+                acpl: phase.acpl?.toFixed(1) ?? "—",
+                moves: phase.moveCount,
+              })
+            : t("Insights.NoData")}
         </Text>
       </div>
       <Progress value={phase.accuracy ?? 0} color={color} size={6} radius="xl" />
@@ -217,6 +307,7 @@ function PhaseBar({
 }
 
 function OpeningList({ title, openings }: { title: string; openings: OpeningPerformance[] }) {
+  const { t } = useTranslation();
   return (
     <div className={classes.section}>
       <div className={classes.sectionHeader}>
@@ -224,7 +315,7 @@ function OpeningList({ title, openings }: { title: string; openings: OpeningPerf
       </div>
       {openings.length === 0 ? (
         <Text size="xs" c="dimmed">
-          No opening headers available in sampled games.
+          {t("Insights.NoOpeningHeaders")}
         </Text>
       ) : (
         <Stack gap={6}>
@@ -238,7 +329,7 @@ function OpeningList({ title, openings }: { title: string; openings: OpeningPerf
                   {op.scorePct.toFixed(0)}%
                 </Text>
                 <Text size="xs" c="dimmed" ff="monospace">
-                  {op.games}g
+                  {t("Insights.GamesShort", { count: op.games })}
                 </Text>
               </Group>
             </Group>
@@ -250,6 +341,7 @@ function OpeningList({ title, openings }: { title: string; openings: OpeningPerf
 }
 
 function DatabaseInsightsPanel() {
+  const { t } = useTranslation();
   const store = useContext(DatabaseViewStateContext)!;
   const database = useStore(store, (s) => s.database);
   const file = database?.file;
@@ -282,18 +374,14 @@ function DatabaseInsightsPanel() {
     return { start, end, maxDay: Math.round((end - start) / DAY_MS) };
   }, [dateBounds]);
 
-  const [draftRange, setDraftRange] = useState<[number, number]>([0, 0]);
   const [committedRange, setCommittedRange] = useState<[number, number]>([0, 0]);
 
   useEffect(() => {
     if (!boundsMs) {
-      setDraftRange([0, 0]);
       setCommittedRange([0, 0]);
       return;
     }
-    const fullRange: [number, number] = [0, boundsMs.maxDay];
-    setDraftRange(fullRange);
-    setCommittedRange(fullRange);
+    setCommittedRange([0, boundsMs.maxDay]);
   }, [boundsMs?.start, boundsMs?.end]);
 
   useEffect(() => {
@@ -366,21 +454,36 @@ function DatabaseInsightsPanel() {
         : [],
     [insights, chartMetric, chartDimension, chartAggregation],
   );
+
+  // Keep the rolling-performance error bars inside the y-axis domain.
+  const ratingDomain = useMemo(() => {
+    let min = Number.POSITIVE_INFINITY;
+    let max = Number.NEGATIVE_INFINITY;
+    for (const point of insights?.ratingCurve ?? []) {
+      min = Math.min(min, point.opponentElo, point.rollingPerformance - point.rollingPerfError);
+      max = Math.max(max, point.opponentElo, point.rollingPerformance + point.rollingPerfError);
+    }
+    if (!Number.isFinite(min) || !Number.isFinite(max)) return undefined;
+    return [Math.floor(min / 100) * 100, Math.ceil(max / 100) * 100] as [number, number];
+  }, [insights]);
   const chartIsOrdered =
     chartDimension === "phase" ||
     chartDimension === "opponentRating" ||
     chartDimension === "form" ||
     chartDimension === "month";
-  const chartDimensionInfo =
-    INSIGHT_DIMENSIONS.find((item) => item.key === chartDimension) ?? INSIGHT_DIMENSIONS[0];
+  const chartMetricLabel = t(INSIGHT_METRIC_KEYS[chartMetric]);
+  const chartDimensionLabel = t(INSIGHT_DIMENSION_KEYS[chartDimension]);
   const chartFormat =
     chartAggregation === "games"
       ? (value: number) => `${Math.round(value)}`
       : chartMetricInfo.format;
   const chartTitle =
     chartAggregation === "games"
-      ? `Games by ${chartDimensionInfo.label.toLowerCase()}`
-      : `${chartMetricInfo.label} by ${chartDimensionInfo.label.toLowerCase()}`;
+      ? t("Insights.ChartTitleGames", { dimension: chartDimensionLabel.toLowerCase() })
+      : t("Insights.ChartTitle", {
+          metric: chartMetricLabel,
+          dimension: chartDimensionLabel.toLowerCase(),
+        });
 
   const squareIndex = useMemo(
     () => new Map((insights?.squareErrors ?? []).map((item) => [item.square, item])),
@@ -398,39 +501,43 @@ function DatabaseInsightsPanel() {
     });
   }, []);
 
-  const formatDay = (offset: number, start: number) =>
-    new Date(start + offset * DAY_MS).toLocaleDateString(undefined, {
-      month: "short",
-      day: "numeric",
-      year: "numeric",
-      timeZone: "UTC",
-    });
-
   const scopeSummary = isLoading
-    ? "Loading games…"
+    ? t("Insights.LoadingGames")
     : error
-      ? "Could not load games."
+      ? t("Insights.LoadGamesError")
       : scopeMode === "recent"
-        ? `Showing metrics from the ${games.length.toLocaleString()} most recent games${
-            databaseTotal > games.length ? ` of ${databaseTotal.toLocaleString()} total` : ""
-          }.`
+        ? databaseTotal > games.length
+          ? t("Insights.ScopeRecentTotal", {
+              count: games.length.toLocaleString(),
+              total: databaseTotal.toLocaleString(),
+            })
+          : t("Insights.ScopeRecent", { count: games.length.toLocaleString() })
         : scopeMode === "all"
-          ? `Analyzing all ${games.length.toLocaleString()} games in this database.`
-          : `Analyzing ${games.length.toLocaleString()} games${
-              boundsMs
-                ? ` from ${formatDay(committedRange[0], boundsMs.start)} to ${formatDay(Math.min(committedRange[1], boundsMs.maxDay), boundsMs.start)}`
-                : ""
-            }${databaseTotal > games.length ? ` (of ${databaseTotal.toLocaleString()} total)` : ""}.`;
+          ? t("Insights.ScopeAll", { count: games.length.toLocaleString() })
+          : boundsMs
+            ? databaseTotal > games.length
+              ? t("Insights.ScopeRangeTotal", {
+                  count: games.length.toLocaleString(),
+                  start: formatDay(committedRange[0], boundsMs.start),
+                  end: formatDay(Math.min(committedRange[1], boundsMs.maxDay), boundsMs.start),
+                  total: databaseTotal.toLocaleString(),
+                })
+              : t("Insights.ScopeRange", {
+                  count: games.length.toLocaleString(),
+                  start: formatDay(committedRange[0], boundsMs.start),
+                  end: formatDay(Math.min(committedRange[1], boundsMs.maxDay), boundsMs.start),
+                })
+            : t("Insights.ScopeRangeNoBounds", { count: games.length.toLocaleString() });
 
   const qualityTiles = insights
     ? [
-        { label: "Brilliant", value: insights.moveCounts.brilliant, color: "cyan" },
-        { label: "Good", value: insights.moveCounts.good, color: "teal" },
-        { label: "Interesting", value: insights.moveCounts.interesting, color: "blue" },
-        { label: "Inaccuracy", value: insights.moveCounts.inaccuracy, color: "yellow" },
-        { label: "Mistake", value: insights.moveCounts.mistake, color: "orange" },
-        { label: "Blunder", value: insights.moveCounts.blunder, color: "red" },
-        { label: "Miss", value: insights.moveCounts.miss, color: "grape" },
+        { label: t("Annotate.Brilliant"), value: insights.moveCounts.brilliant, color: "cyan" },
+        { label: t("Annotate.Good"), value: insights.moveCounts.good, color: "teal" },
+        { label: t("Annotate.Interesting"), value: insights.moveCounts.interesting, color: "blue" },
+        { label: t("Insights.Inaccuracy"), value: insights.moveCounts.inaccuracy, color: "yellow" },
+        { label: t("Annotate.Mistake"), value: insights.moveCounts.mistake, color: "orange" },
+        { label: t("Annotate.Blunder"), value: insights.moveCounts.blunder, color: "red" },
+        { label: t("Annotate.Miss"), value: insights.moveCounts.miss, color: "grape" },
       ]
     : [];
   const totalTagged = qualityTiles.reduce((sum, tile) => sum + tile.value, 0);
@@ -443,45 +550,45 @@ function DatabaseInsightsPanel() {
             <Group justify="space-between" align="flex-end" wrap="wrap" gap="sm">
               <Group align="flex-end" gap="sm" wrap="wrap">
                 <Select
-                  label="Player"
+                  label={t("Insights.Player")}
                   size="xs"
-                  placeholder="Select a player to inspect"
+                  placeholder={t("Insights.SelectPlayer")}
                   searchable
                   value={activePlayer}
                   onChange={setSelectedPlayer}
                   data={players.map((p) => ({
                     value: p.name,
-                    label: `${p.name} (${p.count} games)`,
+                    label: t("Insights.PlayerOption", { name: p.name, count: p.count }),
                   }))}
                   w={260}
                 />
                 {detectedAccount && (
                   <Badge mb={4} variant="light" color="blue" size="sm">
                     {detectedAccount.platform === "lichess"
-                      ? "Lichess account"
-                      : "Chess.com account"}
+                      ? t("Insights.LichessAccount")
+                      : t("Insights.ChessComAccount")}
                   </Badge>
                 )}
               </Group>
               <Group align="flex-end" gap="sm" wrap="wrap">
                 <div>
                   <Text size="xs" fw={500} c="dimmed" mb={4}>
-                    Scope
+                    {t("Insights.Scope")}
                   </Text>
                   <SegmentedControl
                     size="xs"
                     value={scopeMode}
                     onChange={(value) => setScopeMode(value as ScopeMode)}
                     data={[
-                      { value: "recent", label: "Latest N" },
-                      { value: "all", label: "All games" },
-                      { value: "range", label: "Date range", disabled: !boundsMs },
+                      { value: "recent", label: t("Insights.LatestN") },
+                      { value: "all", label: t("Insights.AllGames") },
+                      { value: "range", label: t("Insights.DateRange"), disabled: !boundsMs },
                     ]}
                   />
                 </div>
                 {scopeMode === "recent" && (
                   <NumberInput
-                    label="Games to analyze"
+                    label={t("Insights.GamesToAnalyze")}
                     size="xs"
                     value={countInput}
                     onChange={setCountInput}
@@ -497,7 +604,7 @@ function DatabaseInsightsPanel() {
             <Group gap="md" align="flex-end" wrap="wrap">
               <div>
                 <Text size="xs" fw={500} c="dimmed" mb={4}>
-                  Variants
+                  {t("Insights.Variants")}
                 </Text>
                 <SegmentedControl
                   size="xs"
@@ -506,73 +613,43 @@ function DatabaseInsightsPanel() {
                     setVariantScope((value as "all" | "standard" | "variants" | null) ?? "all")
                   }
                   data={[
-                    { value: "all", label: "All" },
-                    { value: "standard", label: "Standard" },
-                    { value: "variants", label: "Variants" },
+                    { value: "all", label: t("Insights.All") },
+                    { value: "standard", label: t("Insights.Standard") },
+                    { value: "variants", label: t("Insights.Variants") },
                   ]}
                 />
               </div>
               <Checkbox.Group
-                label="Speed"
+                label={t("Insights.Speed")}
                 size="xs"
                 value={speedFilters}
                 onChange={(value) => setSpeedFilters(value as GameSpeed[])}
               >
                 <Group gap="md" mt={4}>
                   {GAME_SPEEDS.map((speed) => (
-                    <Checkbox key={speed.value} value={speed.value} label={speed.label} />
+                    <Checkbox
+                      key={speed.value}
+                      value={speed.value}
+                      label={t(GAME_SPEED_KEYS[speed.value])}
+                    />
                   ))}
                 </Group>
               </Checkbox.Group>
             </Group>
 
             {scopeMode === "range" && boundsMs && (
-              <Stack gap={2}>
-                <Group justify="space-between">
-                  <Text size="xs" c="dimmed">
-                    Selected period
-                  </Text>
-                  <Text size="xs" c="dimmed" ff="monospace">
-                    {formatDay(draftRange[0], boundsMs.start)} –{" "}
-                    {formatDay(Math.min(draftRange[1], boundsMs.maxDay), boundsMs.start)}
-                  </Text>
-                </Group>
-                {boundsMs.maxDay > 0 && (
-                  <RangeSlider
-                    pt="xs"
-                    pb="xs"
-                    size="xs"
-                    color="gray.6"
-                    thumbSize={12}
-                    thumbFromLabel="Start date"
-                    thumbToLabel="End date"
-                    label={(value) => formatDay(value, boundsMs.start)}
-                    value={[
-                      Math.min(draftRange[0], boundsMs.maxDay),
-                      Math.min(draftRange[1], boundsMs.maxDay),
-                    ]}
-                    onChange={setDraftRange}
-                    onChangeEnd={(value) => setCommittedRange(value)}
-                    min={0}
-                    max={boundsMs.maxDay}
-                    step={1}
-                    minRange={1}
-                    styles={{
-                      thumb: { borderWidth: 1, backgroundColor: "var(--mantine-color-body)" },
-                      root: {
-                        paddingLeft: "0.5rem",
-                        paddingRight: "0.5rem",
-                      },
-                    }}
-                  />
-                )}
-              </Stack>
+              <DateRangeSlider
+                startMs={boundsMs.start}
+                maxDay={boundsMs.maxDay}
+                value={committedRange}
+                onChangeEnd={setCommittedRange}
+              />
             )}
 
             <Text size="xs" c="dimmed">
               {scopeSummary}
               {filteredGames.length !== games.length
-                ? ` · ${filteredGames.length.toLocaleString()} games after filters`
+                ? ` · ${t("Insights.GamesAfterFilters", { count: filteredGames.length.toLocaleString() })}`
                 : ""}
             </Text>
           </Stack>
@@ -583,20 +660,24 @@ function DatabaseInsightsPanel() {
             <Stack align="center" gap="xs">
               <Loader size="sm" />
               <Text size="sm" c="dimmed">
-                Computing accuracy and player insights…
+                {t("Insights.Computing")}
               </Text>
             </Stack>
           </Center>
         ) : error ? (
-          <Alert color="red" icon={<IconAlertTriangle size="1rem" />} title="Failed to load games">
+          <Alert
+            color="red"
+            icon={<IconAlertTriangle size="1rem" />}
+            title={t("Insights.LoadGamesFailed")}
+          >
             {error instanceof Error ? error.message : String(error)}
           </Alert>
         ) : games.length === 0 ? (
           <Center py="xl">
             <Text c="dimmed" size="sm">
               {scopeMode === "range"
-                ? "No games found in the selected date range."
-                : "No games found in this database."}
+                ? t("Insights.NoGamesInRange")
+                : t("Insights.NoGamesInDatabase")}
             </Text>
           </Center>
         ) : (
@@ -604,22 +685,29 @@ function DatabaseInsightsPanel() {
             <>
               {insights.analyzedGames === 0 && (
                 <Alert icon={<IconInfoCircle size="1rem" />} color="blue" variant="light">
-                  None of {insights.player}&apos;s games in this scope contain stored engine
-                  evaluations ([%eval]). Run <strong>Analysis → Analyze Dataset</strong> to compute
-                  real accuracy, ACPL, phase breakdowns, and blunder diagnostics.
+                  <Trans
+                    i18nKey="Insights.NoEvaluations"
+                    values={{ player: insights.player }}
+                    components={{ strong: <strong /> }}
+                  />
                 </Alert>
               )}
 
               <div className={classes.metrics}>
                 <div className={classes.metric}>
-                  <div className={classes.metricLabel}>Games &amp; score</div>
+                  <div className={classes.metricLabel}>{t("Insights.GamesAndScore")}</div>
                   <div className={classes.metricValue}>{insights.games.toLocaleString()}</div>
                   <div className={classes.metricSub}>
-                    {insights.wins}W · {insights.draws}D · {insights.losses}L ({insights.scorePct}%)
+                    {t("Insights.RecordLine", {
+                      wins: insights.wins,
+                      draws: insights.draws,
+                      losses: insights.losses,
+                      score: insights.scorePct,
+                    })}
                   </div>
                 </div>
                 <div className={classes.metric}>
-                  <div className={classes.metricLabel}>Overall accuracy</div>
+                  <div className={classes.metricLabel}>{t("Insights.OverallAccuracy")}</div>
                   <div
                     className={classes.metricValue}
                     style={{ color: accuracyInk(insights.avgAccuracy) }}
@@ -627,12 +715,11 @@ function DatabaseInsightsPanel() {
                     {insights.avgAccuracy !== null ? `${insights.avgAccuracy.toFixed(1)}%` : "—"}
                   </div>
                   <div className={classes.metricSub}>
-                    {insights.analyzedGames} analyzed game
-                    {insights.analyzedGames === 1 ? "" : "s"}
+                    {t("Insights.AnalyzedGames", { count: insights.analyzedGames })}
                   </div>
                 </div>
                 <div className={classes.metric}>
-                  <div className={classes.metricLabel}>White / Black accuracy</div>
+                  <div className={classes.metricLabel}>{t("Insights.ColorAccuracy")}</div>
                   <div
                     className={classes.metricValue}
                     style={{
@@ -652,43 +739,56 @@ function DatabaseInsightsPanel() {
                       : "—"}
                   </div>
                   <div className={classes.metricSub}>
-                    {insights.whiteGames}W · {insights.blackGames}B games
+                    {t("Insights.ColorGamesLine", {
+                      white: insights.whiteGames,
+                      black: insights.blackGames,
+                    })}
                   </div>
                 </div>
                 <div className={classes.metric}>
-                  <div className={classes.metricLabel}>Avg centipawn loss</div>
+                  <div className={classes.metricLabel}>{t("Insights.AvgCentipawnLoss")}</div>
                   <div className={classes.metricValue}>
                     {insights.avgAcpl !== null ? insights.avgAcpl.toFixed(1) : "—"}
                   </div>
                   <div className={classes.metricSub}>
-                    W: {insights.whiteAcpl !== null ? insights.whiteAcpl.toFixed(1) : "—"} · B:{" "}
-                    {insights.blackAcpl !== null ? insights.blackAcpl.toFixed(1) : "—"}
+                    {t("Insights.AcplByColor", {
+                      white: insights.whiteAcpl !== null ? insights.whiteAcpl.toFixed(1) : "—",
+                      black: insights.blackAcpl !== null ? insights.blackAcpl.toFixed(1) : "—",
+                    })}
                   </div>
                 </div>
                 <div className={classes.metric}>
-                  <div className={classes.metricLabel}>Performance</div>
+                  <div className={classes.metricLabel}>{t("Insights.Performance")}</div>
                   <div className={classes.metricValue}>{insights.performanceRating ?? "—"}</div>
                   <div className={classes.metricSub}>
-                    vs avg {insights.avgOpponentElo ?? "—"} · W {insights.whitePerformance ?? "—"} / B{" "}
-                    {insights.blackPerformance ?? "—"}
+                    {t("Insights.PerformanceLine", {
+                      elo: insights.avgOpponentElo ?? "—",
+                      white: insights.whitePerformance ?? "—",
+                      black: insights.blackPerformance ?? "—",
+                    })}
                   </div>
                 </div>
                 <div className={classes.metric}>
-                  <div className={classes.metricLabel}>Streaks</div>
+                  <div className={classes.metricLabel}>{t("Insights.Streaks")}</div>
                   <div className={classes.metricValue}>
-                    {insights.longestWinStreak}W / {insights.longestLossStreak}L
+                    {t("Insights.StreakWl", {
+                      wins: insights.longestWinStreak,
+                      losses: insights.longestLossStreak,
+                    })}
                   </div>
                   <div className={classes.metricSub}>
-                    current:{" "}
-                    {insights.currentStreak > 0
-                      ? `${insights.currentStreak}W`
-                      : insights.currentStreak < 0
-                        ? `${-insights.currentStreak}L`
-                        : "—"}
+                    {t("Insights.CurrentStreak", {
+                      value:
+                        insights.currentStreak > 0
+                          ? `${insights.currentStreak}W`
+                          : insights.currentStreak < 0
+                            ? `${-insights.currentStreak}L`
+                            : "—",
+                    })}
                   </div>
                 </div>
                 <div className={classes.metric}>
-                  <div className={classes.metricLabel}>Time per move</div>
+                  <div className={classes.metricLabel}>{t("Insights.TimePerMove")}</div>
                   <div className={classes.metricValue}>
                     {insights.timeManagement
                       ? `${insights.timeManagement.avgMoveSeconds.toFixed(1)}s`
@@ -696,21 +796,32 @@ function DatabaseInsightsPanel() {
                   </div>
                   <div className={classes.metricSub}>
                     {insights.timeManagement
-                      ? `left W ${insights.timeManagement.finalWhiteSec !== null ? formatClock(insights.timeManagement.finalWhiteSec) : "—"} · B ${insights.timeManagement.finalBlackSec !== null ? formatClock(insights.timeManagement.finalBlackSec) : "—"}`
-                      : "No clock data"}
+                      ? t("Insights.TimeLeftLine", {
+                          white:
+                            insights.timeManagement.finalWhiteSec !== null
+                              ? formatClock(insights.timeManagement.finalWhiteSec)
+                              : "—",
+                          black:
+                            insights.timeManagement.finalBlackSec !== null
+                              ? formatClock(insights.timeManagement.finalBlackSec)
+                              : "—",
+                        })
+                      : t("Insights.NoClockData")}
                   </div>
                 </div>
                 <div className={classes.metric}>
-                  <div className={classes.metricLabel}>Missed wins</div>
+                  <div className={classes.metricLabel}>{t("Insights.MissedWins")}</div>
                   <div className={classes.metricValue}>{insights.moveCounts.miss}</div>
-                  <div className={classes.metricSub}>winning positions thrown away</div>
+                  <div className={classes.metricSub}>{t("Insights.MissedWinsHint")}</div>
                 </div>
               </div>
 
               <div className={classes.section}>
                 <div className={classes.sectionHeader}>
-                  <span className={classes.sectionTitle}>Move quality distribution</span>
-                  <span className={classes.meta}>{totalTagged.toLocaleString()} tagged moves</span>
+                  <span className={classes.sectionTitle}>{t("Insights.MoveQualityDistribution")}</span>
+                  <span className={classes.meta}>
+                    {t("Insights.TaggedMoves", { count: totalTagged.toLocaleString() })}
+                  </span>
                 </div>
                 {totalTagged > 0 && (
                   <Progress.Root size={6} radius="xl">
@@ -747,8 +858,10 @@ function DatabaseInsightsPanel() {
               {insights.gameTrend.length >= 2 && (
                 <div className={classes.section}>
                   <div className={classes.sectionHeader}>
-                    <span className={classes.sectionTitle}>Accuracy trend</span>
-                    <span className={classes.meta}>{insights.gameTrend.length} analyzed games</span>
+                    <span className={classes.sectionTitle}>{t("Insights.AccuracyTrend")}</span>
+                    <span className={classes.meta}>
+                      {t("Insights.AnalyzedGames", { count: insights.gameTrend.length })}
+                    </span>
                   </div>
                   <div style={{ width: "100%", height: 180 }}>
                     <ResponsiveContainer width="100%" height="100%">
@@ -780,10 +893,19 @@ function DatabaseInsightsPanel() {
                             borderRadius: "var(--ui-radius-sm)",
                             fontSize: 12,
                           }}
-                          formatter={(val: unknown) => [`${Number(val).toFixed(1)}%`, "Accuracy"]}
+                          formatter={(val: unknown) => [
+                            `${Number(val).toFixed(1)}%`,
+                            t("Board.Analysis.Accuracy"),
+                          ]}
                           labelFormatter={(idx) => {
                             const row = insights.gameTrend[Number(idx) - 1];
-                            return row ? `#${idx} vs ${row.opponent} (${row.color})` : `#${idx}`;
+                            return row
+                              ? t("Insights.TrendPoint", {
+                                  index: idx,
+                                  opponent: row.opponent,
+                                  color: row.color,
+                                })
+                              : t("Insights.PointIndex", { index: idx });
                           }}
                         />
                         <Line
@@ -803,10 +925,10 @@ function DatabaseInsightsPanel() {
               {insights.ratingCurve.length >= 2 && (
                 <div className={classes.section}>
                   <div className={classes.sectionHeader}>
-                    <span className={classes.sectionTitle}>Rating performance</span>
+                    <span className={classes.sectionTitle}>{t("Insights.RatingPerformance")}</span>
                     <span className={classes.meta}>
                       {insights.estimatedRating !== null
-                        ? `estimated Elo ${insights.estimatedRating}`
+                        ? t("Insights.EstimatedElo", { rating: insights.estimatedRating })
                         : ""}
                     </span>
                   </div>
@@ -828,6 +950,7 @@ function DatabaseInsightsPanel() {
                           axisLine={false}
                         />
                         <YAxis
+                          domain={ratingDomain}
                           tick={{ fontSize: 11, fill: "var(--ui-ink-subtle)" }}
                           tickLine={false}
                           axisLine={false}
@@ -841,22 +964,37 @@ function DatabaseInsightsPanel() {
                           }}
                           labelFormatter={(idx) => {
                             const row = insights.ratingCurve[Number(idx) - 1];
-                            return row ? `#${idx} ${row.date}` : `#${idx}`;
+                            if (!row) return t("Insights.PointIndex", { index: idx });
+                            return row.accuracy === null
+                              ? t("Insights.RatingPoint", { index: idx, date: row.date })
+                              : t("Insights.RatingPointAccuracy", {
+                                  index: idx,
+                                  date: row.date,
+                                  accuracy: row.accuracy,
+                                });
                           }}
                         />
                         <Line
                           type="monotone"
                           dataKey="rollingPerformance"
-                          name="Rolling performance"
+                          name={t("Insights.RollingPerformance")}
                           stroke="var(--ui-accent)"
                           strokeWidth={1.75}
                           dot={false}
                           activeDot={{ r: 4 }}
-                        />
+                        >
+                          <ErrorBar
+                            dataKey="rollingPerfError"
+                            direction="y"
+                            width={3}
+                            stroke="var(--ui-accent)"
+                            strokeOpacity={0.45}
+                          />
+                        </Line>
                         <Line
                           type="monotone"
                           dataKey="opponentElo"
-                          name="Opponent Elo"
+                          name={t("Insights.OpponentElo")}
                           stroke="var(--ui-ink-subtle)"
                           strokeWidth={1.25}
                           strokeDasharray="4 3"
@@ -870,15 +1008,18 @@ function DatabaseInsightsPanel() {
 
               <div className={classes.section}>
                 <div className={classes.sectionHeader}>
-                  <span className={classes.sectionTitle}>Chart builder</span>
+                  <span className={classes.sectionTitle}>{t("Insights.ChartBuilder")}</span>
                   <span className={classes.meta}>{chartTitle}</span>
                 </div>
                 <Group gap="xs" mb="sm" wrap="wrap">
                   <Select
                     size="xs"
                     w={190}
-                    aria-label="Chart metric"
-                    data={INSIGHT_METRICS.map((item) => ({ value: item.key, label: item.label }))}
+                    aria-label={t("Insights.ChartMetric")}
+                    data={INSIGHT_METRICS.map((item) => ({
+                      value: item.key,
+                      label: t(INSIGHT_METRIC_KEYS[item.key]),
+                    }))}
                     value={chartMetric}
                     allowDeselect={false}
                     onChange={(value) => {
@@ -894,10 +1035,10 @@ function DatabaseInsightsPanel() {
                   <Select
                     size="xs"
                     w={190}
-                    aria-label="Chart dimension"
+                    aria-label={t("Insights.ChartDimension")}
                     data={INSIGHT_DIMENSIONS.map((item) => ({
                       value: item.key,
-                      label: item.label,
+                      label: t(INSIGHT_DIMENSION_KEYS[item.key]),
                       disabled:
                         item.key === "phase" &&
                         (!chartMetricInfo.supportsPhase || chartAggregation === "games"),
@@ -909,10 +1050,10 @@ function DatabaseInsightsPanel() {
                   <Select
                     size="xs"
                     w={130}
-                    aria-label="Chart aggregation"
+                    aria-label={t("Insights.ChartAggregation")}
                     data={INSIGHT_AGGREGATIONS.map((item) => ({
                       value: item.key,
-                      label: item.label,
+                      label: t(INSIGHT_AGGREGATION_KEYS[item.key]),
                     }))}
                     value={chartAggregation}
                     allowDeselect={false}
@@ -928,7 +1069,7 @@ function DatabaseInsightsPanel() {
                 </Group>
                 {chartData.length === 0 ? (
                   <Text size="xs" c="dimmed">
-                    No analyzed games for this metric and dimension yet.
+                    {t("Insights.NoChartData")}
                   </Text>
                 ) : chartIsOrdered ? (
                   <div style={{ width: "100%", height: 220 }}>
@@ -945,6 +1086,9 @@ function DatabaseInsightsPanel() {
                         <XAxis
                           dataKey="label"
                           interval={0}
+                          tickFormatter={(value) =>
+                            t(INSIGHT_CHART_LABEL_KEYS[String(value)] ?? String(value))
+                          }
                           tick={{ fontSize: 11, fill: "var(--ui-ink-subtle)" }}
                           tickLine={false}
                           axisLine={false}
@@ -964,7 +1108,7 @@ function DatabaseInsightsPanel() {
                           }}
                           formatter={(value: unknown) => [
                             chartFormat(Number(value)),
-                            chartMetricInfo.label,
+                            chartMetricLabel,
                           ]}
                         />
                         <Line
@@ -1003,7 +1147,9 @@ function DatabaseInsightsPanel() {
                           type="category"
                           dataKey="label"
                           width={140}
-                          tickFormatter={(value) => truncate(String(value))}
+                          tickFormatter={(value) =>
+                            truncate(t(INSIGHT_CHART_LABEL_KEYS[String(value)] ?? String(value)))
+                          }
                           tick={{ fontSize: 11, fill: "var(--ui-ink-subtle)" }}
                           tickLine={false}
                           axisLine={false}
@@ -1015,9 +1161,16 @@ function DatabaseInsightsPanel() {
                             borderRadius: "var(--ui-radius-sm)",
                             fontSize: 12,
                           }}
-                          formatter={(value: unknown, _name: unknown, item: { payload?: { games?: number } }) => [
-                            `${chartFormat(Number(value))} · ${item?.payload?.games ?? 0} games`,
-                            chartMetricInfo.label,
+                          formatter={(
+                            value: unknown,
+                            _name: unknown,
+                            item: { payload?: { games?: number } },
+                          ) => [
+                            t("Insights.BarTooltip", {
+                              value: chartFormat(Number(value)),
+                              count: item?.payload?.games ?? 0,
+                            }),
+                            chartMetricLabel,
                           ]}
                         />
                         <Bar
@@ -1035,8 +1188,8 @@ function DatabaseInsightsPanel() {
               {insights.trends.length > 0 && (
                 <div className={classes.section}>
                   <div className={classes.sectionHeader}>
-                    <span className={classes.sectionTitle}>Trends</span>
-                    <span className={classes.meta}>least squares over your games</span>
+                    <span className={classes.sectionTitle}>{t("Insights.Trends")}</span>
+                    <span className={classes.meta}>{t("Insights.TrendsMeta")}</span>
                   </div>
                   <Table
                     highlightOnHover
@@ -1046,17 +1199,17 @@ function DatabaseInsightsPanel() {
                   >
                     <Table.Thead>
                       <Table.Tr>
-                        <Table.Th>Measure</Table.Th>
-                        <Table.Th>Slope</Table.Th>
+                        <Table.Th>{t("Insights.Measure")}</Table.Th>
+                        <Table.Th>{t("Insights.Slope")}</Table.Th>
                         <Table.Th>R²</Table.Th>
                         <Table.Th>t</Table.Th>
-                        <Table.Th>Games</Table.Th>
+                        <Table.Th>{t("Common.Games")}</Table.Th>
                       </Table.Tr>
                     </Table.Thead>
                     <Table.Tbody>
                       {insights.trends.map((trend) => (
                         <Table.Tr key={trend.label}>
-                          <Table.Td>{trend.label}</Table.Td>
+                          <Table.Td>{t(TREND_LABEL_KEYS[trend.label] ?? trend.label)}</Table.Td>
                           <Table.Td>
                             <Text size="xs" ff="monospace" fw={600}>
                               {trend.slope > 0 ? "+" : ""}
@@ -1077,9 +1230,11 @@ function DatabaseInsightsPanel() {
                 {insights.pieceErrors.length > 0 && (
                   <div className={classes.section}>
                     <div className={classes.sectionHeader}>
-                      <span className={classes.sectionTitle}>Errors by piece</span>
+                      <span className={classes.sectionTitle}>{t("Insights.ErrorsByPiece")}</span>
                       <span className={classes.meta}>
-                        {insights.pieceErrors.reduce((sum, piece) => sum + piece.moves, 0)} moves
+                        {t("Insights.MovesCount", {
+                          count: insights.pieceErrors.reduce((sum, piece) => sum + piece.moves, 0),
+                        })}
                       </span>
                     </div>
                     <Table
@@ -1090,18 +1245,20 @@ function DatabaseInsightsPanel() {
                     >
                       <Table.Thead>
                         <Table.Tr>
-                          <Table.Th>Piece</Table.Th>
-                          <Table.Th>Moves</Table.Th>
+                          <Table.Th>{t("Insights.Piece")}</Table.Th>
+                          <Table.Th>{t("Insights.Moves")}</Table.Th>
                           <Table.Th>?!</Table.Th>
                           <Table.Th>?</Table.Th>
                           <Table.Th>??</Table.Th>
-                          <Table.Th>Avg loss</Table.Th>
+                          <Table.Th>{t("Insights.AvgLoss")}</Table.Th>
                         </Table.Tr>
                       </Table.Thead>
                       <Table.Tbody>
                         {insights.pieceErrors.map((piece) => (
                           <Table.Tr key={piece.role}>
-                            <Table.Td style={{ textTransform: "capitalize" }}>{piece.role}</Table.Td>
+                            <Table.Td>
+                              {t(PIECE_ROLE_KEYS[piece.role] ?? piece.role)}
+                            </Table.Td>
                             <Table.Td>{piece.moves}</Table.Td>
                             <Table.Td>{piece.inaccuracies}</Table.Td>
                             <Table.Td>{piece.mistakes}</Table.Td>
@@ -1117,8 +1274,8 @@ function DatabaseInsightsPanel() {
                 {insights.timePressure.length > 0 && (
                   <div className={classes.section}>
                     <div className={classes.sectionHeader}>
-                      <span className={classes.sectionTitle}>Time pressure</span>
-                      <span className={classes.meta}>by your own clock</span>
+                      <span className={classes.sectionTitle}>{t("Insights.TimePressure")}</span>
+                      <span className={classes.meta}>{t("Insights.TimePressureMeta")}</span>
                     </div>
                     <Table
                       highlightOnHover
@@ -1128,19 +1285,19 @@ function DatabaseInsightsPanel() {
                     >
                       <Table.Thead>
                         <Table.Tr>
-                          <Table.Th>Clock</Table.Th>
-                          <Table.Th>Moves</Table.Th>
-                          <Table.Th>Avg loss</Table.Th>
-                          <Table.Th>Error rate</Table.Th>
+                          <Table.Th>{t("Insights.Clock")}</Table.Th>
+                          <Table.Th>{t("Insights.Moves")}</Table.Th>
+                          <Table.Th>{t("Insights.AvgLoss")}</Table.Th>
+                          <Table.Th>{t("Insights.ErrorRate")}</Table.Th>
                         </Table.Tr>
                       </Table.Thead>
                       <Table.Tbody>
                         {insights.timePressure.map((bucket) => (
                           <Table.Tr key={bucket.bucket}>
                             <Table.Td>
-                              {bucket.bucket.replace(" quartile", "")}
+                              {t(CLOCK_BUCKET_KEYS[bucket.bucket] ?? bucket.bucket)}
                               <div className={classes.meta}>
-                                up to {formatClock(bucket.maxClockSec)}
+                                {t("Insights.UpToClock", { clock: formatClock(bucket.maxClockSec) })}
                               </div>
                             </Table.Td>
                             <Table.Td>{bucket.moves}</Table.Td>
@@ -1157,8 +1314,8 @@ function DatabaseInsightsPanel() {
               {insights.squareErrors.length > 0 && (
                 <div className={classes.section}>
                   <div className={classes.sectionHeader}>
-                    <span className={classes.sectionTitle}>Error heatmap</span>
-                    <span className={classes.meta}>average loss by destination square</span>
+                    <span className={classes.sectionTitle}>{t("Insights.ErrorHeatmap")}</span>
+                    <span className={classes.meta}>{t("Insights.HeatmapMeta")}</span>
                   </div>
                   <div className={classes.heatmap}>
                     {heatSquares.map((square) => {
@@ -1171,7 +1328,12 @@ function DatabaseInsightsPanel() {
                           data-empty={!stat || undefined}
                           title={
                             stat
-                              ? `${square}: ${stat.avgLossCp} avg loss · ${stat.errors} errors in ${stat.moves} moves`
+                              ? t("Insights.SquareTooltip", {
+                                  square,
+                                  loss: stat.avgLossCp,
+                                  errors: stat.errors,
+                                  moves: stat.moves,
+                                })
                               : square
                           }
                         >
@@ -1192,8 +1354,8 @@ function DatabaseInsightsPanel() {
               {insights.moveTimeline.length > 0 && (
                 <div className={classes.section}>
                   <div className={classes.sectionHeader}>
-                    <span className={classes.sectionTitle}>Error timeline</span>
-                    <span className={classes.meta}>average loss by move range</span>
+                    <span className={classes.sectionTitle}>{t("Insights.ErrorTimeline")}</span>
+                    <span className={classes.meta}>{t("Insights.TimelineMeta")}</span>
                   </div>
                   <div style={{ width: "100%", height: 200 }}>
                     <ResponsiveContainer width="100%" height="100%">
@@ -1224,9 +1386,16 @@ function DatabaseInsightsPanel() {
                             borderRadius: "var(--ui-radius-sm)",
                             fontSize: 12,
                           }}
-                          formatter={(value: unknown, _name: unknown, item: { payload?: { errorRate?: number } }) => [
-                            `${Number(value).toFixed(1)} cp · ${item?.payload?.errorRate ?? 0}% errors`,
-                            "Average loss",
+                          formatter={(
+                            value: unknown,
+                            _name: unknown,
+                            item: { payload?: { errorRate?: number } },
+                          ) => [
+                            t("Insights.TimelineTooltip", {
+                              loss: Number(value).toFixed(1),
+                              rate: item?.payload?.errorRate ?? 0,
+                            }),
+                            t("Insights.AverageLoss"),
                           ]}
                         />
                         <Line
@@ -1245,28 +1414,44 @@ function DatabaseInsightsPanel() {
 
               <div className={classes.section}>
                 <div className={classes.sectionHeader}>
-                  <span className={classes.sectionTitle}>Phase accuracy</span>
+                  <span className={classes.sectionTitle}>{t("Insights.PhaseAccuracy")}</span>
                 </div>
                 <Stack gap="sm">
-                  <PhaseBar label="Opening" sublabel="Moves 1–12" phase={insights.phases.opening} />
                   <PhaseBar
-                    label="Middlegame"
-                    sublabel="Moves 13–30"
+                    label={t("Insights.Opening")}
+                    sublabel={t("Insights.Moves1to12")}
+                    phase={insights.phases.opening}
+                  />
+                  <PhaseBar
+                    label={t("Board.Analysis.Middlegame")}
+                    sublabel={t("Insights.Moves13to30")}
                     phase={insights.phases.middlegame}
                   />
-                  <PhaseBar label="Endgame" sublabel="Moves 31+" phase={insights.phases.endgame} />
+                  <PhaseBar
+                    label={t("Board.Analysis.Endgame")}
+                    sublabel={t("Insights.Moves31plus")}
+                    phase={insights.phases.endgame}
+                  />
                 </Stack>
               </div>
 
               <SimpleGrid cols={{ base: 1, md: 2 }} spacing="sm">
                 <div className={classes.section}>
                   <div className={classes.sectionHeader}>
-                    <span className={classes.sectionTitle}>Results by color</span>
+                    <span className={classes.sectionTitle}>{t("Insights.ResultsByColor")}</span>
                   </div>
                   <Stack gap="sm">
                     {[
-                      { label: "White", record: insights.whiteRecord, games: insights.whiteGames },
-                      { label: "Black", record: insights.blackRecord, games: insights.blackGames },
+                      {
+                        label: t("Databases.Side.White"),
+                        record: insights.whiteRecord,
+                        games: insights.whiteGames,
+                      },
+                      {
+                        label: t("Databases.Side.Black"),
+                        record: insights.blackRecord,
+                        games: insights.blackGames,
+                      },
                     ].map(({ label, record, games }) => {
                       const score = scorePctOf(record);
                       const decided = record.wins + record.draws + record.losses;
@@ -1278,8 +1463,13 @@ function DatabaseInsightsPanel() {
                               {label}
                             </Text>
                             <Text size="xs" ff="monospace" c="dimmed">
-                              {record.wins}W · {record.draws}D · {record.losses}L · {score}% ·{" "}
-                              {games}g
+                              {t("Insights.ColorRecordLine", {
+                                wins: record.wins,
+                                draws: record.draws,
+                                losses: record.losses,
+                                score,
+                                games,
+                              })}
                             </Text>
                           </div>
                           <Progress.Root size={6} radius="xl">
@@ -1294,28 +1484,35 @@ function DatabaseInsightsPanel() {
                 </div>
                 <div className={classes.section}>
                   <div className={classes.sectionHeader}>
-                    <span className={classes.sectionTitle}>Game endings</span>
+                    <span className={classes.sectionTitle}>{t("Insights.GameEndings")}</span>
                     <span className={classes.meta}>
-                      {insights.terminations.reduce((sum, t) => sum + t.count, 0)} games
+                      {t("Insights.GamesCount", {
+                        count: insights.terminations.reduce((sum, t) => sum + t.count, 0),
+                      })}
                     </span>
                   </div>
                   {insights.terminations.length === 0 ? (
                     <Text size="xs" c="dimmed">
-                      No termination data in these games.
+                      {t("Insights.NoTerminationData")}
                     </Text>
                   ) : (
                     <Stack gap={8}>
-                      {insights.terminations.map((t) => {
+                      {insights.terminations.map((term) => {
                         const total = insights.terminations.reduce((sum, x) => sum + x.count, 0);
                         return (
-                          <div key={t.key} className={classes.phaseRow}>
+                          <div key={term.key} className={classes.phaseRow}>
                             <div className={classes.phaseHeader}>
-                              <Text size="sm">{t.key}</Text>
+                              <Text size="sm">{t(TERMINATION_KEYS[term.key] ?? term.key)}</Text>
                               <Text size="xs" ff="monospace" c="dimmed">
-                                {t.count} · {Math.round((t.count / total) * 100)}%
+                                {term.count} · {Math.round((term.count / total) * 100)}%
                               </Text>
                             </div>
-                            <Progress value={(t.count / total) * 100} color="blue" size={6} radius="xl" />
+                            <Progress
+                              value={(term.count / total) * 100}
+                              color="blue"
+                              size={6}
+                              radius="xl"
+                            />
                           </div>
                         );
                       })}
@@ -1327,11 +1524,11 @@ function DatabaseInsightsPanel() {
               <SimpleGrid cols={{ base: 1, md: 2 }} spacing="sm">
                 <div className={classes.section}>
                   <div className={classes.sectionHeader}>
-                    <span className={classes.sectionTitle}>Results by time control</span>
+                    <span className={classes.sectionTitle}>{t("Insights.ResultsByTimeControl")}</span>
                   </div>
                   {insights.speedRecords.length === 0 ? (
                     <Text size="xs" c="dimmed">
-                      No time control data in these games.
+                      {t("Insights.NoTimeControlData")}
                     </Text>
                   ) : (
                     <Stack gap="sm">
@@ -1341,8 +1538,8 @@ function DatabaseInsightsPanel() {
                         return (
                           <div key={speed} className={classes.phaseRow}>
                             <div className={classes.phaseHeader}>
-                              <Text size="sm" fw={500} tt="capitalize">
-                                {speed}
+                              <Text size="sm" fw={500}>
+                                {t(GAME_SPEED_KEYS[speed])}
                               </Text>
                               <Text size="xs" ff="monospace" c="dimmed">
                                 {record.wins}W · {record.draws}D · {record.losses}L ·{" "}
@@ -1362,12 +1559,14 @@ function DatabaseInsightsPanel() {
                 </div>
                 <div className={classes.section}>
                   <div className={classes.sectionHeader}>
-                    <span className={classes.sectionTitle}>First moves</span>
-                    <span className={classes.meta}>{insights.firstMoves.length} distinct</span>
+                    <span className={classes.sectionTitle}>{t("Board.Analysis.FirstMoves")}</span>
+                    <span className={classes.meta}>
+                      {t("Insights.DistinctCount", { count: insights.firstMoves.length })}
+                    </span>
                   </div>
                   {insights.firstMoves.length === 0 ? (
                     <Text size="xs" c="dimmed">
-                      No moves recorded in these games.
+                      {t("Insights.NoMovesRecorded")}
                     </Text>
                   ) : (
                     <Stack gap={6}>
@@ -1381,7 +1580,7 @@ function DatabaseInsightsPanel() {
                               {entry.scorePct.toFixed(0)}%
                             </Text>
                             <Text size="xs" c="dimmed" ff="monospace">
-                              {entry.games}g
+                              {t("Insights.GamesShort", { count: entry.games })}
                             </Text>
                           </Group>
                         </Group>
@@ -1394,16 +1593,16 @@ function DatabaseInsightsPanel() {
               <SimpleGrid cols={{ base: 1, md: 2 }} spacing="sm">
                 <div className={classes.section}>
                   <div className={classes.sectionHeader}>
-                    <span className={classes.sectionTitle}>Move patterns</span>
+                    <span className={classes.sectionTitle}>{t("Insights.MovePatterns")}</span>
                   </div>
                   <Stack gap={6}>
                     {(
                       [
-                        ["Captures", insights.movePatterns.captures],
-                        ["Checks", insights.movePatterns.checks],
-                        ["Checkmates", insights.movePatterns.mates],
-                        ["Castles", insights.movePatterns.castles],
-                        ["Promotions", insights.movePatterns.promotions],
+                        [t("Insights.Captures"), insights.movePatterns.captures],
+                        [t("Insights.Checks"), insights.movePatterns.checks],
+                        [t("Insights.Checkmates"), insights.movePatterns.mates],
+                        [t("Insights.Castles"), insights.movePatterns.castles],
+                        [t("Insights.Promotions"), insights.movePatterns.promotions],
                       ] as [string, number][]
                     ).map(([label, value]) => (
                       <Group key={label} justify="space-between" wrap="nowrap">
@@ -1417,27 +1616,30 @@ function DatabaseInsightsPanel() {
                 </div>
                 <div className={classes.section}>
                   <div className={classes.sectionHeader}>
-                    <span className={classes.sectionTitle}>Game length</span>
+                    <span className={classes.sectionTitle}>{t("Insights.GameLength")}</span>
                   </div>
                   {insights.gameLength === null ? (
                     <Text size="xs" c="dimmed">
-                      No game length data.
+                      {t("Insights.NoGameLengthData")}
                     </Text>
                   ) : (
                     <Stack gap={6}>
                       {(
                         [
-                          ["Average game", `${insights.gameLength.avgPlies} plies`],
                           [
-                            "Average win",
+                            t("Insights.AverageGame"),
+                            t("Insights.Plies", { count: insights.gameLength.avgPlies }),
+                          ],
+                          [
+                            t("Insights.AverageWin"),
                             insights.gameLength.avgWinPlies !== null
-                              ? `${insights.gameLength.avgWinPlies} plies`
+                              ? t("Insights.Plies", { count: insights.gameLength.avgWinPlies })
                               : "—",
                           ],
                           [
-                            "Average loss",
+                            t("Insights.AverageLostGame"),
                             insights.gameLength.avgLossPlies !== null
-                              ? `${insights.gameLength.avgLossPlies} plies`
+                              ? t("Insights.Plies", { count: insights.gameLength.avgLossPlies })
                               : "—",
                           ],
                         ] as [string, string][]
@@ -1457,11 +1659,11 @@ function DatabaseInsightsPanel() {
               <SimpleGrid cols={{ base: 1, md: 2 }} spacing="sm">
                 <div className={classes.section}>
                   <div className={classes.sectionHeader}>
-                    <span className={classes.sectionTitle}>Strengths</span>
+                    <span className={classes.sectionTitle}>{t("Insights.Strengths")}</span>
                   </div>
                   {insights.strengths.length === 0 ? (
                     <Text size="xs" c="dimmed">
-                      Analyze more games to surface clear strengths.
+                      {t("Insights.NoStrengths")}
                     </Text>
                   ) : (
                     <ul className={classes.list}>
@@ -1473,11 +1675,11 @@ function DatabaseInsightsPanel() {
                 </div>
                 <div className={classes.section}>
                   <div className={classes.sectionHeader}>
-                    <span className={classes.sectionTitle}>Weaknesses</span>
+                    <span className={classes.sectionTitle}>{t("Insights.Weaknesses")}</span>
                   </div>
                   {insights.weaknesses.length === 0 ? (
                     <Text size="xs" c="dimmed">
-                      No major weaknesses flagged from the current scope.
+                      {t("Insights.NoWeaknesses")}
                     </Text>
                   ) : (
                     <ul className={classes.list}>
@@ -1490,15 +1692,20 @@ function DatabaseInsightsPanel() {
               </SimpleGrid>
 
               <SimpleGrid cols={{ base: 1, md: 2 }} spacing="sm">
-                <OpeningList title="Best openings" openings={insights.bestOpenings} />
-                <OpeningList title="Openings to review" openings={insights.worstOpenings} />
+                <OpeningList title={t("Insights.BestOpenings")} openings={insights.bestOpenings} />
+                <OpeningList
+                  title={t("Insights.OpeningsToReview")}
+                  openings={insights.worstOpenings}
+                />
               </SimpleGrid>
 
               {insights.openings.length > 0 && (
                 <div className={classes.section}>
                   <div className={classes.sectionHeader}>
-                    <span className={classes.sectionTitle}>Opening performance</span>
-                    <span className={classes.meta}>{insights.openings.length} openings</span>
+                    <span className={classes.sectionTitle}>{t("Insights.OpeningPerformance")}</span>
+                    <span className={classes.meta}>
+                      {t("Insights.OpeningsCount", { count: insights.openings.length })}
+                    </span>
                   </div>
                   <Table
                     highlightOnHover
@@ -1508,11 +1715,11 @@ function DatabaseInsightsPanel() {
                   >
                     <Table.Thead>
                       <Table.Tr>
-                        <Table.Th>Opening</Table.Th>
-                        <Table.Th>Games</Table.Th>
-                        <Table.Th>W / D / L</Table.Th>
-                        <Table.Th>Score</Table.Th>
-                        <Table.Th>Avg accuracy</Table.Th>
+                        <Table.Th>{t("Insights.Opening")}</Table.Th>
+                        <Table.Th>{t("Common.Games")}</Table.Th>
+                        <Table.Th>{t("Insights.Wdl")}</Table.Th>
+                        <Table.Th>{t("Insights.Score")}</Table.Th>
+                        <Table.Th>{t("Insights.AvgAccuracy")}</Table.Th>
                       </Table.Tr>
                     </Table.Thead>
                     <Table.Tbody>
@@ -1544,8 +1751,10 @@ function DatabaseInsightsPanel() {
               {insights.transpositions.length > 0 && (
                 <div className={classes.section}>
                   <div className={classes.sectionHeader}>
-                    <span className={classes.sectionTitle}>Transposition clusters</span>
-                    <span className={classes.meta}>same position after 8 plies</span>
+                    <span className={classes.sectionTitle}>
+                      {t("Insights.TranspositionClusters")}
+                    </span>
+                    <span className={classes.meta}>{t("Insights.TranspositionMeta")}</span>
                   </div>
                   <Table
                     highlightOnHover
@@ -1555,9 +1764,9 @@ function DatabaseInsightsPanel() {
                   >
                     <Table.Thead>
                       <Table.Tr>
-                        <Table.Th>Openings sharing a position</Table.Th>
-                        <Table.Th>Games</Table.Th>
-                        <Table.Th>Score</Table.Th>
+                        <Table.Th>{t("Insights.OpeningsSharingPosition")}</Table.Th>
+                        <Table.Th>{t("Common.Games")}</Table.Th>
+                        <Table.Th>{t("Insights.Score")}</Table.Th>
                       </Table.Tr>
                     </Table.Thead>
                     <Table.Tbody>

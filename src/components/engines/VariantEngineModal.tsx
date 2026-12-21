@@ -1,12 +1,13 @@
 import { Button, Group, Modal, Paper, Stack, Text } from "@mantine/core";
 import { IconAlertTriangle, IconCpu, IconDownload } from "@tabler/icons-react";
 import { useNavigate } from "@tanstack/react-router";
+import { Trans, useTranslation } from "react-i18next";
 import type { Engine } from "@/utils/engines";
 
 export function VariantEngineModal({
   opened,
   onClose,
-  variantLabel = "Giveaway Chess (Antichess)",
+  variantLabel,
   rejectedEngineName,
   compatibleEngines,
   onSelectEngine,
@@ -18,7 +19,9 @@ export function VariantEngineModal({
   compatibleEngines: Engine[];
   onSelectEngine: (engine: Engine) => void;
 }) {
+  const { t } = useTranslation();
   const navigate = useNavigate();
+  const variantName = variantLabel ?? t("VariantEngine.DefaultVariant");
 
   return (
     <Modal
@@ -31,22 +34,24 @@ export function VariantEngineModal({
         <Group gap="xs">
           <IconAlertTriangle size={16} color="var(--mantine-color-orange-6)" />
           <Text fw={600} size="sm">
-            Engine does not support {variantLabel}
+            {t("VariantEngine.UnsupportedTitle", { variant: variantName })}
           </Text>
         </Group>
       }
     >
       <Stack gap="sm">
         <Text size="xs" c="dimmed" lh={1.5}>
-          <b>{rejectedEngineName}</b> only supports standard chess and Chess960. Only variant
-          engines such as <b>Fairy-Stockfish</b> support {variantLabel}. Please choose from the
-          compatible engines below.
+          <Trans
+            i18nKey="VariantEngine.UnsupportedDescription"
+            values={{ engine: rejectedEngineName, variant: variantName }}
+            components={{ b: <b /> }}
+          />
         </Text>
 
         {compatibleEngines.length > 0 ? (
           <Stack gap="xs">
             <Text size="xs" fw={600}>
-              Compatible installed engines
+              {t("VariantEngine.CompatibleEngines")}
             </Text>
             {compatibleEngines.map((engine) => (
               <Paper key={engine.id} withBorder p="xs" radius="xs">
@@ -64,7 +69,7 @@ export function VariantEngineModal({
                       onClose();
                     }}
                   >
-                    Use
+                    {t("VariantEngine.Use")}
                   </Button>
                 </Group>
               </Paper>
@@ -78,16 +83,18 @@ export function VariantEngineModal({
             style={{ background: "var(--ui-surface-subtle)" }}
           >
             <Text size="xs" c="dimmed" lh={1.45}>
-              No compatible variant engine is installed yet. Install <b>Fairy-Stockfish</b> from
-              the Engines page (Download tab) to analyze and play {variantLabel} with a full UCI
-              engine.
+              <Trans
+                i18nKey="VariantEngine.NoneInstalled"
+                values={{ variant: variantName }}
+                components={{ b: <b /> }}
+              />
             </Text>
           </Paper>
         )}
 
         <Group justify="flex-end" gap="xs" pt={4}>
           <Button variant="default" size="xs" radius="xs" onClick={onClose}>
-            Cancel
+            {t("Common.Cancel")}
           </Button>
           <Button
             size="xs"
@@ -98,7 +105,7 @@ export function VariantEngineModal({
               void navigate({ to: "/engines" });
             }}
           >
-            Download Fairy-Stockfish
+            {t("VariantEngine.DownloadFairyStockfish")}
           </Button>
         </Group>
       </Stack>

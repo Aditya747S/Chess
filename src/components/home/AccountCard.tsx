@@ -9,6 +9,7 @@ import {
   Text,
   Tooltip,
 } from "@mantine/core";
+import { notifications } from "@mantine/notifications";
 import {
   IconArrowDownRight,
   IconArrowRight,
@@ -31,9 +32,11 @@ import { databaseConversionStateAtom } from "@/state/atoms";
 import { downloadChessCom } from "@/utils/chess.com/api";
 import { getDatabases, query_games } from "@/utils/db";
 import { getDatabasesDir } from "@/utils/directories";
+import type { DownloadOptions } from "@/utils/downloadOptions";
 import { capitalize } from "@/utils/format";
 import { downloadLichess } from "@/utils/lichess/api";
 import { unwrap } from "@/utils/unwrap";
+import { DownloadGamesModal } from "./DownloadGamesModal";
 import LichessLogo from "./LichessLogo";
 
 interface AccountCardProps {
@@ -99,6 +102,8 @@ export function AccountCard({
   });
   const [loading, setLoading] = useState(false);
   const [progress, setProgress] = useState<number | null>(null);
+  const [downloadOpen, setDownloadOpen] = useState(false);
+  const [downloadSince, setDownloadSince] = useState<number | null>(null);
   const [, setConversionState] = useAtom(databaseConversionStateAtom);
 
   async function convert(filepath: string, timestamp: number | null) {
@@ -158,6 +163,44 @@ export function AccountCard({
   const percentage =
     effectiveTotal === 0 ? "0.00" : ((downloadedGames / effectiveTotal) * 100).toFixed(2);
 
+  async function handleDownload(options: DownloadOptions) {
+    setLoading(true);
+    try {
+      if (type === "lichess") {
+        await downloadLichess(title, options, total - downloadedGames, setProgress, token);
+      } else {
+        await downloadChessCom(title, options);
+      }
+      const p = await resolve(await getDatabasesDir(), `${title}_${type}.pgn`);
+      try {
+        await convert(p, options.since);
+        const dbPath = p.replace(".pgn", ".duckdb");
+        await commands.deleteEmptyGames(dbPath);
+      } catch (e) {
+        console.error(e);
+      } finally {
+        setConversionState((prev) => ({
+          ...prev,
+          inProgress: false,
+          totalGames: 0,
+          elapsedSeconds: 0,
+          targetDatabasePath: null,
+          targetDatabaseTitle: null,
+          sourceFileName: null,
+        }));
+      }
+    } catch (e) {
+      console.error(e);
+      notifications.show({
+        title: t("Common.Error"),
+        message: e instanceof Error ? e.message : String(e),
+        color: "red",
+      });
+    } finally {
+      setLoading(false);
+    }
+  }
+
   async function getLastGameDate({ database }: { database: DatabaseInfo }) {
     const games = await query_games(database.file, {
       options: {
@@ -211,43 +254,11 @@ export function AccountCard({
                 loading={loading}
                 disabled={loading}
                 onClick={async () => {
-                  setLoading(true);
-                  try {
-                    const lastGameDate = database
-                      ? await getLastGameDate({ database })
-                      : null;
-                    if (type === "lichess") {
-                      await downloadLichess(
-                        title,
-                        lastGameDate,
-                        total - downloadedGames,
-                        setProgress,
-                        token,
-                      );
-                    } else {
-                      await downloadChessCom(title, lastGameDate);
-                    }
-                    const p = await resolve(await getDatabasesDir(), `${title}_${type}.pgn`);
-                    try {
-                      await convert(p, lastGameDate);
-                      const dbPath = p.replace(".pgn", ".duckdb");
-                      await commands.deleteEmptyGames(dbPath);
-                    } catch (e) {
-                      console.error(e);
-                    } finally {
-                      setConversionState((prev) => ({
-                        ...prev,
-                        inProgress: false,
-                        totalGames: 0,
-                        elapsedSeconds: 0,
-                        targetDatabasePath: null,
-                        targetDatabaseTitle: null,
-                        sourceFileName: null,
-                      }));
-                    }
-                  } finally {
-                    setLoading(false);
-                  }
+                  const lastGameDate = database
+                    ? await getLastGameDate({ database })
+                    : null;
+                  setDownloadSince(lastGameDate);
+                  setDownloadOpen(true);
                 }}
               >
                 <IconDownload size="1rem" />
@@ -299,6 +310,12 @@ export function AccountCard({
           </Group>
         </Stack>
       </Card.Section>
+      <DownloadGamesModal
+        opened={downloadOpen}
+        onClose={() => setDownloadOpen(false)}
+        onDownload={handleDownload}
+        initialSince={downloadSince}
+      />
     </Card>
   );
 }

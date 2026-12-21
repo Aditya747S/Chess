@@ -19,6 +19,7 @@ import { notifications } from "@mantine/notifications";
 import { IconAlertCircle, IconCopy, IconPlayerPlay, IconPlayerStop } from "@tabler/icons-react";
 import { useAtomValue } from "jotai";
 import { useEffect, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { commands, type DeepAnalysisNode, type DeepAnalysisOptions } from "@/bindings";
 import { useProgress } from "@/hooks/useProgress";
 import { variantInfo, rulesFromVariant } from "@/utils/variants";
@@ -49,6 +50,7 @@ export default function DeepAnalysisModal({
   moves,
   variant,
 }: Props & { variant?: string | null }) {
+  const { t } = useTranslation();
   const engines = useAtomValue(enginesAtom) ?? [];
   const localEngines = useMemo(() => engines.filter((e) => e.type === "local"), [engines]);
   const [selected, setSelected] = useState<string[]>([]);
@@ -187,9 +189,11 @@ export default function DeepAnalysisModal({
   const copyResults = async () => {
     const text = results
       .map((r) => {
-        const header = `=== ${r.engine}${r.truncated ? " (node limit reached)" : ""} ===`;
+        const header = `=== ${r.engine}${
+          r.truncated ? ` (${t("DeepAnalysis.NodeLimitReached")})` : ""
+        } ===`;
         const lines = r.nodes.map((node) => {
-          const prefix = node.path.length ? node.path.join(" ") : "Root";
+          const prefix = node.path.length ? node.path.join(" ") : t("DeepAnalysis.Root");
           const score = node.best[0] ? formatScore(node.best[0].score.value) : "—";
           const depth = node.best[0]?.depth ?? 0;
           const pvs = node.best
@@ -203,8 +207,8 @@ export default function DeepAnalysisModal({
       .join("\n\n");
     await navigator.clipboard.writeText(text);
     notifications.show({
-      title: "Copied",
-      message: "Deep analysis tree copied to clipboard.",
+      title: t("Common.Copied"),
+      message: t("DeepAnalysis.CopiedToClipboard"),
       color: "teal",
     });
   };
@@ -218,14 +222,14 @@ export default function DeepAnalysisModal({
       }}
       title={
         <Group gap="xs">
-          <Text fw={700}>Deep Analysis</Text>
+          <Text fw={700}>{t("DeepAnalysis.Title")}</Text>
           {variantInfo(variant).key !== "standard" && (
             <Badge size="xs" variant="light" color="blue">
               {variantLabel}
             </Badge>
           )}
           <Badge size="xs" variant="light">
-            ~{estimatedPositions.toLocaleString()} max tree nodes
+            {t("DeepAnalysis.MaxTreeNodes", { count: estimatedPositions.toLocaleString() })}
           </Badge>
         </Group>
       }
@@ -234,20 +238,20 @@ export default function DeepAnalysisModal({
     >
       <Stack gap="sm">
         <Radio.Group
-          label="Search limit"
+          label={t("DeepAnalysis.SearchLimit")}
           value={options.searchMode}
           onChange={(v) => update("searchMode", v)}
         >
           <Group mt={6}>
-            <Radio value="totalTime" label="Total time" />
-            <Radio value="time" label="Time per position" />
-            <Radio value="depth" label="Depth" />
+            <Radio value="totalTime" label={t("DeepAnalysis.TotalTime")} />
+            <Radio value="time" label={t("DeepAnalysis.TimePerPosition")} />
+            <Radio value="depth" label={t("DeepAnalysis.Depth")} />
           </Group>
         </Radio.Group>
         <Group grow align="end">
           {options.searchMode === "totalTime" ? (
             <NumberInput
-              label="Total minutes"
+              label={t("DeepAnalysis.TotalMinutes")}
               min={1}
               max={10080}
               value={options.totalTimeMinutes}
@@ -255,7 +259,7 @@ export default function DeepAnalysisModal({
             />
           ) : options.searchMode === "time" ? (
             <NumberInput
-              label="Seconds per position"
+              label={t("DeepAnalysis.SecondsPerPosition")}
               min={1}
               max={3600}
               value={options.timeSeconds}
@@ -263,7 +267,7 @@ export default function DeepAnalysisModal({
             />
           ) : (
             <NumberInput
-              label="Depth (moves)"
+              label={t("DeepAnalysis.DepthMoves")}
               min={1}
               max={100}
               value={options.depthMoves}
@@ -272,7 +276,7 @@ export default function DeepAnalysisModal({
           )}
           {options.searchMode === "time" && (
             <NumberInput
-              label="Extra root seconds"
+              label={t("DeepAnalysis.ExtraRootSeconds")}
               min={0}
               max={3600}
               value={options.rootExtraTimeSeconds}
@@ -281,7 +285,7 @@ export default function DeepAnalysisModal({
           )}
           {options.searchMode === "depth" && (
             <NumberInput
-              label="Extra root depth"
+              label={t("DeepAnalysis.ExtraRootDepth")}
               min={0}
               max={100}
               value={options.rootExtraDepthMoves}
@@ -293,7 +297,7 @@ export default function DeepAnalysisModal({
           {options.branchFactors.map((factor, i) => (
             <NumberInput
               key={i}
-              label={`Branching at ply ${i + 1}`}
+              label={t("DeepAnalysis.BranchingAtPly", { ply: i + 1 })}
               min={1}
               max={10}
               value={factor}
@@ -308,24 +312,24 @@ export default function DeepAnalysisModal({
         </Group>
         <Group grow>
           <Select
-            label="Branch side"
+            label={t("DeepAnalysis.BranchSide")}
             data={[
-              { value: "white", label: "White" },
-              { value: "black", label: "Black" },
-              { value: "both", label: "Both" },
+              { value: "white", label: t("Fen.White") },
+              { value: "black", label: t("Fen.Black") },
+              { value: "both", label: t("DeepAnalysis.Both") },
             ]}
             value={options.branchSide}
             onChange={(v) => update("branchSide", v ?? "both")}
           />
           <NumberInput
-            label="Variation length (plies)"
+            label={t("DeepAnalysis.VariationLength")}
             min={1}
             max={12}
             value={options.variationLength}
             onChange={(v) => update("variationLength", Number(v) || 1)}
           />
           <NumberInput
-            label="Evaluation window (cp)"
+            label={t("DeepAnalysis.EvaluationWindow")}
             min={0}
             max={5000}
             value={options.evalWindowCp}
@@ -334,12 +338,12 @@ export default function DeepAnalysisModal({
         </Group>
         <Group gap="lg">
           <Checkbox
-            label="Cut lines outside evaluation window"
+            label={t("DeepAnalysis.CutLines")}
             checked={options.cutBadLines}
             onChange={(e) => update("cutBadLines", e.currentTarget.checked)}
           />
           <Checkbox
-            label="Analyze with multiple engines"
+            label={t("DeepAnalysis.MultipleEngines")}
             checked={multiple}
             disabled={running}
             onChange={(e) => {
@@ -350,8 +354,8 @@ export default function DeepAnalysisModal({
           />
         </Group>
         <Select
-          label="Local engine(s)"
-          placeholder="Choose an installed local engine"
+          label={t("DeepAnalysis.LocalEngines")}
+          placeholder={t("DeepAnalysis.ChooseLocalEngine")}
           data={localEngines.map((e) => ({ value: e.id, label: e.name }))}
           value={multiple ? undefined : (selected[0] ?? null)}
           onChange={(v) => setSelected(v ? [v] : [])}
@@ -359,8 +363,8 @@ export default function DeepAnalysisModal({
         />
         {multiple && (
           <MultiSelect
-            label="Engines"
-            placeholder="Select engines"
+            label={t("DeepAnalysis.Engines")}
+            placeholder={t("DeepAnalysis.SelectEngines")}
             data={localEngines.map((e) => ({ value: e.id, label: e.name }))}
             value={selected}
             onChange={setSelected}
@@ -369,19 +373,20 @@ export default function DeepAnalysisModal({
         )}
         {localEngines.length === 0 && (
           <Alert color="blue" variant="light" icon={<IconAlertCircle size={16} />}>
-            No local UCI engines are configured. Add one in Engine settings (desktop app) to run
-            Deep Analysis.
+            {t("DeepAnalysis.NoLocalEngines")}
           </Alert>
         )}
         {variantNeedsEngine && selected.length > 0 && checkingSupport && (
           <Text size="xs" c="dimmed">
-            Checking engine support for {variantLabel}…
+            {t("DeepAnalysis.CheckingSupport", { variant: variantLabel })}
           </Text>
         )}
         {variantNeedsEngine && unsupportedEngines.length > 0 && (
           <Alert color="red" variant="light" icon={<IconAlertCircle size={16} />}>
-            {unsupportedEngines.join(", ")} cannot play {variantLabel}. Choose a variant-capable
-            engine such as Fairy-Stockfish.
+            {t("DeepAnalysis.UnsupportedEngines", {
+              engines: unsupportedEngines.join(", "),
+              variant: variantLabel,
+            })}
           </Alert>
         )}
         {running && (
@@ -389,8 +394,12 @@ export default function DeepAnalysisModal({
             <Progress value={activeEngine ? activeProgress.progress : progress} animated />
             {activeEngine && (
               <Text size="xs" c="dimmed">
-                Engine {activeEngine.index}/{activeEngine.total}: {activeEngine.name} ·{" "}
-                {Math.round(activeProgress.progress)}%
+                {t("DeepAnalysis.EngineProgress", {
+                  index: activeEngine.index,
+                  total: activeEngine.total,
+                  engine: activeEngine.name,
+                  percent: Math.round(activeProgress.progress),
+                })}
               </Text>
             )}
           </>
@@ -410,17 +419,21 @@ export default function DeepAnalysisModal({
                       {result.engine}
                     </Text>
                     <Badge size="xs" color={result.truncated ? "orange" : "teal"} variant="light">
-                      {result.nodes.length} nodes
-                      {result.truncated ? " · limit reached" : ""}
+                      {t("DeepAnalysis.Nodes", { count: result.nodes.length })}
+                      {result.truncated ? ` · ${t("DeepAnalysis.LimitReached")}` : ""}
                     </Badge>
                   </Group>,
                   ...result.nodes.map((node, ni) => (
                     <div key={`${result.engine}-${ni}`}>
                       <Text size="sm" fw={600}>
-                        {node.path.length ? `${node.path.join(" ")} · ` : "Root · "}
-                        {node.best[0] ? formatScore(node.best[0].score.value) : "—"} · depth{" "}
-                        {node.best[0]?.depth ?? 0}
-                        {node.cutLines > 0 ? ` · ${node.cutLines} cut` : ""}
+                        {node.path.length
+                          ? `${node.path.join(" ")} · `
+                          : `${t("DeepAnalysis.Root")} · `}
+                        {node.best[0] ? formatScore(node.best[0].score.value) : "—"} ·{" "}
+                        {t("DeepAnalysis.Depth")} {node.best[0]?.depth ?? 0}
+                        {node.cutLines > 0
+                          ? ` · ${t("DeepAnalysis.CutCount", { count: node.cutLines })}`
+                          : ""}
                       </Text>
                       {node.best.slice(0, 3).map((line) => (
                         <Text key={line.multipv} size="xs" c="dimmed" ff="monospace">
@@ -436,7 +449,7 @@ export default function DeepAnalysisModal({
         )}
         <Group justify="space-between">
           <Button variant="default" onClick={onClose} disabled={running}>
-            Close
+            {t("DeepAnalysis.Close")}
           </Button>
           <Group gap="xs">
             {results.length > 0 && !running && (
@@ -445,7 +458,7 @@ export default function DeepAnalysisModal({
                 leftSection={<IconCopy size={14} />}
                 onClick={() => void copyResults()}
               >
-                Copy Tree
+                {t("DeepAnalysis.CopyTree")}
               </Button>
             )}
             {running ? (
@@ -454,7 +467,7 @@ export default function DeepAnalysisModal({
                 leftSection={<IconPlayerStop size={14} />}
                 onClick={() => void stop()}
               >
-                Stop
+                {t("Common.Stop")}
               </Button>
             ) : (
               <Button
@@ -462,7 +475,7 @@ export default function DeepAnalysisModal({
                 onClick={() => void run()}
                 disabled={!selected.length || checkingSupport || unsupportedEngines.length > 0}
               >
-                Start analysis
+                {t("DeepAnalysis.StartAnalysis")}
               </Button>
             )}
           </Group>

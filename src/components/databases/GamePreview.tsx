@@ -24,9 +24,13 @@ function GamePreviewWrapper({
   showOpening?: boolean;
   startAtEnd?: boolean;
 }) {
-  const { data: parsedGame } = useSWRImmutable([pgn, headers?.fen], async ([pgn, fen]) => {
-    return await parsePGN(pgn, fen);
-  });
+  const variant = headers?.variant ?? headers?.other?.Variant ?? headers?.other?.variant ?? null;
+  const { data: parsedGame } = useSWRImmutable(
+    [pgn, headers?.fen, variant],
+    async ([pgn, fen, variant]) => {
+      return await parsePGN(pgn, fen, variant ?? undefined);
+    },
+  );
 
   return (
     <>

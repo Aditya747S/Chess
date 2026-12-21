@@ -1,11 +1,11 @@
-use super::annotations::{Annotation, Annotations};
+use super::annotations::{Annotation, Annotations, VARIANT_PGN_MAGIC};
 use crate::error::Error;
 use aix_chess_compression::{CompressionLevel, Encode, Encoder};
 use chrono::NaiveDate;
 use duckdb::types::{TimeUnit, Value};
 use duckdb::{appender_params_from_iter, Appender};
 use pgn_reader::{Nag, RawComment, RawTag, Reader, SanPlus, Skip, Visitor};
-use shakmaty::{fen::Fen as ShakmatyFen, CastlingMode, Chess, FromSetup, Position};
+use shakmaty::{fen::Fen as ShakmatyFen, CastlingMode, Chess, Color, FromSetup, Position};
 use std::ops::ControlFlow;
 
 pub struct PgnProcessor<'a> {
@@ -32,6 +32,7 @@ pub struct Headers {
 
     result: Option<String>,
     time_control: Option<String>,
+    variant: Option<String>,
     date: Option<String>,
     utc_date: Option<String>,
     time: Option<String>,
@@ -195,9 +196,13 @@ impl Visitor for SingleGameProcessor {
     }
 
     fn nag(&mut self, movetext: &mut Self::Movetext, nag: Nag) -> ControlFlow<Self::Output> {
-        movetext
-            .annotations
-            .push(movetext.event, Annotation::Nag(nag.0));
+        if let Some(pgn) = movetext.variant_pgn.as_mut() {
+            pgn.push_str(&format!("${} ", nag.0));
+        } else {
+            movetext
+                .annotations
+                .push(movetext.event, Annotation::Nag(nag.0));
+        }
         ControlFlow::Continue(())
     }
 
@@ -234,6 +239,12 @@ pub struct GameInProcessing<'a> {
     pending_comment: String,
     pos: Chess,
     ply: u16,
+    /// Turn of the initial FEN, for move numbers in a variant PGN.
+    start_ply: u16,
+    /// Some while storing a variant game as plain PGN movetext.
+    variant_pgn: Option<String>,
+    /// Ply at each open variation of the variant PGN.
+    variant_ply_stack: Vec<u16>,
     /// Saved state for each variation, including the branch point for siblings.
     /// When entering a variation, we push the current position onto the stack
     /// and restore the position to before the last mainline move.
@@ -256,21 +267,47 @@ struct VariationState {
 impl GameInProcessing<'_> {
     fn new(headers: Headers, level: CompressionLevel) -> Result<Self, String> {
         let initial_fen = headers.fen.clone();
+        let variant = headers
+            .variant
+            .as_deref()
+            .filter(|name| !is_standard_variant_name(name))
+            .map(str::to_owned);
+        let mut start_ply = 0;
         let pos = match initial_fen.as_deref() {
-            Some(fen) => chess_from_fen(fen)
+            Some(fen) if variant.is_none() => chess_from_fen(fen)
                 .map_err(|e| format!("invalid initial FEN '{fen}' in PGN tags: {e}"))?,
+            Some(fen) => {
+                // The aix encoder cannot describe variant positions; only
+                // check that the FEN is well formed.
+                let parsed = ShakmatyFen::from_ascii(fen.as_bytes())
+                    .map_err(|e| format!("invalid initial FEN '{fen}' in PGN tags: {e}"))?;
+                if parsed.as_setup().turn == Color::Black {
+                    start_ply = 1;
+                }
+                Chess::new()
+            }
             None => Chess::new(),
+        };
+        // Variant games keep their moves as text, so the encoder starts from
+        // the standard position and is never asked to encode a variant move.
+        let encoder_fen = if variant.is_some() {
+            None
+        } else {
+            initial_fen.as_deref()
         };
 
         Ok(GameInProcessing {
             headers,
-            encoder: Encoder::new_with_initial_fen(level, initial_fen.as_deref())
+            encoder: Encoder::new_with_initial_fen(level, encoder_fen)
                 .map_err(|e| format!("failed to initialize encoder with initial FEN: {e}"))?,
             annotations: Annotations::default(),
             event: 0,
             pending_comment: String::new(),
             pos: pos.clone(),
             ply: 0,
+            start_ply,
+            variant_pgn: variant.map(|_| String::new()),
+            variant_ply_stack: vec![],
             position_stack: vec![],
             pos_before_last_move: None,
             ply_before_last_move: 0,
@@ -280,15 +317,51 @@ impl GameInProcessing<'_> {
 
     fn finish(mut self) -> StoredGame {
         self.close_variations();
+        let ply_count = self.ply;
+        let movedata = if let Some(mut pgn) = self.variant_pgn.take() {
+            if let Some(result) = self
+                .headers
+                .result
+                .as_deref()
+                .filter(|result| !result.is_empty() && *result != "*")
+            {
+                if !pgn.trim_end().ends_with(result) {
+                    pgn.push_str(result);
+                    pgn.push(' ');
+                }
+            }
+            let variant = self.headers.variant.clone().unwrap_or_default();
+            let mut blob = VARIANT_PGN_MAGIC.to_vec();
+            blob.extend_from_slice(variant.as_bytes());
+            blob.push(b'\n');
+            blob.extend_from_slice(pgn.trim_end().as_bytes());
+            blob
+        } else {
+            self.encoder.finish().into_bytes()
+        };
         StoredGame {
             annotations: self.annotations.encode(),
             headers: self.headers,
-            movedata: self.encoder.finish().into_bytes(),
-            ply_count: self.ply,
+            movedata,
+            ply_count,
         }
     }
 
     fn play_san(&mut self, san_plus: &SanPlus) -> Result<(), String> {
+        if let Some(pgn) = self.variant_pgn.as_mut() {
+            let absolute = u32::from(self.start_ply) + u32::from(self.ply);
+            let number = absolute / 2 + 1;
+            pgn.push_str(&format!(
+                "{number}{} ",
+                if absolute % 2 == 0 { "." } else { "..." }
+            ));
+            pgn.push_str(&san_plus.to_string());
+            pgn.push(' ');
+            self.ply += 1;
+            self.event += 1;
+            return Ok(());
+        }
+
         let chess_move = san_plus
             .san
             .to_move(&self.pos)
@@ -311,6 +384,13 @@ impl GameInProcessing<'_> {
             return false;
         }
 
+        if let Some(pgn) = self.variant_pgn.as_mut() {
+            self.variant_ply_stack.push(self.ply);
+            self.ply = self.ply.saturating_sub(1);
+            pgn.push_str("( ");
+            return true;
+        }
+
         self.encoder.encode_start_variation();
         self.event += 1;
         self.position_stack.push(VariationState {
@@ -329,6 +409,13 @@ impl GameInProcessing<'_> {
     }
 
     fn end_variation(&mut self) {
+        if let Some(pgn) = self.variant_pgn.as_mut() {
+            if let Some(ply) = self.variant_ply_stack.pop() {
+                self.ply = ply;
+                pgn.push_str(") ");
+            }
+            return;
+        }
         if let Some(saved) = self.position_stack.pop() {
             self.encoder.encode_end_variation();
             self.event += 1;
@@ -342,7 +429,7 @@ impl GameInProcessing<'_> {
     fn close_variations(&mut self) {
         // Import may stop on an invalid move inside a variation. Keep the
         // retained prefix decodable by closing every variation before storing it.
-        while !self.position_stack.is_empty() {
+        while !self.position_stack.is_empty() || !self.variant_ply_stack.is_empty() {
             self.end_variation();
         }
     }
@@ -438,9 +525,13 @@ impl<'a> Visitor for PgnProcessor<'a> {
     }
 
     fn nag(&mut self, movetext: &mut Self::Movetext, nag: Nag) -> ControlFlow<Self::Output> {
-        movetext
-            .annotations
-            .push(movetext.event, Annotation::Nag(nag.0));
+        if let Some(pgn) = movetext.variant_pgn.as_mut() {
+            pgn.push_str(&format!("${} ", nag.0));
+        } else {
+            movetext
+                .annotations
+                .push(movetext.event, Annotation::Nag(nag.0));
+        }
         ControlFlow::Continue(())
     }
 
@@ -484,6 +575,7 @@ fn apply_tag(tags: &mut Headers, key: &[u8], value: RawTag<'_>) {
         b"BlackElo" => tags.black_rating = Some(parse_rating(value)),
         b"Result" => tags.result = Some(value.decode_utf8_lossy().into_owned()),
         b"TimeControl" => tags.time_control = Some(value.decode_utf8_lossy().into_owned()),
+        b"Variant" => tags.variant = Some(value.decode_utf8_lossy().into_owned()),
         b"Site" => tags.site = Some(value.decode_utf8_lossy().into_owned()),
         b"WhiteTitle" => tags.white_title = Some(value.decode_utf8_lossy().into_owned()),
         b"BlackTitle" => tags.black_title = Some(value.decode_utf8_lossy().into_owned()),
@@ -500,9 +592,15 @@ fn apply_tag(tags: &mut Headers, key: &[u8], value: RawTag<'_>) {
 fn apply_comment(movetext: &mut GameInProcessing<'_>, comment: RawComment<'_>) {
     let mut text = std::mem::take(&mut movetext.pending_comment);
     text.push_str(&String::from_utf8_lossy(comment.as_bytes()));
-    movetext
-        .annotations
-        .push(movetext.event, Annotation::Comment(text));
+    if let Some(pgn) = movetext.variant_pgn.as_mut() {
+        pgn.push('{');
+        pgn.push_str(&text.replace('}', "]"));
+        pgn.push_str("} ");
+    } else {
+        movetext
+            .annotations
+            .push(movetext.event, Annotation::Comment(text));
+    }
 }
 
 impl<'a> PgnProcessor<'a> {
@@ -529,6 +627,15 @@ impl<'a> PgnProcessor<'a> {
 
 fn invalid_pgn(message: String) -> Error {
     std::io::Error::new(std::io::ErrorKind::InvalidData, message).into()
+}
+
+/// Standard games keep the compressed aix format; everything else is stored
+/// as PGN text so pockets, horde, checks and variant rules survive.
+fn is_standard_variant_name(name: &str) -> bool {
+    matches!(
+        name.trim().to_ascii_lowercase().as_str(),
+        "" | "standard" | "chess" | "from position"
+    )
 }
 
 pub(super) fn chess_from_fen(fen: &str) -> Result<Chess, String> {
@@ -590,6 +697,7 @@ fn parse_component(component: &str, unknown_default: Option<u32>) -> Option<u32>
 
 #[cfg(test)]
 mod tests {
+    use super::super::annotations::decode_variant_pgn;
     use super::*;
 
     fn ratings(pgn: &str) -> (Option<i16>, Option<i16>) {
@@ -634,6 +742,16 @@ mod tests {
     #[test]
     fn absent_rating_tags_stay_unknown() {
         assert_eq!(ratings("1. e4 *"), (None, None));
+    }
+
+    #[test]
+    fn variant_games_round_trip_as_pgn_text() {
+        let pgn = "[Variant \"Crazyhouse\"]\n[FEN \"4k3/8/8/8/8/8/8/4K3[Q] w - - 0 1\"]\n[Result \"1-0\"]\n\n1. Q@d4 e6 1-0";
+        let game = parse_single_game(pgn).expect("variant PGN should parse");
+        assert_eq!(game.headers.variant.as_deref(), Some("Crazyhouse"));
+        let (variant, movetext) = decode_variant_pgn(&game.movedata).expect("variant blob");
+        assert_eq!(variant, "Crazyhouse");
+        assert_eq!(movetext, "1. Q@d4 1... e6 1-0");
     }
 
     #[test]

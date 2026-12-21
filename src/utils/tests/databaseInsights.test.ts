@@ -101,6 +101,20 @@ describe("computeGameAccuracy", () => {
     const summary = computeGameAccuracy(pgn);
     expect(summary.whiteCounts.miss).toBe(1);
   });
+
+  it("measures average win chance only when enough moves were evaluated", () => {
+    const short =
+      "1. e4 {[%eval 0.20]} e5 {[%eval 0.20]} 2. Nf3 {[%eval 0.20]} Nc6 {[%eval 0.20]} 3. Bb5 {[%eval 0.20]} a6 {[%eval 0.20]}";
+    expect(computeGameAccuracy(short).whiteAvgWinChance).toBeNull();
+
+    const long =
+      "1. e4 {[%eval 0.20]} e5 {[%eval 0.30]} 2. Nf3 {[%eval 0.40]} Nc6 {[%eval 0.50]} 3. Bb5 {[%eval 0.60]} a6 {[%eval 0.70]} 4. Ba4 {[%eval 0.80]} Nf6 {[%eval 0.90]} 5. O-O {[%eval 1.00]} Be7 {[%eval 1.10]}";
+    const summary = computeGameAccuracy(long);
+    expect(summary.whiteAvgWinChance).not.toBeNull();
+    expect(summary.blackAvgWinChance).not.toBeNull();
+    // The same evals are positive for White and negative for Black.
+    expect(summary.whiteAvgWinChance!).toBeGreaterThan(summary.blackAvgWinChance!);
+  });
 });
 
 describe("termination and performance helpers", () => {
@@ -204,6 +218,62 @@ describe("computePlayerInsights", () => {
     expect(insights.timePressure).toEqual([]);
     expect(insights.trends.length).toBeGreaterThan(0);
     expect(insights.trends.every((trend) => trend.samples >= 3)).toBe(true);
+  });
+
+  it("damps rolling performance with analyzed win expectancy", () => {
+    const analyzedMoves =
+      "1. e4 {[%eval 0.50]} e5 {[%eval 0.50]} 2. Nf3 {[%eval 0.50]} Nc6 {[%eval 0.50]} 3. Bb5 {[%eval 0.50]} a6 {[%eval 0.50]} 4. Ba4 {[%eval 0.50]} Nf6 {[%eval 0.50]} 5. O-O {[%eval 0.50]} Be7 {[%eval 0.50]}";
+    const common = {
+      white: "Alice",
+      black: "Bob",
+      white_elo: 1800,
+      black_elo: 1800,
+      result: "1-0" as const,
+    };
+    const insights = computePlayerInsights(
+      [
+        makeGame({ ...common, id: 1, moves: analyzedMoves }),
+        makeGame({ ...common, id: 2, moves: "" }),
+      ],
+      "Alice",
+    );
+    expect(insights.ratingCurve[0].evalScore).not.toBeNull();
+    expect(insights.ratingCurve[0].accuracy).not.toBeNull();
+    expect(insights.ratingCurve[1].evalScore).toBeNull();
+    expect(insights.ratingCurve[1].accuracy).toBeNull();
+    // A win played at ~55% average win expectancy is not worth the full +800.
+    expect(insights.ratingCurve[0].performance).toBeLessThan(
+      insights.ratingCurve[1].performance,
+    );
+  });
+
+  it("orders the rating curve by date instead of input order", () => {
+    const games = [
+      makeGame({ id: 1, white: "Alice", black: "Bob", result: "1-0", date: "2026.03.01" }),
+      makeGame({ id: 2, white: "Alice", black: "Bob", result: "0-1", date: "2026.01.01" }),
+      makeGame({ id: 3, white: "Alice", black: "Bob", result: "1/2-1/2", date: "2026.02.01" }),
+    ];
+    const insights = computePlayerInsights(games, "Alice");
+    expect(insights.ratingCurve.map((point) => point.date)).toEqual([
+      "2026.01.01",
+      "2026.02.01",
+      "2026.03.01",
+    ]);
+    expect(insights.ratingCurve[0].score).toBe(0);
+    expect(insights.ratingCurve[2].score).toBe(1);
+  });
+
+  it("shrinks the window Elo toward the player's rating and reports its interval", () => {
+    const games = [
+      makeGame({ id: 1, white: "Alice", black: "Bob", white_elo: 1800, black_elo: 1800, result: "1-0" }),
+      makeGame({ id: 2, white: "Alice", black: "Bob", white_elo: 1800, black_elo: 1800, result: "1-0" }),
+    ];
+    const insights = computePlayerInsights(games, "Alice");
+    const point = insights.ratingCurve[1];
+    // Two wins would fit at the +1000 boundary (2800); the prior pulls it down.
+    expect(point.rollingPerformance).toBeGreaterThan(1800);
+    expect(point.rollingPerformance).toBeLessThan(2800);
+    expect(point.rollingPerfError).toBeGreaterThan(0);
   });
 
   it("ranks strengths and weaknesses from measured contrasts, not fixed cutoffs", () => {

@@ -1,6 +1,7 @@
 import { Button, Checkbox, Divider, Group, Modal, SimpleGrid, Stack, Text } from "@mantine/core";
 import { useAtom } from "jotai";
 import { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 import {
   gamePlayer1SettingsAtom,
   gamePlayer2SettingsAtom,
@@ -32,6 +33,7 @@ export function CustomTimeModal({
   onClose: () => void;
   onStart: (players: { white: OpponentSettings; black: OpponentSettings }) => void;
 }) {
+  const { t } = useTranslation();
   const [savedWhite, setSavedWhite] = useAtom(gamePlayer1SettingsAtom);
   const [savedBlack, setSavedBlack] = useAtom(gamePlayer2SettingsAtom);
   const [savedSameTime, setSavedSameTime] = useAtom(gameSameTimeControlAtom);
@@ -58,8 +60,8 @@ export function CustomTimeModal({
   }
 
   function startGame() {
-    const nextWhite = named(white, "White");
-    const nextBlack = named(black, "Black");
+    const nextWhite = named(white, t("Fen.White"));
+    const nextBlack = named(black, t("Fen.Black"));
     setSavedWhite(nextWhite);
     setSavedBlack(nextBlack);
     setSavedSameTime(sameTime);
@@ -67,12 +69,11 @@ export function CustomTimeModal({
   }
 
   return (
-    <Modal opened={opened} onClose={onClose} title="Custom Time Control" size="xl" centered>
+    <Modal opened={opened} onClose={onClose} title={t("Training.CustomTimeControl")} size="xl" centered>
       <Stack gap="md">
         <div>
           <Text size="xs" c="dimmed" mb={6}>
-            Quick presets apply to both sides. Set each side independently to give an engine a
-            different clock from its human opponent.
+            {t("Training.QuickPresetsHint")}
           </Text>
           <SimpleGrid cols={3} spacing={6}>
             {QUICK_PRESETS.map((preset) => (
@@ -84,13 +85,13 @@ export function CustomTimeModal({
         </div>
 
         <Checkbox
-          label="Automatically flip the board after each turn in player vs. player games"
+          label={t("Training.FlipAfterEachTurn")}
           checked={flipBoardAfterMove}
           onChange={(event) => setFlipBoardAfterMove(event.currentTarget.checked)}
         />
 
         <Checkbox
-          label="Use the same time control for both sides"
+          label={t("Training.SameTimeControl")}
           checked={sameTime}
           onChange={(event) => {
             const checked = event.currentTarget.checked;
@@ -109,7 +110,7 @@ export function CustomTimeModal({
         <Divider />
         <Group align="flex-start" gap="md" wrap="nowrap">
           <Stack gap={6} flex={1} miw={0}>
-            <Text size="sm" fw={700} c="blue.8">White</Text>
+            <Text size="sm" fw={700} c="blue.8">{t("Fen.White")}</Text>
             <OpponentForm
               sameTimeControl={sameTime}
               opponent={white}
@@ -119,7 +120,7 @@ export function CustomTimeModal({
           </Stack>
           <Divider orientation="vertical" />
           <Stack gap={6} flex={1} miw={0}>
-            <Text size="sm" fw={700} c="blue.8">Black</Text>
+            <Text size="sm" fw={700} c="blue.8">{t("Fen.Black")}</Text>
             <OpponentForm
               sameTimeControl={sameTime}
               opponent={black}
@@ -130,8 +131,8 @@ export function CustomTimeModal({
         </Group>
 
         <Group justify="flex-end" gap="xs">
-          <Button variant="default" onClick={onClose}>Cancel</Button>
-          <Button onClick={startGame}>Start Game</Button>
+          <Button variant="default" onClick={onClose}>{t("Common.Cancel")}</Button>
+          <Button onClick={startGame}>{t("Training.StartGame")}</Button>
         </Group>
       </Stack>
     </Modal>

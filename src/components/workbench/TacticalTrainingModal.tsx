@@ -10,6 +10,7 @@ import {
   Text,
 } from "@mantine/core";
 import { useEffect, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { Chessground } from "@/chessground/Chessground";
 import {
   computeTacticalTargets,
@@ -18,10 +19,10 @@ import {
 } from "@/utils/tacticalTraining";
 
 const MODE_DESCRIPTIONS: Record<TacticalDrillMode, string> = {
-  attack: "Select every piece (side to move) that can capture an opponent piece.",
-  defence: "Select every friendly piece that is currently undefended or under-defended.",
-  check: "Select every piece that can give check on this turn.",
-  mate: "Select every piece that can deliver checkmate in one move.",
+  attack: "Training.AttackDesc",
+  defence: "Training.DefenceDesc",
+  check: "Training.CheckDesc",
+  mate: "Training.MateDesc",
 };
 
 export function TacticalTrainingModal({
@@ -33,6 +34,7 @@ export function TacticalTrainingModal({
   initialMode?: TacticalDrillMode;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const [mode, setMode] = useState<TacticalDrillMode>(initialMode);
   const modePositions = useMemo(
     () => TACTICAL_CATALOG.filter((p) => p.modes.includes(mode)),
@@ -101,7 +103,7 @@ export function TacticalTrainingModal({
       onClose={onClose}
       title={
         <Text fw={600} size="sm" lts={0.2}>
-          Tactical Training
+          {t("Training.TacticalTraining")}
         </Text>
       }
       size={660}
@@ -121,10 +123,10 @@ export function TacticalTrainingModal({
             setRevealed(false);
           }}
           data={[
-            { label: "Attack", value: "attack" },
-            { label: "Defence", value: "defence" },
-            { label: "Check", value: "check" },
-            { label: "Mate in 1", value: "mate" },
+            { label: t("Training.Attack"), value: "attack" },
+            { label: t("Training.Defence"), value: "defence" },
+            { label: t("Training.Check"), value: "check" },
+            { label: t("Training.MateIn1"), value: "mate" },
           ]}
         />
 
@@ -177,7 +179,7 @@ export function TacticalTrainingModal({
               }}
             >
               <Text size="xs" fw={600}>
-                Drill Configuration
+                {t("Training.DrillConfiguration")}
               </Text>
             </div>
 
@@ -185,7 +187,7 @@ export function TacticalTrainingModal({
               <Select
                 size="xs"
                 radius="xs"
-                label="Position"
+                label={t("Training.Position")}
                 value={currentPos.id}
                 onChange={(v) => {
                   if (v) {
@@ -198,14 +200,14 @@ export function TacticalTrainingModal({
               />
 
               <Text size="xs" c="dimmed" lh={1.45}>
-                {MODE_DESCRIPTIONS[mode]}
+                {t(MODE_DESCRIPTIONS[mode])}
               </Text>
 
               <Divider color="var(--ui-border-subtle)" />
 
               <Group justify="space-between">
                 <Text size="xs" c="dimmed">
-                  Selected squares
+                  {t("Training.SelectedSquares")}
                 </Text>
                 <Text size="xs" fw={700} ff="monospace">
                   {selectedSquares.size}
@@ -213,7 +215,7 @@ export function TacticalTrainingModal({
               </Group>
               <Group justify="space-between">
                 <Text size="xs" c="dimmed">
-                  Target count
+                  {t("Training.TargetCount")}
                 </Text>
                 <Text size="xs" fw={700} ff="monospace">
                   {targets.length}
@@ -225,11 +227,16 @@ export function TacticalTrainingModal({
                   <Divider color="var(--ui-border-subtle)" />
                   <Stack gap={4}>
                     <Text size="xs" fw={600}>
-                      Result: {correctCount} / {targets.length} found
-                      {wrongCount > 0 ? ` · ${wrongCount} wrong` : ""}
+                      {wrongCount > 0
+                        ? t("Training.ResultFoundWrong", {
+                            correct: correctCount,
+                            total: targets.length,
+                            wrong: wrongCount,
+                          })
+                        : t("Training.ResultFound", { correct: correctCount, total: targets.length })}
                     </Text>
                     <Text size="11px" c="dimmed" ff="monospace" style={{ wordBreak: "break-word" }}>
-                      {targets.length > 0 ? targets.join(", ") : "None"}
+                      {targets.length > 0 ? targets.join(", ") : t("Training.None")}
                     </Text>
                   </Stack>
                 </>
@@ -237,7 +244,7 @@ export function TacticalTrainingModal({
 
               <Group gap="xs" mt="auto">
                 <Button size="xs" radius="xs" flex={1} onClick={() => setRevealed(true)}>
-                  Check Answers
+                  {t("Training.CheckAnswers")}
                 </Button>
                 <Button
                   size="xs"
@@ -248,7 +255,7 @@ export function TacticalTrainingModal({
                     setRevealed(false);
                   }}
                 >
-                  Clear
+                  {t("Training.Clear")}
                 </Button>
               </Group>
             </Stack>
@@ -257,7 +264,7 @@ export function TacticalTrainingModal({
 
         <Group justify="flex-end">
           <Button size="xs" radius="xs" variant="default" onClick={onClose}>
-            Close
+            {t("Training.Close")}
           </Button>
         </Group>
       </Stack>

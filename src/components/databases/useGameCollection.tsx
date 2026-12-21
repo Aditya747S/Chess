@@ -15,6 +15,7 @@ import { notifications } from "@mantine/notifications";
 import { invoke } from "@tauri-apps/api/core";
 import { save } from "@tauri-apps/plugin-dialog";
 import { useState, type ChangeEvent } from "react";
+import { useTranslation } from "react-i18next";
 import useSWR, { useSWRConfig } from "swr";
 import type { GameQuery, NormalizedGame } from "@/bindings";
 import { getDatabases, normalizeGameQuery } from "@/utils/db";
@@ -33,6 +34,7 @@ export function useGameCollection(
   onDeleted?: () => void,
   totalCount?: number | null,
 ) {
+  const { t } = useTranslation();
   const key = collectionKey(file, query);
   // In all-matching mode, ids contains only the exceptions. Selecting a large
   // result set never needs to enumerate or transfer its IDs to the frontend.
@@ -56,8 +58,8 @@ export function useGameCollection(
     : totalCount != null && totalCount > 0 && ids.length === totalCount;
   const selectionLabel =
     selectedCount == null
-      ? "All matching games selected"
-      : `${selectedCount.toLocaleString()} selected`;
+      ? t("Databases.Collection.AllMatchingSelected")
+      : t("Databases.Collection.SelectedCount", { count: selectedCount.toLocaleString() });
   const selectAll = () => setSelection({ key, all: true, ids: [] });
   const clearSelection = () => setSelection({ key, all: false, ids: [] });
   const [busy, setBusy] = useState(false);
@@ -87,7 +89,7 @@ export function useGameCollection(
     } catch (error) {
       notifications.show({
         color: "red",
-        title: "Collection action failed",
+        title: t("Databases.Collection.ActionFailed"),
         message: String(error),
       });
     } finally {
@@ -129,7 +131,9 @@ export function useGameCollection(
     });
     setPending(null);
     await refresh();
-    notifications.show({ message: `Copied ${count} games to ${name(path)}.` });
+    notifications.show({
+      message: t("Databases.Collection.Copied", { count, name: name(path) }),
+    });
   };
   return {
     selectAll,
@@ -141,7 +145,7 @@ export function useGameCollection(
             checked: allSelected,
             indeterminate: hasSelection && !allSelected,
             disabled: busy || loading || (!hasSelection && games.length === 0),
-            "aria-label": "Select all matching games across all pages",
+            "aria-label": t("Databases.Collection.SelectAllAria"),
             onChange: (event: ChangeEvent<HTMLInputElement>) => {
               if (event.currentTarget.checked) selectAll();
               else clearSelection();
@@ -173,12 +177,12 @@ export function useGameCollection(
                 <Text size="xs" c="dimmed" aria-live="polite">
                   {selectionLabel}
                 </Text>
-                <Tooltip label="Clear selection">
+                <Tooltip label={t("Databases.Collection.ClearSelection")}>
                   <ActionIcon
                     size="sm"
                     variant="subtle"
                     color="gray"
-                    aria-label="Clear selection"
+                    aria-label={t("Databases.Collection.ClearSelection")}
                     disabled={busy}
                     onClick={clearSelection}
                   >
@@ -196,7 +200,7 @@ export function useGameCollection(
                   loading={busy}
                   rightSection={<IconChevronDown size={14} />}
                 >
-                  Selection actions
+                  {t("Databases.Collection.SelectionActions")}
                 </Button>
               </Menu.Target>
               <Menu.Dropdown>
@@ -214,12 +218,16 @@ export function useGameCollection(
                           ids: selected,
                           destination: path,
                         });
-                        notifications.show({ message: `Exported ${selected.length} games.` });
+                        notifications.show({
+                          message: t("Databases.Collection.Exported", {
+                            count: selected.length,
+                          }),
+                        });
                       }
                     })
                   }
                 >
-                  Export to PGN
+                  {t("Databases.Settings.ExportPGN")}
                 </Menu.Item>
                 <Menu.Item
                   leftSection={<IconCopy size={16} />}
@@ -230,7 +238,7 @@ export function useGameCollection(
                     )
                   }
                 >
-                  Copy to database…
+                  {t("Databases.Collection.CopyToDatabase")}
                 </Menu.Item>
                 {hasSelection && (
                   <>
@@ -245,7 +253,7 @@ export function useGameCollection(
                         )
                       }
                     >
-                      Delete selected
+                      {t("Databases.Collection.DeleteSelected")}
                     </Menu.Item>
                   </>
                 )}
@@ -256,14 +264,16 @@ export function useGameCollection(
         <Modal
           opened={pending?.action === "delete"}
           onClose={() => !busy && setPending(null)}
-          title="Delete games"
+          title={t("Databases.Collection.DeleteGamesTitle")}
           closeOnClickOutside={!busy}
           closeOnEscape={!busy}
         >
           <Stack>
             <Text>
-              Delete exactly {pending?.ids.length} games from “{name(pending?.file || file)}”? This
-              cannot be undone.
+              {t("Databases.Collection.DeleteConfirm", {
+                count: pending?.ids.length,
+                name: name(pending?.file || file),
+              })}
             </Text>
             <Text size="xs" c="dimmed">
               {pending?.file}
@@ -282,57 +292,59 @@ export function useGameCollection(
                 })
               }
             >
-              Delete {pending?.ids.length} games
+              {t("Databases.Collection.DeleteGamesButton", { count: pending?.ids.length })}
             </Button>
           </Stack>
         </Modal>
         <Modal
           opened={pending?.action === "copy"}
           onClose={() => !busy && setPending(null)}
-          title="Copy games"
+          title={t("Databases.Collection.CopyGames")}
           closeOnClickOutside={!busy}
           closeOnEscape={!busy}
         >
           <Stack>
             <Text size="sm" c="dimmed">
-              Choose where to copy {(pending?.ids.length ?? 0).toLocaleString()} selected games.
+              {t("Databases.Collection.CopyWhere", {
+                count: (pending?.ids.length ?? 0).toLocaleString(),
+              })}
             </Text>
             <SegmentedControl
-              aria-label="Copy destination"
+              aria-label={t("Databases.Collection.CopyDestination")}
               fullWidth
               value={copyMode}
               onChange={setCopyMode}
               disabled={busy}
               data={[
-                { label: "Existing database", value: "existing" },
-                { label: "New database", value: "new" },
+                { label: t("Databases.Collection.ExistingDatabase"), value: "existing" },
+                { label: t("Databases.Collection.NewDatabase"), value: "new" },
               ]}
             />
             {copyMode === "existing" ? (
               copyDestinations.length > 0 ? (
                 <Select
-                  label="Destination database"
-                  placeholder="Choose a database"
+                  label={t("Databases.Collection.DestinationDatabase")}
+                  placeholder={t("Databases.Collection.ChooseDatabase")}
                   value={selectedDestination}
                   onChange={setDestination}
                   data={copyDestinations}
                   searchable
-                  nothingFoundMessage="No databases found"
+                  nothingFoundMessage={t("Databases.Collection.NoDatabases")}
                   disabled={busy}
                 />
               ) : (
                 <Text size="sm" c="dimmed">
-                  No other databases available. Choose New database to create one.
+                  {t("Databases.Collection.NoOtherDatabases")}
                 </Text>
               )
             ) : (
               <Text size="sm" c="dimmed">
-                Choose a name and location for the new database in the next step.
+                {t("Databases.Collection.NewDatabaseHint")}
               </Text>
             )}
             <Group justify="flex-end" mt="sm">
               <Button variant="default" disabled={busy} onClick={() => setPending(null)}>
-                Cancel
+                {t("Common.Cancel")}
               </Button>
               <Button
                 disabled={copyMode === "existing" && !selectedDestination}
@@ -345,14 +357,16 @@ export function useGameCollection(
                     } else {
                       const path = await save({
                         defaultPath: `${await getDatabasesDir()}/collection.duckdb`,
-                        filters: [{ name: "Database", extensions: ["duckdb"] }],
+                        filters: [
+                          { name: t("Databases.FileFilter.Database"), extensions: ["duckdb"] },
+                        ],
                       });
                       if (path) await copy(path, true);
                     }
                   })
                 }
               >
-                Copy games
+                {t("Databases.Collection.CopyGames")}
               </Button>
             </Group>
           </Stack>

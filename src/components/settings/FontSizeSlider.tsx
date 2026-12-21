@@ -1,6 +1,7 @@
 import { Button, Group, Slider, Text } from "@mantine/core";
 import { useAtom } from "jotai";
 import { useState } from "react";
+import { useTranslation } from "react-i18next";
 import { fontSizeAtom } from "@/state/atoms";
 
 function snapToFive(value: number, threshold = 1): number {
@@ -9,6 +10,7 @@ function snapToFive(value: number, threshold = 1): number {
 }
 
 export default function FontSizeSlider() {
+  const { t } = useTranslation();
   const [fontSize, setFontSize] = useAtom(fontSizeAtom);
   const [draft, setDraft] = useState<number | null>(null);
   const displayValue = Math.min(150, Math.max(70, draft ?? fontSize));
@@ -47,7 +49,7 @@ export default function FontSizeSlider() {
             setFontSize(100);
           }}
         >
-          Reset
+          {t("Common.Reset")}
         </Button>
       )}
     </Group>

@@ -1,4 +1,12 @@
-import { ActionIcon, Menu, Tooltip, UnstyledButton, useMantineColorScheme } from "@mantine/core";
+import {
+  ActionIcon,
+  Menu,
+  Modal,
+  ScrollArea,
+  Tooltip,
+  UnstyledButton,
+  useMantineColorScheme,
+} from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import {
   IconAlertTriangle,
@@ -57,6 +65,7 @@ import { exit } from "@tauri-apps/plugin-process";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { useAtom, useAtomValue, useSetAtom, useStore as useJotaiStore } from "jotai";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 import {
   activeTabAtom,
   allEnabledAtom,
@@ -64,6 +73,7 @@ import {
   boardEditingFamily,
   coachAtom,
   currentAnalysisTabAtom,
+  currentDbTabAtom,
   currentEvalOpenAtom,
   currentTabSelectedAtom,
   currentThreatAtom,
@@ -82,6 +92,7 @@ import {
   analysisBoardOpenAtom,
   calculationContextAtom,
   clockStyleAtom,
+  coachMessageAtom,
   competitionModeAtom,
   datasetAnalysisOpenAtom,
   deepAnalysisOpenAtom,
@@ -130,6 +141,7 @@ import {
   BoardTexturePickerButton,
 } from "./workbench/ColorPickers";
 import { CoordinatesMenuButton } from "./workbench/CoordinatesMenu";
+import { AssistedCalculationWindow } from "./workbench/AssistedCalculationWindow";
 import { CalculationTrainingWindow } from "./workbench/CalculationTrainingWindow";
 import { CompetitionRibbon } from "./workbench/CompetitionRibbon";
 import { CustomTimeModal } from "./workbench/CustomTimeModal";
@@ -142,6 +154,7 @@ import { OpeningTrainingModal, type OpeningTrainingEntry } from "./workbench/Ope
 import { TacticalTrainingModal } from "./workbench/TacticalTrainingModal";
 import { TestSuiteModal } from "./workbench/TestSuiteModal";
 import { ThemeBlitzModal } from "./workbench/ThemeBlitzModal";
+import { DefaultKibitzerSettings } from "./settings/DefaultKibitzerSettings";
 import { TrainingLevelsModal, type TrainingLevelMode } from "./workbench/TrainingLevelsModal";
 import type { TacticalDrillMode } from "@/utils/tacticalTraining";
 import {
@@ -154,6 +167,7 @@ import {
   FiGameSetup,
   FiHintBulb,
   FiInfiniteAnalysis,
+  FiKibitzer,
   FiLevels,
   FiLongGame,
   FiNewGame,
@@ -234,6 +248,7 @@ function TitleBarButton({
 }
 
 function WindowButtons() {
+  const { t } = useTranslation();
   const [maximized, setMaximized] = useState(false);
 
   useEffect(() => {
@@ -269,8 +284,8 @@ function WindowButtons() {
       <button
         type="button"
         className={classes.windowButton}
-        aria-label="Minimize"
-        title="Minimize"
+        aria-label={t("Common.Minimize")}
+        title={t("Common.Minimize")}
         onClick={() => act("minimize")}
       >
         <svg viewBox="0 0 12 12" aria-hidden="true">
@@ -280,8 +295,8 @@ function WindowButtons() {
       <button
         type="button"
         className={classes.windowButton}
-        aria-label={maximized ? "Restore" : "Maximize"}
-        title={maximized ? "Restore" : "Maximize"}
+        aria-label={maximized ? t("Common.Restore") : t("Common.Maximize")}
+        title={maximized ? t("Common.Restore") : t("Common.Maximize")}
         onClick={() => act("toggleMaximize")}
       >
         {maximized ? (
@@ -297,8 +312,8 @@ function WindowButtons() {
       <button
         type="button"
         className={`${classes.windowButton} ${classes.closeButton}`}
-        aria-label="Close"
-        title="Close"
+        aria-label={t("Common.Close")}
+        title={t("Common.Close")}
         onClick={() => act("close")}
       >
         <svg viewBox="0 0 12 12" aria-hidden="true">
@@ -320,6 +335,7 @@ function TitleBar({
   onNewGame: () => void;
   onOpenFile: () => void;
 }) {
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const [ribbonCollapsed, setRibbonCollapsed] = useAtom(ribbonCollapsedAtom);
   const [showStatusBar, setShowStatusBar] = useAtom(showStatusBarAtom);
@@ -329,42 +345,46 @@ function TitleBar({
       <div className={classes.orbArea}>
         <Menu position="bottom-start" width={220} shadow="md" offset={4}>
           <Menu.Target>
-            <UnstyledButton className={classes.orbButton} aria-label="Chess menu">
+            <UnstyledButton
+              className={classes.orbButton}
+              aria-label={t("Workbench.ChessMenu")}
+              onContextMenu={(e) => e.preventDefault()}
+            >
               <img src="/logo.png" alt="" draggable={false} />
             </UnstyledButton>
           </Menu.Target>
           <Menu.Dropdown>
             <Menu.Label>Chess</Menu.Label>
             <Menu.Item leftSection={<IconFilePlus size={15} />} onClick={onNewAnalysis}>
-              New Analysis
+              {t("Menu.File.NewAnalysis")}
             </Menu.Item>
             <Menu.Item leftSection={<IconChess size={15} />} onClick={onNewGame}>
-              New Game
+              {t("Menu.File.NewGame")}
             </Menu.Item>
             <Menu.Item leftSection={<IconFolderOpen size={15} />} onClick={onOpenFile}>
-              Open PGN...
+              {t("Workbench.OpenPGN")}...
             </Menu.Item>
             <Menu.Item
               leftSection={<IconDeviceFloppy size={15} />}
               onClick={() => window.dispatchEvent(new CustomEvent("ag-save-game"))}
             >
-              Save Game
+              {t("Menu.File.SaveGame")}
             </Menu.Item>
             <Menu.Sub>
               <Menu.Sub.Target>
                 <Menu.Sub.Item leftSection={<IconPrinter size={15} />}>
-                  Print / Save as PDF
+                  {t("Workbench.PrintSavePDF")}
                 </Menu.Sub.Item>
               </Menu.Sub.Target>
               <Menu.Sub.Dropdown>
-                <Menu.Label>Print</Menu.Label>
+                <Menu.Label>{t("Workbench.Print")}</Menu.Label>
                 <Menu.Item
                   leftSection={<IconFileText size={15} />}
                   onClick={() =>
                     window.dispatchEvent(new CustomEvent("ag-print", { detail: "game" }))
                   }
                 >
-                  Print Game
+                  {t("Menu.File.PrintGame")}
                 </Menu.Item>
                 <Menu.Item
                   leftSection={<IconChess size={15} />}
@@ -372,7 +392,7 @@ function TitleBar({
                     window.dispatchEvent(new CustomEvent("ag-print", { detail: "diagram" }))
                   }
                 >
-                  Print Diagram
+                  {t("Menu.File.PrintDiagram")}
                 </Menu.Item>
                 <Menu.Item
                   leftSection={<IconChartBar size={15} />}
@@ -380,7 +400,7 @@ function TitleBar({
                     window.dispatchEvent(new CustomEvent("ag-print", { detail: "evaluation" }))
                   }
                 >
-                  Evaluation Profile
+                  {t("Menu.File.PrintEvaluation")}
                 </Menu.Item>
                 <Menu.Item
                   leftSection={<IconNotes size={15} />}
@@ -388,7 +408,7 @@ function TitleBar({
                     window.dispatchEvent(new CustomEvent("ag-print", { detail: "scoresheet" }))
                   }
                 >
-                  Print Scoresheet
+                  {t("Menu.File.PrintScoresheet")}
                 </Menu.Item>
               </Menu.Sub.Dropdown>
             </Menu.Sub>
@@ -397,10 +417,10 @@ function TitleBar({
               leftSection={<IconSettings size={15} />}
               onClick={() => navigate({ to: "/settings" })}
             >
-              Options & Settings
+              {t("Workbench.OptionsSettings")}
             </Menu.Item>
             <Menu.Item leftSection={<IconInfoCircle size={15} />} onClick={onAbout}>
-              About Chess
+              {t("Menu.Application.About")}
             </Menu.Item>
             <Menu.Divider />
             <Menu.Item
@@ -410,24 +430,28 @@ function TitleBar({
                 if (IS_TAURI) void exit(0);
               }}
             >
-              Exit
+              {t("Menu.File.Exit")}
             </Menu.Item>
           </Menu.Dropdown>
         </Menu>
         <div className={classes.quickAccess} data-tauri-drag-region>
           <TitleBarButton
-            label="Save (Ctrl+S)"
+            label={t("Workbench.SaveShortcut")}
             icon={FiSaveAero}
             onClick={() => dispatchHotkey("ctrl+s")}
           />
-          <TitleBarButton label="Open PGN (Ctrl+O)" icon={FiOpenFolder} onClick={onOpenFile} />
           <TitleBarButton
-            label="Previous move"
+            label={t("Workbench.OpenPGNShortcut")}
+            icon={FiOpenFolder}
+            onClick={onOpenFile}
+          />
+          <TitleBarButton
+            label={t("Settings.Keybinds.Actions.PREVIOUS_MOVE")}
             icon={FiUndoMove}
             onClick={() => dispatchHotkey("ArrowLeft")}
           />
           <TitleBarButton
-            label="Flip board (F)"
+            label={t("Workbench.FlipBoardShortcut")}
             icon={FiFlipBoard}
             onClick={() => dispatchHotkey("f")}
           />
@@ -435,8 +459,8 @@ function TitleBar({
             <Menu.Target>
               <ActionIcon
                 className={classes.quickButton}
-                aria-label="Customize Quick Access Toolbar"
-                title="Customize Quick Access Toolbar"
+                aria-label={t("Workbench.CustomizeQuickAccess")}
+                title={t("Workbench.CustomizeQuickAccess")}
                 variant="subtle"
                 size={20}
               >
@@ -444,12 +468,14 @@ function TitleBar({
               </ActionIcon>
             </Menu.Target>
             <Menu.Dropdown>
-              <Menu.Label>Customize Toolbar</Menu.Label>
+              <Menu.Label>{t("Workbench.CustomizeToolbar")}</Menu.Label>
               <Menu.Item onClick={() => setRibbonCollapsed((v) => !v)}>
-                {ribbonCollapsed ? "  " : "✓ "}Minimize the Ribbon (Ctrl+F1)
+                {ribbonCollapsed ? "  " : "✓ "}
+                {t("Workbench.MinimizeRibbon")}
               </Menu.Item>
               <Menu.Item onClick={() => setShowStatusBar((v) => !v)}>
-                {showStatusBar ? "✓ " : "  "}Show Status Bar
+                {showStatusBar ? "✓ " : "  "}
+                {t("Workbench.ShowStatusBar")}
               </Menu.Item>
             </Menu.Dropdown>
           </Menu>
@@ -467,6 +493,7 @@ function TitleBar({
 }
 
 function RibbonTool({ item }: { item: RibbonItem }) {
+  const { t } = useTranslation();
   const IconComponent = item.icon;
   const CustomIcon = item.customIcon;
 
@@ -499,7 +526,7 @@ function RibbonTool({ item }: { item: RibbonItem }) {
               type="button"
               className={classes.ribbonSplitBottom}
               disabled={item.disabled}
-              title={`More ${item.label} options`}
+              title={t("Workbench.MoreOptions", { label: item.label })}
             >
               <span
                 className={classes.ribbonBigLabel}
@@ -666,6 +693,7 @@ function Ribbon({
   onOpenTestSuite: () => void;
   activeTimeMode: "analysis" | "blitz" | "long" | "custom";
 }) {
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const { colorScheme, setColorScheme } = useMantineColorScheme();
   const [activeTab, setActiveTab] = useState("home");
@@ -690,6 +718,7 @@ function Ribbon({
   const setDeepAnalysisOpen = useSetAtom(deepAnalysisOpenAtom);
   const setDatasetAnalysisOpen = useSetAtom(datasetAnalysisOpenAtom);
   const [tabTarget, setTabTarget] = useState<TabTargetRequest | null>(null);
+  const [kibitzersOpen, setKibitzersOpen] = useState(false);
   const [is3d, setIs3d] = useAtom(is3dAtom);
   const [showMaterial, setShowMaterial] = useAtom(showMaterialAtom);
   const [autoPromote, setAutoPromote] = useAtom(autoPromoteAtom);
@@ -716,6 +745,7 @@ function Ribbon({
 
   const setCurrentTabSelected = useSetAtom(currentTabSelectedAtom);
   const setCurrentAnalysisTab = useSetAtom(currentAnalysisTabAtom);
+  const setCurrentDbTab = useSetAtom(currentDbTabAtom);
   const engines = useAtomValue(enginesAtom) ?? [];
   const allEnabled = useAtomValue(allEnabledAtom);
   const enableAll = useSetAtom(enableAllAtom);
@@ -724,8 +754,8 @@ function Ribbon({
   const toggleEnginesDirectly = useCallback(() => {
     if (!hasLoadedEngines) {
       notifications.show({
-        title: "No engine loaded",
-        message: "Open Engine Manager to add or enable a local UCI engine.",
+        title: t("Workbench.NoEngineLoaded"),
+        message: t("Workbench.NoEngineLoaded.Desc"),
         color: "orange",
       });
       setLastAction("No engine loaded");
@@ -791,29 +821,40 @@ function Ribbon({
 
   const openAnalysisPanel = useCallback(() => {
     setShowMoveControlsDock(true);
-    openAnalysisTarget("Analysis Tab", "Where would you like to open the Analysis tab?", () => {
-      setCurrentAnalysisTab("engines");
-      navigate({ to: "/" });
-      setLastAction("Done - Analysis Tab");
-    });
-  }, [navigate, openAnalysisTarget, setCurrentAnalysisTab, setLastAction, setShowMoveControlsDock]);
+    openAnalysisTarget(
+      t("Workbench.AnalysisTab"),
+      t("Workbench.WhereToOpen", { target: t("Workbench.AnalysisTab") }),
+      () => {
+        setCurrentAnalysisTab("engines");
+        navigate({ to: "/" });
+        setLastAction("Done - Analysis Tab");
+      },
+    );
+  }, [
+    navigate,
+    openAnalysisTarget,
+    setCurrentAnalysisTab,
+    setLastAction,
+    setShowMoveControlsDock,
+    t,
+  ]);
 
   const openDockTab = useCallback(
     (tabValue: "database" | "info" | "annotate" | "notation", label: string) => () => {
       setShowGameSetupDock(true);
-      openAnalysisTarget(label, `Where would you like to open ${label}?`, () => {
+      openAnalysisTarget(label, t("Workbench.WhereToOpen", { target: label }), () => {
         setCurrentTabSelected(tabValue);
         navigate({ to: "/" });
         setLastAction(`Done - ${label}`);
       });
     },
-    [navigate, openAnalysisTarget, setCurrentTabSelected, setLastAction, setShowGameSetupDock],
+    [navigate, openAnalysisTarget, setCurrentTabSelected, setLastAction, setShowGameSetupDock, t],
   );
 
   const requestPositionSetup = useCallback(() => {
     setTabTarget({
-      title: "Position Setup",
-      question: "Where would you like to set up the position?",
+      title: t("Workbench.PositionSetup"),
+      question: t("Workbench.WherePositionSetup"),
       onCurrentTab: async () => {
         setShowGameSetupDock(true);
         if (activeTabId) {
@@ -849,12 +890,13 @@ function Ribbon({
     setOpenTabs,
     setActiveTabId,
     setShowGameSetupDock,
+    t,
   ]);
 
   const requestNewAnalysis = useCallback(() => {
     setTabTarget({
-      title: "New Analysis",
-      question: "Where would you like to open New Analysis?",
+      title: t("Menu.File.NewAnalysis"),
+      question: t("Workbench.WhereToOpen", { target: t("Menu.File.NewAnalysis") }),
       onCurrentTab: () => {
         setShowGameSetupDock(true);
         if (activeTabId) {
@@ -885,6 +927,7 @@ function Ribbon({
     setLastAction,
     setOpenTabs,
     setShowGameSetupDock,
+    t,
   ]);
 
   const isPlayTab = openTabs.find((item) => item.value === activeTabId)?.type === "play";
@@ -969,13 +1012,13 @@ function Ribbon({
   const tabs: RibbonTab[] = [
     {
       id: "home",
-      label: "Home",
+      label: t("Workbench.Home"),
       groups: [
         {
-          label: "Clipboard",
+          label: t("Workbench.Clipboard"),
           items: [
             {
-              label: "Copy PGN",
+              label: t("Workbench.CopyPGN"),
               icon: IconClipboard,
               customIcon: FiClipboard,
               onClick: () => {
@@ -986,7 +1029,7 @@ function Ribbon({
           ],
           small: [
             {
-              label: "Copy Game",
+              label: t("Workbench.CopyGame"),
               icon: IconCopy,
               iconColor: "#336699",
               onClick: () => {
@@ -995,7 +1038,7 @@ function Ribbon({
               },
             },
             {
-              label: "Save Game",
+              label: t("Workbench.SaveGame"),
               icon: IconDeviceFloppy,
               iconColor: "#1d5d96",
               onClick: () => {
@@ -1004,7 +1047,7 @@ function Ribbon({
               },
             },
             {
-              label: "Open PGN",
+              label: t("Workbench.OpenPGN"),
               icon: IconFolderOpen,
               iconColor: "#b57c16",
               onClick: report("Open PGN", onOpenFile),
@@ -1012,21 +1055,21 @@ function Ribbon({
           ],
         },
         {
-          label: "Game",
+          label: t("Workbench.Game"),
           items: [
             {
-              label: "New Game",
+              label: t("Workbench.NewGame"),
               icon: IconChess,
               customIcon: FiNewGame,
               onClick: report("New Game", onNewGame),
               dropdown: [
                 {
-                  label: "New Game",
+                  label: t("Workbench.NewGame"),
                   icon: IconChess,
                   onClick: report("New Game", onNewGame),
                 },
                 {
-                  label: "Game Setup…",
+                  label: t("Workbench.GameSetup"),
                   icon: IconSettings,
                   onClick: report("Game Setup", () => onOpenGameSetup(null)),
                 },
@@ -1056,19 +1099,19 @@ function Ribbon({
               ],
             },
             {
-              label: "Position Setup",
+              label: t("Workbench.PositionSetup"),
               icon: IconTargetArrow,
               customIcon: FiGameSetup,
               onClick: requestPositionSetup,
             },
             {
-              label: "Cancel Move",
+              label: t("Workbench.CancelMove"),
               icon: IconArrowLeft,
               customIcon: FiUndoMove,
               onClick: hotspot(keyMap.PREVIOUS_MOVE.keys, "Previous Move"),
             },
             {
-              label: "Flip Board",
+              label: t("Workbench.FlipBoard"),
               icon: IconArrowsExchange,
               customIcon: FiFlipBoard,
               onClick: hotspot(keyMap.SWAP_ORIENTATION.keys, "Flip Board"),
@@ -1076,42 +1119,42 @@ function Ribbon({
           ],
           small: [
             {
-              label: "First Move",
+              label: t("Workbench.FirstMove"),
               icon: IconChevronsLeft,
               onClick: hotspot(keyMap.GO_TO_START.keys, "First Move"),
             },
             {
-              label: "Next Move",
+              label: t("Workbench.NextMove"),
               icon: IconChevronRight,
               onClick: hotspot(keyMap.NEXT_MOVE.keys, "Next Move"),
             },
             {
-              label: "Last Move",
+              label: t("Workbench.LastMove"),
               icon: IconChevronsRight,
               onClick: hotspot(keyMap.GO_TO_END.keys, "Last Move"),
             },
           ],
         },
         {
-          label: "Game Control",
+          label: t("Workbench.GameControl"),
           items: [],
           small: [
             {
-              label: "Resign",
+              label: t("Workbench.Resign"),
               icon: IconShield,
               iconColor: "#8b3440",
               disabled: !isPlayTab,
               onClick: sendGameCommand("resign", "Resign"),
             },
             {
-              label: "Offer Draw",
+              label: t("Workbench.OfferDraw"),
               icon: IconScale,
               iconColor: "#1d5d96",
               disabled: !isPlayTab,
               onClick: sendGameCommand("offer-draw", "Draw offer sent to engine"),
             },
             {
-              label: "Engine Logs",
+              label: t("Workbench.EngineLogs"),
               icon: IconFileText,
               iconColor: "#2e4d6b",
               disabled: !isPlayTab,
@@ -1120,31 +1163,31 @@ function Ribbon({
           ],
         },
         {
-          label: "Time Control",
+          label: t("Workbench.TimeControl"),
           items: [
             {
-              label: "Infinite Analysis",
+              label: t("Workbench.InfiniteAnalysis"),
               icon: IconZoomCheck,
               customIcon: FiInfiniteAnalysis,
               active: activeTimeMode === "analysis",
               onClick: report("Infinite Analysis", onInfiniteAnalysis),
             },
             {
-              label: "Blitz Game",
+              label: t("Workbench.BlitzGame"),
               icon: IconBolt,
               customIcon: FiBlitzGame,
               active: activeTimeMode === "blitz",
               onClick: report("Blitz Setup", () => onOpenGameSetup("blitz")),
             },
             {
-              label: "Long Game",
+              label: t("Workbench.LongGame"),
               icon: IconClock,
               customIcon: FiLongGame,
               active: activeTimeMode === "long",
               onClick: report("Long Game Setup", () => onOpenGameSetup("long")),
             },
             {
-              label: "Custom Time",
+              label: t("Workbench.CustomTime"),
               icon: IconGauge,
               customIcon: FiLevels,
               active: activeTimeMode === "custom",
@@ -1156,50 +1199,50 @@ function Ribbon({
     },
     {
       id: "insert",
-      label: "Insert",
+      label: t("Workbench.Insert"),
       groups: [
         {
-          label: "Moves",
+          label: t("Workbench.Moves"),
           items: [
             {
-              label: "First",
+              label: t("Workbench.First"),
               icon: IconChevronsLeft,
               onClick: hotspot(keyMap.GO_TO_START.keys, "First Move"),
             },
             {
-              label: "Back",
+              label: t("Common.Back"),
               icon: IconChevronLeft,
               onClick: hotspot(keyMap.PREVIOUS_MOVE.keys, "Previous Move"),
             },
             {
-              label: "Forward",
+              label: t("Common.Forward"),
               icon: IconChevronRight,
               onClick: hotspot(keyMap.NEXT_MOVE.keys, "Next Move"),
             },
             {
-              label: "Last",
+              label: t("Workbench.Last"),
               icon: IconChevronsRight,
               onClick: hotspot(keyMap.GO_TO_END.keys, "Last Move"),
             },
           ],
         },
         {
-          label: "Annotations",
+          label: t("Workbench.Annotations"),
           items: [
             {
-              label: "Annotate Move",
+              label: t("Workbench.AnnotateMove"),
               icon: IconNotes,
               iconColor: "#1e5b96",
               onClick: hotspot(keyMap.ANNOTATE_TAB.keys, "Annotate"),
             },
             {
-              label: "Clear Shapes",
+              label: t("Workbench.ClearShapes"),
               icon: IconEraser,
               iconColor: "#8c4610",
               onClick: hotspot(keyMap.CLEAR_SHAPES.keys, "Clear Shapes"),
             },
             {
-              label: "Insert Null Move",
+              label: t("Workbench.InsertNullMove"),
               icon: IconPlayerPause,
               iconColor: "#475569",
               onClick: () => dispatchInsertNullMove(),
@@ -1207,19 +1250,19 @@ function Ribbon({
           ],
           small: [
             {
-              label: "Brilliant (!!)",
+              label: t("Workbench.Brilliant"),
               icon: IconBulb,
               iconColor: "#0e8a8a",
               onClick: hotspot(keyMap.ANNOTATION_BRILLIANT.keys, "Mark !!"),
             },
             {
-              label: "Good (!)",
+              label: t("Workbench.Good"),
               icon: IconTargetArrow,
               iconColor: "#1f7a38",
               onClick: hotspot(keyMap.ANNOTATION_GOOD.keys, "Mark !"),
             },
             {
-              label: "Mistake (?) / ??",
+              label: t("Workbench.Mistake"),
               icon: IconAlertTriangle,
               iconColor: "#c85b12",
               onClick: hotspot(keyMap.ANNOTATION_MISTAKE.keys, "Mark ?"),
@@ -1227,16 +1270,16 @@ function Ribbon({
           ],
         },
         {
-          label: "Library & Tabs",
+          label: t("Workbench.LibraryTabs"),
           items: [
             {
-              label: "New Analysis",
+              label: t("Workbench.NewAnalysis"),
               icon: IconZoomCheck,
               customIcon: FiInfiniteAnalysis,
               onClick: requestNewAnalysis,
             },
             {
-              label: "Open PGN",
+              label: t("Workbench.OpenPGN"),
               icon: IconFolderOpen,
               customIcon: FiOpenFolder,
               onClick: report("Open PGN", onOpenFile),
@@ -1244,12 +1287,12 @@ function Ribbon({
           ],
           small: [
             {
-              label: "Game Info",
+              label: t("Workbench.GameInfo"),
               icon: IconInfoCircle,
-              onClick: openDockTab("info", "Game Info"),
+              onClick: openDockTab("info", t("Workbench.GameInfo")),
             },
             {
-              label: "Puzzle Collections",
+              label: t("Workbench.PuzzleCollections"),
               icon: IconPuzzle,
               iconColor: "#6f3c96",
               onClick: report("Files Browser", () => navigate({ to: "/files" })),
@@ -1260,13 +1303,13 @@ function Ribbon({
     },
     {
       id: "board",
-      label: "Board",
+      label: t("Workbench.Board"),
       groups: [
         {
-          label: "Board",
+          label: t("Workbench.Board"),
           items: [
             {
-              label: "Flip Board",
+              label: t("Workbench.FlipBoard"),
               icon: IconArrowsExchange,
               customIcon: FiFlipBoard,
               onClick: hotspot(keyMap.SWAP_ORIENTATION.keys, "Flip Board"),
@@ -1282,7 +1325,7 @@ function Ribbon({
           ),
           checks: [
             {
-              label: "Board Sounds",
+              label: t("Workbench.BoardSounds"),
               checked: soundEnabled,
               onToggle: () => {
                 setSoundVolume(soundEnabled ? 0 : 0.8);
@@ -1290,14 +1333,14 @@ function Ribbon({
               },
             },
             {
-              label: "Always promote to Q",
+              label: t("Workbench.AlwaysPromoteToQ"),
               checked: autoPromote,
               onToggle: () => setAutoPromote((v) => !v),
             },
           ],
         },
         {
-          label: "Board Design",
+          label: t("Workbench.BoardDesign"),
           items: [],
           custom: (
             <>
@@ -1335,10 +1378,10 @@ function Ribbon({
           ),
         },
         {
-          label: "View",
+          label: t("Common.View"),
           items: [
             {
-              label: is3d ? "2D Board" : "3D Board",
+              label: is3d ? t("Workbench.Board2D") : t("Workbench.Board3D"),
               icon: IconCube,
               customIcon: FiCube3D,
               active: is3d,
@@ -1348,14 +1391,14 @@ function Ribbon({
               },
             },
             {
-              label: showEvalBar ? "Hide Eval Bar" : "Show Eval Bar",
+              label: showEvalBar ? t("Workbench.HideEvalBar") : t("Workbench.ShowEvalBar"),
               icon: IconChartBar,
               iconColor: "#1d68ad",
               active: showEvalBar,
               onClick: () => setShowEvalBar((v) => !v),
             },
             {
-              label: "Clear Marks",
+              label: t("Workbench.ClearMarks"),
               icon: IconEraser,
               iconColor: "#8c4610",
               onClick: hotspot(keyMap.CLEAR_SHAPES.keys, "Clear Shapes"),
@@ -1366,19 +1409,19 @@ function Ribbon({
     },
     {
       id: "training",
-      label: "Training",
+      label: t("Workbench.Training"),
       groups: [
         {
-          label: "Training Levels",
+          label: t("Workbench.TrainingLevels"),
           items: [
             {
-              label: "Rated Game",
+              label: t("Workbench.RatedGame"),
               icon: IconChess,
               customIcon: FiNewGame,
               onClick: report("Rated Game", onOpenRatedGame),
             },
             {
-              label: "Sparring",
+              label: t("Workbench.Sparring"),
               icon: IconTrophy,
               customIcon: FiTrophy,
               onClick: report("Sparring", () => onOpenTrainingLevels("sparring")),
@@ -1386,19 +1429,19 @@ function Ribbon({
           ],
           small: [
             {
-              label: "Friend mode",
+              label: t("Workbench.FriendMode"),
               icon: IconTargetArrow,
               iconColor: "#26733b",
               onClick: report("Friend Mode", () => onOpenTrainingLevels("friend")),
             },
             {
-              label: "Handicap and Fun",
+              label: t("Workbench.HandicapAndFun"),
               icon: IconPuzzle,
               iconColor: "#7e3c9c",
-              onClick: report("Handicap and Fun", () => onOpenTrainingLevels("handicap")),
+              onClick: report("Handicap and Fun", () => onOpenTrainingLevels("fun")),
             },
             {
-              label: "Handicap Position",
+              label: t("Workbench.HandicapPosition"),
               icon: IconTargetArrow,
               iconColor: "#7e3c9c",
               onClick: report("Handicap Position", () => onOpenTrainingLevels("handicap")),
@@ -1406,10 +1449,10 @@ function Ribbon({
           ],
         },
         {
-          label: "Calculation Training",
+          label: t("Workbench.CalculationTraining"),
           items: [
             {
-              label: "Calculation Training",
+              label: t("Workbench.CalculationTraining"),
               icon: IconCalculator,
               iconColor: "#4a6178",
               onClick: report("Calculation Training", onOpenCalculationTraining),
@@ -1417,23 +1460,23 @@ function Ribbon({
           ],
         },
         {
-          label: "Games",
+          label: t("Workbench.Games"),
           items: [],
           small: [
             {
-              label: "Theme Blitz",
+              label: t("Workbench.ThemeBlitz"),
               icon: IconBolt,
               iconColor: "#b86b00",
               onClick: report("Theme Blitz", onOpenThemeBlitz),
             },
             {
-              label: "Opening Training",
+              label: t("Workbench.OpeningTraining"),
               icon: IconBook,
               iconColor: "#b52828",
               onClick: report("Opening Training", onOpenOpeningTraining),
             },
             {
-              label: "Endgame Training",
+              label: t("Workbench.EndgameTraining"),
               icon: IconTrophy,
               iconColor: "#205a8f",
               onClick: report("Endgame Training", onOpenEndgameTraining),
@@ -1441,23 +1484,23 @@ function Ribbon({
           ],
         },
         {
-          label: "Positions",
+          label: t("Workbench.Positions"),
           items: [],
           small: [
             {
-              label: "Attack Training",
+              label: t("Workbench.AttackTraining"),
               icon: IconSword,
               iconColor: "#b52828",
               onClick: report("Attack Training", () => onOpenTacticalTraining("attack")),
             },
             {
-              label: "Defence Training",
+              label: t("Workbench.DefenceTraining"),
               icon: IconShield,
               iconColor: "#1f5da0",
               onClick: report("Defence Training", () => onOpenTacticalTraining("defence")),
             },
             {
-              label: "Check Training",
+              label: t("Workbench.CheckTraining"),
               icon: IconAlertTriangle,
               iconColor: "#b87a00",
               onClick: report("Check Training", () => onOpenTacticalTraining("check")),
@@ -1465,11 +1508,11 @@ function Ribbon({
           ],
         },
         {
-          label: "Hints",
+          label: t("Workbench.Hints"),
           items: [],
           checks: [
             {
-              label: "Dynamic Hints",
+              label: t("Workbench.DynamicHints"),
               checked: coachSettings.dynamicHints,
               onToggle: () => {
                 setCoachSettings((prev) => ({ ...prev, dynamicHints: !prev.dynamicHints }));
@@ -1479,7 +1522,7 @@ function Ribbon({
               },
             },
             {
-              label: "Spy",
+              label: t("Workbench.Spy"),
               checked: coachSettings.showSpy,
               onToggle: () => {
                 setCoachSettings((prev) => ({ ...prev, showSpy: !prev.showSpy }));
@@ -1487,7 +1530,7 @@ function Ribbon({
               },
             },
             {
-              label: "Opening Hints",
+              label: t("Workbench.OpeningHints"),
               checked: coachSettings.openingHints,
               onToggle: () => {
                 setCoachSettings((prev) => ({ ...prev, openingHints: !prev.openingHints }));
@@ -1497,12 +1540,12 @@ function Ribbon({
               },
             },
             {
-              label: "Explain All Moves",
+              label: t("Workbench.ExplainAllMoves"),
               checked: explainMovesOpen,
               onToggle: () => setExplainMovesOpen((v) => !v),
             },
             {
-              label: "Threatened Squares",
+              label: t("Workbench.ThreatenedSquares"),
               checked: coachSettings.showThreatenedSquares,
               onToggle: () => {
                 setCoachSettings((prev) => ({
@@ -1517,7 +1560,7 @@ function Ribbon({
               },
             },
             {
-              label: "Show Plans",
+              label: t("Workbench.ShowPlans"),
               checked: coachSettings.showPlans,
               onToggle: () => {
                 setCoachSettings((prev) => ({ ...prev, showPlans: !prev.showPlans }));
@@ -1530,32 +1573,32 @@ function Ribbon({
     },
     {
       id: "coach",
-      label: "Coach",
+      label: t("Workbench.Coach"),
       groups: [
         {
-          label: "Guidance",
+          label: t("Workbench.Guidance"),
           items: [
             {
-              label: "Hint",
+              label: t("Workbench.Hint"),
               icon: IconBulb,
               customIcon: FiHintBulb,
               onClick: () => dispatchCoachAction("hint"),
             },
             {
-              label: "Suggestion",
+              label: t("Workbench.Suggestion"),
               icon: IconHelpCircle,
               iconColor: "#c03232",
               onClick: () => dispatchCoachAction("suggestion"),
             },
             {
-              label: "Explain Moves",
+              label: t("Workbench.ExplainMoves"),
               icon: IconInfoCircle,
               iconColor: "#1d68b0",
               active: explainMovesOpen,
               onClick: () => setExplainMovesOpen((v) => !v),
             },
             {
-              label: "Assisted Calculation",
+              label: t("Workbench.AssistedCalculation"),
               icon: IconTargetArrow,
               iconColor: "#15803d",
               active: assistedCalcOpen,
@@ -1564,10 +1607,10 @@ function Ribbon({
           ],
         },
         {
-          label: "Awareness",
+          label: t("Workbench.Awareness"),
           items: [
             {
-              label: threat ? "Hide Threat" : "Threat",
+              label: threat ? t("Workbench.HideThreat") : t("Workbench.Threat"),
               icon: IconAlertTriangle,
               iconColor: "#c82828",
               active: threat,
@@ -1579,7 +1622,7 @@ function Ribbon({
           ],
           checks: [
             {
-              label: "Coach Is Watching",
+              label: t("Workbench.CoachIsWatching"),
               checked: coachSettings.enabled,
               onToggle: () => {
                 setCoachSettings((prev) => ({ ...prev, enabled: !prev.enabled }));
@@ -1591,10 +1634,10 @@ function Ribbon({
           ],
         },
         {
-          label: "Repertoire",
+          label: t("Workbench.Repertoire"),
           items: [
             {
-              label: "Practice",
+              label: t("Workbench.Practice"),
               icon: IconBook,
               customIcon: FiOpeningsBook,
               onClick: () => {
@@ -1606,9 +1649,8 @@ function Ribbon({
                   setLastAction("Done - Practice");
                 } else {
                   notifications.show({
-                    title: "Open a repertoire first",
-                    message:
-                      "Open a repertoire PGN from Repertoires to start spaced-repetition Practice.",
+                    title: t("Workbench.OpenRepertoireFirst"),
+                    message: t("Workbench.OpenRepertoireFirst.Desc"),
                     color: "blue",
                   });
                   navigate({ to: "/files" });
@@ -1617,7 +1659,7 @@ function Ribbon({
               },
             },
             {
-              label: "Repertoires",
+              label: t("Workbench.Repertoires"),
               icon: IconFiles,
               iconColor: "#2c7a7b",
               onClick: report("Files & Repertoires", () => navigate({ to: "/files" })),
@@ -1628,27 +1670,30 @@ function Ribbon({
     },
     {
       id: "analysis",
-      label: "Analysis",
+      label: t("Workbench.Analysis"),
       groups: [
         {
-          label: "Openings Book",
+          label: t("Workbench.OpeningsBook"),
           items: [
             {
-              label: "Openings Book",
+              label: t("Workbench.OpeningsBook"),
               icon: IconBook,
               customIcon: FiOpeningsBook,
-              onClick: openDockTab("database", "Openings Book"),
+              onClick: () => {
+                setCurrentDbTab("book");
+                openDockTab("database", t("Workbench.OpeningsBook"))();
+              },
             },
           ],
           small: [
             {
-              label: "Database Manager",
+              label: t("Workbench.DatabaseManager"),
               icon: IconDatabase,
               iconColor: "#8c2626",
               onClick: report("Databases", () => navigate({ to: "/databases" })),
             },
             {
-              label: "Opening Training",
+              label: t("Workbench.OpeningTraining"),
               icon: IconTargetArrow,
               iconColor: "#1d5d96",
               onClick: report("Opening Training", onOpenOpeningTraining),
@@ -1656,26 +1701,26 @@ function Ribbon({
           ],
         },
         {
-          label: "Analysis",
+          label: t("Workbench.Analysis"),
           items: [
             {
-              label: "Deep Analysis",
+              label: t("Workbench.DeepAnalysis"),
               icon: IconChartBar,
               onClick: () => setDeepAnalysisOpen(true),
             },
             {
-              label: "Analyze Dataset",
+              label: t("Workbench.AnalyzeDataset"),
               icon: IconDatabase,
               onClick: () => setDatasetAnalysisOpen(true),
             },
             {
-              label: "Full Analysis",
+              label: t("Workbench.FullAnalysis"),
               icon: IconFileText,
               customIcon: FiPlayCircle,
               onClick: hotspot(keyMap.GENERATE_REPORT.keys, "Generate Report"),
             },
             {
-              label: "Explain Moves",
+              label: t("Workbench.ExplainMoves"),
               icon: IconBulb,
               customIcon: FiHintBulb,
               active: explainMovesOpen,
@@ -1684,14 +1729,14 @@ function Ribbon({
           ],
           small: [
             {
-              label: "Start / Stop Engine",
+              label: t("Workbench.StartStopEngine"),
               icon: IconPlayerPlay,
               iconColor: "#217a36",
               active: hasLoadedEngines && allEnabled,
               onClick: toggleEnginesDirectly,
             },
             {
-              label: "Threat Check",
+              label: t("Workbench.ThreatCheck"),
               icon: IconAlertTriangle,
               iconColor: "#c02b2b",
               active: threat,
@@ -1701,7 +1746,7 @@ function Ribbon({
               },
             },
             {
-              label: "Toggle Engine Arrows",
+              label: t("Workbench.ToggleEngineArrows"),
               icon: IconEye,
               iconColor: "#1d64aa",
               active: evalOpen,
@@ -1710,11 +1755,11 @@ function Ribbon({
           ],
         },
         {
-          label: "Output",
+          label: t("Workbench.Output"),
           items: [],
           small: [
             {
-              label: "Copy PGN",
+              label: t("Workbench.CopyPGN"),
               icon: IconCopy,
               onClick: () => {
                 window.dispatchEvent(new CustomEvent("ag-copy-pgn"));
@@ -1722,7 +1767,7 @@ function Ribbon({
               },
             },
             {
-              label: "Save PGN",
+              label: t("Workbench.SavePGN"),
               icon: IconDeviceFloppy,
               onClick: () => {
                 window.dispatchEvent(new CustomEvent("ag-save-game"));
@@ -1730,7 +1775,7 @@ function Ribbon({
               },
             },
             {
-              label: "Manage Engines",
+              label: t("Workbench.ManageEngines"),
               icon: IconCpu,
               onClick: report("Engines", () => navigate({ to: "/engines" })),
             },
@@ -1740,37 +1785,43 @@ function Ribbon({
     },
     {
       id: "engine",
-      label: "Engine",
+      label: t("Workbench.Engine"),
       groups: [
         {
-          label: "Engines",
+          label: t("Workbench.Engines"),
           items: [
             {
-              label: "Engine Manager",
+              label: t("Workbench.EngineManager"),
               icon: IconCpu,
               customIcon: FiEngineChip,
               onClick: report("Engines", () => navigate({ to: "/engines" })),
             },
             {
-              label: "Go / Stop",
+              label: t("Workbench.GoStop"),
               icon: IconPlayerPause,
               customIcon: FiPlayCircle,
               active: hasLoadedEngines && allEnabled,
               onClick: toggleEnginesDirectly,
             },
+            {
+              label: t("Kibitzers.Title"),
+              icon: IconCpu,
+              customIcon: FiKibitzer,
+              onClick: () => setKibitzersOpen(true),
+            },
           ],
         },
         {
-          label: "Matches & Events",
+          label: t("Workbench.MatchesEvents"),
           items: [
             {
-              label: "Engine Match",
+              label: t("Workbench.EngineMatch"),
               icon: IconSword,
               iconColor: "#8c3024",
               onClick: report("Engine Match", () => onOpenEngineEvent("match")),
             },
             {
-              label: "Tournament",
+              label: t("Workbench.Tournament"),
               icon: IconTrophy,
               customIcon: FiTrophy,
               onClick: report("Engine Tournament", () => onOpenEngineEvent("tournament")),
@@ -1778,22 +1829,22 @@ function Ribbon({
           ],
         },
         {
-          label: "Live Analysis",
+          label: t("Workbench.LiveAnalysis"),
           items: [],
           small: [
             {
-              label: "Analysis Tab",
+              label: t("Workbench.AnalysisTab"),
               icon: IconChartBar,
               onClick: openAnalysisPanel,
             },
             {
-              label: "Toggle Engine Arrows",
+              label: t("Workbench.ToggleEngineArrows"),
               icon: IconEye,
               active: evalOpen,
               onClick: toggleEval,
             },
             {
-              label: "EPD Test Suite",
+              label: t("Workbench.EPDTestSuite"),
               icon: IconGauge,
               onClick: report("EPD Test Suite", onOpenTestSuite),
             },
@@ -1803,19 +1854,19 @@ function Ribbon({
     },
     {
       id: "library",
-      label: "Library",
+      label: t("Workbench.Library"),
       groups: [
         {
-          label: "Files",
+          label: t("Workbench.Files"),
           items: [
             {
-              label: "Files Browser",
+              label: t("Workbench.FilesBrowser"),
               icon: IconFiles,
               customIcon: FiOpenFolder,
               onClick: report("Files Browser", () => navigate({ to: "/files" })),
             },
             {
-              label: "Open PGN",
+              label: t("Workbench.OpenPGN"),
               icon: IconFolderOpen,
               customIcon: FiClipboard,
               onClick: report("Open PGN", onOpenFile),
@@ -1823,22 +1874,22 @@ function Ribbon({
           ],
           small: [
             {
-              label: "New Analysis",
+              label: t("Workbench.NewAnalysis"),
               icon: IconZoomCheck,
               onClick: requestNewAnalysis,
             },
             {
-              label: "Puzzle Collections",
+              label: t("Workbench.PuzzleCollections"),
               icon: IconPuzzle,
               onClick: report("Files Browser", () => navigate({ to: "/files" })),
             },
           ],
         },
         {
-          label: "Databases",
+          label: t("Workbench.Databases"),
           items: [
             {
-              label: "Databases",
+              label: t("Workbench.Databases"),
               icon: IconDatabase,
               customIcon: FiDatabase,
               onClick: report("Databases", () => navigate({ to: "/databases" })),
@@ -1846,17 +1897,17 @@ function Ribbon({
           ],
           small: [
             {
-              label: "Board Workspace",
+              label: t("Workbench.BoardWorkspace"),
               icon: IconChess,
               onClick: () => navigate({ to: "/" }),
             },
             {
-              label: "Edit Game Data",
+              label: t("Workbench.EditGameData"),
               icon: IconInfoCircle,
-              onClick: openDockTab("info", "Game Info"),
+              onClick: openDockTab("info", t("Workbench.GameInfo")),
             },
             {
-              label: "Save Game",
+              label: t("Workbench.SaveGame"),
               icon: IconDeviceFloppy,
               onClick: () => {
                 window.dispatchEvent(new CustomEvent("ag-save-game"));
@@ -1869,13 +1920,13 @@ function Ribbon({
     },
     {
       id: "users",
-      label: "Users",
+      label: t("Workbench.Users"),
       groups: [
         {
-          label: "Accounts",
+          label: t("Workbench.Accounts"),
           items: [
             {
-              label: "User Accounts",
+              label: t("Workbench.UserAccounts"),
               icon: IconUser,
               iconColor: "#1d5d96",
               onClick: report("User Accounts", () => navigate({ to: "/accounts" })),
@@ -1883,33 +1934,33 @@ function Ribbon({
           ],
           small: [
             {
-              label: "Board Workspace",
+              label: t("Workbench.BoardWorkspace"),
               icon: IconChess,
               onClick: () => navigate({ to: "/" }),
             },
             {
-              label: "Files Browser",
+              label: t("Workbench.FilesBrowser"),
               icon: IconFiles,
               onClick: report("Files Browser", () => navigate({ to: "/files" })),
             },
             {
-              label: "Databases",
+              label: t("Workbench.Databases"),
               icon: IconDatabase,
               onClick: report("Databases", () => navigate({ to: "/databases" })),
             },
           ],
         },
         {
-          label: "Preferences",
+          label: t("Workbench.Preferences"),
           items: [
             {
-              label: "Settings",
+              label: t("Workbench.Settings"),
               icon: IconSettings,
               iconColor: "#2e4d6b",
               onClick: report("Settings", () => navigate({ to: "/settings" })),
             },
             {
-              label: "About",
+              label: t("Workbench.About"),
               icon: IconInfoCircle,
               iconColor: "#1b5e9c",
               onClick: onAbout,
@@ -1917,7 +1968,7 @@ function Ribbon({
           ],
           small: [
             {
-              label: colorScheme === "dark" ? "Switch to Light Theme" : "Switch to Dark Theme",
+              label: colorScheme === "dark" ? t("Workbench.SwitchToLightTheme") : t("Workbench.SwitchToDarkTheme"),
               icon: IconEye,
               onClick: () => {
                 const next = colorScheme === "dark" ? "light" : "dark";
@@ -1926,12 +1977,12 @@ function Ribbon({
               },
             },
             {
-              label: "Engine Manager",
+              label: t("Workbench.EngineManager"),
               icon: IconCpu,
               onClick: report("Engines", () => navigate({ to: "/engines" })),
             },
             {
-              label: "Full Screen",
+              label: t("Workbench.FullScreen"),
               icon: IconMaximize,
               onClick: report("Full Screen", onToggleFullscreen),
             },
@@ -1941,64 +1992,64 @@ function Ribbon({
     },
     {
       id: "view",
-      label: "View",
+      label: t("Common.View"),
       groups: [
         {
-          label: "Panes",
+          label: t("Workbench.Panes"),
           items: [],
           checks: [
             {
-              label: "Clocks",
+              label: t("Workbench.Clocks"),
               checked: showClockDock,
               onToggle: () => setShowClockDock((v) => !v),
             },
             {
-              label: "Game Setup & Notation",
+              label: t("Workbench.GameSetupNotation"),
               checked: showGameSetupDock,
               onToggle: () => setShowGameSetupDock((v) => !v),
             },
             {
-              label: "Moves & Controls",
+              label: t("Workbench.MovesControls"),
               checked: showMoveControlsDock,
               onToggle: () => setShowMoveControlsDock((v) => !v),
             },
             {
-              label: "Material Balance",
+              label: t("Workbench.MaterialBalance"),
               checked: showMaterial,
               onToggle: () => setShowMaterial((v) => !v),
             },
             {
-              label: "Evaluation Chart",
+              label: t("Workbench.EvaluationChart"),
               checked: showEvalPanel,
               onToggle: () => setShowEvalPanel((v) => !v),
             },
             {
-              label: showEvalBar ? "Hide Eval Bar" : "Show Eval Bar",
+              label: showEvalBar ? t("Workbench.HideEvalBar") : t("Workbench.ShowEvalBar"),
               checked: showEvalBar,
               onToggle: () => setShowEvalBar((v) => !v),
             },
             {
-              label: "Auto Flip Board (Player vs Player)",
+              label: t("Workbench.AutoFlipBoard"),
               checked: flipBoardAfterMove,
               onToggle: () => setFlipBoardAfterMove((v) => !v),
             },
             {
-              label: "Status Bar",
+              label: t("Workbench.StatusBar"),
               checked: showStatusBar,
               onToggle: () => setShowStatusBar((v) => !v),
             },
             {
-              label: "Analysis Board",
+              label: t("Workbench.AnalysisBoard"),
               checked: analysisBoardOpen,
               onToggle: () => setAnalysisBoardOpen((v) => !v),
             },
           ],
         },
         {
-          label: "Default Layout",
+          label: t("Workbench.DefaultLayout"),
           items: [
             {
-              label: "Standard Layout",
+              label: t("Workbench.StandardLayout"),
               icon: IconLayoutSidebar,
               iconColor: "#1b5e9c",
               onClick: () => {
@@ -2010,7 +2061,7 @@ function Ribbon({
               },
             },
             {
-              label: "Restore Font Size",
+              label: t("Workbench.RestoreFontSize"),
               icon: IconTypography,
               iconColor: "#2c7a7b",
               onClick: () => {
@@ -2019,7 +2070,7 @@ function Ribbon({
               },
             },
             {
-              label: "Full Screen",
+              label: t("Workbench.FullScreen"),
               icon: IconMaximize,
               iconColor: "#224d78",
               onClick: report("Full Screen", onToggleFullscreen),
@@ -2027,10 +2078,10 @@ function Ribbon({
           ],
         },
         {
-          label: "Style",
+          label: t("Workbench.Style"),
           items: [
             {
-              label: colorScheme === "dark" ? "Light Theme" : "Dark Theme",
+              label: colorScheme === "dark" ? t("Workbench.LightTheme") : t("Workbench.DarkTheme"),
               icon: IconEye,
               onClick: () => {
                 const next = colorScheme === "dark" ? "light" : "dark";
@@ -2063,7 +2114,7 @@ function Ribbon({
   const selected = tabs.find((tab) => tab.id === activeTab) ?? tabs[0];
 
   return (
-    <section className={classes.ribbon} aria-label="Ribbon">
+    <section className={classes.ribbon} aria-label={t("Workbench.Ribbon")}>
       <TabTargetPrompt request={tabTarget} onClose={() => setTabTarget(null)} />
       <AccentColorSync />
       <div className={classes.ribbonTabs}>
@@ -2085,12 +2136,13 @@ function Ribbon({
         <div className={classes.ribbonTabsSpacer} />
         <Menu position="bottom-end" width={250} offset={4} closeOnItemClick={false}>
           <Menu.Target>
-            <button type="button" className={classes.ribbonStyleBtn} title="Open tabs">
-              Tabs ({openTabs.length}) <IconChevronDown size={11} />
+            <button type="button" className={classes.ribbonStyleBtn} title={t("Common.OpenTabs")}>
+              {t("Workbench.TabsCount", { count: openTabs.length })}{" "}
+              <IconChevronDown size={11} />
             </button>
           </Menu.Target>
           <Menu.Dropdown>
-            <Menu.Label>Open Tabs ({openTabs.length})</Menu.Label>
+            <Menu.Label>{t("Workbench.OpenTabsCount", { count: openTabs.length })}</Menu.Label>
             {openTabs.map((tab) => {
               const isActive = tab.value === activeTabId;
               return (
@@ -2109,8 +2161,8 @@ function Ribbon({
                   <button
                     type="button"
                     className={classes.tabRowClose}
-                    aria-label={`Close ${tab.name}`}
-                    title={`Close ${tab.name}`}
+                    aria-label={t("Common.CloseTab", { name: tab.name })}
+                    title={t("Common.CloseTab", { name: tab.name })}
                     onClick={(e) => {
                       e.stopPropagation();
                       handleCloseTab(tab.value);
@@ -2127,14 +2179,14 @@ function Ribbon({
               leftSection={<IconFilePlus size={14} />}
               onClick={requestNewAnalysis}
             >
-              New Analysis Tab
+              {t("Workbench.NewAnalysisTab")}
             </Menu.Item>
             <Menu.Item
               closeMenuOnClick
               leftSection={<IconChess size={14} />}
               onClick={report("New Game", onNewGame)}
             >
-              New Game Tab
+              {t("Workbench.NewGameTab")}
             </Menu.Item>
             <Menu.Divider />
             <Menu.Item
@@ -2143,7 +2195,7 @@ function Ribbon({
               disabled={!activeTabId}
               onClick={() => activeTabId && handleCloseTab(activeTabId)}
             >
-              Close Active Tab
+              {t("Workbench.CloseActiveTab")}
             </Menu.Item>
             <Menu.Item
               closeMenuOnClick
@@ -2151,38 +2203,42 @@ function Ribbon({
               disabled={openTabs.length <= 1}
               onClick={handleCloseOtherTabs}
             >
-              Close Other Tabs
+              {t("Workbench.CloseOtherTabs")}
             </Menu.Item>
           </Menu.Dropdown>
         </Menu>
         <Menu position="bottom-end" width={190} shadow="md" offset={2}>
           <Menu.Target>
             <button type="button" className={classes.ribbonStyleBtn}>
-              Style <IconChevronDown size={11} />
+              {t("Workbench.Style")} <IconChevronDown size={11} />
             </button>
           </Menu.Target>
           <Menu.Dropdown>
-            <Menu.Label>Workbench Style</Menu.Label>
+            <Menu.Label>{t("Workbench.WorkbenchStyle")}</Menu.Label>
             <Menu.Item onClick={() => setColorScheme("light")}>
-              {colorScheme === "light" ? "✓ " : "  "}Light Theme
+              {colorScheme === "light" ? "✓ " : "  "}
+              {t("Workbench.LightTheme")}
             </Menu.Item>
             <Menu.Item onClick={() => setColorScheme("dark")}>
-              {colorScheme === "dark" ? "✓ " : "  "}Dark Theme
+              {colorScheme === "dark" ? "✓ " : "  "}
+              {t("Workbench.DarkTheme")}
             </Menu.Item>
             <Menu.Divider />
             <Menu.Item onClick={() => setCollapsed((v) => !v)}>
-              {collapsed ? "  " : "✓ "}Show Ribbon (Ctrl+F1)
+              {collapsed ? "  " : "✓ "}
+              {t("Workbench.ShowRibbon")}
             </Menu.Item>
             <Menu.Item onClick={() => setShowStatusBar((v) => !v)}>
-              {showStatusBar ? "✓ " : "  "}Status Bar
+              {showStatusBar ? "✓ " : "  "}
+              {t("Workbench.StatusBar")}
             </Menu.Item>
           </Menu.Dropdown>
         </Menu>
         <button
           type="button"
           className={classes.ribbonHelpBtn}
-          title="About Chess"
-          aria-label="About Chess"
+          title={t("Menu.Application.About")}
+          aria-label={t("Menu.Application.About")}
           onClick={onAbout}
         >
           ?
@@ -2190,8 +2246,10 @@ function Ribbon({
         <button
           type="button"
           className={classes.ribbonCollapse}
-          title={collapsed ? "Expand ribbon (Ctrl+F1)" : "Collapse ribbon (Ctrl+F1)"}
-          aria-label={collapsed ? "Expand ribbon" : "Collapse ribbon"}
+          title={
+            collapsed ? t("Workbench.ExpandRibbonShortcut") : t("Workbench.CollapseRibbonShortcut")
+          }
+          aria-label={collapsed ? t("Workbench.ExpandRibbon") : t("Workbench.CollapseRibbon")}
           onClick={() => setCollapsed((v) => !v)}
         >
           <svg viewBox="0 0 12 12" aria-hidden="true">
@@ -2206,11 +2264,23 @@ function Ribbon({
           ))}
         </div>
       )}
+      <Modal
+        opened={kibitzersOpen}
+        onClose={() => setKibitzersOpen(false)}
+        title={t("Kibitzers.Title")}
+        size="xl"
+        centered
+      >
+        <ScrollArea.Autosize mah="70vh">
+          <DefaultKibitzerSettings />
+        </ScrollArea.Autosize>
+      </Modal>
     </section>
   );
 }
 
 function StatusBar() {
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const [tabs, setTabs] = useAtom(tabsAtom);
   const [activeId, setActiveTabId] = useAtom(activeTabAtom);
@@ -2218,6 +2288,7 @@ function StatusBar() {
   const setLastAction = useSetAtom(lastActionAtom);
   const engines = useAtomValue(enginesAtom);
   const lastAction = useAtomValue(lastActionAtom);
+  const coachMessage = useAtomValue(coachMessageAtom);
   const opening = useAtomValue(workbenchOpeningAtom);
   const timeControl = useAtomValue(workbenchTimeControlAtom);
   const score = useAtomValue(workbenchScoreAtom);
@@ -2257,8 +2328,9 @@ function StatusBar() {
   return (
     <footer className={classes.statusBar}>
       <div className={classes.statusItem}>{opening || lastAction}</div>
+      {coachMessage && <div className={classes.statusItem}>{coachMessage}</div>}
       {opening && lastAction !== "Ready" && <div className={classes.statusItem}>{lastAction}</div>}
-      <div className={classes.statusTabs} role="tablist" aria-label="Open tabs">
+      <div className={classes.statusTabs} role="tablist" aria-label={t("Common.OpenTabs")}>
         {tabs.map((tab) => {
           const isActive = tab.value === activeId;
           return (
@@ -2282,8 +2354,8 @@ function StatusBar() {
               <button
                 type="button"
                 className={classes.statusTabClose}
-                aria-label={`Close ${tab.name}`}
-                title={`Close ${tab.name}`}
+                aria-label={t("Common.CloseTab", { name: tab.name })}
+                title={t("Common.CloseTab", { name: tab.name })}
                 onClick={() => closeTab(tab.value)}
               >
                 <IconX size={12} stroke={2} />
@@ -2293,10 +2365,10 @@ function StatusBar() {
         })}
       </div>
       <div className={classes.statusSpacer} />
-      {score && <div className={classes.statusItem}>Eval: {score}</div>}
-      <div className={classes.statusItem}>{timeControl || "Free Analysis"}</div>
+      {score && <div className={classes.statusItem}>{t("Workbench.Eval", { score })}</div>}
+      <div className={classes.statusItem}>{timeControl || t("Workbench.FreeAnalysis")}</div>
       <div className={classes.statusItem}>
-        {loaded > 0 ? `${loaded} engine${loaded === 1 ? "" : "s"} loaded` : "Engines idle"}
+        {loaded > 0 ? t("Workbench.EnginesLoaded", { count: loaded }) : t("Workbench.EnginesIdle")}
       </div>
       <div className={`${classes.statusItem} ${classes.statusBrand}`}>Chess</div>
     </footer>
@@ -2316,6 +2388,7 @@ function Workbench({
   onAbout: () => void;
   onToggleFullscreen: () => void;
 }) {
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const isBoardRoute = pathname === "/";
@@ -2434,6 +2507,7 @@ function Workbench({
   const [customTimeOpen, setCustomTimeOpen] = useState(false);
   const [openingTrainingOpen, setOpeningTrainingOpen] = useState(false);
   const [calcTrainingOpen, setCalcTrainingOpen] = useState(false);
+  const [assistedCalcOpen, setAssistedCalcOpen] = useAtom(assistedCalcOpenAtom);
   const calculationContext = useAtomValue(calculationContextAtom);
   const competitionMode = useAtomValue(competitionModeAtom);
   const [ratedGameOpen, setRatedGameOpen] = useState(false);
@@ -2651,13 +2725,14 @@ function Workbench({
   }, [lastStandardGame, newTab, startGameWithPlayers]);
 
   const PAGE_TABS: { path: string; label: string }[] = [
-    { path: "/accounts", label: "Accounts" },
-    { path: "/databases", label: "Databases" },
-    { path: "/files", label: "Files" },
-    { path: "/engines", label: "Engines" },
-    { path: "/settings", label: "Settings" },
+    { path: "/accounts", label: t("Workbench.Accounts") },
+    { path: "/databases", label: t("SideBar.Databases") },
+    { path: "/files", label: t("SideBar.Files") },
+    { path: "/engines", label: t("SideBar.Engines") },
+    { path: "/settings", label: t("SideBar.Settings") },
   ];
-  const activePageTitle = PAGE_TABS.find((p) => pathname.startsWith(p.path))?.label ?? "Panel";
+  const activePageTitle =
+    PAGE_TABS.find((p) => pathname.startsWith(p.path))?.label ?? t("Workbench.Panel");
 
   useEffect(() => {
     if (isBoardRoute) return;
@@ -2746,7 +2821,7 @@ function Workbench({
                 flexWrap: "wrap",
               }}
             >
-              <strong>Opening Training:</strong>
+              <strong>{t("Workbench.OpeningTraining")}:</strong>
               <span style={{ fontWeight: 600 }}>{openingTrainingSession.name}</span>
               <span
                 style={{
@@ -2760,11 +2835,11 @@ function Workbench({
                 {openingTrainingSession.eco}
               </span>
               <span style={{ opacity: 0.85 }}>
-                ({openingTrainingSession.userSide === "black" ? "Black" : "White"}
+                ({openingTrainingSession.userSide === "black" ? t("Common.Black") : t("Common.White")}
                 {openingTrainingSession.learnMoves
                   ? ` • ${Math.min(openingTrainingSession.step, openingTrainingSession.sans.length)}/${openingTrainingSession.sans.length}`
                   : ""}
-                {openingTrainingSession.changeSides ? " • Auto-switch" : ""})
+                {openingTrainingSession.changeSides ? ` • ${t("Workbench.AutoSwitch")}` : ""})
               </span>
               {openingTrainingSession.revealedMove && (
                 <span
@@ -2777,7 +2852,7 @@ function Workbench({
                     fontWeight: 700,
                   }}
                 >
-                  Next: {openingTrainingSession.revealedMove}
+                  {t("Workbench.NextMoveLabel", { move: openingTrainingSession.revealedMove })}
                 </span>
               )}
               {openingTrainingSession.hintVisible && (
@@ -2791,7 +2866,7 @@ function Workbench({
                     color: "var(--ui-ink)",
                   }}
                 >
-                  Line: {openingTrainingSession.pgn}
+                  {t("Workbench.LineLabel", { line: openingTrainingSession.pgn })}
                 </span>
               )}
             </div>
@@ -2814,12 +2889,14 @@ function Workbench({
                   cursor: "pointer",
                 }}
               >
-                {openingTrainingSession.hintVisible ? "Hide Line" : "Show Line"}
+                {openingTrainingSession.hintVisible
+                  ? t("Workbench.HideLine")
+                  : t("Workbench.ShowLine")}
               </button>
               <button
                 type="button"
-                aria-label="Turn off Opening Training"
-                title="Turn off Opening Training"
+                aria-label={t("Workbench.TurnOffOpeningTraining")}
+                title={t("Workbench.TurnOffOpeningTraining")}
                 onClick={() => setOpeningTrainingSession(null)}
                 style={{
                   padding: "2px 8px",
@@ -2832,7 +2909,7 @@ function Workbench({
                   cursor: "pointer",
                 }}
               >
-                Switch Off
+                {t("Workbench.SwitchOff")}
               </button>
             </div>
           </div>
@@ -2852,7 +2929,7 @@ function Workbench({
               data-maximized={isPopupMaximized || undefined}
             >
               <header className={classes.pagePaneHeader}>
-                <nav className={classes.pagePaneNav} aria-label="Panel switcher">
+                <nav className={classes.pagePaneNav} aria-label={t("Workbench.PanelSwitcher")}>
                   {PAGE_TABS.map((item) => (
                     <button
                       key={item.path}
@@ -2870,8 +2947,8 @@ function Workbench({
                   <button
                     type="button"
                     className={classes.pageWinBtn}
-                    title="Minimize window"
-                    aria-label="Minimize window"
+                    title={t("Workbench.MinimizeWindow")}
+                    aria-label={t("Workbench.MinimizeWindow")}
                     onClick={() => setMinimizedPath(pathname)}
                   >
                     <IconMinus size={14} />
@@ -2879,8 +2956,8 @@ function Workbench({
                   <button
                     type="button"
                     className={classes.pageWinBtn}
-                    title={isPopupMaximized ? "Restore size" : "Maximize window"}
-                    aria-label={isPopupMaximized ? "Restore size" : "Maximize window"}
+                    title={isPopupMaximized ? t("Workbench.RestoreSize") : t("Workbench.MaximizeWindow")}
+                    aria-label={isPopupMaximized ? t("Workbench.RestoreSize") : t("Workbench.MaximizeWindow")}
                     onClick={() => setIsPopupMaximized((v) => !v)}
                   >
                     {isPopupMaximized ? <IconMinimize size={14} /> : <IconMaximize size={14} />}
@@ -2888,8 +2965,8 @@ function Workbench({
                   <button
                     type="button"
                     className={`${classes.pageWinBtn} ${classes.pageWinClose}`}
-                    title="Close window (Esc)"
-                    aria-label="Close window"
+                    title={t("Workbench.CloseWindowShortcut")}
+                    aria-label={t("Workbench.CloseWindow")}
                     onClick={() => navigate({ to: "/" })}
                   >
                     <IconX size={15} />
@@ -2903,7 +2980,7 @@ function Workbench({
                 <button
                   type="button"
                   className={classes.pageMinimizedRestore}
-                  title={`Restore ${activePageTitle}`}
+                  title={t("Workbench.RestorePage", { name: activePageTitle })}
                   onClick={() => setMinimizedPath(null)}
                 >
                   <IconMaximize size={13} />
@@ -2912,8 +2989,8 @@ function Workbench({
                 <button
                   type="button"
                   className={classes.pageMinimizedClose}
-                  title={`Close ${activePageTitle}`}
-                  aria-label={`Close ${activePageTitle}`}
+                  title={t("Common.CloseTab", { name: activePageTitle })}
+                  aria-label={t("Common.CloseTab", { name: activePageTitle })}
                   onClick={() => navigate({ to: "/" })}
                 >
                   <IconX size={13} />
@@ -3193,6 +3270,12 @@ function Workbench({
         initialFen={calculationContext.fen}
         variant={calculationContext.variant}
         onClose={() => setCalcTrainingOpen(false)}
+      />
+      <AssistedCalculationWindow
+        opened={assistedCalcOpen}
+        fen={calculationContext.fen}
+        variant={calculationContext.variant}
+        onClose={() => setAssistedCalcOpen(false)}
       />
       <RatedGameWindow opened={ratedGameOpen} onClose={() => setRatedGameOpen(false)} />
     </div>

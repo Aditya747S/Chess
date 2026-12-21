@@ -1,4 +1,5 @@
 import type { Role } from "chessops";
+import { useTranslation } from "react-i18next";
 import PieceComponent from "../common/Piece";
 import classes from "./PocketRail.module.css";
 
@@ -29,11 +30,12 @@ export function PocketRail({
   /** Position setup: clicking a hand piece removes one (for mistaken drops). */
   onRemove?: (color: "white" | "black", role: Role) => void;
 }) {
+  const { t } = useTranslation();
   const sides: Array<"white" | "black"> =
     orientation === "white" ? ["black", "white"] : ["white", "black"];
 
   return (
-    <div className={classes.pocketRail} aria-label="Pieces in hand">
+    <div className={classes.pocketRail} aria-label={t("Appearance.PiecesInHand")}>
       {sides.map((color) => {
         const active = color === turn;
         const entries = POCKET_ROLES.map((role) => ({
@@ -81,14 +83,14 @@ export function PocketRail({
                       }
                       if (active) onSelect(dropRole === role ? null : role);
                     }}
-                    title={`${count} ${role} in hand${
+                    title={
                       onRemove
-                        ? " — click to remove one"
+                        ? t("Appearance.PieceInHandRemove", { count, piece: role })
                         : active
-                          ? " — drag onto the board or click, then choose a square"
-                          : ""
-                    }`}
-                    aria-label={`${count} ${role} in hand`}
+                          ? t("Appearance.PieceInHandActive", { count, piece: role })
+                          : t("Appearance.PieceInHand", { count, piece: role })
+                    }
+                    aria-label={t("Appearance.PieceInHand", { count, piece: role })}
                   >
                     <PieceComponent piece={{ role, color }} size={46} />
                     <span className={classes.pocketCount}>{count}</span>

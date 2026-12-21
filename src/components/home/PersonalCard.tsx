@@ -13,14 +13,13 @@ import {
   Text,
 } from "@mantine/core";
 import { IconInfoCircle, IconUser } from "@tabler/icons-react";
-import * as Flags from "mantine-flagpack";
-import "mantine-flagpack/styles.css";
 import useSWRImmutable from "swr/immutable";
 import { useAtomValue } from "jotai";
 import { useContext, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
 import type { PlayerGameInfo } from "@/bindings";
+import { CountryFlag } from "@/components/common/CountryFlag";
 import { sessionsAtom } from "@/state/atoms";
 import type { DatabaseViewStore } from "@/state/store/database";
 import { getFidePlayer } from "@/utils/lichess/api";
@@ -64,7 +63,6 @@ function PersonalPlayerCard({
         country.a2,
       ) ?? country.name)
     : undefined;
-  const Flag = Object.entries(Flags).find(([key]) => key === `${country?.a2}Flag`)?.[1];
   const sessions = useAtomValue(sessionsAtom);
   const players = Array.from(
     new Set(sessions.map((s) => s.player || s.lichess?.username || s.chessCom?.username || "")),
@@ -127,7 +125,7 @@ function PersonalPlayerCard({
               <Group gap="sm" mt={4}>
                 {country && (
                   <Group gap={6}>
-                    {Flag && <Flag size={20} />}
+                    <CountryFlag code={country?.a2} size={20} />
                     <Text c="dimmed" size="sm">
                       {t("Home.Personal.Federation", { country: countryName })}
                     </Text>

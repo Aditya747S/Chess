@@ -5,63 +5,66 @@ import { createRoot } from "react-dom/client";
 import { initReactI18next } from "react-i18next";
 import App from "./App";
 
-import ar_EG from "./translation/ar-EG.json";
-import be_BY from "./translation/be-BY.json";
-import cs_CZ from "./translation/cs-CZ.json";
-import de_DE from "./translation/de-DE.json";
-import en_GB from "./translation/en-GB.json";
 import en_US from "./translation/en-US.json";
-import es_ES from "./translation/es-ES.json";
-import fr_FR from "./translation/fr-FR.json";
-import it_IT from "./translation/it-IT.json";
-import ko_KR from "./translation/ko-KR.json";
-import nb_NO from "./translation/nb-NO.json";
-import pl_PL from "./translation/pl-PL.json";
-import pt_PT from "./translation/pt-PT.json";
-import ru_RU from "./translation/ru-RU.json";
-import tr_TR from "./translation/tr-TR.json";
-import uk_UA from "./translation/uk-UA.json";
-import zh_CN from "./translation/zh-CN.json";
-import zh_TW from "./translation/zh-TW.json";
 import { setAutoFreeze } from "immer";
 import LanguageDetector from "i18next-browser-languagedetector";
 
-i18n
-  .use(LanguageDetector)
-  .use(initReactI18next)
-  .init({
-    resources: {
-      "en-US": en_US,
-      "en-GB": en_GB,
-      "pt-PT": pt_PT,
-      "zh-CN": zh_CN,
-      "ru-RU": ru_RU,
-      "uk-UA": uk_UA,
-      "be-BY": be_BY,
-      "nb-NO": nb_NO,
-      "pl-PL": pl_PL,
-      "es-ES": es_ES,
-      "it-IT": it_IT,
-      "fr-FR": fr_FR,
-      "tr-TR": tr_TR,
-      "ko-KR": ko_KR,
-      "zh-TW": zh_TW,
-      "de-DE": de_DE,
-      "cs-CZ": cs_CZ,
-      "ar-EG": ar_EG,
-    },
-    detection: {
-      order: ["localStorage"],
-      caches: ["localStorage"],
-    },
-    fallbackLng: "en-US",
-    returnEmptyString: false,
-  });
+// Each locale is a separate chunk: only the active language is loaded at startup.
+const locales = import.meta.glob<{ default: { translation: Record<string, string> } }>([
+  "./translation/*.json",
+  "!./translation/en-US.json",
+]);
 
-dayjs.extend(customParseFormat);
+function localeLoader(lng: string) {
+  return locales[`./translation/${lng}.json`];
+}
 
-setAutoFreeze(false);
+async function loadLocale(lng: string) {
+  if (i18n.hasResourceBundle(lng, "translation")) return;
+  const loader = localeLoader(lng);
+  if (!loader) return;
+  const { default: resource } = await loader();
+  i18n.addResourceBundle(lng, "translation", resource.translation);
+}
 
-const container = document.getElementById("app");
-const root = createRoot(container!);
-root.render(<App />);
+async function bootstrap() {
+  // The language detector reads (and later writes) this key, so the initial
+  // language can be loaded before the first render.
+  const storedLng = localStorage.getItem("i18nextLng");
+  const resources: Record<string, { translation: Record<string, string> }> = { "en-US": en_US };
+  if (storedLng && storedLng !== "en-US") {
+    const loader = localeLoader(storedLng);
+    if (loader) resources[storedLng] = (await loader()).default;
+  }
+
+  await i18n
+    .use(LanguageDetector)
+    .use(initReactI18next)
+    .init({
+      resources,
+      detection: {
+        order: ["localStorage"],
+        caches: ["localStorage"],
+      },
+      fallbackLng: "en-US",
+      returnEmptyString: false,
+    });
+
+  i18n.on("languageChanged", (lng) => void loadLocale(lng));
+  // Load the target locale before switching, so the UI never shows raw keys.
+  const changeLanguage = i18n.changeLanguage.bind(i18n);
+  i18n.changeLanguage = async (lng, callback) => {
+    if (lng) await loadLocale(lng);
+    return changeLanguage(lng, callback);
+  };
+
+  dayjs.extend(customParseFormat);
+
+  setAutoFreeze(false);
+
+  const container = document.getElementById("app");
+  const root = createRoot(container!);
+  root.render(<App />);
+}
+
+void bootstrap();

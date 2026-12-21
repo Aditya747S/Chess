@@ -35,6 +35,7 @@ import { INITIAL_FEN, makeFen } from "chessops/fen";
 import { makeSan } from "chessops/san";
 import { useAtomValue } from "jotai";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import { useTranslation } from "react-i18next";
 import { commands, events, type EngineOption, type GameConfig } from "@/bindings";
 import { enginesAtom } from "@/state/atoms";
 import boardClasses from "@/styles/Chessboard.module.css";
@@ -92,6 +93,7 @@ export function RatedGameWindow({
   opened: boolean;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const allEngines = useAtomValue(enginesAtom) ?? [];
   const localEngines = useMemo(
     () => allEngines.filter((e): e is LocalEngine => e.type === "local"),
@@ -124,7 +126,7 @@ export function RatedGameWindow({
     null,
   );
   const [dropRole, setDropRole] = useState<Role | null>(null);
-  const [statusMsg, setStatusMsg] = useState("Ready — configure your rated game to begin");
+  const [statusMsg, setStatusMsg] = useState(() => t("RatedGame.Status.Ready"));
 
   const boardSlotRef = useRef<HTMLDivElement | null>(null);
   const boardAreaRef = useRef<HTMLDivElement | null>(null);
@@ -193,17 +195,20 @@ export function RatedGameWindow({
     ) => {
       if (!engineSupportsVariant(engine, variant)) {
         notifications.show({
-          title: "Engine does not support this variant",
-          message: `${engine.name} only supports standard chess and Chess960. Install Fairy-Stockfish to play ${variantInfo(variant).label}.`,
+          title: t("RatedGame.EngineUnsupported.Title"),
+          message: `${engine.name} ${t("RatedGame.EngineUnsupported.Detail", { variant: variantInfo(variant).label })}`,
           color: "red",
         });
-        setStatusMsg(`${engine.name} cannot play ${variantInfo(variant).label}`);
+        setStatusMsg(
+          t("RatedGame.EngineCannotPlay", {
+            engine: engine.name,
+            variant: variantInfo(variant).label,
+          }),
+        );
         return;
       }
       if (!IS_TAURI) {
-        setStatusMsg(
-          `Max-strength engine (${engine.name}) runs in the desktop app — playing local mode in browser.`,
-        );
+        setStatusMsg(t("RatedGame.MaxStrength.Browser", { engine: engine.name }));
         return;
       }
 
@@ -230,7 +235,7 @@ export function RatedGameWindow({
       };
       const humanConfig = {
         type: "human" as const,
-        name: "Player",
+        name: t("RatedGame.Player"),
       };
 
       const config: GameConfig = {
@@ -251,18 +256,23 @@ export function RatedGameWindow({
         setRunning(true);
         setPaused(false);
         setStatusMsg(
-          `Rated vs ${engine.name} (Max Strength · ${preset.label}) — ${side === "white" ? "Your move" : "Engine thinking…"}`,
+          t(
+            side === "white"
+              ? "RatedGame.Status.VsEngineYourMove"
+              : "RatedGame.Status.VsEngineThinking",
+            { engine: engine.name, timeControl: preset.label },
+          ),
         );
       } else {
         notifications.show({
-          title: "Engine failed to start",
+          title: t("RatedGame.EngineFailed.Title"),
           message: res.error,
           color: "red",
         });
-        setStatusMsg(`Engine error: ${res.error}`);
+        setStatusMsg(t("RatedGame.EngineError", { error: res.error }));
       }
     },
-    [],
+    [t],
   );
 
   const resetGame = useCallback(
@@ -288,11 +298,16 @@ export function RatedGameWindow({
 
       const engine = localEngines.find((e) => e.path === nextOpponentId) ?? null;
       if (engine) {
-        setStatusMsg(`Starting rated game vs ${engine.name} (Max Strength)…`);
+        setStatusMsg(t("RatedGame.Status.StartingVsEngine", { engine: engine.name }));
         void startEngineRatedGame(engine, preset, side, nextVariant, startFen);
       } else {
         setStatusMsg(
-          `Rated ${variantInfo(nextVariant).label} (${preset.label}) — ${side === "white" ? "White" : "Black"} to move`,
+          t(
+            side === "white"
+              ? "RatedGame.Status.RatedWhiteToMove"
+              : "RatedGame.Status.RatedBlackToMove",
+            { variant: variantInfo(nextVariant).label, timeControl: preset.label },
+          ),
         );
       }
     },
@@ -304,6 +319,7 @@ export function RatedGameWindow({
       playerSide,
       selectedPreset,
       startEngineRatedGame,
+      t,
       variantKey,
     ],
   );
@@ -344,7 +360,7 @@ export function RatedGameWindow({
       if (payload.blackTime !== null) setBlackMs(Number(payload.blackTime));
       const lastSan = mapped[mapped.length - 1]?.san;
       if (lastSan) {
-        setStatusMsg(`${lastSan} played`);
+        setStatusMsg(t("RatedGame.MovePlayed", { san: lastSan }));
       }
     });
 
@@ -363,7 +379,7 @@ export function RatedGameWindow({
       const outcome = String(payload.result);
       setResult(outcome);
       setRunning(false);
-      setStatusMsg(`Game over — ${outcome}`);
+      setStatusMsg(t("RatedGame.GameOver", { result: outcome }));
     });
 
     return () => {
@@ -371,7 +387,7 @@ export function RatedGameWindow({
       void unlistenClock.then((fn) => fn());
       void unlistenOver.then((fn) => fn());
     };
-  }, [opened, gameId]);
+  }, [opened, gameId, t]);
 
   // Local clock tick (only when NOT driven by Tauri backend)
   useEffect(() => {
@@ -380,9 +396,9 @@ export function RatedGameWindow({
       if (turn === "white") {
         setWhiteMs((prev) => {
           if (prev <= 200) {
-            setResult("0-1 (White lost on time)");
+            setResult(t("RatedGame.Result.WhiteLostOnTime"));
             setRunning(false);
-            setStatusMsg("0-1 — White flagged");
+            setStatusMsg(t("RatedGame.Status.WhiteFlagged"));
             return 0;
           }
           return prev - 200;
@@ -390,9 +406,9 @@ export function RatedGameWindow({
       } else {
         setBlackMs((prev) => {
           if (prev <= 200) {
-            setResult("1-0 (Black lost on time)");
+            setResult(t("RatedGame.Result.BlackLostOnTime"));
             setRunning(false);
-            setStatusMsg("1-0 — Black flagged");
+            setStatusMsg(t("RatedGame.Status.BlackFlagged"));
             return 0;
           }
           return prev - 200;
@@ -400,7 +416,7 @@ export function RatedGameWindow({
       }
     }, 200);
     return () => window.clearInterval(id);
-  }, [gameId, opened, running, paused, result, turn]);
+  }, [gameId, opened, running, paused, result, t, turn]);
 
   useEffect(() => {
     if (!opened) return;
@@ -424,7 +440,11 @@ export function RatedGameWindow({
 
       if (vsEngine && IS_TAURI && gameId) {
         void commands.makeGameMove(gameId, uci).catch((err) => {
-          notifications.show({ title: "Move failed", message: String(err), color: "red" });
+          notifications.show({
+            title: t("RatedGame.MoveFailed"),
+            message: String(err),
+            color: "red",
+          });
         });
         return;
       }
@@ -450,16 +470,25 @@ export function RatedGameWindow({
 
       if (pos.isEnd()) {
         const outcome = pos.outcome();
-        const text = outcome?.winner
-          ? `${outcome.winner === "white" ? "1-0" : "0-1"} (${
-              pos.isCheckmate() ? "Checkmate" : "Game over"
-            })`
-          : "1/2-1/2 (Draw)";
+        const score = outcome?.winner ? (outcome.winner === "white" ? "1-0" : "0-1") : null;
+        const text = score
+          ? t(
+              pos.isCheckmate() ? "RatedGame.Result.Checkmate" : "RatedGame.Result.GameOver",
+              { score },
+            )
+          : t("RatedGame.Result.Draw");
         setResult(text);
         setRunning(false);
         setStatusMsg(text);
       } else {
-        setStatusMsg(`${san} played — ${pos.turn === "white" ? "White" : "Black"} to move`);
+        setStatusMsg(
+          t(
+            pos.turn === "white"
+              ? "RatedGame.Status.MovePlayedWhite"
+              : "RatedGame.Status.MovePlayedBlack",
+            { san },
+          ),
+        );
       }
     },
     [
@@ -469,6 +498,7 @@ export function RatedGameWindow({
       result,
       running,
       selectedPreset.inc,
+      t,
       vsEngine,
     ],
   );
@@ -536,8 +566,11 @@ export function RatedGameWindow({
   if (!opened) return null;
 
   const opponentData = [
-    { value: "human", label: "Human (Local)" },
-    ...localEngines.map((e) => ({ value: e.path, label: `${e.name} (Max Strength)` })),
+    { value: "human", label: t("RatedGame.HumanLocal") },
+    ...localEngines.map((e) => ({
+      value: e.path,
+      label: t("RatedGame.OpponentEngine", { engine: e.name }),
+    })),
   ];
 
   const draftEngine = localEngines.find((e) => e.path === draftOpponentId) ?? null;
@@ -545,8 +578,8 @@ export function RatedGameWindow({
   const confirmSetup = () => {
     if (draftEngine && !engineSupportsVariant(draftEngine, draftVariantKey)) {
       notifications.show({
-        title: "Engine does not support this variant",
-        message: `${draftEngine.name} only supports standard chess and Chess960. Install Fairy-Stockfish to play ${variantInfo(draftVariantKey).label}.`,
+        title: t("RatedGame.EngineUnsupported.Title"),
+        message: `${draftEngine.name} ${t("RatedGame.EngineUnsupported.Detail", { variant: variantInfo(draftVariantKey).label })}`,
         color: "red",
       });
       return;
@@ -580,7 +613,7 @@ export function RatedGameWindow({
         title={
           <Group gap="xs">
             <IconTrophy size={18} />
-            <Text fw={700}>Rated Game Setup</Text>
+            <Text fw={700}>{t("RatedGame.Setup.Title")}</Text>
           </Group>
         }
         size="md"
@@ -588,7 +621,7 @@ export function RatedGameWindow({
       >
         <Stack gap="md">
           <Select
-            label="Opponent"
+            label={t("RatedGame.Opponent")}
             data={opponentData}
             value={draftOpponentId}
             leftSection={draftEngine ? <IconCpu size={14} /> : undefined}
@@ -596,7 +629,7 @@ export function RatedGameWindow({
           />
 
           <Select
-            label="Variant"
+            label={t("RatedGame.Variant")}
             data={VARIANTS.map((variant) => ({ value: variant.key, label: variant.label }))}
             value={draftVariantKey}
             onChange={(value) =>
@@ -609,30 +642,31 @@ export function RatedGameWindow({
 
           {draftEngineUnsupported && (
             <Alert color="red" variant="light" icon={<IconInfoCircle size="1rem" />}>
-              <strong>{draftEngine?.name}</strong> only supports standard chess and Chess960.
-              Install Fairy-Stockfish from the Engines page to play{" "}
-              {variantInfo(draftVariantKey).label}.
+              <strong>{draftEngine?.name}</strong>{" "}
+              {t("RatedGame.EngineUnsupported.AlertDetail", {
+                variant: variantInfo(draftVariantKey).label,
+              })}
             </Alert>
           )}
 
           <Stack gap={4}>
             <Text size="sm" fw={500}>
-              Your Side
+              {t("RatedGame.YourSide")}
             </Text>
             <SegmentedControl
               fullWidth
               value={draftSide}
               onChange={(val) => setDraftSide(val === "black" ? "black" : "white")}
               data={[
-                { value: "white", label: "White" },
-                { value: "black", label: "Black" },
+                { value: "white", label: t("Fen.White") },
+                { value: "black", label: t("Fen.Black") },
               ]}
             />
           </Stack>
 
           <Stack gap={6}>
             <Text size="sm" fw={500}>
-              Time Control (same for both sides)
+              {t("RatedGame.TimeControl")}
             </Text>
             <SegmentedControl
               fullWidth
@@ -651,7 +685,7 @@ export function RatedGameWindow({
             />
             <SimpleGrid cols={2} spacing="xs" mt={2}>
               <NumberInput
-                label="Minutes"
+                label={t("RatedGame.Minutes")}
                 min={0.5}
                 max={180}
                 step={1}
@@ -660,7 +694,7 @@ export function RatedGameWindow({
                 onChange={(val) => setDraftMinutes(Number(val) || 0.5)}
               />
               <NumberInput
-                label="Bonus / move (sec)"
+                label={t("RatedGame.Increment")}
                 min={0}
                 max={120}
                 step={1}
@@ -672,7 +706,7 @@ export function RatedGameWindow({
 
           {!draftEngine && (
             <Switch
-              label="Automatically flip board on each turn"
+              label={t("RatedGame.AutoFlip")}
               checked={draftAutoFlip}
               onChange={(e) => setDraftAutoFlip(e.currentTarget.checked)}
             />
@@ -682,17 +716,15 @@ export function RatedGameWindow({
             {draftEngine ? (
               IS_TAURI ? (
                 <>
-                  <strong>{draftEngine.name}</strong> plays at maximum tournament strength with
-                  weakening options disabled and no takebacks.
+                  <strong>{draftEngine.name}</strong> {t("RatedGame.MaxStrength.Detail")}
                 </>
               ) : (
                 <>
-                  <strong>{draftEngine.name}</strong> max-strength play runs in the desktop app. In
-                  this browser preview, local play will be used.
+                  <strong>{draftEngine.name}</strong> {t("RatedGame.MaxStrength.BrowserDetail")}
                 </>
               )
             ) : (
-              "Rated rules apply: strict clock, no takebacks, and no hints."
+              t("RatedGame.RatedRules")
             )}
           </Alert>
 
@@ -705,14 +737,14 @@ export function RatedGameWindow({
                 onClose();
               }}
             >
-              Cancel
+              {t("Common.Cancel")}
             </Button>
             <Button
               leftSection={<IconPlayerPlay size={15} />}
               onClick={confirmSetup}
               disabled={draftEngineUnsupported}
             >
-              Start Rated Game
+              {t("RatedGame.Start")}
             </Button>
           </Group>
         </Stack>
@@ -727,11 +759,11 @@ export function RatedGameWindow({
     <div
       className={classes.workbench}
       role="dialog"
-      aria-label="Rated Game"
+      aria-label={t("RatedGame.Title")}
       style={{ position: "fixed", inset: 0, zIndex: 900 }}
     >
       {/* Exact Main-Window Style Single Ribbon */}
-      <section className={classes.ribbon} aria-label="Rated Game Ribbon">
+      <section className={classes.ribbon} aria-label={t("RatedGame.Ribbon")}>
         <div className={classes.ribbonTabs}>
           <button
             type="button"
@@ -741,9 +773,9 @@ export function RatedGameWindow({
               if (collapsed) setCollapsed(false);
             }}
             onDoubleClick={() => setCollapsed((v) => !v)}
-            title="Double-click to collapse or expand ribbon"
+            title={t("RatedGame.Ribbon.ToggleCollapsed")}
           >
-            Rated Game
+            {t("RatedGame.Title")}
           </button>
           <div className={classes.ribbonTabsSpacer} />
           <button
@@ -753,9 +785,9 @@ export function RatedGameWindow({
               abortBackendGame(gameId);
               onClose();
             }}
-            title="Exit Rated Game (Esc)"
+            title={t("RatedGame.CloseHint")}
           >
-            <IconX size={12} /> Close
+            <IconX size={12} /> {t("RatedGame.Close")}
           </button>
         </div>
 
@@ -782,7 +814,7 @@ export function RatedGameWindow({
                 <span className={classes.ribbonBigIcon} data-flat="true">
                   <IconRefresh size={26} stroke={1.8} />
                 </span>
-                <span className={classes.ribbonBigLabel}>New Rated Game</span>
+                <span className={classes.ribbonBigLabel}>{t("RatedGame.New")}</span>
               </button>
               <button
                 type="button"
@@ -801,7 +833,7 @@ export function RatedGameWindow({
                   )}
                 </span>
                 <span className={classes.ribbonBigLabel}>
-                  {running && !paused ? "Pause Clock" : "Start Clock"}
+                  {running && !paused ? t("RatedGame.PauseClock") : t("RatedGame.StartClock")}
                 </span>
               </button>
               <div className={classes.ribbonSmallList}>
@@ -812,18 +844,18 @@ export function RatedGameWindow({
                   onClick={() => {
                     if (gameId && IS_TAURI) {
                       void commands.offerDraw(gameId).catch(() => {});
-                      setStatusMsg("Draw offered to engine");
+                      setStatusMsg(t("RatedGame.DrawOffered"));
                       return;
                     }
-                    setResult("1/2-1/2 (Draw agreed)");
+                    setResult(t("RatedGame.Result.DrawAgreed"));
                     setRunning(false);
-                    setStatusMsg("1/2-1/2 — Draw agreed");
+                    setStatusMsg(t("RatedGame.Status.DrawAgreed"));
                   }}
                 >
                   <span className={classes.ribbonSmallIcon}>
                     <IconScale size={14} />
                   </span>
-                  <span>Offer Draw</span>
+                  <span>{t("RatedGame.OfferDraw")}</span>
                 </button>
                 <button
                   type="button"
@@ -834,7 +866,9 @@ export function RatedGameWindow({
                       void commands.resignGame(gameId, playerSide).catch(() => {});
                       return;
                     }
-                    const outcome = turn === "white" ? "0-1 (Resignation)" : "1-0 (Resignation)";
+                    const outcome = t("RatedGame.Result.Resignation", {
+                      score: turn === "white" ? "0-1" : "1-0",
+                    });
                     setResult(outcome);
                     setRunning(false);
                     setStatusMsg(outcome);
@@ -843,11 +877,11 @@ export function RatedGameWindow({
                   <span className={classes.ribbonSmallIcon} style={{ ["--icon-accent" as string]: "#b52828" }}>
                     <IconFlag size={14} />
                   </span>
-                  <span>Resign</span>
+                  <span>{t("RatedGame.Resign")}</span>
                 </button>
               </div>
             </div>
-            <div className={classes.ribbonGroupLabel}>Game</div>
+            <div className={classes.ribbonGroupLabel}>{t("RatedGame.Game")}</div>
           </div>
 
           {/* Board */}
@@ -861,10 +895,10 @@ export function RatedGameWindow({
                 <span className={classes.ribbonBigIcon} data-flat="true">
                   <IconArrowsExchange size={26} stroke={1.8} />
                 </span>
-                <span className={classes.ribbonBigLabel}>Flip Board</span>
+                <span className={classes.ribbonBigLabel}>{t("Menu.View.FlipBoard")}</span>
               </button>
             </div>
-            <div className={classes.ribbonGroupLabel}>Board</div>
+            <div className={classes.ribbonGroupLabel}>{t("RatedGame.Board")}</div>
           </div>
 
           {/* Exit */}
@@ -885,10 +919,10 @@ export function RatedGameWindow({
                 >
                   <IconX size={26} stroke={2} />
                 </span>
-                <span className={classes.ribbonBigLabel}>Exit Window</span>
+                <span className={classes.ribbonBigLabel}>{t("RatedGame.Exit")}</span>
               </button>
             </div>
-            <div className={classes.ribbonGroupLabel}>Window</div>
+            <div className={classes.ribbonGroupLabel}>{t("RatedGame.Window")}</div>
           </div>
         </div>
         )}
@@ -1012,14 +1046,16 @@ export function RatedGameWindow({
                 }
               >
                 <Text size="10px" c={whiteActive ? undefined : "dimmed"} fw={600}>
-                  WHITE{vsEngine && playerSide === "black" ? " · ENGINE" : ""}
+                  {vsEngine && playerSide === "black"
+                    ? t("RatedGame.WhiteEngine")
+                    : t("Common.WHITE")}
                 </Text>
                 <Text size="lg" fw={700} ff="monospace">
                   {formatClock(whiteMs)}
                 </Text>
                 {remainingChecks && (
                   <Text size="10px" c="dimmed" ff="monospace">
-                    {remainingChecks.white} checks left
+                    {t("RatedGame.ChecksLeft", { count: remainingChecks.white })}
                   </Text>
                 )}
               </Paper>
@@ -1035,14 +1071,16 @@ export function RatedGameWindow({
                 }
               >
                 <Text size="10px" c={blackActive ? undefined : "dimmed"} fw={600}>
-                  BLACK{vsEngine && playerSide === "white" ? " · ENGINE" : ""}
+                  {vsEngine && playerSide === "white"
+                    ? t("RatedGame.BlackEngine")
+                    : t("Common.BLACK")}
                 </Text>
                 <Text size="lg" fw={700} ff="monospace">
                   {formatClock(blackMs)}
                 </Text>
                 {remainingChecks && (
                   <Text size="10px" c="dimmed" ff="monospace">
-                    {remainingChecks.black} checks left
+                    {t("RatedGame.ChecksLeft", { count: remainingChecks.black })}
                   </Text>
                 )}
               </Paper>
@@ -1059,7 +1097,7 @@ export function RatedGameWindow({
               }}
             >
               <Text fw={600} size="xs">
-                Rated Game Notation
+                {t("RatedGame.Notation")}
               </Text>
               {result && (
                 <Badge size="xs" color="teal">
@@ -1073,8 +1111,8 @@ export function RatedGameWindow({
                 {history.length === 0 ? (
                   <Text size="xs" c="dimmed" ta="center" py="md">
                     {vsEngine
-                      ? `Tournament mode vs ${selectedEngine?.name} at maximum strength.`
-                      : "Make a move on the board to start the rated clock."}
+                      ? t("RatedGame.Notation.VsEngine", { engine: selectedEngine?.name })
+                      : t("RatedGame.Notation.Human")}
                   </Text>
                 ) : (
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
@@ -1099,8 +1137,8 @@ export function RatedGameWindow({
             >
               <Text size="11px" c="dimmed">
                 {vsEngine
-                  ? `Max strength · no takebacks · ${selectedPreset.label}`
-                  : `Rated rules: takebacks disabled · ${selectedPreset.label}`}
+                  ? t("RatedGame.Footer.MaxStrength", { timeControl: selectedPreset.label })
+                  : t("RatedGame.Footer.Rated", { timeControl: selectedPreset.label })}
               </Text>
             </div>
           </Paper>
@@ -1112,10 +1150,14 @@ export function RatedGameWindow({
         <span className={classes.statusItem}>{statusMsg}</span>
         <span className={classes.statusSpacer} />
         <span className={classes.statusItem}>
-          {vsEngine ? `${selectedEngine?.name} (Max)` : "Human"}
+          {vsEngine
+            ? t("RatedGame.EngineMax", { engine: selectedEngine?.name })
+            : t("Board.Opponent.Human")}
         </span>
         <span className={classes.statusItem}>{selectedPreset.label}</span>
-        <span className={classes.statusItem}>{history.length} ply</span>
+        <span className={classes.statusItem}>
+          {t("RatedGame.PlyCount", { count: history.length })}
+        </span>
       </footer>
     </div>
   );

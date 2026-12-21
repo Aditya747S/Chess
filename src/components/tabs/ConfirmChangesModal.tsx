@@ -2,6 +2,7 @@ import { Button, Group, Modal, Stack, Text } from "@mantine/core";
 import { useDocumentDir } from "@/utils/directories";
 import { useSetAtom } from "jotai";
 import { useState } from "react";
+import { useTranslation } from "react-i18next";
 import { tabsAtom } from "@/state/atoms";
 import type { TreeStore } from "@/state/store/tree";
 import { saveToFile, type Tab } from "@/utils/tabs";
@@ -19,6 +20,7 @@ function ConfirmChangesModal({
   tab: Tab;
   getStore: () => TreeStore | undefined;
 }) {
+  const { t } = useTranslation();
   const setTabs = useSetAtom(tabsAtom);
   const documentDir = useDocumentDir();
   const [saving, setSaving] = useState(false);
@@ -71,22 +73,22 @@ function ConfirmChangesModal({
       <Stack>
         <div>
           <Text fz="lg" fw="bold" mb={10}>
-            Unsaved Changes
+            {t("Tab.UnsavedChanges")}
           </Text>
-          <Text>You have unsaved changes. Do you want to save them before closing?</Text>
+          <Text>{t("Tab.UnsavedChangesMessage")}</Text>
         </div>
 
         {saveFailed && (
           <Text role="alert" c="red">
-            Could not save changes. Please try again.
+            {t("Tab.SaveFailed")}
           </Text>
         )}
         <Group justify="right">
           <Button variant="default" disabled={saving} onClick={confirm}>
-            Close Without Saving
+            {t("Tab.CloseWithoutSaving")}
           </Button>
           <Button loading={saving} onClick={saveAndConfirm}>
-            Save and Close
+            {t("Tab.SaveAndClose")}
           </Button>
         </Group>
       </Stack>

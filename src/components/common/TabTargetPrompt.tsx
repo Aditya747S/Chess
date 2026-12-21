@@ -1,4 +1,5 @@
 import { Button, Group, Modal, Stack, Text } from "@mantine/core";
+import { useTranslation } from "react-i18next";
 
 export interface TabTargetRequest {
   title: string;
@@ -18,6 +19,7 @@ export function TabTargetPrompt({
   request: TabTargetRequest | null;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const run = (action: () => void | Promise<void>) => {
     onClose();
     void action();
@@ -35,15 +37,15 @@ export function TabTargetPrompt({
         <Text size="sm">{request?.question}</Text>
         <Group justify="flex-end" gap="xs">
           <Button variant="default" onClick={onClose}>
-            Cancel
+            {t("Common.Cancel")}
           </Button>
           <Button
             variant="light"
             onClick={() => request && run(request.onCurrentTab)}
           >
-            Current Tab
+            {t("Tab.CurrentTab")}
           </Button>
-          <Button onClick={() => request && run(request.onNewTab)}>New Tab</Button>
+          <Button onClick={() => request && run(request.onNewTab)}>{t("Tab.NewTab")}</Button>
         </Group>
       </Stack>
     </Modal>

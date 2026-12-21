@@ -16,6 +16,7 @@ import { Chess } from "chessops";
 import { makeFen } from "chessops/fen";
 import { parseSan } from "chessops/san";
 import { useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { Chessground } from "@/chessground/Chessground";
 import openingTrainingData from "@/data/openingTraining.json";
 
@@ -59,6 +60,7 @@ export function OpeningTrainingModal({
     sans: string[];
   }) => void;
 }) {
+  const { t } = useTranslation();
   const [learnMoves, setLearnMoves] = useState(false);
   const [changeSides, setChangeSides] = useState(false);
   const [detailed, setDetailed] = useState(false);
@@ -103,7 +105,7 @@ export function OpeningTrainingModal({
       onClose={onClose}
       title={
         <Text fw={700} size="md">
-          Opening training
+          {t("OpeningTraining.Title")}
         </Text>
       }
       size={760}
@@ -123,42 +125,42 @@ export function OpeningTrainingModal({
           }}
         >
           <Tooltip
-            label="Play the entire opening line from move 1; the coach interrupts on off-book moves"
+            label={t("OpeningTraining.LearnMovesHint")}
             openDelay={250}
             position="bottom"
           >
             <div>
               <Checkbox
                 size="sm"
-                label="Learn moves"
+                label={t("OpeningTraining.LearnMoves")}
                 checked={learnMoves}
                 onChange={(e) => setLearnMoves(e.currentTarget.checked)}
               />
             </div>
           </Tooltip>
           <Tooltip
-            label="Automatically alternate between White and Black on each new training round"
+            label={t("OpeningTraining.ChangeSidesHint")}
             openDelay={250}
             position="bottom"
           >
             <div>
               <Checkbox
                 size="sm"
-                label="Change sides"
+                label={t("OpeningTraining.ChangeSides")}
                 checked={changeSides}
                 onChange={(e) => setChangeSides(e.currentTarget.checked)}
               />
             </div>
           </Tooltip>
           <Tooltip
-            label="Include all 111 sub-variations alongside the 39 main openings"
+            label={t("OpeningTraining.DetailedHint")}
             openDelay={250}
             position="bottom"
           >
             <div>
               <Checkbox
                 size="sm"
-                label="Detailed"
+                label={t("OpeningTraining.Detailed")}
                 checked={detailed}
                 onChange={(e) => setDetailed(e.currentTarget.checked)}
               />
@@ -172,7 +174,7 @@ export function OpeningTrainingModal({
             <TextInput
               size="sm"
               leftSection={<IconSearch size={15} />}
-              placeholder={`Search ${detailed ? "150" : "39"} openings (name, ECO, or moves)…`}
+              placeholder={t("OpeningTraining.SearchPlaceholder", { total: detailed ? 150 : 39 })}
               value={query}
               onChange={(e) => setQuery(e.currentTarget.value)}
             />
@@ -234,7 +236,7 @@ export function OpeningTrainingModal({
                   })}
                   {filtered.length === 0 && (
                     <Text size="sm" c="dimmed" ta="center" py="xl">
-                      No matching openings found.
+                      {t("OpeningTraining.NoMatches")}
                     </Text>
                   )}
                 </Stack>
@@ -304,10 +306,10 @@ export function OpeningTrainingModal({
 
         <Group justify="flex-end" gap="sm" pt={4}>
           <Button variant="default" size="sm" onClick={onClose}>
-            Cancel
+            {t("Common.Cancel")}
           </Button>
           <Button size="sm" px="lg" onClick={handleConfirm} disabled={!selected}>
-            OK
+            {t("OpeningTraining.OK")}
           </Button>
         </Group>
       </Stack>

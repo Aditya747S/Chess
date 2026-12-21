@@ -52,12 +52,13 @@ function EvalChart(props: EvalChartProps) {
   const store = useContext(TreeStateContext)!;
   const root = useStore(store, (s) => s.root);
   const position = useStore(store, (s) => s.position);
+  const variant = useStore(store, (s) => s.headers.variant);
   const goToMove = useStore(store, (s) => s.goToMove);
   const theme = useMantineTheme();
 
   function getEvalText(node: TreeNode, type: "cp" | "wdl"): string {
     if (node.score?.value.type === "mate" && node.score.value.value === 0) {
-      const [pos] = positionFromFen(node.fen);
+      const [pos] = positionFromFen(node.fen, variant);
       if (pos?.isCheckmate()) return t("Common.Checkmate");
     }
     if (node.score) {
@@ -71,7 +72,7 @@ function EvalChart(props: EvalChartProps) {
       }
     }
     if (node.children.length === 0) {
-      const [pos] = positionFromFen(node.fen);
+      const [pos] = positionFromFen(node.fen, variant);
       if (pos) {
         if (pos.isCheckmate()) return t("Common.Checkmate");
         if (pos.isStalemate()) return t("Common.Stalemate");
@@ -90,8 +91,8 @@ function EvalChart(props: EvalChartProps) {
   function* getData(nodes: ListNode[]): Iterable<DataPoint> {
     for (let i = 0; i < nodes.length; i++) {
       const currentNode = nodes[i];
-      const yValue = getChartEvaluation(currentNode.node);
-      const [pos] = positionFromFen(currentNode.node.fen);
+      const yValue = getChartEvaluation(currentNode.node, variant);
+      const [pos] = positionFromFen(currentNode.node.fen, variant);
       const wdl = currentNode.node.score?.wdl;
 
       yield {
@@ -129,16 +130,25 @@ function EvalChart(props: EvalChartProps) {
   };
 
   const phases = useMemo(() => {
-    const validBoards = nodes.map((n) => positionFromFen(n.node.fen)[0]).filter((b) => b !== null);
+    const validBoards = nodes
+      .map((n) => positionFromFen(n.node.fen, variant)[0])
+      .filter((b) => b !== null);
     return getGamePhases(validBoards);
-  }, [nodes]);
+  }, [nodes, variant]);
 
-  const points = [...getData(nodes)];
-  const data = points.map((point, index) => ({
-    ...point,
-    isolated: points[index - 1]?.yValue == null && points[index + 1]?.yValue == null,
-  }));
-  const currentPositionName = data.find((point) => equal(point.movePath, position))?.name;
+  const points = useMemo(() => [...getData(nodes)], [nodes, variant, t]);
+  const data = useMemo(
+    () =>
+      points.map((point, index) => ({
+        ...point,
+        isolated: points[index - 1]?.yValue == null && points[index + 1]?.yValue == null,
+      })),
+    [points],
+  );
+  const currentPositionName = useMemo(
+    () => data.find((point) => equal(point.movePath, position))?.name,
+    [data, position],
+  );
 
   const middlegamePositionName =
     phases.middlegamePly !== null ? data[phases.middlegamePly]?.name : null;

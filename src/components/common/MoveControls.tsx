@@ -9,6 +9,7 @@ import {
 import { useAtomValue, useSetAtom } from "jotai";
 import { memo, useContext, useEffect, useMemo, useState } from "react";
 import { useHotkeys } from "react-hotkeys-hook";
+import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 import type { BestMoves } from "@/bindings";
@@ -22,6 +23,7 @@ import { dispatchHotkey } from "@/utils/hotkeys";
 import { TreeStateContext } from "./TreeStateContext";
 
 function MoveControls({ readOnly }: { readOnly?: boolean }) {
+  const { t } = useTranslation();
   const store = useContext(TreeStateContext)!;
   const next = useStore(store, (s) => s.goToNext);
   const previous = useStore(store, (s) => s.goToPrevious);
@@ -117,16 +119,16 @@ function MoveControls({ readOnly }: { readOnly?: boolean }) {
   return (
     <Group gap={4} wrap="nowrap">
       <Group grow gap={4} style={{ flex: 1 }}>
-        <ActionIcon variant="default" size="md" onClick={start} title="First move">
+        <ActionIcon variant="default" size="md" onClick={start} title={t("Board.FirstMove")}>
           <IconChevronsLeft size={16} />
         </ActionIcon>
-        <ActionIcon variant="default" size="md" onClick={previous} title="Previous move">
+        <ActionIcon variant="default" size="md" onClick={previous} title={t("Settings.Keybinds.Actions.PREVIOUS_MOVE")}>
           <IconChevronLeft size={16} />
         </ActionIcon>
-        <ActionIcon variant="default" size="md" onClick={next} title="Next move">
+        <ActionIcon variant="default" size="md" onClick={next} title={t("Settings.Keybinds.Actions.NEXT_MOVE")}>
           <IconChevronRight size={16} />
         </ActionIcon>
-        <ActionIcon variant="default" size="md" onClick={end} title="Last move">
+        <ActionIcon variant="default" size="md" onClick={end} title={t("Board.LastMove")}>
           <IconChevronsRight size={16} />
         </ActionIcon>
       </Group>

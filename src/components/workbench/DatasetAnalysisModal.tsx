@@ -23,6 +23,7 @@ import {
 } from "@tabler/icons-react";
 import { useAtom, useAtomValue } from "jotai";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { mutate } from "swr";
 import { commands, events, type NormalizedGame } from "@/bindings";
 import { defaultEngineMatrixAtom, enginesAtom } from "@/state/atoms";
@@ -43,6 +44,7 @@ import {
   type GameSpeed,
   gameSpeed,
   gameVariantName,
+  GAME_SPEED_KEYS,
   GAME_SPEEDS,
   injectAnalysisIntoGamePgn,
   isGameAnalyzed,
@@ -110,6 +112,7 @@ function Meter({
 }
 
 export function DatasetAnalysisModal() {
+  const { t } = useTranslation();
   const [opened, setOpened] = useAtom(datasetAnalysisOpenAtom);
   const engines = useAtomValue(enginesAtom);
   const localEngines = useMemo(
@@ -313,12 +316,23 @@ export function DatasetAnalysisModal() {
   const usingDefaultEngines = useDefaultEngines;
   const primaryEngineLabel = (() => {
     if (splitEngines) {
-      return usingDefaultEngines ? "Standard fallback engine" : "Standard chess engine";
+      return usingDefaultEngines
+        ? t("DatasetAnalysis.StandardFallbackEngine")
+        : t("DatasetAnalysis.StandardChessEngine");
     }
     const scope =
-      variantScope === "variants" ? "Variant" : variantScope === "standard" ? "Standard" : "";
-    if (usingDefaultEngines) return scope ? `${scope} fallback engine` : "Fallback engine";
-    return scope ? `${scope} engine` : "Analysis engine";
+      variantScope === "variants"
+        ? t("DatasetAnalysis.Variant")
+        : variantScope === "standard"
+          ? t("DatasetAnalysis.Standard")
+          : "";
+    if (usingDefaultEngines)
+      return scope
+        ? t("DatasetAnalysis.ScopeFallbackEngine", { scope })
+        : t("DatasetAnalysis.FallbackEngine");
+    return scope
+      ? t("DatasetAnalysis.ScopeEngine", { scope })
+      : t("DatasetAnalysis.AnalysisEngine");
   })();
   const enginesConflict = splitEngines && Boolean(engineId) && engineId === variantEngineId;
   const needsVariantEngine = useMemo(
@@ -402,7 +416,7 @@ export function DatasetAnalysisModal() {
       completed: 0,
       skipped: 0,
       failed: 0,
-      currentLabel: "Starting workers…",
+      currentLabel: t("DatasetAnalysis.StartingWorkers"),
       elapsedSec: 0,
     });
 
@@ -551,10 +565,13 @@ export function DatasetAnalysisModal() {
         return { ...prev, buckets };
       });
       notifications.show({
-        title: cancelRef.current ? "Dataset analysis cancelled" : "Dataset analysis complete",
-        message: `Saved ${completed} analyzed game${completed === 1 ? "" : "s"}${
-          failed > 0 ? `, ${failed} failed` : ""
-        }. Completed analyses remain saved in the database.`,
+        title: cancelRef.current
+          ? t("DatasetAnalysis.CancelledTitle")
+          : t("DatasetAnalysis.CompleteTitle"),
+        message:
+          failed > 0
+            ? t("DatasetAnalysis.SavedGamesFailed", { count: completed, failed })
+            : t("DatasetAnalysis.SavedGames", { count: completed }),
         color: cancelRef.current ? "yellow" : "green",
       });
     }
@@ -592,7 +609,7 @@ export function DatasetAnalysisModal() {
         <Group gap={8}>
           <IconDatabase size={17} />
           <Text fw={600} size="sm">
-            Analyze Dataset
+            {t("DatasetAnalysis.Title")}
           </Text>
         </Group>
       }
@@ -601,10 +618,14 @@ export function DatasetAnalysisModal() {
       classNames={{ body: classes.body }}
     >
       <div className={classes.content}>
-        <Section title="Source">
+        <Section title={t("DatasetAnalysis.Source")}>
           <Select
-            label="Dataset"
-            placeholder={databases.length === 0 ? "No local databases found" : "Select database"}
+            label={t("DatasetAnalysis.Dataset")}
+            placeholder={
+              databases.length === 0
+                ? t("DatasetAnalysis.NoDatabases")
+                : t("DatasetAnalysis.SelectDatabase")
+            }
             data={databases}
             value={selectedDb || null}
             onChange={(v) => setSelectedDb(v ?? "")}
@@ -617,14 +638,16 @@ export function DatasetAnalysisModal() {
             checked={useDefaultEngines}
             onChange={(e) => setUseDefaultEngines(e.currentTarget.checked)}
             disabled={running}
-            label="Use default engines"
-            description="Pick the engine from Settings → Default Engines by variant and time control. Games without a match use the fallback engine(s) below."
+            label={t("DatasetAnalysis.UseDefaultEngines")}
+            description={t("DatasetAnalysis.UseDefaultEnginesDesc")}
           />
           <SimpleGrid cols={{ base: 1, sm: splitEngines ? 2 : 1 }} spacing="sm">
             <Select
               label={primaryEngineLabel}
               placeholder={
-                localEngines.length === 0 ? "Add a local engine first" : "Select engine"
+                localEngines.length === 0
+                  ? t("DatasetAnalysis.AddEngineFirst")
+                  : t("DatasetAnalysis.SelectEngine")
               }
               data={localEngines.map((e) => ({ value: e.id, label: e.name }))}
               value={engineId || null}
@@ -635,9 +658,17 @@ export function DatasetAnalysisModal() {
             />
             {splitEngines && (
               <Select
-                label={usingDefaultEngines ? "Variant fallback engine" : "Variant engine"}
+                label={
+                  usingDefaultEngines
+                    ? t("DatasetAnalysis.ScopeFallbackEngine", {
+                        scope: t("DatasetAnalysis.Variant"),
+                      })
+                    : t("DatasetAnalysis.ScopeEngine", { scope: t("DatasetAnalysis.Variant") })
+                }
                 placeholder={
-                  localEngines.length === 0 ? "Add a local engine first" : "Select engine"
+                  localEngines.length === 0
+                    ? t("DatasetAnalysis.AddEngineFirst")
+                    : t("DatasetAnalysis.SelectEngine")
                 }
                 data={localEngines.map((e) => ({ value: e.id, label: e.name }))}
                 value={variantEngineId || null}
@@ -651,30 +682,24 @@ export function DatasetAnalysisModal() {
           <div className={classes.summaryLine}>
             {scanned && filtered ? (
               <>
-                <span>
-                  <b>{filtered.totalGames.toLocaleString()}</b> games
-                </span>
+                <span>{t("DatasetAnalysis.GamesCount", { count: filtered.totalGames, formattedCount: filtered.totalGames.toLocaleString() })}</span>
                 <span className={classes.dot} />
-                <span>
-                  <b>{filtered.alreadyAnalyzed.toLocaleString()}</b> already analyzed
-                </span>
+                <span>{t("DatasetAnalysis.AlreadyAnalyzed", { total: filtered.alreadyAnalyzed.toLocaleString() })}</span>
                 <span className={classes.dot} />
-                <span>
-                  <b>{gamesToAnalyzeCount.toLocaleString()}</b> to analyze
-                </span>
+                <span>{t("DatasetAnalysis.ToAnalyze", { total: gamesToAnalyzeCount.toLocaleString() })}</span>
                 <span className={classes.dot} />
-                <span>~{filtered.avgPlies} plies/game</span>
+                <span>{t("DatasetAnalysis.PliesPerGame", { plies: filtered.avgPlies })}</span>
               </>
             ) : scanning ? (
               <>
                 <Loader size={12} />
-                <span>Scanning games… {scanProgress}%</span>
+                <span>{t("DatasetAnalysis.Scanning", { percent: scanProgress })}</span>
               </>
             ) : (
               <span>
                 {databases.length === 0
-                  ? "Local databases are only available in the desktop app."
-                  : "Select a database to scan its games."}
+                  ? t("DatasetAnalysis.DesktopOnly")
+                  : t("DatasetAnalysis.SelectToScan")}
               </span>
             )}
           </div>
@@ -682,7 +707,7 @@ export function DatasetAnalysisModal() {
             <div className={classes.issue} data-tone="error">
               <IconAlertTriangle size={13} />
               <span>
-                Choose two different engines: one for standard chess and one for variants.
+                {t("DatasetAnalysis.ChooseTwoEngines")}
               </span>
             </div>
           )}
@@ -690,19 +715,19 @@ export function DatasetAnalysisModal() {
             <div className={classes.issue} data-tone="error">
               <IconAlertTriangle size={13} />
               <span>
-                The selected games include variants. Choose Fairy-Stockfish (or another engine
-                with UCI_Variant support)
-                {splitEngines ? " as the variant engine" : ""} to analyze them.
+                {splitEngines
+                  ? t("DatasetAnalysis.VariantEngineRequiredSplit")
+                  : t("DatasetAnalysis.VariantEngineRequired")}
               </span>
             </div>
           )}
         </Section>
 
         <Section
-          title="Games to include"
+          title={t("DatasetAnalysis.GamesToInclude")}
           aside={
             <span className={classes.sectionAside}>
-              Filters update counts without rescanning
+              {t("DatasetAnalysis.FiltersHint")}
             </span>
           }
         >
@@ -715,9 +740,9 @@ export function DatasetAnalysisModal() {
             }
             disabled={running}
             data={[
-              { value: "all", label: "All variants" },
-              { value: "standard", label: "Standard only" },
-              { value: "variants", label: "Variants only" },
+              { value: "all", label: t("DatasetAnalysis.AllVariants") },
+              { value: "standard", label: t("DatasetAnalysis.StandardOnly") },
+              { value: "variants", label: t("DatasetAnalysis.VariantsOnly") },
             ]}
           />
           <Checkbox.Group
@@ -729,7 +754,7 @@ export function DatasetAnalysisModal() {
                 <Checkbox
                   key={speed.value}
                   value={speed.value}
-                  label={speed.label}
+                  label={t(GAME_SPEED_KEYS[speed.value])}
                   size="xs"
                   disabled={running}
                 />
@@ -738,7 +763,7 @@ export function DatasetAnalysisModal() {
           </Checkbox.Group>
         </Section>
 
-        <Section title="Search budget">
+        <Section title={t("DatasetAnalysis.SearchBudget")}>
           <Group align="flex-end" gap="sm" wrap="nowrap">
             <SegmentedControl
               size="xs"
@@ -750,13 +775,13 @@ export function DatasetAnalysisModal() {
               }}
               disabled={running}
               data={[
-                { value: "Time", label: "Time / move" },
-                { value: "Depth", label: "Fixed depth" },
+                { value: "Time", label: t("DatasetAnalysis.TimePerMove") },
+                { value: "Depth", label: t("DatasetAnalysis.FixedDepth") },
               ]}
               style={{ flex: 1 }}
             />
             <NumberInput
-              label={goType === "Depth" ? "Depth (plies)" : "Time / move (ms)"}
+              label={goType === "Depth" ? t("DatasetAnalysis.DepthPlies") : t("DatasetAnalysis.TimePerMoveMs")}
               value={goValue}
               onChange={(v) => setGoValue(Number(v) || (goType === "Depth" ? 14 : 300))}
               min={goType === "Depth" ? 1 : 50}
@@ -771,18 +796,25 @@ export function DatasetAnalysisModal() {
         </Section>
 
         <Section
-          title="Resources"
+          title={t("DatasetAnalysis.Resources")}
           aside={
             <span className={classes.sectionAside}>
-              {resources.cpuCores} cores · {formatRam(resources.totalRamMb)} RAM
-              {resources.source === "browser" ? " (estimated)" : ""}
+              {resources.source === "browser"
+                ? t("DatasetAnalysis.ResourceSummaryEstimated", {
+                    cores: resources.cpuCores,
+                    ram: formatRam(resources.totalRamMb),
+                  })
+                : t("DatasetAnalysis.ResourceSummary", {
+                    cores: resources.cpuCores,
+                    ram: formatRam(resources.totalRamMb),
+                  })}
             </span>
           }
         >
           <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="sm">
             <NumberInput
-              label="Cores / analysis"
-              description="UCI Threads"
+              label={t("DatasetAnalysis.CoresPerAnalysis")}
+              description={t("DatasetAnalysis.UciThreads")}
               value={coresPerAnalysis}
               onChange={(v) => setCoresPerAnalysis(Math.max(1, Number(v) || 1))}
               min={1}
@@ -792,8 +824,8 @@ export function DatasetAnalysisModal() {
               disabled={running}
             />
             <NumberInput
-              label="Hash / analysis"
-              description="MB of RAM"
+              label={t("DatasetAnalysis.HashPerAnalysis")}
+              description={t("DatasetAnalysis.MbOfRam")}
               value={ramPerAnalysisMb}
               onChange={(v) => setRamPerAnalysisMb(Math.max(16, Number(v) || 16))}
               min={16}
@@ -804,8 +836,8 @@ export function DatasetAnalysisModal() {
               disabled={running}
             />
             <NumberInput
-              label="Parallel analyses"
-              description="Concurrent engines"
+              label={t("DatasetAnalysis.ParallelAnalyses")}
+              description={t("DatasetAnalysis.ConcurrentEngines")}
               value={parallelAnalyses}
               onChange={(v) => setParallelAnalyses(Math.max(1, Number(v) || 1))}
               min={1}
@@ -817,15 +849,23 @@ export function DatasetAnalysisModal() {
           </SimpleGrid>
           <div className={classes.meters}>
             <Meter
-              label="CPU"
+              label={t("DatasetAnalysis.Cpu")}
               value={feasibility.cpuUtilizationPct}
-              detail={`${feasibility.totalCoresRequested} / ${resources.cpuCores} cores (${feasibility.cpuUtilizationPct}%)`}
+              detail={t("DatasetAnalysis.CpuDetail", {
+                requested: feasibility.totalCoresRequested,
+                available: resources.cpuCores,
+                percent: feasibility.cpuUtilizationPct,
+              })}
               tone={cpuTone}
             />
             <Meter
-              label="Memory"
+              label={t("DatasetAnalysis.Memory")}
               value={feasibility.ramUtilizationPct}
-              detail={`${formatRam(feasibility.totalRamRequestedMb)} / ${formatRam(resources.usableRamMb)} usable (${feasibility.ramUtilizationPct}%)`}
+              detail={t("DatasetAnalysis.MemoryDetail", {
+                requested: formatRam(feasibility.totalRamRequestedMb),
+                usable: formatRam(resources.usableRamMb),
+                percent: feasibility.ramUtilizationPct,
+              })}
               tone={ramTone}
             />
           </div>
@@ -844,18 +884,18 @@ export function DatasetAnalysisModal() {
             ))}
         </Section>
 
-        <Section title="Output">
+        <Section title={t("DatasetAnalysis.Output")}>
           <Stack gap={6}>
             <Checkbox
               size="xs"
-              label="Skip already analyzed games"
+              label={t("DatasetAnalysis.SkipAnalyzed")}
               checked={skipAlreadyAnalyzed}
               onChange={(e) => setSkipAlreadyAnalyzed(e.currentTarget.checked)}
               disabled={running}
             />
             <Checkbox
               size="xs"
-              label="Save best-move variations for mistakes and blunders"
+              label={t("DatasetAnalysis.SaveVariations")}
               checked={annotateVariations}
               onChange={(e) => setAnnotateVariations(e.currentTarget.checked)}
               disabled={running}
@@ -864,29 +904,32 @@ export function DatasetAnalysisModal() {
           <div className={classes.estimate}>
             <span className={classes.estimateLabel}>
               <IconClock size={14} />
-              Estimated time
+              {t("DatasetAnalysis.EstimatedTime")}
             </span>
             <strong className={classes.estimateValue}>
               {gamesToAnalyzeCount > 0 ? `~${estimate.formatted}` : "—"}
             </strong>
             <span className={classes.estimateMeta}>
               {gamesToAnalyzeCount > 0
-                ? `${estimate.totalPositions.toLocaleString()} positions · ~${estimate.perGameSeconds.toFixed(1)}s/game · ${parallelAnalyses} worker${parallelAnalyses === 1 ? "" : "s"}`
-                : "Select a dataset with unanalyzed games"}
+                ? t("DatasetAnalysis.EstimateMeta", {
+                    positions: estimate.totalPositions.toLocaleString(),
+                    seconds: estimate.perGameSeconds.toFixed(1),
+                    count: parallelAnalyses,
+                  })
+                : t("DatasetAnalysis.SelectDataset")}
             </span>
           </div>
           <Text size="xs" c="dimmed" lh={1.45}>
-            Each finished game is written straight into the database with its evaluations and
-            NAGs, so reports survive restarts and future Chess.com or Lichess syncs.
+            {t("DatasetAnalysis.WriteDirectly")}
           </Text>
         </Section>
 
         {running && (
           <section className={classes.running}>
             <div className={classes.runningHead}>
-              <span className={classes.runningTitle}>Analyzing</span>
+              <span className={classes.runningTitle}>{t("DatasetAnalysis.Analyzing")}</span>
               <span className={classes.runningLabel} title={progress.currentLabel}>
-                {progress.currentLabel || "Starting…"}
+                {progress.currentLabel || t("DatasetAnalysis.Starting")}
               </span>
               <span className={classes.runningElapsed}>
                 {formatDuration(progress.elapsedSec)}
@@ -895,9 +938,20 @@ export function DatasetAnalysisModal() {
             <Progress value={progressPct} animated size="sm" />
             <div className={classes.runningMeta}>
               <span>
-                {progress.completed} saved
-                {progress.failed > 0 ? ` · ${progress.failed} failed` : ""}
-                {progress.skipped > 0 ? ` · ${progress.skipped} skipped` : ""}
+                {t(
+                  progress.failed > 0 && progress.skipped > 0
+                    ? "DatasetAnalysis.ProgressFailedSkipped"
+                    : progress.failed > 0
+                      ? "DatasetAnalysis.ProgressFailed"
+                      : progress.skipped > 0
+                        ? "DatasetAnalysis.ProgressSkipped"
+                        : "DatasetAnalysis.ProgressSaved",
+                  {
+                    saved: progress.completed,
+                    failed: progress.failed,
+                    skipped: progress.skipped,
+                  },
+                )}
               </span>
               <span className={classes.runningPct}>{progressPct}%</span>
             </div>
@@ -907,12 +961,12 @@ export function DatasetAnalysisModal() {
         <div className={classes.footer}>
           {running ? (
             <Button color="red" size="xs" leftSection={<IconPlayerStop size={14} />} onClick={stopAnalysis}>
-              Cancel (keep completed)
+              {t("DatasetAnalysis.CancelKeepCompleted")}
             </Button>
           ) : (
             <>
               <Button variant="default" size="xs" onClick={() => setOpened(false)}>
-                Close
+                {t("DatasetAnalysis.Close")}
               </Button>
               <Button
                 size="xs"
@@ -923,10 +977,13 @@ export function DatasetAnalysisModal() {
                 onClick={startBatchAnalysis}
               >
                 {!feasibility.ok
-                  ? "Adjust resources"
+                  ? t("DatasetAnalysis.AdjustResources")
                   : gamesToAnalyzeCount > 0
-                    ? `Analyze ${gamesToAnalyzeCount.toLocaleString()} games`
-                    : "Nothing to analyze"}
+                    ? t("DatasetAnalysis.AnalyzeGames", {
+                        count: gamesToAnalyzeCount,
+                        formattedCount: gamesToAnalyzeCount.toLocaleString(),
+                      })
+                    : t("DatasetAnalysis.NothingToAnalyze")}
               </Button>
             </>
           )}

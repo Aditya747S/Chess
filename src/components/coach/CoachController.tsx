@@ -5,7 +5,9 @@ import { isNormal } from "chessops";
 import { makeSan } from "chessops/san";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { useContext, useEffect, useMemo, useRef } from "react";
+import { useTranslation } from "react-i18next";
 import { useStore, type StoreApi } from "zustand";
+import useSWRImmutable from "swr/immutable";
 import type { BestMoves } from "@/bindings";
 import {
   activeTabAtom,
@@ -16,14 +18,13 @@ import {
 import type { TreeStoreState } from "@/state/store/tree";
 import {
   analysisBoardOpenAtom,
-  assistedCalcOpenAtom,
   coachAlertAtom,
   coachMessageAtom,
   coachShapeOverrideAtom,
   explainMovesOpenAtom,
   lastActionAtom,
 } from "@/state/workbench";
-import { getVariationLine } from "@/utils/chess";
+import { getOpening, getVariationLine } from "@/utils/chess";
 import { positionFromFen } from "@/utils/chessops";
 import {
   buildCoachHint,
@@ -38,7 +39,6 @@ import { playSound } from "@/utils/sound";
 import { rulesFromVariant } from "@/utils/variants";
 import { TreeStateContext } from "../common/TreeStateContext";
 import { ExplainMovesModal } from "../panels/analysis/ExplainMovesModal";
-import { AssistedCalculationModal } from "../workbench/AssistedCalculationModal";
 import type { CoachAction } from "./coachActions";
 
 export function CoachController() {
@@ -48,13 +48,13 @@ export function CoachController() {
 }
 
 function CoachControllerInner({ store }: { store: StoreApi<TreeStoreState> }) {
+  const { t } = useTranslation();
   const coachSettings = useAtomValue(coachAtom);
   const setCoachShapes = useSetAtom(coachShapeOverrideAtom);
   const setCoachMessage = useSetAtom(coachMessageAtom);
   const setLastAction = useSetAtom(lastActionAtom);
   const [coachAlert, setCoachAlert] = useAtom(coachAlertAtom);
   const explainOpen = useAtomValue(explainMovesOpenAtom);
-  const [assistedCalcOpen, setAssistedCalcOpen] = useAtom(assistedCalcOpenAtom);
   const [, setAnalysisBoardOpen] = useAtom(analysisBoardOpenAtom);
 
   const root = useStore(store, (s) => s.root);
@@ -87,6 +87,13 @@ function CoachControllerInner({ store }: { store: StoreApi<TreeStoreState> }) {
   const currentEngineKey = `${root.fen}:${variationMoves.join(",")}`;
   const parentEngineKey = `${root.fen}:${parentMoves.join(",")}`;
 
+  // Opening name for the Opening Hints toggle.
+  const { data: openingName = "" } = useSWRImmutable(
+    ["coach-opening", root.fen, ...variationMoves],
+    () => getOpening(root, position),
+    { keepPreviousData: true },
+  );
+
   const bestLines: BestMoves[] = useMemo(() => {
     return engineMovesMap.get(currentEngineKey) ?? [];
   }, [engineMovesMap, currentEngineKey]);
@@ -112,6 +119,11 @@ function CoachControllerInner({ store }: { store: StoreApi<TreeStoreState> }) {
       setCoachMessage(hint?.reason ?? null);
       return;
     }
+    if (coachSettings.openingHints && openingName) {
+      setCoachShapes([]);
+      setCoachMessage(openingName);
+      return;
+    }
     setCoachShapes([]);
     setCoachMessage(null);
   }, [
@@ -122,6 +134,8 @@ function CoachControllerInner({ store }: { store: StoreApi<TreeStoreState> }) {
     coachSettings.showSpy,
     coachSettings.showPlans,
     coachSettings.dynamicHints,
+    coachSettings.openingHints,
+    openingName,
     setCoachShapes,
     setCoachMessage,
   ]);
@@ -139,8 +153,8 @@ function CoachControllerInner({ store }: { store: StoreApi<TreeStoreState> }) {
       if (!primaryEngine) {
         notifications.show({
           id: "coach-no-kibitzer",
-          title: "No kibitzer available",
-          message: "Load an engine in Kibitzers to get engine advice. Using static heuristics for now.",
+          title: t("Kibitzers.NoKibitzerAvailable"),
+          message: t("Coach.NoKibitzerMessage"),
           color: "orange",
         });
       }
@@ -149,7 +163,7 @@ function CoachControllerInner({ store }: { store: StoreApi<TreeStoreState> }) {
         if (res) {
           setCoachShapes(res.shapes);
           setCoachMessage(res.reason);
-          setLastAction(`Coach Hint: ${res.reason}`);
+          setLastAction(t("Coach.HintLastAction", { reason: res.reason }));
         }
         return;
       }
@@ -158,7 +172,7 @@ function CoachControllerInner({ store }: { store: StoreApi<TreeStoreState> }) {
         if (res) {
           setCoachShapes(res.shapes);
           setCoachMessage(res.reason);
-          setLastAction(`Coach Suggestion: ${res.reason}`);
+          setLastAction(t("Coach.SuggestionLastAction", { reason: res.reason }));
         }
         return;
       }
@@ -167,7 +181,7 @@ function CoachControllerInner({ store }: { store: StoreApi<TreeStoreState> }) {
         if (spy) {
           setCoachShapes(spy.shapes);
           setCoachMessage(spy.message);
-          setLastAction(`Spy: ${spy.message}`);
+          setLastAction(t("Coach.SpyLastAction", { message: spy.message }));
         }
         return;
       }
@@ -252,7 +266,7 @@ function CoachControllerInner({ store }: { store: StoreApi<TreeStoreState> }) {
           playedSan: currentNode.san,
           bestSan: bestSanFromParent,
           cpLoss: 999,
-          message: `${currentNode.san} allows immediate checkmate with ${oppSan}.`,
+          message: t("Coach.AllowsMate", { move: currentNode.san, reply: oppSan }),
         });
         if (coachSettings.playSound) playSound(false, true);
         return;
@@ -282,7 +296,11 @@ function CoachControllerInner({ store }: { store: StoreApi<TreeStoreState> }) {
             : majorHanging.role === "rook"
               ? 500
               : 300,
-        message: `${currentNode.san} leaves your ${majorHanging.role} on ${majorHanging.square} undefended and attacked.`,
+        message: t("Coach.LeavesPieceHanging", {
+          move: currentNode.san,
+          piece: majorHanging.role,
+          square: majorHanging.square,
+        }),
       });
       if (coachSettings.playSound) {
         playSound(false, severity === "blunder");
@@ -312,11 +330,11 @@ function CoachControllerInner({ store }: { store: StoreApi<TreeStoreState> }) {
       const [pos] = positionFromFen(fen, variant);
       if (!pos) return;
       if (pos.isCheck()) {
-        setLastAction("Cannot insert null move while in check");
+        setLastAction(t("Coach.NullMoveInCheck"));
         return;
       }
-      if (insertNullMove()) setLastAction("Inserted NULL — turn switched");
-      else setLastAction("Unable to insert NULL move here");
+      if (insertNullMove()) setLastAction(t("Coach.NullMoveInserted"));
+      else setLastAction(t("Coach.NullMoveFailed"));
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.altKey && e.key.toLowerCase() === "a") {
@@ -335,12 +353,6 @@ function CoachControllerInner({ store }: { store: StoreApi<TreeStoreState> }) {
   return (
     <>
       <ExplainMovesModal fen={fen} engineKey={currentEngineKey} variant={variant} />
-      <AssistedCalculationModal
-        opened={assistedCalcOpen}
-        fen={fen}
-        variant={variant}
-        onClose={() => setAssistedCalcOpen(false)}
-      />
       <Modal
         opened={coachAlert !== null}
         onClose={() => setCoachAlert(null)}
@@ -354,7 +366,7 @@ function CoachControllerInner({ store }: { store: StoreApi<TreeStoreState> }) {
               <IconBulb size={16} color="var(--ui-accent)" />
             )}
             <Text fw={600} size="sm">
-              Coach Is Watching
+              {t("Coach.Watching")}
             </Text>
             {coachAlert && (
               <Badge
@@ -368,7 +380,11 @@ function CoachControllerInner({ store }: { store: StoreApi<TreeStoreState> }) {
                       : "yellow"
                 }
               >
-                {coachAlert.severity.toUpperCase()}
+                {coachAlert.severity === "blunder"
+                  ? t("Annotate.Blunder")
+                  : coachAlert.severity === "mistake"
+                    ? t("Annotate.Mistake")
+                    : t("Coach.Inaccuracy")}
               </Badge>
             )}
           </Group>
@@ -385,7 +401,7 @@ function CoachControllerInner({ store }: { store: StoreApi<TreeStoreState> }) {
               <SimpleGrid cols={coachAlert.bestSan ? 3 : 2} spacing="xs">
                 <div>
                   <Text size="10px" c="dimmed" tt="uppercase" fw={600}>
-                    Played
+                    {t("Coach.Played")}
                   </Text>
                   <Text size="sm" fw={700} ff="monospace">
                     {coachAlert.playedSan}
@@ -393,7 +409,7 @@ function CoachControllerInner({ store }: { store: StoreApi<TreeStoreState> }) {
                 </div>
                 <div>
                   <Text size="10px" c="dimmed" tt="uppercase" fw={600}>
-                    Impact
+                    {t("Coach.Impact")}
                   </Text>
                   <Text
                     size="sm"
@@ -408,14 +424,14 @@ function CoachControllerInner({ store }: { store: StoreApi<TreeStoreState> }) {
                     }
                   >
                     {coachAlert.cpLoss >= 999
-                      ? "Mate"
+                      ? t("Coach.Mate")
                       : `−${(coachAlert.cpLoss / 100).toFixed(2)}`}
                   </Text>
                 </div>
                 {coachAlert.bestSan && (
                   <div>
                     <Text size="10px" c="dimmed" tt="uppercase" fw={600}>
-                      Better
+                      {t("Coach.Better")}
                     </Text>
                     <Text size="sm" fw={700} ff="monospace" c="teal">
                       {coachAlert.bestSan}
@@ -438,7 +454,7 @@ function CoachControllerInner({ store }: { store: StoreApi<TreeStoreState> }) {
                 leftSection={<IconX size={13} />}
                 onClick={() => setCoachAlert(null)}
               >
-                Ignore
+                {t("Coach.Ignore")}
               </Button>
               {coachAlert.bestSan && (
                 <Button
@@ -461,7 +477,7 @@ function CoachControllerInner({ store }: { store: StoreApi<TreeStoreState> }) {
                     setCoachAlert(null);
                   }}
                 >
-                  Show Move
+                  {t("Coach.ShowMove")}
                 </Button>
               )}
               <Button
@@ -471,10 +487,10 @@ function CoachControllerInner({ store }: { store: StoreApi<TreeStoreState> }) {
                   store.getState().deleteMove();
                   setCoachShapes([]);
                   setCoachAlert(null);
-                  setLastAction(`Coach: took back ${coachAlert.playedSan}`);
+                  setLastAction(t("Coach.TookBack", { move: coachAlert.playedSan }));
                 }}
               >
-                Take Back
+                {t("Coach.TakeBack")}
               </Button>
             </Group>
           </Stack>

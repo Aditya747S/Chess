@@ -33,7 +33,10 @@ export async function getBestMoves(
     _goMode: GoMode,
     options: EngineOptions,
 ): Promise<[number, BestMoves[]] | null> {
-    const [pos] = positionFromFen(options.fen);
+    const variant =
+        options.extraOptions.find((option) => option.name.toLowerCase() === "uci_variant")
+            ?.value ?? null;
+    const [pos] = positionFromFen(options.fen, variant);
     if (!pos) {
         return null;
     }

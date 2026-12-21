@@ -166,9 +166,15 @@ impl BaseEngine {
     }
 
     pub async fn wait_for_bestmove_with_score(&mut self) -> Result<(String, Option<i32>), Error> {
-        let reader = self.reader.as_mut().ok_or(Error::EngineDisconnected)?;
+        // Take the reader so the loop can log lines through &mut self.
+        let mut reader = self.reader.take().ok_or(Error::EngineDisconnected)?;
         let mut score_cp = None;
-        while let Some(line) = reader.next_line().await? {
+        let result = loop {
+            let line = match reader.next_line().await {
+                Ok(Some(line)) => line,
+                Ok(None) => break Err(Error::EngineDisconnected),
+                Err(error) => break Err(error.into()),
+            };
             self.log_engine(&line);
             let fields: Vec<&str> = line.split_whitespace().collect();
             if let Some(index) = fields.iter().position(|field| *field == "score") {
@@ -176,16 +182,27 @@ impl BaseEngine {
                     if *kind == "cp" {
                         score_cp = fields.get(index + 2).and_then(|value| value.parse().ok());
                     } else if *kind == "mate" {
-                        score_cp = fields.get(index + 2).and_then(|value| value.parse::<i32>().ok())
-                            .map(|mate| if mate > 0 { 100_000 } else if mate < 0 { -100_000 } else { 0 });
+                        score_cp = fields
+                            .get(index + 2)
+                            .and_then(|value| value.parse::<i32>().ok())
+                            .map(|mate| {
+                                if mate > 0 {
+                                    100_000
+                                } else if mate < 0 {
+                                    -100_000
+                                } else {
+                                    0
+                                }
+                            });
                     }
                 }
             }
             if let UciMessage::BestMove { best_move, .. } = parse_uci_line(&line) {
-                return Ok((engine_move_to_uci(best_move), score_cp));
+                break Ok((engine_move_to_uci(best_move), score_cp));
             }
-        }
-        Err(Error::EngineDisconnected)
+        };
+        self.reader = Some(reader);
+        result
     }
 
     pub fn kill_sync(&mut self) {

@@ -14,6 +14,7 @@ import {
 import { IconChevronDown, IconRotateClockwise } from "@tabler/icons-react";
 import { useAtom, useAtomValue } from "jotai";
 import { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 import {
   type BoardSquareTexture,
   customAccentColorAtom,
@@ -40,6 +41,18 @@ export const BOARD_TEXTURE_OPTIONS: {
   { value: "linen", label: "Linen", desc: "Woven cloth weave" },
   { value: "leather", label: "Leather", desc: "Pebbled matte hide" },
 ];
+
+// Translation keys for the module-level texture list above, resolved in the component.
+const TEXTURE_KEYS: Record<BoardSquareTexture, string> = {
+  flat: "Workbench.Texture.Flat",
+  glossy: "Workbench.Texture.Glossy",
+  metallic: "Workbench.Texture.Metallic",
+  dull: "Workbench.Texture.Dull",
+  wood: "Workbench.Texture.Wooden",
+  marble: "Workbench.Texture.Marble",
+  linen: "Workbench.Texture.Linen",
+  leather: "Workbench.Texture.Leather",
+};
 
 const BOARD_COLOR_SWATCHES = [
   "#f0d9b5",
@@ -387,6 +400,7 @@ function HexColorControl({
   onChange: (hex: string) => void;
 }) {
   const [draft, setDraft] = useState(value);
+  const { t } = useTranslation();
 
   useEffect(() => {
     setDraft(value);
@@ -419,7 +433,7 @@ function HexColorControl({
         <TextInput
           size="xs"
           value={draft}
-          aria-label="Hex color"
+          aria-label={t("Workbench.HexColor")}
           placeholder="#2563a8"
           style={{ flex: 1 }}
           onChange={(e) => {
@@ -446,6 +460,7 @@ export function BoardColorsPickerButton({
 }) {
   const [customColors, setCustomColors] = useAtom(customBoardColorsAtom);
   const [target, setTarget] = useState<"light" | "dark">("light");
+  const { t } = useTranslation();
 
   const current = customColors ?? {
     light: DEFAULT_LIGHT_SQUARE,
@@ -462,7 +477,7 @@ export function BoardColorsPickerButton({
   return (
     <Popover shadow="md" width={252} position="bottom-start" offset={2}>
       <Popover.Target>
-        <button type="button" className={className} title="Choose custom light & dark square colors">
+        <button type="button" className={className} title={t("Workbench.ChooseCustomSquareColors")}>
           <span
             className={iconClassName}
             style={{
@@ -538,7 +553,7 @@ export function BoardColorsPickerButton({
             className={labelClassName}
             style={{ display: "inline-flex", alignItems: "center", gap: 2 }}
           >
-            Custom Colors <IconChevronDown size={10} />
+            {t("Workbench.CustomColors")} <IconChevronDown size={10} />
           </span>
         </button>
       </Popover.Target>
@@ -546,7 +561,7 @@ export function BoardColorsPickerButton({
         <Stack gap={8}>
           <Group justify="space-between" align="center">
             <Text size="xs" fw={600} c="dimmed">
-              Custom Board Colors
+              {t("Workbench.CustomBoardColors")}
             </Text>
             {customColors && (
               <Button
@@ -558,7 +573,7 @@ export function BoardColorsPickerButton({
                   onSelect?.("Board colors reset to theme");
                 }}
               >
-                Reset
+                {t("Common.Reset")}
               </Button>
             )}
           </Group>
@@ -581,7 +596,7 @@ export function BoardColorsPickerButton({
                         border: "1px solid var(--ui-border)",
                       }}
                     />
-                    <span>Light</span>
+                    <span>{t("Common.Light")}</span>
                   </Group>
                 ),
               },
@@ -598,7 +613,7 @@ export function BoardColorsPickerButton({
                         border: "1px solid var(--ui-border)",
                       }}
                     />
-                    <span>Dark</span>
+                    <span>{t("Common.Dark")}</span>
                   </Group>
                 ),
               },
@@ -629,6 +644,7 @@ export function BoardTexturePickerButton({
   const [customTextures, setCustomTextures] = useAtom(customBoardTexturesAtom);
   const customColors = useAtomValue(customBoardColorsAtom);
   const [target, setTarget] = useState<"light" | "dark">("light");
+  const { t } = useTranslation();
 
   const colors = customColors ?? {
     light: DEFAULT_LIGHT_SQUARE,
@@ -654,7 +670,7 @@ export function BoardTexturePickerButton({
         <button
           type="button"
           className={className}
-          title="Choose custom textures for light & dark squares"
+          title={t("Workbench.ChooseCustomSquareTextures")}
         >
           <span
             className={iconClassName}
@@ -743,7 +759,7 @@ export function BoardTexturePickerButton({
             className={labelClassName}
             style={{ display: "inline-flex", alignItems: "center", gap: 2 }}
           >
-            Custom Texture <IconChevronDown size={10} />
+            {t("Workbench.CustomTexture")} <IconChevronDown size={10} />
           </span>
         </button>
       </Popover.Target>
@@ -751,7 +767,7 @@ export function BoardTexturePickerButton({
         <Stack gap={8}>
           <Group justify="space-between" align="center">
             <Text size="xs" fw={600} c="dimmed">
-              Custom Square Texture
+              {t("Workbench.CustomSquareTexture")}
             </Text>
             {customTextures && (
               <Button
@@ -763,7 +779,7 @@ export function BoardTexturePickerButton({
                   onSelect?.("Board textures reset");
                 }}
               >
-                Reset
+                {t("Common.Reset")}
               </Button>
             )}
           </Group>
@@ -786,7 +802,7 @@ export function BoardTexturePickerButton({
                         ...lightSwatchStyle,
                       }}
                     />
-                    <span>Light</span>
+                    <span>{t("Common.Light")}</span>
                   </Group>
                 ),
               },
@@ -803,7 +819,7 @@ export function BoardTexturePickerButton({
                         ...darkSwatchStyle,
                       }}
                     />
-                    <span>Dark</span>
+                    <span>{t("Common.Dark")}</span>
                   </Group>
                 ),
               },
@@ -843,10 +859,10 @@ export function BoardTexturePickerButton({
                   />
                   <Stack gap={0} style={{ minWidth: 0 }}>
                     <Text size="xs" fw={600} lh={1.2} truncate>
-                      {opt.label}
+                      {t(TEXTURE_KEYS[opt.value])}
                     </Text>
                     <Text size="10px" c="dimmed" lh={1.2} truncate>
-                      {opt.desc}
+                      {t(`${TEXTURE_KEYS[opt.value]}.Desc`)}
                     </Text>
                   </Stack>
                 </UnstyledButton>
@@ -872,12 +888,13 @@ export function BoardBgPickerButton({
 }) {
   const [boardBg, setBoardBg] = useAtom(customBoardBgAtom);
   const { colorScheme } = useMantineColorScheme();
+  const { t } = useTranslation();
   const displayHex = boardBg ?? (colorScheme === "dark" ? "#0a0a0a" : "#dce8f5");
 
   return (
     <Popover shadow="md" width={252} position="bottom-start" offset={2}>
       <Popover.Target>
-        <button type="button" className={className} title="Choose table color">
+        <button type="button" className={className} title={t("Workbench.ChooseTableColor")}>
           <span
             className={iconClassName}
             style={{
@@ -916,7 +933,7 @@ export function BoardBgPickerButton({
             className={labelClassName}
             style={{ display: "inline-flex", alignItems: "center", gap: 2 }}
           >
-            Table <IconChevronDown size={10} />
+            {t("Common.Table")} <IconChevronDown size={10} />
           </span>
         </button>
       </Popover.Target>
@@ -924,7 +941,7 @@ export function BoardBgPickerButton({
         <Stack gap={8}>
           <Group justify="space-between" align="center">
             <Text size="xs" fw={600} c="dimmed">
-              Table Background
+              {t("Workbench.TableBackground")}
             </Text>
             {boardBg && (
               <Button
@@ -936,7 +953,7 @@ export function BoardBgPickerButton({
                   onSelect?.("Table background reset");
                 }}
               >
-                Reset
+                {t("Common.Reset")}
               </Button>
             )}
           </Group>
@@ -967,12 +984,13 @@ export function AccentColorPickerButton({
 }) {
   const [customAccent, setCustomAccent] = useAtom(customAccentColorAtom);
   const { colorScheme } = useMantineColorScheme();
+  const { t } = useTranslation();
   const displayHex = customAccent ?? (colorScheme === "dark" ? "#4c93e6" : "#2563a8");
 
   return (
     <Popover shadow="md" width={252} position="bottom-start" offset={2}>
       <Popover.Target>
-        <button type="button" className={className} title="Choose custom accent color">
+        <button type="button" className={className} title={t("Workbench.ChooseCustomAccent")}>
           <span
             className={iconClassName}
             style={{
@@ -999,7 +1017,7 @@ export function AccentColorPickerButton({
             className={labelClassName}
             style={{ display: "inline-flex", alignItems: "center", gap: 2 }}
           >
-            Accent <IconChevronDown size={10} />
+            {t("Common.Accent")} <IconChevronDown size={10} />
           </span>
         </button>
       </Popover.Target>
@@ -1007,7 +1025,7 @@ export function AccentColorPickerButton({
         <Stack gap={8}>
           <Group justify="space-between" align="center">
             <Text size="xs" fw={600} c="dimmed">
-              Accent Color
+              {t("Settings.Appearance.AccentColor")}
             </Text>
             {customAccent && (
               <Button
@@ -1019,7 +1037,7 @@ export function AccentColorPickerButton({
                   onSelect?.("Accent color reset to Blue");
                 }}
               >
-                Reset
+                {t("Common.Reset")}
               </Button>
             )}
           </Group>

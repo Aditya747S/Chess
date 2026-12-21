@@ -51,6 +51,7 @@ import {
   showDestsAtom,
   showVariationArrowsAtom,
   snapArrowsAtom,
+  soundCollectionAtom,
 } from "@/state/atoms";
 import { keyMapAtom } from "@/state/keybinds";
 import classes from "@/styles/Chessboard.module.css";
@@ -67,6 +68,7 @@ import {
   squareFromBoardPoint,
 } from "@/utils/chessops";
 import { buildThreatenedSquareShapes } from "@/utils/coach";
+import { preloadSounds } from "@/utils/sound";
 import { getTabFile, getTabGameNumber } from "@/utils/tabs";
 import { variantInfo } from "@/utils/variants";
 import { TreeStateContext } from "../common/TreeStateContext";
@@ -164,6 +166,11 @@ function Board({
   const showCoordinates = useAtomValue(showCoordinatesAtom);
   const coachSettings = useAtomValue(coachAtom);
   const coachShapeOverride = useAtomValue(coachShapeOverrideAtom);
+  const soundCollection = useAtomValue(soundCollectionAtom);
+
+  useEffect(() => {
+    preloadSounds();
+  }, [soundCollection]);
 
   const variantDetails = variantInfo(headers.variant);
   const isChess960 = variantDetails.key === "chess960";

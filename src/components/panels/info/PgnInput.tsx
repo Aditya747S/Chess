@@ -60,7 +60,7 @@ function PgnInput() {
               leftSection={copied ? <IconCheck size={14} /> : <IconCopy size={14} />}
               onClick={copy}
             >
-              {copied ? "Copied" : "Copy PGN"}
+              {copied ? t("Common.Copied") : t("PgnInput.CopyPGN")}
             </Button>
           )}
         </CopyButton>
@@ -112,7 +112,7 @@ function PgnInput() {
       {realPGN !== tmp && (
         <Group justify="flex-end" mt="xs">
           <Button size="xs" onClick={() => updatePgn()}>
-            Update
+            {t("PgnInput.Update")}
           </Button>
         </Group>
       )}

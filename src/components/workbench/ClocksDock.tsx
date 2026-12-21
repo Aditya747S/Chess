@@ -1,6 +1,7 @@
 import { useAtomValue } from "jotai";
 import { IconCpu, IconUser } from "@tabler/icons-react";
 import { type ContextType, useContext, useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
 import { TreeStateContext } from "@/components/common/TreeStateContext";
 import {
@@ -13,6 +14,7 @@ import { ClockFace } from "./ClockFace";
 import classes from "./ClocksDock.module.css";
 
 function ClocksDockInner({ orientation }: { orientation: "white" | "black" }) {
+  const { t } = useTranslation();
   const showClocks = useAtomValue(showClockDockAtom);
   const clockStyle = useAtomValue(clockStyleAtom);
   const { whiteTime, blackTime, turn, isPlaying } = useAtomValue(workbenchLiveClocksAtom);
@@ -45,7 +47,8 @@ function ClocksDockInner({ orientation }: { orientation: "white" | "black" }) {
 
   const playerIcon = (player: typeof players.white, side: "White" | "Black") => {
     const isEngine = player.type === "engine";
-    const label = isEngine ? player.engine?.name || "Engine" : player.name || side;
+    const sideLabel = side === "White" ? t("Common.White") : t("Common.Black");
+    const label = isEngine ? player.engine?.name || t("Common.Engine") : player.name || sideLabel;
     const markClass = side === "White" ? classes.whiteSide : classes.blackSide;
     return (
       <span
@@ -54,20 +57,20 @@ function ClocksDockInner({ orientation }: { orientation: "white" | "black" }) {
           alignItems: "center",
           gap: 3,
         }}
-        title={`${side}: ${label}`}
+        title={`${sideLabel}: ${label}`}
       >
         <span className={`${classes.sideMark} ${markClass}`} />
         {isEngine ? (
-          <IconCpu size={14} aria-label={`${side} engine: ${label}`} />
+          <IconCpu size={14} aria-label={t("Workbench.SideEngine", { side: sideLabel, name: label })} />
         ) : (
-          <IconUser size={14} aria-label={`${side} player: ${label}`} />
+          <IconUser size={14} aria-label={t("Workbench.SidePlayer", { side: sideLabel, name: label })} />
         )}
       </span>
     );
   };
 
   return (
-    <section className={classes.clocksWrap} data-clock-style={clockStyle} aria-label="Clocks">
+    <section className={classes.clocksWrap} data-clock-style={clockStyle} aria-label={t("Workbench.Clocks")}>
       <div className={classes.body}>
         <ClockFace
           style={clockStyle}

@@ -1,15 +1,24 @@
 import { Button, Checkbox, Group, Select, SimpleGrid, Stack, Text } from "@mantine/core";
 import { useAtom, useAtomValue } from "jotai";
 import { useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { defaultEngineMatrixAtom, enginesAtom } from "@/state/atoms";
-import { GAME_SPEEDS } from "@/utils/datasetAnalysis";
+import { GAME_SPEED_KEYS, GAME_SPEEDS } from "@/utils/datasetAnalysis";
 import { applyDefaultEngine } from "@/utils/defaultEngines";
+import { type Engine } from "@/utils/engines";
 import { engineCanPlayVariant } from "@/utils/engineCapabilities";
 import { VARIANTS, variantInfo } from "@/utils/variants";
 
-export function DefaultEngineSettings() {
+export function DefaultEngineSettings({
+  matrixAtom = defaultEngineMatrixAtom,
+  canUse = engineCanPlayVariant,
+}: {
+  matrixAtom?: typeof defaultEngineMatrixAtom;
+  canUse?: (engine: Engine, variant: string) => Promise<boolean>;
+} = {}) {
+  const { t } = useTranslation();
   const engines = (useAtomValue(enginesAtom) ?? []).filter((e) => e.type === "local");
-  const [matrix, setMatrix] = useAtom(defaultEngineMatrixAtom);
+  const [matrix, setMatrix] = useAtom(matrixAtom);
   const [rowEngines, setRowEngines] = useState<Record<string, string>>({});
   const [fillMessage, setFillMessage] = useState<{
     applied: number;
@@ -36,7 +45,7 @@ export function DefaultEngineSettings() {
       const applicable: string[] = [];
       const skipped: string[] = [];
       for (const target of targets) {
-        if (await engineCanPlayVariant(engine, target)) applicable.push(target);
+        if (await canUse(engine, target)) applicable.push(target);
         else skipped.push(variantInfo(target).label);
       }
       if (applicable.length > 0) {
@@ -77,27 +86,28 @@ export function DefaultEngineSettings() {
     <Stack gap="sm" w="100%">
       <Group justify="space-between" gap="sm">
         <Text size="xs" c="dimmed" maw={560}>
-          Pick an engine per variant, then use the checkboxes to fill that row or every row below.
-          Variants the engine cannot play are skipped and reported.
+          {t("Appearance.DefaultEngine.Description")}
         </Text>
         <Button variant="default" size="xs" onClick={() => setMatrix({})}>
-          Clear all
+          {t("Appearance.DefaultEngine.ClearAll")}
         </Button>
       </Group>
 
       {fillMessage && (
         <Text size="xs" c={fillMessage.applied > 0 ? "dimmed" : "red"}>
           {fillMessage.applied > 0
-            ? `Applied to ${fillMessage.applied} variant${fillMessage.applied === 1 ? "" : "s"} across all time controls.`
-            : "No variants could use this engine."}
+            ? t("Appearance.DefaultEngine.Applied", { count: fillMessage.applied })
+            : t("Appearance.DefaultEngine.NoVariants")}
           {fillMessage.skipped.length > 0
-            ? ` Skipped ${fillMessage.skipped.join(", ")} because this engine does not support them.`
+            ? ` ${t("Appearance.DefaultEngine.Skipped", {
+                variants: fillMessage.skipped.join(", "),
+              })}`
             : ""}
         </Text>
       )}
       {busy && (
         <Text size="xs" c="dimmed">
-          Checking the engine's advertised variant support…
+          {t("Appearance.DefaultEngine.CheckingSupport")}
         </Text>
       )}
 
@@ -114,7 +124,11 @@ export function DefaultEngineSettings() {
                   <Select
                     size="xs"
                     w={200}
-                    placeholder={engines.length === 0 ? "No local engines" : "Quick engine"}
+                    placeholder={
+                      engines.length === 0
+                        ? t("Appearance.DefaultEngine.NoLocalEngines")
+                        : t("Appearance.DefaultEngine.QuickEngine")
+                    }
                     data={engineData}
                     value={quickEngine || null}
                     onChange={(engineId) =>
@@ -125,19 +139,19 @@ export function DefaultEngineSettings() {
                   />
                   <Checkbox
                     size="xs"
-                    label="All time controls"
+                    label={t("Appearance.DefaultEngine.AllTimeControls")}
                     checked={false}
                     disabled={!quickEngine || busy}
                     onChange={() => fillAllTimeControls(variant.key)}
-                    title="Apply the quick engine to every time control in this variant"
+                    title={t("Appearance.DefaultEngine.AllTimeControlsHint")}
                   />
                   <Checkbox
                     size="xs"
-                    label="All variants below"
+                    label={t("Appearance.DefaultEngine.AllVariantsBelow")}
                     checked={false}
                     disabled={!quickEngine || busy}
                     onChange={() => fillAllVariantsBelow(variant.key)}
-                    title="Apply the quick engine to this and every variant below, for all time controls"
+                    title={t("Appearance.DefaultEngine.AllVariantsBelowHint")}
                   />
                 </Group>
               </Group>
@@ -147,7 +161,7 @@ export function DefaultEngineSettings() {
                   <Select
                     key={speed.value}
                     size="xs"
-                    label={speed.label}
+                    label={t(GAME_SPEED_KEYS[speed.value])}
                     placeholder="–"
                     data={engineData}
                     value={matrix[variant.key]?.[speed.value] || null}

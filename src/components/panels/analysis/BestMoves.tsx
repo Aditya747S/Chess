@@ -186,7 +186,7 @@ function BestMovesComponent({
           />
         </Accordion.Control>
         <ActionIcon.Group className={classes.actions}>
-          <Tooltip label="Check the opponent's threat">
+          <Tooltip label={t("Appearance.CheckOpponentThreat")}>
             <ActionIcon
               size="md"
               onClick={() => setThreat(!threat)}
@@ -198,7 +198,9 @@ function BestMovesComponent({
               <IconTargetArrow color={threat ? "red" : undefined} size="1rem" />
             </ActionIcon>
           </Tooltip>
-          <Tooltip label={isDetached ? "Unpin from notation" : "Pin above notation"}>
+          <Tooltip
+            label={t(isDetached ? "Appearance.UnpinFromNotation" : "Appearance.PinAboveNotation")}
+          >
             <ActionIcon
               size="md"
               onClick={() =>
@@ -254,7 +256,7 @@ function BestMovesComponent({
               <Table.Tr>
                 <Table.Td>
                   <Text ta="center" my="lg">
-                    Invalid position: {chessopsError(error)}
+                    {t("Appearance.InvalidPosition", { error: chessopsError(error) })}
                   </Text>
                 </Table.Td>
               </Table.Tr>
@@ -263,7 +265,7 @@ function BestMovesComponent({
               <Table.Tr>
                 <Table.Td>
                   <Text ta="center" my="lg">
-                    Game is over
+                    {t("Appearance.GameOver")}
                   </Text>
                 </Table.Td>
               </Table.Tr>
@@ -272,7 +274,7 @@ function BestMovesComponent({
               <Table.Tr>
                 <Table.Td>
                   <Text ta="center" my="lg">
-                    No analysis available
+                    {t("Appearance.NoAnalysis")}
                   </Text>
                 </Table.Td>
               </Table.Tr>

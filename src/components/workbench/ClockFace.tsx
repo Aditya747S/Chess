@@ -1,5 +1,6 @@
 import type { ClockStyle } from "@/state/workbench";
 import type { ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 import classes from "./ClocksDock.module.css";
 
 export function formatClock(seconds: number | null): string {
@@ -33,6 +34,7 @@ export function ClockFace({
   blackIcon?: ReactNode;
   preview?: boolean;
 }) {
+  const { t } = useTranslation();
   const whiteActive = turn === "white";
   const blackActive = turn === "black";
 
@@ -45,13 +47,13 @@ export function ClockFace({
 
     const sideData = {
       white: {
-        label: "White",
+        label: t("Common.White"),
         time: whiteTime,
         active: whiteActive,
         icon: whiteIcon ?? <span className={`${classes.sideMark} ${classes.whiteSide}`} />,
       },
       black: {
-        label: "Black",
+        label: t("Common.Black"),
         time: blackTime,
         active: blackActive,
         icon: blackIcon ?? <span className={`${classes.sideMark} ${classes.blackSide}`} />,
@@ -112,7 +114,7 @@ export function ClockFace({
         >
           <span className={classes.minimalHeader} style={preview ? { fontSize: "0.55rem" } : undefined}>
             {whiteIcon ?? <span className={`${classes.sideMark} ${classes.whiteSide}`} />}
-            <span>White</span>
+            <span>{t("Common.White")}</span>
           </span>
           <span className={classes.minimalTime} style={preview ? { fontSize: "0.75rem" } : undefined}>
             {formatClock(whiteTime)}
@@ -125,7 +127,7 @@ export function ClockFace({
         >
           <span className={classes.minimalHeader} style={preview ? { fontSize: "0.55rem" } : undefined}>
             {blackIcon ?? <span className={`${classes.sideMark} ${classes.blackSide}`} />}
-            <span>Black</span>
+            <span>{t("Common.Black")}</span>
           </span>
           <span className={classes.minimalTime} style={preview ? { fontSize: "0.75rem" } : undefined}>
             {formatClock(blackTime)}
@@ -139,7 +141,7 @@ export function ClockFace({
     return (
       <div className={classes.dualWrap} style={preview ? { width: "100%" } : undefined}>
         <div className={classes.dualRow} data-active={whiteActive || undefined}>
-          <span className={classes.playerIcon} title="White">
+          <span className={classes.playerIcon} title={t("Common.White")}>
             {whiteIcon ?? <span className={`${classes.sideMark} ${classes.whiteSide}`} />}
           </span>
           <div className={classes.dualGrid}>
@@ -158,7 +160,7 @@ export function ClockFace({
               {formatClock(blackTime)}
             </span>
           </div>
-          <span className={classes.playerIcon} title="Black">
+          <span className={classes.playerIcon} title={t("Common.Black")}>
             {blackIcon ?? <span className={`${classes.sideMark} ${classes.blackSide}`} />}
           </span>
         </div>
@@ -190,7 +192,7 @@ export function ClockFace({
   return (
     <div className={classes.digitalRow} style={preview ? { width: "100%" } : undefined}>
       <div className={classes.clockSide} data-active={whiteActive || undefined}>
-        <span className={classes.playerIcon} title="White">
+        <span className={classes.playerIcon} title={t("Common.White")}>
           {whiteIcon ?? <span className={`${classes.sideMark} ${classes.whiteSide}`} />}
         </span>
         <span
@@ -202,7 +204,7 @@ export function ClockFace({
         </span>
       </div>
       <div className={classes.clockSide} data-active={blackActive || undefined}>
-        <span className={classes.playerIcon} title="Black">
+        <span className={classes.playerIcon} title={t("Common.Black")}>
           {blackIcon ?? <span className={`${classes.sideMark} ${classes.blackSide}`} />}
         </span>
         <span

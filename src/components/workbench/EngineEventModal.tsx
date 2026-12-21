@@ -22,6 +22,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { mkdir } from "@tauri-apps/plugin-fs";
 import { useAtomValue } from "jotai";
 import { useEffect, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { enginesAtom } from "@/state/atoms";
 import type { OpponentSettings } from "@/components/boards/OpponentForm";
 import { useDocumentDir } from "@/utils/directories";
@@ -64,6 +65,7 @@ export function EngineEventModal({
   }) => void;
   onStartTournament: (plan: TournamentPlan, dirPath?: string | null) => void;
 }) {
+  const { t } = useTranslation();
   const engines = useAtomValue(enginesAtom);
   const localEngines = useMemo(
     () => (engines ?? []).filter((e): e is LocalEngine => e.type === "local"),
@@ -78,15 +80,15 @@ export function EngineEventModal({
   const participantData = useMemo(
     () => [
       {
-        group: "Engines",
+        group: t("EngineEvent.EnginesGroup"),
         items: localEngines.map((engine) => ({ value: engine.name, label: engine.name })),
       },
       {
-        group: "Humans",
+        group: t("EngineEvent.HumansGroup"),
         items: humanSlots.map((name) => ({ value: name, label: name })),
       },
     ],
-    [localEngines, humanSlots],
+    [localEngines, humanSlots, t],
   );
   const addHuman = () => {
     const name = `Player ${humanSlots.length + 1}`;
@@ -176,10 +178,13 @@ export function EngineEventModal({
         for (const name of plan.engines) {
           if (humans.has(name)) continue;
           const engine = localEngines.find((item) => item.name === name);
-          if (!engine) throw new Error(`Engine ${name} is no longer available.`);
+          if (!engine) throw new Error(t("EngineEvent.EngineUnavailable", { engine: name }));
           if (!(await engineCanPlayVariant(engine, variant, variantInfo(variant).startFen()))) {
             throw new Error(
-              `${engine.name} cannot play ${variantInfo(variant).label}. Choose a compatible engine or change the tournament variant.`,
+              t("EngineEvent.EngineCannotPlayVariant", {
+                engine: engine.name,
+                variant: variantInfo(variant).label,
+              }),
             );
           }
         }
@@ -195,7 +200,7 @@ export function EngineEventModal({
 
   const resolveSaveTarget = async (path: string) => {
     if (await isAbsolute(path)) return path;
-    if (!documentDir) throw new Error("Enter an absolute folder path.");
+    if (!documentDir) throw new Error(t("EngineEvent.AbsolutePath"));
     return resolve(documentDir, path);
   };
 
@@ -203,7 +208,7 @@ export function EngineEventModal({
     if (!pendingPlan) return;
     const path = savePath.trim();
     if (!path) {
-      setSaveError("Choose a folder first.");
+      setSaveError(t("EngineEvent.ChooseFolderFirst"));
       return;
     }
     setSaving(true);
@@ -269,7 +274,7 @@ export function EngineEventModal({
       onClose={onClose}
       title={
         <Text fw={700} size="md">
-          {mode === "match" ? "Engine Match" : "Engine Tournament"}
+          {mode === "match" ? t("EngineEvent.MatchTitle") : t("EngineEvent.TournamentTitle")}
         </Text>
       }
       size={660}
@@ -295,26 +300,25 @@ export function EngineEventModal({
           value={mode}
           onChange={(v) => setMode(v as EngineEventMode)}
           data={[
-            { label: "Engine Match", value: "match" },
-            { label: "Engine Tournament", value: "tournament" },
+            { label: t("EngineEvent.MatchTitle"), value: "match" },
+            { label: t("EngineEvent.TournamentTitle"), value: "tournament" },
           ]}
         />
 
         {mode === "tournament" && (
           <Group justify="flex-end">
             <Button size="compact-xs" variant="light" onClick={addHuman}>
-              Add human player
+              {t("EngineEvent.AddHuman")}
             </Button>
             <Text size="xs" c="dimmed">
-              {humanSlots.length} human slot{humanSlots.length === 1 ? "" : "s"} available
+              {t("EngineEvent.HumanSlots", { count: humanSlots.length })}
             </Text>
           </Group>
         )}
 
         {localEngines.length === 0 && (
-          <Alert icon={<IconAlertCircle size={16} />} color="blue" title="No local UCI engines">
-            You can still play a human match or add human players to a tournament. Add a local UCI
-            engine in the Engines manager to include engines.
+          <Alert icon={<IconAlertCircle size={16} />} color="blue" title={t("EngineEvent.NoEngines")}>
+            {t("EngineEvent.NoEnginesDesc")}
           </Alert>
         )}
 
@@ -322,7 +326,7 @@ export function EngineEventModal({
           <Group grow>
             <NumberInput
               size="sm"
-              label="Minutes"
+              label={t("EngineEvent.Minutes")}
               min={1}
               max={120}
               value={minutes}
@@ -330,7 +334,7 @@ export function EngineEventModal({
             />
             <NumberInput
               size="sm"
-              label="Increment (s)"
+              label={t("EngineEvent.IncrementSecondsShort")}
               min={0}
               max={60}
               value={increment}
@@ -344,14 +348,14 @@ export function EngineEventModal({
             <Group grow>
               <Select
                 size="sm"
-                label="White"
+                label={t("Fen.White")}
                 value={whiteName}
                 onChange={setWhiteName}
                 data={participantData}
               />
               <Select
                 size="sm"
-                label="Black"
+                label={t("Fen.Black")}
                 value={blackName}
                 onChange={setBlackName}
                 data={participantData}
@@ -359,7 +363,7 @@ export function EngineEventModal({
             </Group>
             {whiteName && blackName && !matchHasEngine && (
               <Text size="xs" c="red">
-                At least one side must be an engine.
+                {t("EngineEvent.NeedEngine")}
               </Text>
             )}
           </>
@@ -369,7 +373,7 @@ export function EngineEventModal({
               <MultiSelect
                 size="sm"
                 style={{ flex: 1 }}
-                label="Participants"
+                label={t("EngineEvent.Participants")}
                 value={selectedNames}
                 onChange={(vals) => {
                   setSelectedNames(vals);
@@ -380,12 +384,12 @@ export function EngineEventModal({
                   );
                 }}
                 data={participantData}
-                placeholder="Select engines or players…"
+                placeholder={t("EngineEvent.SelectParticipants")}
               />
             </Group>
             <Select
               size="sm"
-              label="Tournament format"
+              label={t("EngineEvent.TournamentFormat")}
               value={format}
               onChange={(v) => {
                 const nextFormat = (v as TournamentPlan["format"]) ?? "roundRobin";
@@ -395,15 +399,15 @@ export function EngineEventModal({
                 }
               }}
               data={[
-                { value: "roundRobin", label: "Round robin" },
-                { value: "knockout", label: "Single elimination (knockout)" },
-                { value: "custom", label: "Custom pairings" },
+                { value: "roundRobin", label: t("EngineEvent.RoundRobin") },
+                { value: "knockout", label: t("EngineEvent.Knockout") },
+                { value: "custom", label: t("EngineEvent.CustomPairings") },
               ]}
             />
             {format === "roundRobin" && (
               <Checkbox
                 size="xs"
-                label="Double round-robin (swap colors)"
+                label={t("EngineEvent.DoubleRoundRobin")}
                 checked={doubleRound}
                 onChange={(e) => setDoubleRound(e.currentTarget.checked)}
               />
@@ -414,7 +418,7 @@ export function EngineEventModal({
                 <Stack gap="xs">
                   <Group justify="space-between">
                     <Text size="sm" fw={600}>
-                      Pairings and rounds
+                      {t("EngineEvent.PairingsAndRounds")}
                     </Text>
                     <Button
                       size="xs"
@@ -433,19 +437,19 @@ export function EngineEventModal({
                         ])
                       }
                     >
-                      Add pairing
+                      {t("EngineEvent.AddPairing")}
                     </Button>
                   </Group>
                   {customPairings.length === 0 ? (
                     <Text size="xs" c="dimmed">
-                      Add at least one fixture to start this tournament.
+                      {t("EngineEvent.AddFixture")}
                     </Text>
                   ) : (
                     customPairings.map((pairing, index) => (
                       <Group key={index} align="flex-end">
                         <NumberInput
                           size="xs"
-                          label="Round"
+                          label={t("EngineEvent.Round")}
                           min={1}
                           max={999}
                           value={pairing.round}
@@ -462,7 +466,7 @@ export function EngineEventModal({
                         />
                         <Select
                           size="xs"
-                          label="White"
+                          label={t("Fen.White")}
                           value={pairing.white}
                           data={selectedNames
                             .filter((name) => name !== pairing.black)
@@ -478,7 +482,7 @@ export function EngineEventModal({
                         />
                         <Select
                           size="xs"
-                          label="Black"
+                          label={t("Fen.Black")}
                           value={pairing.black}
                           data={selectedNames
                             .filter((name) => name !== pairing.white)
@@ -502,14 +506,14 @@ export function EngineEventModal({
                             )
                           }
                         >
-                          Remove
+                          {t("Common.Remove")}
                         </Button>
                       </Group>
                     ))
                   )}
                   {invalidCustomPairings && (
                     <Text size="xs" c="red">
-                      Each fixture needs two different engines that are selected above.
+                      {t("EngineEvent.FixtureNeedsTwo")}
                     </Text>
                   )}
                 </Stack>
@@ -520,31 +524,29 @@ export function EngineEventModal({
               <Stack gap="xs">
                 <Group justify="space-between">
                   <Text size="sm" fw={600}>
-                    Game rules
+                    {t("EngineEvent.GameRules")}
                   </Text>
                   <Badge size="xs" variant="light">
                     {drawPath === "armageddon"
-                      ? "Armageddon on tied match"
+                      ? t("EngineEvent.ArmageddonTied")
                       : drawPath === "nextGame"
-                        ? "One extra game on tie"
-                        : "Ties stand"}
+                        ? t("EngineEvent.ExtraGameOnTie")
+                        : t("EngineEvent.TiesStand")}
                   </Badge>
                 </Group>
                 {drawPath === "armageddon" && (
                   <Text size="xs" c="dimmed">
-                    If all scheduled games are tied, play one Armageddon game; Black wins a draw.
-                    Set Black&apos;s clock lower in the final game rule to give Black draw odds.
+                    {t("EngineEvent.ArmageddonDesc")}
                   </Text>
                 )}
                 {format === "knockout" && (
                   <Text size="xs" c="dimmed">
-                    Seed order sets first-round pairings. Later rounds depend on completed results.
+                    {t("EngineEvent.KnockoutDesc")}
                   </Text>
                 )}
                 {format === "custom" && (
                   <Text size="xs" c="dimmed">
-                    Set the round and colors for each fixture. The selected game rules run in order
-                    for every pairing.
+                    {t("EngineEvent.CustomDesc")}
                   </Text>
                 )}
                 {gameRules.map((rule, index) => (
@@ -552,10 +554,9 @@ export function EngineEventModal({
                     <Stack gap="xs">
                       <Group justify="space-between">
                         <Text size="xs" fw={600}>
-                          Game {index + 1}
                           {index === gameRules.length - 1 && drawPath === "armageddon"
-                            ? " · Armageddon if match still tied"
-                            : ""}
+                            ? t("EngineEvent.GameArmageddon", { number: index + 1 })
+                            : t("EngineEvent.GameNumber", { number: index + 1 })}
                         </Text>
                         {gameRules.length > 1 && (
                           <Button
@@ -564,14 +565,14 @@ export function EngineEventModal({
                             color="red"
                             onClick={() => setGameRules((old) => old.filter((_, i) => i !== index))}
                           >
-                            Remove
+                            {t("Common.Remove")}
                           </Button>
                         )}
                       </Group>
                       <Group grow align="flex-end">
                         <Select
                           size="xs"
-                          label="Variant"
+                          label={t("EngineEvent.Variant")}
                           value={rule.variant}
                           data={VARIANTS.map((item) => ({
                             value: item.key,
@@ -595,15 +596,15 @@ export function EngineEventModal({
                         />
                         <Select
                           size="xs"
-                          label="Remove a piece from"
+                          label={t("EngineEvent.RemovePieceFrom")}
                           disabled={rule.variant !== "standard" && rule.variant !== "chess960"}
                           value={rule.remove}
                           data={[
-                            { value: "none", label: "No handicap" },
-                            { value: "whitePawn", label: "White: pawn" },
-                            { value: "whiteKnight", label: "White: knight" },
-                            { value: "blackPawn", label: "Black: pawn" },
-                            { value: "blackKnight", label: "Black: knight" },
+                            { value: "none", label: t("EngineEvent.NoHandicap") },
+                            { value: "whitePawn", label: t("EngineEvent.WhitePawn") },
+                            { value: "whiteKnight", label: t("EngineEvent.WhiteKnight") },
+                            { value: "blackPawn", label: t("EngineEvent.BlackPawn") },
+                            { value: "blackKnight", label: t("EngineEvent.BlackKnight") },
                           ]}
                           onChange={(v) =>
                             setGameRules((old) =>
@@ -619,7 +620,7 @@ export function EngineEventModal({
                       <Group grow>
                         <NumberInput
                           size="xs"
-                          label="White minutes"
+                          label={t("EngineEvent.WhiteMinutes")}
                           min={1}
                           max={180}
                           value={rule.whiteMinutes}
@@ -635,7 +636,7 @@ export function EngineEventModal({
                         />
                         <NumberInput
                           size="xs"
-                          label="Black minutes"
+                          label={t("EngineEvent.BlackMinutes")}
                           min={1}
                           max={180}
                           value={rule.blackMinutes}
@@ -652,7 +653,7 @@ export function EngineEventModal({
                       </Group>
                       <NumberInput
                         size="xs"
-                        label="Increment (seconds)"
+                        label={t("EngineEvent.IncrementSeconds")}
                         min={0}
                         max={60}
                         value={rule.increment}
@@ -670,13 +671,13 @@ export function EngineEventModal({
                 <Group justify="space-between" align="flex-end">
                   <Select
                     size="xs"
-                    label="If the match is still tied"
+                    label={t("EngineEvent.IfStillTied")}
                     value={drawPath}
                     onChange={(v) => setDrawPath((v as typeof drawPath) ?? "armageddon")}
                     data={[
-                      { value: "armageddon", label: "Play Armageddon" },
-                      { value: "nextGame", label: "Play the next game" },
-                      { value: "draw", label: "Keep the draw" },
+                      { value: "armageddon", label: t("EngineEvent.PlayArmageddon") },
+                      { value: "nextGame", label: t("EngineEvent.PlayNextGame") },
+                      { value: "draw", label: t("EngineEvent.KeepDraw") },
                     ]}
                   />
                   <Button
@@ -684,7 +685,7 @@ export function EngineEventModal({
                     variant="light"
                     onClick={() => setGameRules((old) => [...old, defaultGameRule()])}
                   >
-                    Add game rule
+                    {t("EngineEvent.AddGameRule")}
                   </Button>
                 </Group>
               </Stack>
@@ -695,11 +696,11 @@ export function EngineEventModal({
                   <Table striped highlightOnHover fz="xs">
                     <Table.Thead>
                       <Table.Tr>
-                        <Table.Th>Rd</Table.Th>
-                        <Table.Th>Game</Table.Th>
-                        <Table.Th>White</Table.Th>
-                        <Table.Th>Black</Table.Th>
-                        <Table.Th>Rules</Table.Th>
+                        <Table.Th>{t("EngineEvent.Rd")}</Table.Th>
+                        <Table.Th>{t("EngineEvent.Game")}</Table.Th>
+                        <Table.Th>{t("Fen.White")}</Table.Th>
+                        <Table.Th>{t("Fen.Black")}</Table.Th>
+                        <Table.Th>{t("EngineEvent.Rules")}</Table.Th>
                       </Table.Tr>
                     </Table.Thead>
                     <Table.Tbody>
@@ -722,10 +723,10 @@ export function EngineEventModal({
 
                 <Group gap="xs">
                   <Badge size="xs" variant="light">
-                    {schedule.length} scheduled games
+                    {t("EngineEvent.ScheduledGames", { count: schedule.length })}
                   </Badge>
                   <Badge size="xs" color="teal" variant="light">
-                    {standings.length} participants
+                    {t("EngineEvent.ParticipantsCount", { count: standings.length })}
                   </Badge>
                 </Group>
               </>
@@ -737,17 +738,17 @@ export function EngineEventModal({
           <Paper withBorder p="sm" radius="sm">
             <Stack gap="xs">
               {startError && (
-                <Alert color="red" icon={<IconAlertCircle size={16} />} title="Cannot start">
+                <Alert color="red" icon={<IconAlertCircle size={16} />} title={t("EngineEvent.CannotStart")}>
                   {startError}
                 </Alert>
               )}
               {saveStep === "ask" ? (
                 <>
                   <Text size="sm" fw={600}>
-                    Save tournament games?
+                    {t("EngineEvent.SaveGames")}
                   </Text>
                   <Text size="xs" c="dimmed">
-                    Every finished game is written as its own PGN file in a folder you choose.
+                    {t("EngineEvent.SaveGamesDesc")}
                   </Text>
                   <Group justify="flex-end">
                     <Button
@@ -756,23 +757,23 @@ export function EngineEventModal({
                       loading={validating}
                       onClick={() => void startPendingPlan(pendingPlan)}
                     >
-                      No, start now
+                      {t("EngineEvent.NoStartNow")}
                     </Button>
                     <Button size="xs" onClick={() => setSaveStep("path")}>
-                      Yes, choose folder
+                      {t("EngineEvent.YesChooseFolder")}
                     </Button>
                   </Group>
                 </>
               ) : (
                 <>
                   <Text size="sm" fw={600}>
-                    Tournament folder
+                    {t("EngineEvent.TournamentFolder")}
                   </Text>
                   <Group align="flex-end" wrap="nowrap">
                     <TextInput
                       size="xs"
                       style={{ flex: 1 }}
-                      label="Folder"
+                      label={t("EngineEvent.Folder")}
                       placeholder={
                         documentDir ? `${documentDir}/engine-tournament` : "/path/to/engine-tournament"
                       }
@@ -784,7 +785,7 @@ export function EngineEventModal({
                       }}
                     />
                     <Button size="xs" variant="light" onClick={() => void browseSavePath()}>
-                      Browse…
+                      {t("EngineEvent.Browse")}
                     </Button>
                   </Group>
                   <Group justify="space-between">
@@ -796,14 +797,14 @@ export function EngineEventModal({
                         setSaveError("");
                       }}
                     >
-                      Back
+                      {t("EngineEvent.Back")}
                     </Button>
                     <Group gap="xs">
                       <Button size="xs" variant="subtle" onClick={() => setPendingPlan(null)}>
-                        Cancel
+                        {t("Common.Cancel")}
                       </Button>
                       <Button size="xs" loading={saving} onClick={() => void saveAndStart()}>
-                        Save &amp; Start
+                        {t("EngineEvent.SaveStart")}
                       </Button>
                     </Group>
                   </Group>
@@ -815,7 +816,7 @@ export function EngineEventModal({
 
         <Group justify="flex-end">
           <Button variant="default" size="sm" onClick={onClose}>
-            Close
+            {t("EngineEvent.Close")}
           </Button>
           {mode === "match" && (
             <Button
@@ -827,7 +828,7 @@ export function EngineEventModal({
                 launchPairing(whiteName, blackName, `${whiteName} vs ${blackName}`)
               }
             >
-              Start Match
+              {t("EngineEvent.StartMatch")}
             </Button>
           )}
           {mode === "tournament" && (
@@ -848,7 +849,7 @@ export function EngineEventModal({
                 setSaveError("");
               }}
             >
-              Start Tournament
+              {t("EngineEvent.StartTournament")}
             </Button>
           )}
         </Group>
