@@ -182,7 +182,7 @@ impl EngineProcess {
         Ok(())
     }
 
-    async fn stop(&mut self) -> Result<(), Error> {
+    pub(crate) async fn stop(&mut self) -> Result<(), Error> {
         self.base.stop().await?;
         self.running = false;
         Ok(())
@@ -539,17 +539,17 @@ fn spawn_engine_reader(
                                     if proc.best_moves.iter().all(|x| x.depth == cur_depth)
                                         && cur_depth >= proc.last_depth
                                     {
-                                        let progress = match proc.go_mode {
+                                        let progress = match &proc.go_mode {
                                             GoMode::Depth(depth) => {
-                                                (cur_depth as f64 / depth as f64) * 100.0
+                                                (cur_depth as f64 / *depth as f64) * 100.0
                                             }
                                             GoMode::Time(time) => {
                                                 (proc.start.elapsed().as_millis() as f64
-                                                    / time as f64)
+                                                    / *time as f64)
                                                     * 100.0
                                             }
                                             GoMode::Nodes(nodes) => {
-                                                (cur_nodes as f64 / nodes as f64) * 100.0
+                                                (cur_nodes as f64 / *nodes as f64) * 100.0
                                             }
                                             GoMode::PlayersTime(pt) => {
                                                 // No exact budget is known; estimate the
