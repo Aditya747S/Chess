@@ -1,9 +1,19 @@
-import { Badge, Center, Checkbox, Group, Paper, ScrollArea, Stack, Text } from "@mantine/core";
-import { IconCloud, IconCpu } from "@tabler/icons-react";
+import {
+  ActionIcon,
+  Badge,
+  Center,
+  Checkbox,
+  Group,
+  Paper,
+  ScrollArea,
+  Stack,
+  Text,
+} from "@mantine/core";
+import { IconCloud, IconCpu, IconPin, IconPinned } from "@tabler/icons-react";
 import { Link } from "@tanstack/react-router";
 import { useAtom, useAtomValue, getDefaultStore } from "jotai";
 import { memo, useContext, useMemo, useState } from "react";
-import { Trans } from "react-i18next";
+import { Trans, useTranslation } from "react-i18next";
 import { useStore } from "zustand";
 import { commands } from "@/bindings";
 import LocalImage from "@/components/common/LocalImage";
@@ -15,6 +25,7 @@ import {
   currentGameStateAtom,
   currentPlayersAtom,
   enginesAtom,
+  pinnedEngineIdsAtom,
   tabEngineSettingsFamily,
 } from "@/state/atoms";
 import { type Engine, engineSupportsVariant, stopEngine } from "@/utils/engines";
@@ -25,13 +36,18 @@ function EngineBox({
   toggleEnabled,
   gameColor,
   onStopGame,
+  pinned,
+  togglePinned,
 }: {
   engine: Engine;
   toggleEnabled: () => void;
   gameColor?: "white" | "black";
   onStopGame: () => void;
+  pinned: boolean;
+  togglePinned: () => void;
 }) {
   const activeTab = useAtomValue(activeTabAtom);
+  const { t } = useTranslation();
 
   return (
     <Paper
@@ -73,6 +89,18 @@ function EngineBox({
             Game
           </Badge>
         )}
+        <ActionIcon
+          size="sm"
+          ml={gameColor ? undefined : "auto"}
+          variant={pinned ? "light" : "subtle"}
+          title={t(pinned ? "Engines.Unpin" : "Engines.Pin")}
+          onClick={(event) => {
+            event.stopPropagation();
+            togglePinned();
+          }}
+        >
+          {pinned ? <IconPinned size="1rem" /> : <IconPin size="1rem" />}
+        </ActionIcon>
       </Group>
     </Paper>
   );
@@ -89,6 +117,19 @@ function EngineSelection() {
   const gameId = useAtomValue(currentGameIdAtom);
   const activeTab = useAtomValue(activeTabAtom);
   const jotaiStore = getDefaultStore();
+  const [pinnedIds, setPinnedIds] = useAtom(pinnedEngineIdsAtom);
+  const pinned = useMemo(() => new Set(pinnedIds), [pinnedIds]);
+
+  const togglePinned = (engine: Engine) => {
+    const isPinned = pinned.has(engine.id);
+    setPinnedIds(isPinned ? pinnedIds.filter((id) => id !== engine.id) : [...pinnedIds, engine.id]);
+    // Pinning means "always want it": make sure it is actually loaded.
+    if (!isPinned && !engine.loaded) {
+      setEngines(async (prev) =>
+        (await prev).map((e) => (e.id === engine.id ? { ...e, loaded: true } : e)),
+      );
+    }
+  };
 
   // Engines the user is currently playing against, so they show as active and can be stopped.
   const gameColors = useMemo(() => {
@@ -168,6 +209,8 @@ function EngineSelection() {
                 key={engine.id}
                 engine={engine}
                 gameColor={gameColor}
+                pinned={pinned.has(engine.id)}
+                togglePinned={() => togglePinned(engine)}
                 onStopGame={() => gameColor && stopGameEngine(engine, gameColor)}
                 toggleEnabled={() => {
                   if (

@@ -182,8 +182,8 @@ function BoardAnalysis() {
       });
       void navigator.clipboard.writeText(pgn).then(() => {
         notifications.show({
-          title: "Copied Game",
-          message: "Entire game (headers + all moves) copied to clipboard.",
+          title: t("Notifications.CopiedGameTitle"),
+          message: t("Notifications.CopiedGameMessage"),
           color: "teal",
         });
       });
@@ -203,8 +203,8 @@ function BoardAnalysis() {
       const positionPgn = `${posHeaders}\n\n*`;
       void navigator.clipboard.writeText(positionPgn).then(() => {
         notifications.show({
-          title: "Copied Position PGN",
-          message: "Current position PGN (FEN setup) copied to clipboard.",
+          title: t("Notifications.CopiedPositionTitle"),
+          message: t("Notifications.CopiedPositionMessage"),
           color: "teal",
         });
       });

@@ -218,6 +218,8 @@ struct GameController {
     move_notify_tx: Option<tokio::sync::mpsc::Sender<()>>,
     engine_thinking: bool,
     pondering: bool,
+    /// Set while the user paused the game: no new engine search starts and the clock is frozen.
+    paused: bool,
     draw_offer_pending: bool,
     polyglot_book: Option<PolyglotBook>,
     polyglot_max_ply: usize,
@@ -273,6 +275,7 @@ impl GameController {
             move_notify_tx: None,
             engine_thinking: false,
             pondering: false,
+            paused: false,
             draw_offer_pending: false,
             polyglot_book: None,
             polyglot_max_ply: 0,
@@ -877,6 +880,39 @@ impl GameManager {
         Ok(())
     }
 
+    /// Pause or resume the game. Pausing freezes the clock, stops the engine's
+    /// current search and keeps the game loop from starting another one.
+    pub async fn pause_game(&self, game_id: &str, paused: bool) -> Result<(), Error> {
+        let game = self
+            .games
+            .get(game_id)
+            .ok_or_else(|| Error::GameNotFound(game_id.to_string()))?;
+        let engines = {
+            let mut ctrl = game.write().await;
+            if ctrl.status != GameStatus::Playing {
+                return Err(Error::GameNotInProgress);
+            }
+            ctrl.paused = paused;
+            if let Some(ref mut clock) = ctrl.clock {
+                clock.last_tick = Instant::now();
+            }
+            // Wake the game loop: it drops any ponder on pause and restarts on resume.
+            if let Some(tx) = &ctrl.move_notify_tx {
+                let _ = tx.try_send(());
+            }
+            if paused {
+                vec![ctrl.white_engine.clone(), ctrl.black_engine.clone()]
+            } else {
+                Vec::new()
+            }
+        };
+        for engine in engines.into_iter().flatten() {
+            let mut proc = engine.lock().await;
+            let _ = proc.stop().await;
+        }
+        Ok(())
+    }
+
     pub async fn get_engine_logs(
         &self,
         game_id: &str,
@@ -1273,6 +1309,7 @@ async fn maybe_start_engine(
 ) -> bool {
     let mut ctrl = controller.write().await;
     if ctrl.status == GameStatus::Playing
+        && !ctrl.paused
         && ctrl.is_engine_turn()
         && !ctrl.engine_thinking
         && engine_task.is_none()
@@ -1373,6 +1410,10 @@ async fn start_ponder(
     };
 
     let mut proc = engine.lock().await;
+    // Don't take the process back from a running analysis; the panel is what the user sees.
+    if proc.is_analysis_running() {
+        return None;
+    }
     let rx = proc.game_ponder(game_id, options, &go_mode).await.ok()?;
     drop(proc);
     {
@@ -1427,9 +1468,10 @@ async fn game_loop(
 
                 match result {
                     Some(Ok(Ok(ponder_move))) => {
+                        let paused = { controller.read().await.paused };
                         if maybe_start_engine(&controller, &engine_task).await {
                             engine_task = Some(spawn_engine_task(&game_id, &controller, &app));
-                        } else {
+                        } else if !paused {
                             ponder = start_ponder(&game_id, &controller, ponder_move).await;
                         }
                     }
@@ -1471,6 +1513,34 @@ async fn game_loop(
                 }
             } => {
                 if let Some(mut state) = ponder.take() {
+                    let paused = { controller.read().await.paused };
+                    if paused {
+                        // Paused: drop the ponder search instead of applying it.
+                        let mut proc = state.engine.lock().await;
+                        let _ = proc.stop().await;
+                        proc.game_finish(&game_id).await;
+                        drop(proc);
+                        let mut ctrl = controller.write().await;
+                        ctrl.pondering = false;
+                        continue;
+                    }
+                    let still_owned = {
+                        let proc = state.engine.lock().await;
+                        proc.game_owner_is(game_id.as_str())
+                    };
+                    if !still_owned {
+                        // Analysis preempted the ponder; drop its result and restart
+                        // the engine normally if it is the engine's turn.
+                        {
+                            let mut ctrl = controller.write().await;
+                            ctrl.pondering = false;
+                        }
+                        if engine_task.is_none()
+                            && maybe_start_engine(&controller, &engine_task).await
+                        {
+                            engine_task = Some(spawn_engine_task(&game_id, &controller, &app));
+                        }
+                    } else {
                     let best = state.rx.borrow_and_update().as_ref().cloned();
                     let mut ctrl = controller.write().await;
                     ctrl.pondering = false;
@@ -1518,10 +1588,16 @@ async fn game_loop(
                             engine_task = Some(spawn_engine_task(&game_id, &controller, &app));
                         }
                     }
+                    }
                 }
             }
 
             _ = move_notify_rx.recv() => {
+                // While paused the loop stays idle: no ponder is kept and no search starts.
+                let paused = { controller.read().await.paused };
+                if paused {
+                    continue;
+                }
                 let actual_move = {
                     let ctrl = controller.read().await;
                     ctrl.moves.last().map(|m| m.uci.clone())
@@ -1583,7 +1659,12 @@ async fn game_loop(
                         break;
                     }
 
-                    if let Some(result) = ctrl.check_timeout() {
+                    if ctrl.paused {
+                        // Frozen clock: keep resetting the tick so no time is charged.
+                        if let Some(ref mut clock) = ctrl.clock {
+                            clock.last_tick = Instant::now();
+                        }
+                    } else if let Some(result) = ctrl.check_timeout() {
                         ctrl.end_game(result.clone());
                         let _ = GameOverEvent { game_id: game_id.clone(), result, moves: ctrl.moves.clone() }.emit(&app);
                         break;
@@ -1977,6 +2058,16 @@ pub async fn abort_game(
     state: tauri::State<'_, crate::AppState>,
 ) -> Result<(), Error> {
     state.game_manager.abort_game(&game_id).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn pause_game(
+    game_id: String,
+    paused: bool,
+    state: tauri::State<'_, crate::AppState>,
+) -> Result<(), Error> {
+    state.game_manager.pause_game(&game_id, paused).await
 }
 
 #[tauri::command]

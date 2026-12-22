@@ -17,8 +17,9 @@ import {
   kibitzerEnginesFamily,
   playingEngineIdsAtom,
   tabEngineSettingsFamily,
+  visibleEngineIdsAtom,
 } from "@/state/atoms";
-import { kibitzerNeededAtom } from "@/state/workbench";
+import { explainEngineOwnerAtom, kibitzerNeededAtom } from "@/state/workbench";
 import { getVariationLine } from "@/utils/chess";
 import { getBestMoves as chessdbGetBestMoves } from "@/utils/chessdb/api";
 import { positionFromFen, swapMove } from "@/utils/chessops";import {
@@ -94,17 +95,18 @@ function EvalListener() {
 
   const kibitzersNeeded = useAtomValue(kibitzerNeededAtom);
   const kibitzerEngines = useAtomValue(kibitzerEnginesFamily(variant));
+  const visibleEngineIds = useAtomValue(visibleEngineIdsAtom);
   const analysisEngines = useMemo(() => {
     const byId = new Map<string, Engine>();
     for (const engine of engines ?? []) {
-      if (engine.loaded) byId.set(engine.id, engine);
+      if (engine.loaded && visibleEngineIds.has(engine.id)) byId.set(engine.id, engine);
     }
     // A kibitzer may be a second process of an engine that is also playing.
     if (kibitzersNeeded) {
       for (const engine of kibitzerEngines) byId.set(engine.id, engine);
     }
     return [...byId.values()];
-  }, [engines, kibitzerEngines, kibitzersNeeded]);
+  }, [engines, kibitzerEngines, kibitzersNeeded, visibleEngineIds]);
 
   return analysisEngines.map((e) => (
       <EngineListener
@@ -155,6 +157,7 @@ function EngineListener({
   const store = useContext(TreeStateContext)!;
   const setScore = useStore(store, (s) => s.setScore);
   const activeTab = useAtomValue(activeTabAtom);
+  const explainEngineOwner = useAtomValue(explainEngineOwnerAtom);
   const variantRules = rulesFromVariant(variant);
 
   const [, setProgress] = useAtom(engineProgressFamily({ engine: engine.id, tab: activeTab! }));
@@ -254,10 +257,16 @@ function EngineListener({
 
   useThrottledEffect(
     () => {
-      // The playing engine is driven by the game loop; its one process output
-      // already feeds eval and analysis through the listener above.
-      if (isPlayingEngine) return;
-      if (enabled) {
+      // The Explain Moves panel owns this process while open: it restarts the
+      // search with its own MultiPV settings and restores them on close, so two
+      // drivers would keep cancelling each other.
+      if (explainEngineOwner?.engine === engine.id && explainEngineOwner.tab === activeTab) {
+        return;
+      }
+      // The playing engine is driven by the game loop, but analysis still asks for
+      // the process: get_best_moves refuses during the engine's own search and takes
+      // it over while the game is merely pondering on the opponent's turn.
+      if (enabled || isPlayingEngine) {
         if (isAntichess && !engineSupportsVariant(engine, variant)) {
           if (engine.type === "local") {
             stopEngine(engine, activeTab!);
@@ -315,6 +324,7 @@ function EngineListener({
       getBestMoves,
       setEngineVariation,
       engine,
+      explainEngineOwner,
     ],
   );
   return null;

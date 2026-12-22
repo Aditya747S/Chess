@@ -1,4 +1,5 @@
 import { type Color, makeSquare } from "chessops";
+import type { Position } from "chessops/chess";
 import { makeFen } from "chessops/fen";
 import type { NormalizedGame, ScoreValue } from "@/bindings";
 import { parseSanOrUci, positionFromFen } from "@/utils/chessops";
@@ -166,6 +167,36 @@ export interface PlayerInsights {
   trends: TrendStat[];
   /** Per-game rows that back the dynamic chart builder. */
   samples: InsightSample[];
+  /** Accuracy and ACPL per piece and game phase. */
+  piecePhases: PiecePhaseStat[];
+  /** Accuracy per phase split by color. */
+  colorPhases: ColorPhaseAccuracy[];
+  /** Score and accuracy per opponent rating quartile. */
+  ratingBands: RatingBandStat[];
+  /** Accuracy in won, drawn and lost games. */
+  byResult: ResultAccuracyStat[];
+  /** Accuracy while the position was winning, equal or losing. */
+  evalStates: EvalStateStat[];
+  /** Error rate right after an error vs after a clean move (tilt/clustering). */
+  errorClustering: { afterError: number | null; afterGood: number | null };
+  /** Average accuracy of the game after a win, draw or loss. */
+  tiltAccuracy: { afterWin: number | null; afterDraw: number | null; afterLoss: number | null };
+  /** Material signature of the final position, with the score of each type. */
+  endgameTypes: EndgameTypeStat[];
+  /** Record and accuracy per opponent. */
+  headToHead: HeadToHeadStat[];
+  /** Score and accuracy of the main openings per opponent rating band. */
+  openingRating: OpeningRatingStat[];
+  /** Average seconds per move in each phase. */
+  phaseTimes: PhaseTimeStat[];
+  /** Won/lost positions and how often they were converted/saved. */
+  conversion: ConversionStats;
+  /** Composite skill scores (0-100) for the radar. */
+  radar: SkillRadarStat[];
+  /** Short labels derived from the radar and accuracy spread. */
+  archetypes: InsightArchetype[];
+  /** Games per month. */
+  activity: ActivityMonth[];
   strengths: string[];
   weaknesses: string[];
 }
@@ -232,6 +263,116 @@ export interface TranspositionCluster {
   scorePct: number;
 }
 
+export interface PiecePhaseStat {
+  piece: string;
+  phase: keyof GamePhaseAccuracy;
+  moves: number;
+  accuracy: number | null;
+  acpl: number | null;
+  errorRate: number;
+}
+
+export interface RatingBandStat {
+  band: string;
+  games: number;
+  analyzedGames: number;
+  scorePct: number;
+  accuracy: number | null;
+  acpl: number | null;
+}
+
+export interface ResultAccuracyStat {
+  result: "win" | "draw" | "loss";
+  games: number;
+  accuracy: number | null;
+  acpl: number | null;
+}
+
+export interface EvalStateStat {
+  state: "winning" | "equal" | "losing";
+  moves: number;
+  accuracy: number | null;
+  acpl: number | null;
+  errorRate: number;
+}
+
+export interface ColorPhaseAccuracy {
+  color: "white" | "black";
+  phase: keyof GamePhaseAccuracy;
+  moves: number;
+  accuracy: number | null;
+  acpl: number | null;
+}
+
+export interface EndgameTypeStat {
+  type: string;
+  games: number;
+  wins: number;
+  draws: number;
+  losses: number;
+  scorePct: number;
+}
+
+export interface HeadToHeadStat {
+  opponent: string;
+  games: number;
+  wins: number;
+  draws: number;
+  losses: number;
+  scorePct: number;
+  accuracy: number | null;
+  lastDate: string | null;
+}
+
+export interface OpeningRatingStat {
+  opening: string;
+  band: string;
+  games: number;
+  scorePct: number;
+  accuracy: number | null;
+}
+
+export interface PhaseTimeStat {
+  phase: keyof GamePhaseAccuracy;
+  moves: number;
+  avgSeconds: number;
+}
+
+export interface ConversionStats {
+  winningGames: number;
+  wonWinning: number;
+  losingGames: number;
+  savedLosing: number;
+}
+
+export type SkillKey =
+  | "opening"
+  | "middlegame"
+  | "endgame"
+  | "tactics"
+  | "timeManagement"
+  | "consistency"
+  | "conversion";
+
+export interface SkillRadarStat {
+  skill: SkillKey;
+  value: number;
+}
+
+export type InsightArchetype =
+  | "converter"
+  | "streaky"
+  | "endgameGrinder"
+  | "openingExpert"
+  | "timeScrambler"
+  | "clutchDefender";
+
+export interface ActivityMonth {
+  month: string;
+  games: number;
+}
+
+
 export function parseInsightsDate(date: string | null | undefined): number | null {
   const match = date?.match(/^(\d{4})\.(\d{2})\.(\d{2})$/);
   if (!match) return null;
@@ -256,13 +397,20 @@ export function formatInsightsDate(ms: number): string {
   return `${date.getUTCFullYear()}.${pad(date.getUTCMonth() + 1)}.${pad(date.getUTCDate())}`;
 }
 
-interface ParsedPly {
+export interface ParsedPly {
   ply: number;
   color: Color;
   san: string;
   evalAfter: ScoreValue | null;
   quality: MoveQualityKey | null;
   clockSec: number | null;
+  /** Pre-computed by the Rust fast path when the database is analyzed natively. */
+  piece?: string;
+  toSquare?: string | null;
+  phase?: keyof GamePhaseAccuracy;
+  cpLoss?: number | null;
+  accuracy?: number | null;
+  winChanceAfter?: number | null;
 }
 
 interface PhaseAccumulator {
@@ -376,6 +524,30 @@ const PIECE_ROLE_BY_LETTER: Record<string, string> = {
 function pieceRoleFromSan(san: string): string {
   if (san.startsWith("O-O")) return "king";
   return PIECE_ROLE_BY_LETTER[san[0]] ?? "pawn";
+}
+
+const ROLE_LETTER: Record<string, string> = { queen: "Q", rook: "R", bishop: "B", knight: "N" };
+
+/** Material signature of a position, e.g. "KR vs KR" or "Pawn ending". */
+function endgameTypeOf(pos: Position): string {
+  const white: string[] = [];
+  const black: string[] = [];
+  let pawns = 0;
+  for (const [, piece] of pos.board) {
+    if (piece.role === "king") continue;
+    if (piece.role === "pawn") {
+      pawns += 1;
+      continue;
+    }
+    (piece.color === "white" ? white : black).push(ROLE_LETTER[piece.role] ?? "?");
+  }
+  if (white.length === 0 && black.length === 0) {
+    return pawns > 0 ? "Pawn ending" : "Bare kings";
+  }
+  white.sort();
+  black.sort();
+  const side = (pieces: string[]) => (pieces.length === 0 ? "K" : `K${pieces.join("")}`);
+  return `${side(white)} vs ${side(black)}`;
 }
 
 interface RatingGame {
@@ -1225,6 +1397,7 @@ export interface InsightSample {
 export function computePlayerInsights(
   games: NormalizedGame[],
   playerName: string,
+  parsedGames?: ReadonlyMap<number, ParsedPly[]>,
 ): PlayerInsights {
   const target = playerName.trim().toLowerCase();
   const moveCounts = emptyCounts();
@@ -1264,6 +1437,41 @@ export function computePlayerInsights(
     string,
     { games: number; openings: Set<string>; wins: number; draws: number; losses: number }
   >();
+  const piecePhaseAcc = new Map<
+    string,
+    { accSum: number; acplSum: number; count: number; errors: number }
+  >();
+  const evalStateAcc = {
+    winning: { accSum: 0, acplSum: 0, count: 0, errors: 0 },
+    equal: { accSum: 0, acplSum: 0, count: 0, errors: 0 },
+    losing: { accSum: 0, acplSum: 0, count: 0, errors: 0 },
+  };
+  const colorPhaseAcc = new Map<string, { accSum: number; acplSum: number; count: number }>();
+  const headToHeadMap = new Map<
+    string,
+    {
+      games: number;
+      wins: number;
+      draws: number;
+      losses: number;
+      accSum: number;
+      accGames: number;
+      lastDate: string | null;
+    }
+  >();
+  const endgameMap = new Map<
+    string,
+    { games: number; wins: number; draws: number; losses: number }
+  >();
+  const phaseTimeAcc = {
+    opening: { sec: 0, moves: 0 },
+    middlegame: { sec: 0, moves: 0 },
+    endgame: { sec: 0, moves: 0 },
+  };
+  let afterErrorMoves = 0;
+  let afterErrorErrors = 0;
+  let afterGoodMoves = 0;
+  let afterGoodErrors = 0;
 
   const whiteRecord = emptySideRecord();
   const blackRecord = emptySideRecord();
@@ -1370,7 +1578,7 @@ export function computePlayerInsights(
     const termination = classifyTermination(game);
     terminationMap.set(termination, (terminationMap.get(termination) ?? 0) + 1);
 
-    const plies = parseMainlineAnnotations(game.moves);
+    const plies = parsedGames?.get(game.id) ?? parseMainlineAnnotations(game.moves);
     const summary = computeGameAccuracyFromPlies(plies);
     const sideAccuracy = color === "white" ? summary.whiteAccuracy : summary.blackAccuracy;
     const sideAcpl = color === "white" ? summary.whiteAcpl : summary.blackAcpl;
@@ -1449,6 +1657,9 @@ export function computePlayerInsights(
     let peakWinChance: number | null = null;
     let finalWinChance: number | null = null;
     let worstLossCp = 0;
+    let prevMoveError: boolean | null = null;
+    let prevWhiteClock: number | null = null;
+    let prevBlackClock: number | null = null;
     for (const ply of plies) {
       const played = replay ? parseSanOrUci(replay, ply.san) : null;
       if (replay && played) {
@@ -1459,14 +1670,14 @@ export function computePlayerInsights(
       }
       const evalAfter = ply.evalAfter ? resolveMateZero(ply.evalAfter, ply.color) : null;
       if (ply.color === color && prevEval && evalAfter) {
-        const cpLoss = getCPLoss(prevEval, evalAfter, color);
+        const cpLoss = ply.cpLoss ?? getCPLoss(prevEval, evalAfter, color);
         const quality = classifyByWinChanceDrop(prevEval, evalAfter, color);
-        const winChance = getWinChance(normalizeScore(evalAfter, color));
+        const winChance = ply.winChanceAfter ?? getWinChance(normalizeScore(evalAfter, color));
         peakWinChance =
           peakWinChance === null ? winChance : Math.max(peakWinChance, winChance);
         finalWinChance = winChance;
         worstLossCp = Math.max(worstLossCp, cpLoss);
-        const role = pieceRoleFromSan(ply.san);
+        const role = ply.piece ?? pieceRoleFromSan(ply.san);
         const entry = pieceAcc.get(role) ?? {
           moves: 0,
           cpLossSum: 0,
@@ -1483,6 +1694,69 @@ export function computePlayerInsights(
         else if (quality === "blunder") entry.blunders += 1;
         pieceAcc.set(role, entry);
         const isError = quality === "mistake" || quality === "blunder";
+        const moveAccuracy = ply.accuracy ?? getAccuracy(prevEval, evalAfter, color);
+        const phase = ply.phase ?? phaseKeyForPly(ply.ply);
+
+        const piecePhaseKey = `${role}|${phase}`;
+        const piecePhaseEntry = piecePhaseAcc.get(piecePhaseKey) ?? {
+          accSum: 0,
+          acplSum: 0,
+          count: 0,
+          errors: 0,
+        };
+        piecePhaseEntry.accSum += moveAccuracy;
+        piecePhaseEntry.acplSum += cpLoss;
+        piecePhaseEntry.count += 1;
+        if (isError) piecePhaseEntry.errors += 1;
+        piecePhaseAcc.set(piecePhaseKey, piecePhaseEntry);
+
+        const winChanceBefore = getWinChance(normalizeScore(prevEval, color));
+        const evalStateEntry =
+          winChanceBefore >= 65
+            ? evalStateAcc.winning
+            : winChanceBefore <= 35
+              ? evalStateAcc.losing
+              : evalStateAcc.equal;
+        evalStateEntry.accSum += moveAccuracy;
+        evalStateEntry.acplSum += cpLoss;
+        evalStateEntry.count += 1;
+        if (isError) evalStateEntry.errors += 1;
+
+        const colorPhaseKey = `${color}|${phase}`;
+        const colorPhaseEntry = colorPhaseAcc.get(colorPhaseKey) ?? {
+          accSum: 0,
+          acplSum: 0,
+          count: 0,
+        };
+        colorPhaseEntry.accSum += moveAccuracy;
+        colorPhaseEntry.acplSum += cpLoss;
+        colorPhaseEntry.count += 1;
+        colorPhaseAcc.set(colorPhaseKey, colorPhaseEntry);
+
+        if (prevMoveError !== null) {
+          if (prevMoveError) {
+            afterErrorMoves += 1;
+            if (isError) afterErrorErrors += 1;
+          } else {
+            afterGoodMoves += 1;
+            if (isError) afterGoodErrors += 1;
+          }
+        }
+        prevMoveError = isError;
+
+        const prevClock = color === "white" ? prevWhiteClock : prevBlackClock;
+        if (ply.clockSec !== null && prevClock !== null) {
+          const spent = prevClock - ply.clockSec;
+          if (spent >= 0 && spent < 600) {
+            phaseTimeAcc[phase].sec += spent;
+            phaseTimeAcc[phase].moves += 1;
+          }
+        }
+        if (ply.clockSec !== null) {
+          if (color === "white") prevWhiteClock = ply.clockSec;
+          else prevBlackClock = ply.clockSec;
+        }
+
         moveSamples.push({
           gameIndex: gameSamples.length,
           moveNumber: Math.ceil(ply.ply / 2),
@@ -1505,6 +1779,16 @@ export function computePlayerInsights(
         }
       }
       prevEval = evalAfter;
+    }
+
+    if (replay) {
+      const type = endgameTypeOf(replay);
+      const record = endgameMap.get(type) ?? { games: 0, wins: 0, draws: 0, losses: 0 };
+      record.games += 1;
+      if (outcome === "win") record.wins += 1;
+      else if (outcome === "draw") record.draws += 1;
+      else if (outcome === "loss") record.losses += 1;
+      endgameMap.set(type, record);
     }
 
     const firstPly = plies.find((ply) => ply.color === color);
@@ -1545,6 +1829,31 @@ export function computePlayerInsights(
       addPhaseSummary(phaseAcc.opening, sidePhases.opening);
       addPhaseSummary(phaseAcc.middlegame, sidePhases.middlegame);
       addPhaseSummary(phaseAcc.endgame, sidePhases.endgame);
+    }
+
+    const opponentName = (isWhite ? game.black : game.white)?.trim();
+    if (opponentName) {
+      const entry = headToHeadMap.get(opponentName) ?? {
+        games: 0,
+        wins: 0,
+        draws: 0,
+        losses: 0,
+        accSum: 0,
+        accGames: 0,
+        lastDate: null,
+      };
+      entry.games += 1;
+      if (outcome === "win") entry.wins += 1;
+      else if (outcome === "draw") entry.draws += 1;
+      else if (outcome === "loss") entry.losses += 1;
+      if (isAnalyzed) {
+        entry.accSum += sideAccuracy;
+        entry.accGames += 1;
+      }
+      if (game.date && (!entry.lastDate || game.date > entry.lastDate)) {
+        entry.lastDate = game.date;
+      }
+      headToHeadMap.set(opponentName, entry);
     }
 
     const opening = getOpeningLabel(game);
@@ -1861,6 +2170,295 @@ export function computePlayerInsights(
       };
     });
 
+  // Deep breakdowns: pieces per phase, rating bands, eval states, endgames, form.
+  const piecePhases: PiecePhaseStat[] = [...piecePhaseAcc.entries()]
+    .map(([key, entry]) => {
+      const [piece, phase] = key.split("|") as [string, keyof GamePhaseAccuracy];
+      return {
+        piece,
+        phase,
+        moves: entry.count,
+        accuracy: entry.count > 0 ? round1(entry.accSum / entry.count) : null,
+        acpl: entry.count > 0 ? round1(entry.acplSum / entry.count) : null,
+        errorRate: entry.count > 0 ? round1((entry.errors / entry.count) * 100) : 0,
+      };
+    })
+    .sort(
+      (a, b) =>
+        a.piece.localeCompare(b.piece) || phaseKeys.indexOf(a.phase) - phaseKeys.indexOf(b.phase),
+    );
+
+  const evalStates: EvalStateStat[] = (["winning", "equal", "losing"] as const).map((state) => {
+    const entry = evalStateAcc[state];
+    return {
+      state,
+      moves: entry.count,
+      accuracy: entry.count > 0 ? round1(entry.accSum / entry.count) : null,
+      acpl: entry.count > 0 ? round1(entry.acplSum / entry.count) : null,
+      errorRate: entry.count > 0 ? round1((entry.errors / entry.count) * 100) : 0,
+    };
+  });
+
+  const colorPhases: ColorPhaseAccuracy[] = [...colorPhaseAcc.entries()]
+    .map(([key, entry]) => {
+      const [color, phase] = key.split("|") as ["white" | "black", keyof GamePhaseAccuracy];
+      return {
+        color,
+        phase,
+        moves: entry.count,
+        accuracy: entry.count > 0 ? round1(entry.accSum / entry.count) : null,
+        acpl: entry.count > 0 ? round1(entry.acplSum / entry.count) : null,
+      };
+    })
+    .sort(
+      (a, b) =>
+        a.color.localeCompare(b.color) || phaseKeys.indexOf(a.phase) - phaseKeys.indexOf(b.phase),
+    );
+
+  const ratingBandOf = ratingSlotResolver(gameSamples);
+  const ratingBandMap = new Map<
+    string,
+    {
+      games: number;
+      score: number;
+      accSum: number;
+      accGames: number;
+      acplSum: number;
+      acplGames: number;
+    }
+  >();
+  for (const sample of gameSamples) {
+    const band = ratingBandOf(sample.opponentElo);
+    if (!band) continue;
+    const entry = ratingBandMap.get(band) ?? {
+      games: 0,
+      score: 0,
+      accSum: 0,
+      accGames: 0,
+      acplSum: 0,
+      acplGames: 0,
+    };
+    entry.games += 1;
+    if (sample.outcome) {
+      entry.score += sample.outcome === "win" ? 1 : sample.outcome === "draw" ? 0.5 : 0;
+    }
+    if (sample.accuracy !== null) {
+      entry.accSum += sample.accuracy;
+      entry.accGames += 1;
+    }
+    if (sample.acpl !== null) {
+      entry.acplSum += sample.acpl;
+      entry.acplGames += 1;
+    }
+    ratingBandMap.set(band, entry);
+  }
+  const ratingBands: RatingBandStat[] = [...ratingBandMap.entries()]
+    .map(([band, entry]) => ({
+      band,
+      games: entry.games,
+      analyzedGames: entry.accGames,
+      scorePct: entry.games > 0 ? round1((entry.score / entry.games) * 100) : 0,
+      accuracy: entry.accGames > 0 ? round1(entry.accSum / entry.accGames) : null,
+      acpl: entry.acplGames > 0 ? round1(entry.acplSum / entry.acplGames) : null,
+    }))
+    .sort((a, b) => Number(a.band.split("–")[0]) - Number(b.band.split("–")[0]));
+
+  const byResult: ResultAccuracyStat[] = (["win", "draw", "loss"] as const).map((result) => {
+    const items = gameSamples.filter((sample) => sample.outcome === result);
+    const accuracies = items
+      .map((sample) => sample.accuracy)
+      .filter((value): value is number => value !== null);
+    const acpls = items.map((sample) => sample.acpl).filter((value): value is number => value !== null);
+    return {
+      result,
+      games: items.length,
+      accuracy: accuracies.length > 0 ? round1(mean(accuracies)) : null,
+      acpl: acpls.length > 0 ? round1(mean(acpls)) : null,
+    };
+  });
+
+  // Game samples arrive newest-first; tilt looks forward in time.
+  const chronologicalSamples = [...gameSamples].reverse();
+  const tiltBuckets = {
+    afterWin: [] as number[],
+    afterDraw: [] as number[],
+    afterLoss: [] as number[],
+  };
+  for (let i = 1; i < chronologicalSamples.length; i += 1) {
+    const previous = chronologicalSamples[i - 1];
+    const current = chronologicalSamples[i];
+    if (!previous.outcome || current.accuracy === null) continue;
+    if (previous.outcome === "win") tiltBuckets.afterWin.push(current.accuracy);
+    else if (previous.outcome === "draw") tiltBuckets.afterDraw.push(current.accuracy);
+    else tiltBuckets.afterLoss.push(current.accuracy);
+  }
+  const tiltAccuracy = {
+    afterWin: tiltBuckets.afterWin.length > 0 ? round1(mean(tiltBuckets.afterWin)) : null,
+    afterDraw: tiltBuckets.afterDraw.length > 0 ? round1(mean(tiltBuckets.afterDraw)) : null,
+    afterLoss: tiltBuckets.afterLoss.length > 0 ? round1(mean(tiltBuckets.afterLoss)) : null,
+  };
+
+  const errorClustering = {
+    afterError: afterErrorMoves > 0 ? round1((afterErrorErrors / afterErrorMoves) * 100) : null,
+    afterGood: afterGoodMoves > 0 ? round1((afterGoodErrors / afterGoodMoves) * 100) : null,
+  };
+
+  const phaseTimes: PhaseTimeStat[] = phaseKeys
+    .map((phase) => ({
+      phase,
+      moves: phaseTimeAcc[phase].moves,
+      avgSeconds:
+        phaseTimeAcc[phase].moves > 0
+          ? round1(phaseTimeAcc[phase].sec / phaseTimeAcc[phase].moves)
+          : 0,
+    }))
+    .filter((entry) => entry.moves > 0);
+
+  const endgameTypes: EndgameTypeStat[] = [...endgameMap.entries()]
+    .map(([type, record]) => {
+      const decided = record.wins + record.draws + record.losses;
+      return {
+        type,
+        games: record.games,
+        wins: record.wins,
+        draws: record.draws,
+        losses: record.losses,
+        scorePct: decided > 0 ? round1(((record.wins + record.draws * 0.5) / decided) * 100) : 0,
+      };
+    })
+    .sort((a, b) => b.games - a.games)
+    .slice(0, 8);
+
+  const headToHead: HeadToHeadStat[] = [...headToHeadMap.entries()]
+    .map(([opponent, entry]) => {
+      const decided = entry.wins + entry.draws + entry.losses;
+      return {
+        opponent,
+        games: entry.games,
+        wins: entry.wins,
+        draws: entry.draws,
+        losses: entry.losses,
+        scorePct: decided > 0 ? round1(((entry.wins + entry.draws * 0.5) / decided) * 100) : 0,
+        accuracy: entry.accGames > 0 ? round1(entry.accSum / entry.accGames) : null,
+        lastDate: entry.lastDate,
+      };
+    })
+    .sort((a, b) => b.games - a.games || b.scorePct - a.scorePct)
+    .slice(0, 10);
+
+  const openingBandMap = new Map<
+    string,
+    {
+      opening: string;
+      band: string;
+      games: number;
+      score: number;
+      accSum: number;
+      accGames: number;
+    }
+  >();
+  for (const sample of gameSamples) {
+    if (!sample.opening || sample.opponentElo === null) continue;
+    const band = ratingBandOf(sample.opponentElo);
+    if (!band) continue;
+    const key = `${sample.opening}|${band}`;
+    const entry = openingBandMap.get(key) ?? {
+      opening: sample.opening,
+      band,
+      games: 0,
+      score: 0,
+      accSum: 0,
+      accGames: 0,
+    };
+    entry.games += 1;
+    if (sample.outcome) {
+      entry.score += sample.outcome === "win" ? 1 : sample.outcome === "draw" ? 0.5 : 0;
+    }
+    if (sample.accuracy !== null) {
+      entry.accSum += sample.accuracy;
+      entry.accGames += 1;
+    }
+    openingBandMap.set(key, entry);
+  }
+  const openingRating: OpeningRatingStat[] = [...openingBandMap.values()]
+    .filter((entry) => entry.games >= 2)
+    .map((entry) => ({
+      opening: entry.opening,
+      band: entry.band,
+      games: entry.games,
+      scorePct: round1((entry.score / entry.games) * 100),
+      accuracy: entry.accGames > 0 ? round1(entry.accSum / entry.accGames) : null,
+    }))
+    .sort((a, b) => b.games - a.games)
+    .slice(0, 12);
+
+  let winningGames = 0;
+  let wonWinning = 0;
+  let losingGames = 0;
+  let savedLosing = 0;
+  for (const sample of gameSamples) {
+    if (sample.peakWinChance !== null && sample.peakWinChance >= 70) {
+      winningGames += 1;
+      if (sample.outcome === "win") wonWinning += 1;
+    }
+    if (sample.finalWinChance !== null && sample.finalWinChance <= 30) {
+      losingGames += 1;
+      if (sample.outcome !== "loss") savedLosing += 1;
+    }
+  }
+  const conversion: ConversionStats = { winningGames, wonWinning, losingGames, savedLosing };
+
+  const clamp100 = (value: number) => Math.max(0, Math.min(100, Math.round(value)));
+  const accuracyValues = analyzedSamples.map((sample) => sample.accuracy);
+  const accuracySpread = accuracyValues.length >= 2 ? Math.sqrt(sampleVariance(accuracyValues)) : 0;
+  const totalTagged = Object.values(moveCounts).reduce((sum, value) => sum + value, 0);
+  const cleanShare =
+    totalTagged > 0
+      ? ((moveCounts.good + moveCounts.brilliant + moveCounts.interesting) / totalTagged) * 100
+      : null;
+  const overallLoss = moveSamples.length > 0 ? mean(moveSamples.map((move) => move.cpLoss)) : null;
+  const lowestClockLoss = timePressure.length > 0 ? timePressure[0].avgLossCp : null;
+  const timeManagementScore =
+    lowestClockLoss !== null && overallLoss !== null
+      ? clamp100(100 - Math.max(0, lowestClockLoss - overallLoss) * 2)
+      : null;
+  const conversionScore = winningGames > 0 ? (wonWinning / winningGames) * 100 : null;
+  const radar: SkillRadarStat[] = (
+    [
+      { skill: "opening", value: phases.opening.accuracy ?? 0 },
+      { skill: "middlegame", value: phases.middlegame.accuracy ?? 0 },
+      { skill: "endgame", value: phases.endgame.accuracy ?? 0 },
+      { skill: "tactics", value: cleanShare ?? 0 },
+      { skill: "timeManagement", value: timeManagementScore ?? 0 },
+      { skill: "consistency", value: clamp100(100 - accuracySpread * 4) },
+      { skill: "conversion", value: conversionScore ?? 0 },
+    ] satisfies SkillRadarStat[]
+  ).filter((entry) => entry.value > 0);
+
+  const archetypes: InsightArchetype[] = [];
+  if (conversionScore !== null && conversionScore >= 70) archetypes.push("converter");
+  if (accuracySpread > 7) archetypes.push("streaky");
+  if ((phases.endgame.accuracy ?? 0) > (phases.opening.accuracy ?? 0) + 5) {
+    archetypes.push("endgameGrinder");
+  }
+  if ((phases.opening.accuracy ?? 0) > (phases.endgame.accuracy ?? 0) + 5) {
+    archetypes.push("openingExpert");
+  }
+  if (timeManagementScore !== null && timeManagementScore < 50) archetypes.push("timeScrambler");
+  if (losingGames >= 3 && savedLosing / losingGames >= 0.5) archetypes.push("clutchDefender");
+
+  const activityMap = new Map<string, number>();
+  for (const sample of gameSamples) {
+    const ms = parseInsightsDate(sample.date);
+    if (ms === null) continue;
+    const date = new Date(ms);
+    const key = `${date.getUTCFullYear()}.${String(date.getUTCMonth() + 1).padStart(2, "0")}`;
+    activityMap.set(key, (activityMap.get(key) ?? 0) + 1);
+  }
+  const activity: ActivityMonth[] = [...activityMap.entries()]
+    .map(([month, games]) => ({ month, games }))
+    .sort((a, b) => a.month.localeCompare(b.month));
+
   interface ObservationMetric {
     label: string;
     value: (sample: InsightSample) => number | null;
@@ -2061,6 +2659,21 @@ export function computePlayerInsights(
     transpositions,
     trends,
     samples: gameSamples,
+    piecePhases,
+    colorPhases,
+    ratingBands,
+    byResult,
+    evalStates,
+    errorClustering,
+    tiltAccuracy,
+    endgameTypes,
+    headToHead,
+    openingRating,
+    phaseTimes,
+    conversion,
+    radar,
+    archetypes,
+    activity,
     strengths,
     weaknesses,
   };

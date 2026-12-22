@@ -15,6 +15,7 @@ import { getMatches } from "@tauri-apps/plugin-cli";
 import { listen } from "@tauri-apps/api/event";
 import { attachConsole, info, warn } from "@tauri-apps/plugin-log";
 import { getDefaultStore, useAtom, useAtomValue, useSetAtom } from "jotai";
+import i18n from "i18next";
 import { ContextMenuProvider } from "mantine-contextmenu";
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { getCurrent, onOpenUrl } from "@tauri-apps/plugin-deep-link";
@@ -125,8 +126,8 @@ const checkForUpdates = async () => {
   try {
     const result = await checkForUpdate();
     if (result.status !== "available") return;
-    const yes = await ask("Do you want to install the new version now?", {
-      title: "New version available",
+    const yes = await ask(i18n.t("Notifications.UpdateInstallPrompt"), {
+      title: i18n.t("Notifications.UpdateAvailableTitle"),
     });
     if (yes) {
       await result.update.downloadAndInstall();

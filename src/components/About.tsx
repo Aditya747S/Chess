@@ -2,6 +2,7 @@ import { Modal, Text } from "@mantine/core";
 import { getTauriVersion, getVersion } from "@tauri-apps/api/app";
 import { arch, version as OSVersion, type } from "@tauri-apps/plugin-os";
 import { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 const IS_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -12,6 +13,7 @@ function AboutModal({
   opened: boolean;
   setOpened: React.Dispatch<React.SetStateAction<boolean>>;
 }) {
+  const { t } = useTranslation();
   const [info, setInfo] = useState<{
     version: string;
     tauri: string;
@@ -38,12 +40,14 @@ function AboutModal({
   }, []);
   return (
     <Modal centered opened={opened} onClose={() => setOpened(false)} title="Chess">
-      <Text fw={700}>Chess — Modern Chess Workbench</Text>
+      <Text fw={700}>{t("About.Tagline")}</Text>
       <Text size="xs" c="dimmed" mb="sm">
-        A desktop chess workbench licensed under GPL-3.0.
+        {t("About.License")}
       </Text>
-      <Text>Version: {info?.version ?? (IS_TAURI ? "—" : "Web preview")}</Text>
-      <Text>Tauri version: {info?.tauri ?? (IS_TAURI ? "—" : "Browser runtime")}</Text>
+      <Text>
+        {t("Common.Version")}: {info?.version ?? (IS_TAURI ? "—" : "Web preview")}
+      </Text>
+      <Text>Tauri: {info?.tauri ?? (IS_TAURI ? "—" : "Browser runtime")}</Text>
       <Text>
         OS: {info ? `${info.os} ${info.architecture} ${info.osVersion}` : "Browser"}
       </Text>

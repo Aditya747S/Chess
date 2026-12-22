@@ -266,7 +266,7 @@ function MaterialBalancePanel() {
   if (!currentNode?.fen) {
     return (
       <Text p="sm" size="sm" c="dimmed">
-        No position is available.
+        {t("Boards.NoPosition")}
       </Text>
     );
   }

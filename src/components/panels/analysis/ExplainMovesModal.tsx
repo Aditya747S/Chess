@@ -13,7 +13,11 @@ import {
   primaryKibitzerFamily,
   tabEngineSettingsFamily,
 } from "@/state/atoms";
-import { coachShapeOverrideAtom, explainMovesOpenAtom } from "@/state/workbench";
+import {
+  coachShapeOverrideAtom,
+  explainEngineOwnerAtom,
+  explainMovesOpenAtom,
+} from "@/state/workbench";
 import { positionFromFen } from "@/utils/chessops";
 import {
   classifyMoveQuality,
@@ -106,6 +110,7 @@ export function ExplainMovesModal({
   const engines = useAtomValue(enginesAtom);
   const playingIds = useAtomValue(playingEngineIdsAtom);
   const setCoachShapes = useSetAtom(coachShapeOverrideAtom);
+  const setExplainOwner = useSetAtom(explainEngineOwnerAtom);
   // Prefer the engine playing this game, then any loaded local engine.
   const localEngine = useMemo(() => {
     const local = (engines ?? []).filter((e) => e.type === "local");
@@ -133,10 +138,11 @@ export function ExplainMovesModal({
     }),
   );
 
-  // The engine whose process produces the explanations: the one playing this
-  // game, or the primary kibitzer used by the analysis board.
+  // The engine whose process produces the explanations: a kibitzer that is not
+  // playing the game first, then the engine playing it, then any local engine.
   const targetEngine = useMemo(() => {
-    if (playingIds.size > 0 && localEngine) return localEngine;
+    if (primaryEngine && !playingIds.has(primaryEngine.id)) return primaryEngine;
+    if (localEngine && !playingIds.has(localEngine.id)) return localEngine;
     return primaryEngine ?? localEngine;
   }, [playingIds, localEngine, primaryEngine]);
 
@@ -151,12 +157,21 @@ export function ExplainMovesModal({
   );
 
   // The shared engine process streams its MultiPV lines into these atoms.
+  // Prefer the engine that is actually producing the explanations.
   const linesKey = engineKey ?? `${fen}:`;
   const localLines = engineMovesMap.get(`${fen}:`) ?? engineMovesMap.get(linesKey);
   const primaryLines = primaryEngineMovesMap.get(`${fen}:`) ?? primaryEngineMovesMap.get(linesKey);
+  const preferPrimary = Boolean(primaryEngine) && targetEngine?.id === primaryEngine?.id;
   const liveLines: BestMoves[] = useMemo(
-    () => (localLines?.length ? localLines : primaryLines?.length ? primaryLines : []),
-    [localLines, primaryLines],
+    () =>
+      preferPrimary
+        ? primaryLines?.length
+          ? primaryLines
+          : (localLines ?? [])
+        : localLines?.length
+          ? localLines
+          : (primaryLines ?? []),
+    [preferPrimary, localLines, primaryLines],
   );
 
   // A finished search reports 100% progress. The panel is only an observer:
@@ -167,11 +182,15 @@ export function ExplainMovesModal({
   const primaryProgress = useAtomValue(
     engineProgressFamily({ tab: activeTab ?? "", engine: primaryEngine?.id ?? "" }),
   );
-  const sourceProgress = localLines?.length
-    ? localProgress
-    : primaryLines?.length
+  const sourceProgress = preferPrimary
+    ? primaryLines?.length
       ? primaryProgress
-      : Math.min(localProgress, primaryProgress);
+      : localProgress
+    : localLines?.length
+      ? localProgress
+      : primaryLines?.length
+        ? primaryProgress
+        : Math.min(localProgress, primaryProgress);
   const engineRunning = sourceProgress < 100;
 
   const [hoveredUci, setHoveredUci] = useState<string | null>(null);
@@ -223,16 +242,18 @@ export function ExplainMovesModal({
 
   useEffect(() => {
     if (!opened) return;
-    // A running game owns the playing engine. Driving it from this panel stops
-    // the game's search and can leave the engine waiting forever.
-    if (playingIds.size > 0) {
-      overrideRef.current = null;
-      requestSeqRef.current++;
-      return;
-    }
     const engine = targetEngine;
     const tab = activeTab;
     if (!engine || engine.type !== "local" || !tab) return;
+    // A running game owns the engine playing it. Driving that process stops the
+    // game's search and can leave the engine waiting forever. A kibitzer instance
+    // is a separate process, so it stays usable while the game runs.
+    if (playingIds.has(engine.id)) {
+      overrideRef.current = null;
+      requestSeqRef.current++;
+      setExplainOwner(null);
+      return;
+    }
 
     const seq = ++requestSeqRef.current;
     const baseOptions: EngineOption[] = (tabSettings.settings ?? [])
@@ -271,6 +292,8 @@ export function ExplainMovesModal({
 
       enqueueEngineRequest(async () => {
         if (seq !== requestSeqRef.current) return;
+        // Claim the process so the board's analysis stops restarting this search.
+        setExplainOwner({ tab, engine: engine.id });
         const previous = overrideRef.current;
         overrideRef.current = { engine, tab, fen, go: tabSettings.go, restoreOptions };
         if (previous && previous.engine.id !== engine.id) {
@@ -303,6 +326,7 @@ export function ExplainMovesModal({
     const previous = overrideRef.current;
     overrideRef.current = null;
     requestSeqRef.current++;
+    setExplainOwner(null);
     if (!previous) return;
     enqueueEngineRequest(async () => {
       await getBestMoves(previous.engine, previous.tab, previous.go, {

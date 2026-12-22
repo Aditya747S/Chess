@@ -5,7 +5,7 @@ import { exists, mkdir, readTextFile, writeTextFile } from "@tauri-apps/plugin-f
 import { parseUci } from "chessops";
 import { INITIAL_FEN, makeFen } from "chessops/fen";
 import equal from "fast-deep-equal";
-import { atom, type PrimitiveAtom } from "jotai";
+import { atom, type Getter, type PrimitiveAtom } from "jotai";
 import {
   atomFamily,
   atomWithDefault,
@@ -182,6 +182,14 @@ export const enginesAtom = unwrap(
 /** Whether the predefined fun engines were already created from the variant engine. */
 export const funEnginesSeededAtom = atomWithStorage<boolean>(
   "fun-engines-seeded",
+  false,
+  undefined,
+  { getOnInit: true },
+);
+
+/** Same, for the standard-only fun engines created from a standard engine. */
+export const standardFunEnginesSeededAtom = atomWithStorage<boolean>(
+  "standard-fun-engines-seeded",
   false,
   undefined,
   { getOnInit: true },
@@ -567,7 +575,7 @@ export const currentBoardEditingAtom = tabValue(boardEditingFamily);
 const threatFamily = atomFamily((_tab: string) => atom(false));
 export const currentThreatAtom = tabValue(threatFamily);
 
-const evalOpenFamily = atomFamily((_tab: string) => atom(true));
+const evalOpenFamily = atomFamily((_tab: string) => atom(false));
 export const currentEvalOpenAtom = tabValue(evalOpenFamily);
 
 const evalBarDisplayFamily = atomFamily((_tab: string) => atom<"cp" | "wdl">("cp"));
@@ -684,6 +692,42 @@ export const playingEngineIdsAtom = atom((get) => {
   return ids;
 });
 
+/** Engines the user always wants to see in the analysis panel. */
+export const pinnedEngineIdsAtom = atomWithStorage<string[]>("pinned-engine-ids", []);
+
+/** Whether the first-run engine defaults (matrix + pins) were applied. */
+export const engineDefaultsSeededAtom = atomWithStorage<boolean>(
+  "engine-defaults-seeded",
+  false,
+  undefined,
+  { getOnInit: true },
+);
+
+/**
+ * Engines to show and analyze: pinned ones plus the engines playing the game.
+ * Falls back to every engine when nothing is pinned and no game is running, so
+ * a fresh analysis tab is never empty.
+ */
+export function visibleEngineIdSet(
+  engines: Engine[],
+  pinnedIds: string[],
+  playingIds: Set<string>,
+): Set<string> {
+  const pinned = new Set(pinnedIds);
+  const visible = new Set<string>();
+  for (const engine of engines) {
+    if (pinned.has(engine.id) || playingIds.has(engine.id)) visible.add(engine.id);
+  }
+  if (pinnedIds.length === 0 && playingIds.size === 0) {
+    for (const engine of engines) visible.add(engine.id);
+  }
+  return visible;
+}
+
+export const visibleEngineIdsAtom = atom((get) =>
+  visibleEngineIdSet(get(enginesAtom) ?? [], get(pinnedEngineIdsAtom), get(playingEngineIdsAtom)),
+);
+
 /** Coach/kibitzer engines for a variant; may be a second process of the playing binary. */
 export const kibitzerEnginesFamily = atomFamily(
   (variant: string | null | undefined) =>
@@ -707,6 +751,18 @@ export const primaryKibitzerFamily = atomFamily(
     }),
   (a, b) => a === b,
 );
+
+/**
+ * Base engines plus the kibitzer instances that coach features may start, so
+ * arrows and threats also read lines produced by a kibitzer process.
+ */
+function enginesWithKibitzers(get: Getter, variant?: string | null): Engine[] {
+  const engines = get(enginesAtom) ?? [];
+  const kibitzers = get(kibitzerEnginesFamily(variant)).filter(
+    (kibitzer) => !engines.some((engine) => engine.id === kibitzer.id),
+  );
+  return [...engines, ...kibitzers];
+}
 
 const gameIdFamily = atomFamily((_tab: string) => atom<string | null>(null));
 export const currentGameIdAtom = tabValue(gameIdFamily);
@@ -809,8 +865,7 @@ export const bestMovesFamily = atomFamily(
     atom<Map<number, { pv: string[]; winChance: number }[]>>((get) => {
       const tab = get(activeTabAtom);
       if (!tab) return new Map();
-      const engines = get(enginesAtom);
-      if (!engines) return new Map();
+      const engines = enginesWithKibitzers(get, variant);
       const bestMoves = new Map<number, { pv: string[]; winChance: number }[]>();
       let n = 0;
       const [pos] = positionFromFen(fen, variant);
@@ -851,8 +906,7 @@ export const threatMovesFamily = atomFamily(
     atom<Map<number, { pv: string[]; winChance: number }[]>>((get) => {
       const tab = get(activeTabAtom);
       if (!tab) return new Map();
-      const engines = get(enginesAtom);
-      if (!engines) return new Map();
+      const engines = enginesWithKibitzers(get, variant);
       const threatMoves = new Map<number, { pv: string[]; winChance: number }[]>();
       let n = 0;
       const [pos] = positionFromFen(fen, variant);

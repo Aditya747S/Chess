@@ -35,7 +35,8 @@ import {
 } from "recharts";
 import useSWR from "swr";
 import { useStore } from "zustand";
-import type { NormalizedGame } from "@/bindings";
+import type { NormalizedGame, InsightPly } from "@/bindings";
+import { commands } from "@/bindings";
 import {
   buildInsightChart,
   CLOCK_BUCKET_KEYS,
@@ -55,6 +56,7 @@ import {
   listPlayersFromGames,
   parseInsightsDate,
   type OpeningPerformance,
+  type ParsedPly,
   type PhaseAccuracy,
   TERMINATION_KEYS,
   TREND_LABEL_KEYS,
@@ -67,12 +69,27 @@ import {
   matchesDatasetFilters,
 } from "@/utils/datasetAnalysis";
 import { DatabaseViewStateContext } from "./DatabaseViewStateContext";
+import { DatabaseInsightsDeep } from "./DatabaseInsightsDeep";
 import classes from "./DatabaseInsightsPanel.module.css";
 
 const DEFAULT_SAMPLE_LIMIT = 500;
 // i32::MAX: one query for the whole range instead of hundreds of pages.
 const ALL_GAMES_PAGE_SIZE = 2_147_483_647;
 const DAY_MS = 86_400_000;
+const IS_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+/** Rust rows carry the pre-computed maths; only the string unions need narrowing. */
+function toParsedPlies(rows: InsightPly[]): ParsedPly[] {
+  return rows.map((row) => ({
+    ...row,
+    color: row.color === "black" ? "black" : "white",
+    evalAfter: row.evalAfter
+      ? { type: row.evalAfter.type as "cp" | "mate", value: row.evalAfter.value }
+      : null,
+    quality: row.quality as ParsedPly["quality"],
+    phase: row.phase as ParsedPly["phase"],
+  }));
+}
 
 type ScopeMode = "recent" | "all" | "range";
 
@@ -433,10 +450,30 @@ function DatabaseInsightsPanel() {
   // Insights over a large range is expensive; deferring keeps the panel
   // responsive while React recomputes it in the background.
   const deferredFilteredGames = useDeferredValue(filteredGames);
+
+  // The heavy per-move maths runs in Rust; the panel only aggregates the rows.
+  const { data: parsedGames } = useSWR(
+    IS_TAURI && activePlayer && deferredFilteredGames.length > 0
+      ? ["insight-plies", deferredFilteredGames.map((game) => game.id).join(",")]
+      : null,
+    async () => {
+      const rows = await commands.parseInsightGames(
+        deferredFilteredGames.map((game) => ({
+          id: game.id,
+          moves: game.moves,
+          fen: game.fen,
+          variant: game.other?.Variant ?? game.other?.variant ?? null,
+        })),
+      );
+      return new Map(rows.map((row) => [row.id, toParsedPlies(row.plies)]));
+    },
+    { revalidateOnFocus: false },
+  );
+
   const insights = useMemo(() => {
     if (!activePlayer || deferredFilteredGames.length === 0) return null;
-    return computePlayerInsights(deferredFilteredGames, activePlayer);
-  }, [deferredFilteredGames, activePlayer]);
+    return computePlayerInsights(deferredFilteredGames, activePlayer, parsedGames);
+  }, [deferredFilteredGames, activePlayer, parsedGames]);
 
   const [chartMetric, setChartMetric] = useState<InsightMetricKey>("accuracy");
   const [chartDimension, setChartDimension] = useState<InsightDimensionKey>("opening");
@@ -1430,6 +1467,8 @@ function DatabaseInsightsPanel() {
                   />
                 </Stack>
               </div>
+
+              <DatabaseInsightsDeep insights={insights} />
 
               <SimpleGrid cols={{ base: 1, md: 2 }} spacing="sm">
                 <div className={classes.section}>

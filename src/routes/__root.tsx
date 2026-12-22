@@ -156,11 +156,11 @@ function RootLayout() {
         return;
       }
       if (result.status === "none") {
-        await message("No updates available");
+        await message(t("Notifications.NoUpdatesAvailable"));
         return;
       }
-      const yes = await ask("Do you want to install the new version now?", {
-        title: "New version available",
+      const yes = await ask(t("Notifications.UpdateInstallPrompt"), {
+        title: t("Notifications.UpdateAvailableTitle"),
       });
       if (yes) {
         await result.update.downloadAndInstall();
@@ -291,7 +291,8 @@ function RootLayout() {
           {
             label: t("Menu.File.NewGame"),
             id: "new_game",
-            action: () => setGameSetupRequest({ id: Date.now(), preset: null }),
+            action: () =>
+              setGameSetupRequest({ id: Date.now(), preset: null, variant: "standard" }),
           },
           {
             label: t("Menu.File.OpenFile"),

@@ -483,6 +483,17 @@ async abortGame(gameId: string) : Promise<Result<null, string>> {
     else return { status: "error", error: e  as any };
 }
 },
+async pauseGame(gameId: string, paused: boolean) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("pause_game", { gameId, paused }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async parseInsightGames(games: InsightGameInput[]) : Promise<InsightGamePlies[]> {
+    return await TAURI_INVOKE("parse_insight_games", { games });
+},
 async getGameEngineLogs(gameId: string, color: string) : Promise<Result<EngineLog[], string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_game_engine_logs", { gameId, color }) };
@@ -581,6 +592,10 @@ export type GameSort = "id" | "date" | "whiteElo" | "blackElo" | "averageElo" | 
 export type GameState = { gameId: string; status: GameStatus; initialFen: string; moves: GameMove[]; currentFen: string; ply: number; turn: string; whiteTime: bigint | null; blackTime: bigint | null; whitePlayer: string; blackPlayer: string }
 export type GameStatus = "playing" | { finished: { result: GameResult } }
 export type GoMode = { t: "PlayersTime"; c: PlayersTime } | { t: "Depth"; c: number } | { t: "Time"; c: number } | { t: "Nodes"; c: number } | { t: "Infinite" }
+export type InsightGameInput = { id: number; moves: string; fen: string; variant: string | null }
+export type InsightScore = { type: string; value: number }
+export type InsightPly = { ply: number; color: string; san: string; evalAfter: InsightScore | null; quality: string | null; clockSec: number | null; piece: string; toSquare: string | null; phase: string; cpLoss: number | null; accuracy: number | null; winChanceAfter: number | null }
+export type InsightGamePlies = { id: number; plies: InsightPly[] }
 export type MoveAnalysis = { best: BestMoves[]; novelty: boolean; is_sacrifice: boolean }
 export type NormalizedGame = { id: number; fen: string; event: string; site: string; date?: string | null; time?: string | null; round?: string | null; white: string; white_elo?: number | null; black: string; black_elo?: number | null; result: Outcome; ply_count?: number | null; moves: string; time_control?: string | null; other?: Partial<{ [key in string]: string }> | null }
 export type OpeningBookConfig = { path: string; maxPly?: bigint }

@@ -92,7 +92,7 @@ export function SubFenEditor({ value, onChange }: SubFenEditorProps) {
         </Group>
         {!valid && (
           <Text size="xs" c="red">
-            Invalid board pattern. Editing starts from an empty board.
+            {t("FenInput.InvalidBoardPattern")}
           </Text>
         )}
       </Box>

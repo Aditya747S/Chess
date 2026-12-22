@@ -80,7 +80,7 @@ function ReportModal({
     const engine = localEngines.find((e) => e.id === form.values.engine);
     if (engine && !(await engineCanPlayVariant(engine, variant ?? "standard", initialFen))) {
       notifications.show({
-        title: "Engine does not support this variant",
+        title: t("RatedGame.EngineUnsupported.Title"),
         message: `${engine.name} cannot analyze ${variantInfo(variant).label}. Choose an engine with UCI_Variant support.`,
         color: "orange",
       });

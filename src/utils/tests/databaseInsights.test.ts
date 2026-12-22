@@ -55,15 +55,41 @@ describe("parseMainlineAnnotations", () => {
       "1. e4 {[%eval 0.28]} e5 {[%eval 0.30]} (1... c5 {[%eval 0.10] $3}) 2. Nf3! {[%eval 0.35,18]} Nc6 $6 {[%eval 1.10]} 3. Bb5?? {[%eval -4.50]} 1-0";
     const plies = parseMainlineAnnotations(pgn);
     expect(plies).toHaveLength(5);
-    expect(plies[0]).toMatchObject({ ply: 1, color: "white", evalAfter: { type: "cp", value: 28 }, quality: null });
-    expect(plies[1]).toMatchObject({ ply: 2, color: "black", evalAfter: { type: "cp", value: 30 }, quality: null });
-    expect(plies[2]).toMatchObject({ ply: 3, color: "white", evalAfter: { type: "cp", value: 35 }, quality: "good" });
-    expect(plies[3]).toMatchObject({ ply: 4, color: "black", evalAfter: { type: "cp", value: 110 }, quality: "inaccuracy" });
-    expect(plies[4]).toMatchObject({ ply: 5, color: "white", evalAfter: { type: "cp", value: -450 }, quality: "blunder" });
+    expect(plies[0]).toMatchObject({
+      ply: 1,
+      color: "white",
+      evalAfter: { type: "cp", value: 28 },
+      quality: null,
+    });
+    expect(plies[1]).toMatchObject({
+      ply: 2,
+      color: "black",
+      evalAfter: { type: "cp", value: 30 },
+      quality: null,
+    });
+    expect(plies[2]).toMatchObject({
+      ply: 3,
+      color: "white",
+      evalAfter: { type: "cp", value: 35 },
+      quality: "good",
+    });
+    expect(plies[3]).toMatchObject({
+      ply: 4,
+      color: "black",
+      evalAfter: { type: "cp", value: 110 },
+      quality: "inaccuracy",
+    });
+    expect(plies[4]).toMatchObject({
+      ply: 5,
+      color: "white",
+      evalAfter: { type: "cp", value: -450 },
+      quality: "blunder",
+    });
   });
 
   it("handles mate evals including #0", () => {
-    const pgn = "1. f3 {[%eval -1.20]} e5 {[%eval -1.30]} 2. g4 {[%eval #-1]} Qh4# {[%eval #0]} 0-1";
+    const pgn =
+      "1. f3 {[%eval -1.20]} e5 {[%eval -1.30]} 2. g4 {[%eval #-1]} Qh4# {[%eval #0]} 0-1";
     const plies = parseMainlineAnnotations(pgn);
     expect(plies[2].evalAfter).toEqual({ type: "mate", value: -1 });
     expect(plies[3].evalAfter).toEqual({ type: "mate", value: 0 });
@@ -119,9 +145,9 @@ describe("computeGameAccuracy", () => {
 
 describe("termination and performance helpers", () => {
   it("classifies platform termination strings", () => {
-    expect(classifyTermination(makeGame({ other: { Termination: "Alice won by resignation" } }))).toBe(
-      "Resignation",
-    );
+    expect(
+      classifyTermination(makeGame({ other: { Termination: "Alice won by resignation" } })),
+    ).toBe("Resignation");
     expect(classifyTermination(makeGame({ other: { Termination: "Time forfeit" } }))).toBe(
       "Time forfeit",
     );
@@ -147,7 +173,11 @@ describe("detectAccountPlayer", () => {
       makeGame({ white: "Opp2", black: "MagnusCarlsen" }),
       makeGame({ white: "MagnusCarlsen", black: "Opp3" }),
     ];
-    const detected = detectAccountPlayer("MagnusCarlsen_lichess", "magnuscarlsen_lichess.db3", games);
+    const detected = detectAccountPlayer(
+      "MagnusCarlsen_lichess",
+      "magnuscarlsen_lichess.db3",
+      games,
+    );
     expect(detected).toEqual({ player: "MagnusCarlsen", platform: "lichess" });
   });
 
@@ -166,7 +196,8 @@ describe("computePlayerInsights", () => {
         black: "Bob",
         result: "1-0",
         other: { ECO: "B20", Opening: "Sicilian Defense" },
-        moves: "1. e4 {[%eval 0.20]} c5 {[%eval 0.25]} 2. Nc3 {[%eval 0.25]} Nc6 {[%eval 1.50]} 3. Nf3 $3 {[%eval 1.60]} 1-0",
+        moves:
+          "1. e4 {[%eval 0.20]} c5 {[%eval 0.25]} 2. Nc3 {[%eval 0.25]} Nc6 {[%eval 1.50]} 3. Nf3 $3 {[%eval 1.60]} 1-0",
       }),
       makeGame({
         id: 2,
@@ -220,6 +251,46 @@ describe("computePlayerInsights", () => {
     expect(insights.trends.every((trend) => trend.samples >= 3)).toBe(true);
   });
 
+  it("computes deep breakdowns: pieces by phase, rating bands, endgames and radar", () => {
+    const games = [
+      makeGame({
+        id: 1,
+        white: "Alice",
+        black: "Bob",
+        white_elo: 1800,
+        black_elo: 1700,
+        result: "1-0",
+        moves:
+          "1. e4 {[%eval 0.20] [%clk 0:03:00]} e5 {[%eval 0.25] [%clk 0:03:00]} 2. Nf3 {[%eval 0.25] [%clk 0:02:55]} Nc6 {[%eval 1.50] [%clk 0:02:50]} 3. Bb5 {[%eval 1.60] [%clk 0:02:45]} a6 {[%eval 0.40] [%clk 0:02:40]} 4. Ba4 {[%eval 0.35] [%clk 0:02:30]} Nf6 {[%eval 0.10] [%clk 0:02:25]} 5. O-O {[%eval 0.20] [%clk 0:02:20]} Be7 {[%eval 0.25] [%clk 0:02:15]} 1-0",
+      }),
+      makeGame({
+        id: 2,
+        white: "Carol",
+        black: "Alice",
+        white_elo: 1600,
+        black_elo: 1750,
+        result: "0-1",
+        moves:
+          "1. d4 {[%eval 0.20]} d5 {[%eval 0.22]} 2. c4 {[%eval 0.25]} e6 {[%eval 0.18]} 3. Nc3 {[%eval 0.20]} Nf6 {[%eval 0.15]} 0-1",
+      }),
+    ];
+
+    const insights = computePlayerInsights(games, "Alice");
+    expect(insights.piecePhases.length).toBeGreaterThan(0);
+    expect(insights.piecePhases.every((entry) => entry.moves > 0)).toBe(true);
+    expect(insights.evalStates.map((entry) => entry.state)).toEqual(["winning", "equal", "losing"]);
+    expect(insights.evalStates.some((entry) => entry.moves > 0)).toBe(true);
+    expect(insights.ratingBands.reduce((sum, band) => sum + band.games, 0)).toBeGreaterThan(0);
+    expect(insights.byResult.map((entry) => entry.result)).toEqual(["win", "draw", "loss"]);
+    expect(insights.headToHead.map((entry) => entry.opponent).sort()).toEqual(["Bob", "Carol"]);
+    expect(insights.endgameTypes.length).toBeGreaterThan(0);
+    expect(insights.phaseTimes.length).toBeGreaterThan(0);
+    expect(insights.radar.length).toBeGreaterThan(0);
+    expect(insights.activity).toEqual([{ month: "2026.01", games: 2 }]);
+    expect(insights.errorClustering).toHaveProperty("afterError");
+    expect(insights.errorClustering).toHaveProperty("afterGood");
+  });
+
   it("damps rolling performance with analyzed win expectancy", () => {
     const analyzedMoves =
       "1. e4 {[%eval 0.50]} e5 {[%eval 0.50]} 2. Nf3 {[%eval 0.50]} Nc6 {[%eval 0.50]} 3. Bb5 {[%eval 0.50]} a6 {[%eval 0.50]} 4. Ba4 {[%eval 0.50]} Nf6 {[%eval 0.50]} 5. O-O {[%eval 0.50]} Be7 {[%eval 0.50]}";
@@ -242,9 +313,7 @@ describe("computePlayerInsights", () => {
     expect(insights.ratingCurve[1].evalScore).toBeNull();
     expect(insights.ratingCurve[1].accuracy).toBeNull();
     // A win played at ~55% average win expectancy is not worth the full +800.
-    expect(insights.ratingCurve[0].performance).toBeLessThan(
-      insights.ratingCurve[1].performance,
-    );
+    expect(insights.ratingCurve[0].performance).toBeLessThan(insights.ratingCurve[1].performance);
   });
 
   it("orders the rating curve by date instead of input order", () => {
@@ -265,8 +334,22 @@ describe("computePlayerInsights", () => {
 
   it("shrinks the window Elo toward the player's rating and reports its interval", () => {
     const games = [
-      makeGame({ id: 1, white: "Alice", black: "Bob", white_elo: 1800, black_elo: 1800, result: "1-0" }),
-      makeGame({ id: 2, white: "Alice", black: "Bob", white_elo: 1800, black_elo: 1800, result: "1-0" }),
+      makeGame({
+        id: 1,
+        white: "Alice",
+        black: "Bob",
+        white_elo: 1800,
+        black_elo: 1800,
+        result: "1-0",
+      }),
+      makeGame({
+        id: 2,
+        white: "Alice",
+        black: "Bob",
+        white_elo: 1800,
+        black_elo: 1800,
+        result: "1-0",
+      }),
     ];
     const insights = computePlayerInsights(games, "Alice");
     const point = insights.ratingCurve[1];
@@ -347,9 +430,9 @@ describe("computePlayerInsights", () => {
 
     const byPhase = buildInsightChart(insights.samples, "accuracy", "phase");
     expect(byPhase[0]?.label).toBe("Opening");
-    expect(byPhase.every((point) => ["Opening", "Middlegame", "Endgame"].includes(point.label))).toBe(
-      true,
-    );
+    expect(
+      byPhase.every((point) => ["Opening", "Middlegame", "Endgame"].includes(point.label)),
+    ).toBe(true);
 
     const byRating = buildInsightChart(insights.samples, "score", "opponentRating");
     expect(byRating.length).toBeGreaterThan(0);

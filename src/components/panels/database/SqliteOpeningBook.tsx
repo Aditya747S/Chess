@@ -134,7 +134,7 @@ function SqliteOpeningBookInner({
         <Group gap={6} wrap="nowrap">
           <IconBook size={15} />
           <Text size="xs" fw={700}>
-            SQLite Opening Book
+            {t("Openings.SqliteBook")}
           </Text>
         </Group>
         <Badge size="xs" variant="light">
@@ -153,7 +153,7 @@ function SqliteOpeningBookInner({
       {nextMoves.length > 0 && !query.trim() && (
         <Stack gap={4}>
           <Text size="11px" fw={600} c="dimmed">
-            Book moves from this position
+            {t("Openings.BookMoves")}
           </Text>
           <Group gap={6} wrap="wrap">
             {nextMoves.map((m) => (
@@ -213,7 +213,7 @@ function SqliteOpeningBookInner({
           ))}
           {matchingLines.length === 0 && (
             <Text size="xs" c="dimmed" ta="center" py="md">
-              No matching book lines.
+              {t("Openings.NoBookLines")}
             </Text>
           )}
         </Stack>

@@ -55,6 +55,8 @@ pub struct EngineProcess {
     start: Instant,
     /// Set while a game owns the process, so analysis leaves the UCI stream alone.
     game_owner: Option<String>,
+    /// True while the game's ownership is only a speculative ponder search.
+    pondering: bool,
     best_move_tx: watch::Sender<Option<EngineBestMove>>,
     last_score_cp: Option<i32>,
 }
@@ -88,6 +90,7 @@ impl EngineProcess {
                 running: false,
                 start: Instant::now(),
                 game_owner: None,
+                pondering: false,
                 best_move_tx,
                 last_score_cp: None,
             },
@@ -185,6 +188,7 @@ impl EngineProcess {
     pub(crate) async fn stop(&mut self) -> Result<(), Error> {
         self.base.stop().await?;
         self.running = false;
+        self.pondering = false;
         Ok(())
     }
 
@@ -219,6 +223,16 @@ impl EngineProcess {
         Ok((rx, was_running))
     }
 
+    /// Whether the game still owns this process (analysis did not take it over).
+    pub(crate) fn game_owner_is(&self, game_id: &str) -> bool {
+        self.game_owner.as_deref() == Some(game_id)
+    }
+
+    /// True while an analysis search (not a game) runs on this process.
+    pub(crate) fn is_analysis_running(&self) -> bool {
+        self.running && self.game_owner.is_none()
+    }
+
     /// Start the game's search on the shared process.
     pub(crate) async fn game_search(
         &mut self,
@@ -249,12 +263,14 @@ impl EngineProcess {
         self.last_score_cp = None;
         self.base.send(&go_mode.to_ponder_uci_string()).await?;
         self.running = true;
+        self.pondering = true;
         self.start = Instant::now();
         Ok(self.best_move_tx.subscribe())
     }
 
     /// The opponent played the pondered move: keep searching and turn it into a real search.
     pub(crate) async fn ponder_hit(&mut self) -> Result<(), Error> {
+        self.pondering = false;
         self.base.send("ponderhit").await
     }
 
@@ -264,6 +280,7 @@ impl EngineProcess {
             return;
         }
         self.game_owner = None;
+        self.pondering = false;
         if self.running {
             let _ = self.stop().await;
         }
@@ -757,7 +774,14 @@ pub async fn get_best_moves(
     {
         let mut process = process.lock().await;
         if process.game_owner.is_some() {
-            return Ok(None);
+            if !process.pondering {
+                return Ok(None);
+            }
+            // A game only ponders on the opponent's turn, so the visible analysis
+            // wins: stop the speculative search and release the game's ownership.
+            // The game loop drops the ponder result when it no longer owns the process.
+            process.stop().await?;
+            process.game_owner = None;
         }
         if options == process.options && go_mode == process.go_mode && process.running {
             return Ok(Some((

@@ -183,12 +183,12 @@ function AddDatabase({
                 />
               ))}
               {error && (
-                <Alert icon={<IconAlertCircle size="1rem" />} title="Error" color="red">
-                  {"Failed to fetch the database's info from the server."}
+                <Alert icon={<IconAlertCircle size="1rem" />} title={t("Common.Error")} color="red">
+                  {t("Databases.Add.ErrorFetch")}
                 </Alert>
               )}
               {puzzleError && (
-                <Alert icon={<IconAlertCircle size="1rem" />} title="Error" color="red">
+                <Alert icon={<IconAlertCircle size="1rem" />} title={t("Common.Error")} color="red">
                   {t("Databases.Add.ErrorFetch")}
                 </Alert>
               )}

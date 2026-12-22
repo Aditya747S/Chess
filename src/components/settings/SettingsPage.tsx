@@ -209,7 +209,7 @@ export default function Page() {
             data={[
               { label: t("Settings.MoveNotation.Letters"), value: "letters" },
               { label: t("Settings.MoveNotation.Symbols"), value: "symbols" },
-              { label: "LAN (Large Algebraic Notation)", value: "lan" },
+              { label: t("Settings.MoveNotation.LAN"), value: "lan" },
             ]}
             allowDeselect={false}
             value={moveNotationType}
@@ -377,7 +377,7 @@ export default function Page() {
         render: () => (
           <Select
             data={[
-              { label: "Notation", value: "notation" },
+              { label: t("Board.Tabs.Notation"), value: "notation" },
               { label: t("Board.Tabs.Analysis"), value: "analysis" },
               { label: t("Board.Tabs.Database"), value: "database" },
               { label: t("Board.Tabs.Annotate"), value: "annotate" },
@@ -559,8 +559,8 @@ export default function Page() {
       {
         id: "default-engine",
         category: "engines",
-        title: "Default Engine",
-        description: "Choose the engine used by default for each variant and time control.",
+        title: t("Settings.DefaultEngine.Title"),
+        description: t("Settings.DefaultEngine.Desc"),
         keywords: ["engine", "default", "variant", "time control", "blitz", "rapid"],
         align: "flex-start",
         render: () => <DefaultEngineSettings />,
@@ -568,9 +568,8 @@ export default function Page() {
       {
         id: "default-kibitzer",
         category: "kibitzers",
-        title: "Default Kibitzer",
-        description:
-          "Choose the kibitzer engine used by default for each variant and time control.",
+        title: t("Settings.DefaultKibitzer.Title"),
+        description: t("Settings.DefaultKibitzer.Desc"),
         keywords: ["kibitzer", "engine", "default", "variant", "analysis", "coach"],
         align: "flex-start",
         render: () => <DefaultKibitzerSettings />,
@@ -742,13 +741,13 @@ export default function Page() {
         icon: <IconFolder size="1rem" />,
       },
       engines: {
-        title: "Engines",
-        description: "Default engine per variant and time control.",
+        title: t("Engines.Title"),
+        description: t("Settings.DefaultEngine.Summary"),
         icon: <IconCpu size="1rem" />,
       },
       kibitzers: {
-        title: "Kibitzers",
-        description: "Analysis engines used by the coach alongside a game.",
+        title: t("Kibitzers.Title"),
+        description: t("Settings.Kibitzers.Desc"),
         icon: <IconRobot size="1rem" />,
       },
       repertoire: {

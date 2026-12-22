@@ -22,7 +22,6 @@ import {
   Tooltip,
 } from "@mantine/core";
 import { useToggle } from "@mantine/hooks";
-import { notifications } from "@mantine/notifications";
 import {
   IconCloud,
   IconCopy,
@@ -42,15 +41,16 @@ import useSWRImmutable from "swr/immutable";
 import { match, P } from "ts-pattern";
 import { commands } from "@/bindings";
 import { Route } from "@/routes/engines";
-import { enginesAtom, funEnginesSeededAtom } from "@/state/atoms";
+import { enginesAtom } from "@/state/atoms";
 import {
   type Engine,
   engineSchema,
   type LocalEngine,
   requiredEngineSettings,
 } from "@/utils/engines";
-import { createFunEngines, findVariantEngine, missingFunEnginePresets } from "@/utils/funEngines";
 import { unwrap } from "@/utils/unwrap";
+import AddEngine from "./AddEngine";
+import AddFunEngine from "./AddFunEngine";
 import PageSearch from "../common/PageSearch";
 import ConfirmModal from "../common/ConfirmModal";
 import GenericCard from "../common/GenericCard";
@@ -59,15 +59,14 @@ import LocalImage from "../common/LocalImage";
 import OpenFolderButton from "../common/OpenFolderButton";
 import { ResizableSplit } from "../common/ResizableSplit";
 import LinesSlider from "../panels/analysis/LinesSlider";
-import AddEngine from "./AddEngine";
 
 export default function EnginesPage() {
   const { t } = useTranslation();
 
   const [engines, setEngines] = useAtom(enginesAtom);
-  const [, setFunEnginesSeeded] = useAtom(funEnginesSeededAtom);
   const enginesList = useMemo(() => engines ?? [], [engines]);
   const [opened, setOpened] = useState(false);
+  const [funOpened, setFunOpened] = useState(false);
   const [search, setSearch] = useState("");
   const { selected } = Route.useSearch();
   const navigate = useNavigate();
@@ -100,22 +99,10 @@ export default function EnginesPage() {
   const hasSearch = search.trim().length > 0;
   const hasEngines = enginesList.length > 0;
 
-  const addFunEngines = () => {
-    const base = findVariantEngine(enginesList);
-    if (!base) {
-      notifications.show({ message: t("Engines.Fun.NeedVariantEngine"), color: "red" });
-      return;
-    }
-    const created = createFunEngines(base, enginesList, missingFunEnginePresets(enginesList));
-    if (created.length === 0) return;
-    setFunEnginesSeeded(true);
-    setEngines(async (prev) => [...(await prev), ...created]);
-    notifications.show({ message: t("Engines.Fun.Added") });
-  };
-
   return (
     <Stack h="100%">
       <AddEngine opened={opened} setOpened={setOpened} />
+      <AddFunEngine opened={funOpened} setOpened={setFunOpened} />
       <Group align="baseline" py="sm" pl="lg">
         <Title>{t("Engines.Title")}</Title>
         <OpenFolderButton base="Engines" folder="engines" />
@@ -132,7 +119,7 @@ export default function EnginesPage() {
                   </ActionIcon>
                 </Tooltip>
                 <Tooltip label={t("Engines.Fun.Add")}>
-                  <ActionIcon variant="default" size="lg" onClick={addFunEngines}>
+                  <ActionIcon variant="default" size="lg" onClick={() => setFunOpened(true)}>
                     <IconMoodSmile size="1rem" />
                   </ActionIcon>
                 </Tooltip>
@@ -340,7 +327,7 @@ function EngineSettings({
 
   function changeImage() {
     open({
-      title: "Select image",
+      title: t("Engines.SelectImage"),
     }).then((res) => {
       if (typeof res === "string") {
         setEngine({ ...engine, image: res });

@@ -150,7 +150,7 @@ function BoardControls({
         }
 
         const filePath = await save({
-          title: "Save board snapshot",
+          title: t("Board.SaveSnapshot"),
           defaultPath: documentDir,
           filters: [
             {

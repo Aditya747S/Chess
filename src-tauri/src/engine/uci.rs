@@ -1,9 +1,9 @@
 use shakmaty::{
     fen::Fen,
-    san::SanPlus,
+    san::{San, SanPlus},
     uci::UciMove,
     variant::{Variant, VariantPosition},
-    Bitboard, CastlingMode, Color, EnPassantMode, KnownOutcome, Outcome, Position,
+    Bitboard, CastlingMode, Color, EnPassantMode, KnownOutcome, Outcome, Position, Role, Square,
 };
 
 use super::types::EngineOption;
@@ -98,6 +98,16 @@ impl GamePosition {
         let mv = uci.to_move(&self.pos)?;
         self.pos.play_unchecked(mv);
         Ok(())
+    }
+
+    /// Plays a SAN move, returning its role and destination square.
+    pub fn play_san(&mut self, san: &str) -> Result<(Role, Square), Error> {
+        let san = San::from_ascii(san.as_bytes())?;
+        let mv = san.to_move(&self.pos)?;
+        let role = mv.role();
+        let to = mv.to();
+        self.pos.play_unchecked(mv);
+        Ok((role, to))
     }
 
     pub fn is_checkmate(&self) -> bool {

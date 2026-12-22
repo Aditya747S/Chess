@@ -162,8 +162,8 @@ function BoardGame() {
       });
       void navigator.clipboard.writeText(pgn).then(() => {
         notifications.show({
-          title: "Copied Game",
-          message: "Entire game (headers + all moves) copied to clipboard.",
+          title: t("Notifications.CopiedGameTitle"),
+          message: t("Notifications.CopiedGameMessage"),
           color: "teal",
         });
       });
@@ -183,8 +183,8 @@ function BoardGame() {
       const positionPgn = `${posHeaders}\n\n*`;
       void navigator.clipboard.writeText(positionPgn).then(() => {
         notifications.show({
-          title: "Copied Position PGN",
-          message: "Current position PGN (FEN setup) copied to clipboard.",
+          title: t("Notifications.CopiedPositionTitle"),
+          message: t("Notifications.CopiedPositionMessage"),
           color: "teal",
         });
       });
@@ -394,7 +394,7 @@ function BoardGame() {
     ];
     return {
       type: "engine",
-      name: settings.engine?.name ?? "Engine",
+      name: settings.engine?.name ?? t("Common.Engine"),
       id: settings.engine?.id ?? "",
       path: settings.engine?.path ?? "",
       options,
@@ -416,7 +416,7 @@ function BoardGame() {
 
   function displayName(settings: OpponentSettings, fallback: string) {
     if (settings.type === "human") return settings.name?.trim() || fallback;
-    return settings.engine?.name || "Engine";
+    return settings.engine?.name || t("Common.Engine");
   }
 
   function buildGameHeaders(
@@ -517,8 +517,8 @@ function BoardGame() {
         : "white";
 
     const startLocal = () => {
-      const whiteName = displayName(playerSettings.white, "White");
-      const blackName = displayName(playerSettings.black, "Black");
+      const whiteName = displayName(playerSettings.white, t("Common.White"));
+      const blackName = displayName(playerSettings.black, t("Common.Black"));
       setGameState("playing");
       updateClocks(null, null, true);
       setHeaders({
@@ -564,7 +564,7 @@ function BoardGame() {
     // A player marked as an engine but with nothing selected would spawn an
     // empty path in the backend, surfacing as a raw "os error 2".
     const openEngineSetup = (message: string) => {
-      notifications.show({ title: "Choose an engine", message, color: "orange" });
+      notifications.show({ title: t("Notifications.ChooseEngine"), message, color: "orange" });
       setGameSetupRequest({ id: Date.now(), preset: null, variant: variantKey(activeVariant) });
     };
     const enginePlayers = [playerSettings.white, playerSettings.black].filter(
@@ -572,7 +572,7 @@ function BoardGame() {
         player.type === "engine",
     );
     if (enginePlayers.some((player) => !player.engine?.path)) {
-      openEngineSetup("One of the players has no engine selected. Pick one in Game Setup.");
+      openEngineSetup(t("Notifications.NoEngineSelected"));
       return;
     }
     if (IS_TAURI) {
@@ -585,7 +585,7 @@ function BoardGame() {
           .then((result) => result.status === "ok" && result.data)
           .catch(() => true);
         if (!exists) {
-          openEngineSetup(`The engine file no longer exists: ${path}. Pick another engine.`);
+          openEngineSetup(t("Notifications.EngineFileMissing", { path }));
           return;
         }
       }
@@ -646,8 +646,10 @@ function BoardGame() {
 
     if (isVariantEngineRequired(activeVariant) && !canUseBackendVariant) {
       notifications.show({
-        title: "Choose an engine for this variant",
-        message: `No engine that can play ${variantInfo(activeVariant).label} is set up. Pick one in Game Setup.`,
+        title: t("Notifications.ChooseEngineVariant"),
+        message: t("Notifications.ChooseEngineVariantMessage", {
+          variant: variantInfo(activeVariant).label,
+        }),
         color: "orange",
       });
       setGameSetupRequest({ id: Date.now(), preset: null, variant: variantKey(activeVariant) });
@@ -778,7 +780,7 @@ function BoardGame() {
         const fileName = `${String(tournamentRun.completedGames.length + 1).padStart(3, "0")}-r${finishedPairing.round}b${finishedPairing.board}-${safeName(finishedPairing.white)}-vs-${safeName(finishedPairing.black)}${tournamentRun.isTiebreak ? "-armageddon" : ""}.pgn`;
         void saveTournamentGame(tournamentRun.dirPath, fileName, pgn).catch((err) => {
           notifications.show({
-            title: "Tournament save failed",
+            title: t("Notifications.TournamentSaveFailed"),
             message: err instanceof Error ? err.message : String(err),
             color: "red",
           });
@@ -1155,8 +1157,8 @@ function BoardGame() {
                       value={logsColor}
                       onChange={(value) => setLogsColor(value as "white" | "black")}
                       data={[
-                        { value: "white", label: "White" },
-                        { value: "black", label: "Black" },
+                        { value: "white", label: t("Common.White") },
+                        { value: "black", label: t("Common.Black") },
                       ]}
                     />
                   ) : (

@@ -95,9 +95,9 @@ export default function EngineLogsView({
           value={filter}
           onChange={(value) => setFilter(value as LogsFilter)}
           data={[
-            { value: "all", label: "All" },
+            { value: "all", label: t("Common.All") },
             { value: "gui", label: "GUI" },
-            { value: "engine", label: "Engine" },
+            { value: "engine", label: t("Common.Engine") },
           ]}
         />
 

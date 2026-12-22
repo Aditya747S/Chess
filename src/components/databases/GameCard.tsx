@@ -79,7 +79,7 @@ function GameCard({
                     if (
                       !(await ask(
                         `Delete exactly 1 game from “${info.title || info.filename}”?\n${file}\nThis cannot be undone.`,
-                        { title: "Delete game", kind: "warning" },
+                        { title: t("Databases.Game.Delete"), kind: "warning" },
                       ))
                     )
                       return;

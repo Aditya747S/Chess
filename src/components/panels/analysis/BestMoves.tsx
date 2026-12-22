@@ -29,13 +29,16 @@ import { memo, startTransition, useCallback, useDeferredValue, useEffect, useMem
 import { useTranslation } from "react-i18next";
 import { match } from "ts-pattern";
 import type { BestMoves } from "@/bindings";
+import { commands } from "@/bindings";
 import {
   activeTabAtom,
   currentDetachedEngineAtom,
+  currentGameIdAtom,
   currentThreatAtom,
   engineMovesFamily,
   engineProgressFamily,
   enginesAtom,
+  playingEngineIdsAtom,
   tabEngineSettingsFamily,
 } from "@/state/atoms";
 import { chessopsError, positionFromFen, swapMove } from "@/utils/chessops";
@@ -117,6 +120,9 @@ function BestMovesComponent({
   const [settingsOn, toggleSettingsOn] = useToggle();
   const [threat, setThreat] = useAtom(currentThreatAtom);
   const [detachedEngineId, setDetachedEngineId] = useAtom(currentDetachedEngineAtom);
+  const gameId = useAtomValue(currentGameIdAtom);
+  const playingIds = useAtomValue(playingEngineIdsAtom);
+  const isPlayingEngine = playingIds.has(engine.id);
   const isDetached = detachedEngineId === engine.id;
   const theme = useMantineTheme();
 
@@ -168,7 +174,12 @@ function BestMovesComponent({
             variant={settings.enabled ? "filled" : "transparent"}
             color={id < 4 ? arrowColors[id].strong : theme.primaryColor}
             onClick={() => {
-              setSettings((prev) => ({ ...prev, enabled: !prev.enabled }));
+              const next = !settings.enabled;
+              setSettings((prev) => ({ ...prev, enabled: next }));
+              // Pausing a playing engine pauses the game too (clock and search).
+              if (isPlayingEngine && gameId) {
+                commands.pauseGame(gameId, !next).catch(() => {});
+              }
             }}
             ml={12}
           >

@@ -115,6 +115,12 @@ export const gameCommandAtom = atom<{
     command: "resign" | "offer-draw" | "analyze" | "logs" | "new-game";
 } | null>(null);
 
+/**
+ * Engine process currently driven by the Explain Moves panel. Analysis leaves
+ * that process alone so the two don't keep restarting each other's search.
+ */
+export const explainEngineOwnerAtom = atom<{ tab: string; engine: string } | null>(null);
+
 /** Active Opening Training ("Learn moves") session */
 export const openingTrainingSessionAtom = atom<{
     tabId: string;

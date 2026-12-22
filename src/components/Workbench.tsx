@@ -82,6 +82,10 @@ import {
   flipBoardAfterMoveAtom,
   fontSizeAtom,
   funEnginesSeededAtom,
+  standardFunEnginesSeededAtom,
+  defaultEngineMatrixAtom,
+  engineDefaultsSeededAtom,
+  pinnedEngineIdsAtom,
   is3dAtom,
   showEvalBarAtom,
   showMaterialAtom,
@@ -119,7 +123,8 @@ import {
 } from "@/state/workbench";
 import { commands } from "@/bindings";
 import BoardsPage from "@/components/tabs/BoardsPage";
-import { createFunEngines, findVariantEngine, missingFunEnginePresets } from "@/utils/funEngines";
+import { defaultEngineMatrixFor, defaultPinnedEngineIds } from "@/utils/defaultEngineSetup";
+import { planFunEngines } from "@/utils/funEngines";
 import { dispatchHotkey } from "@/utils/hotkeys";
 import { createTab, genID } from "@/utils/tabs";
 import { defaultTree } from "@/utils/treeReducer";
@@ -682,7 +687,7 @@ function Ribbon({
   onNewAnalysis: () => void;
   onInfiniteAnalysis: () => void;
   onNewGame: () => void;
-  onOpenGameSetup: (preset?: "blitz" | "long" | null) => void;
+  onOpenGameSetup: (preset?: "blitz" | "long" | null, variant?: VariantKey) => void;
   onOpenCustomTime: () => void;
   onOpenOpeningTraining: () => void;
   onOpenEndgameTraining: () => void;
@@ -754,19 +759,63 @@ function Ribbon({
   const enableAll = useSetAtom(enableAllAtom);
   const hasLoadedEngines = engines.some((e) => e.loaded);
 
-  // Once a variant engine is available, predefine the fun engines so they are
-  // usable without any setup. Runs once; removals and renames are kept after.
+  // Once engines are available, predefine the fun engines so they are usable
+  // without any setup. Runs once per set; removals and renames are kept after.
   const [funEnginesSeeded, setFunEnginesSeeded] = useAtom(funEnginesSeededAtom);
+  const [standardFunEnginesSeeded, setStandardFunEnginesSeeded] = useAtom(
+    standardFunEnginesSeededAtom,
+  );
   useEffect(() => {
-    if (funEnginesSeeded) return;
-    const base = findVariantEngine(engines);
-    if (!base) return;
-    const missing = missingFunEnginePresets(engines);
-    setFunEnginesSeeded(true);
-    if (missing.length === 0) return;
-    const created = createFunEngines(base, engines, missing);
-    setEngines(async (prev) => [...(await prev), ...created]);
-  }, [engines, funEnginesSeeded, setEngines, setFunEnginesSeeded]);
+    if (funEnginesSeeded && standardFunEnginesSeeded) return;
+    const { created, seeds } = planFunEngines(engines, {
+      variant: funEnginesSeeded,
+      standard: standardFunEnginesSeeded,
+    });
+    if (seeds.variant !== funEnginesSeeded) setFunEnginesSeeded(seeds.variant);
+    if (seeds.standard !== standardFunEnginesSeeded) setStandardFunEnginesSeeded(seeds.standard);
+    if (created.length > 0) {
+      setEngines(async (prev) => [...(await prev), ...created]);
+    }
+  }, [
+    engines,
+    funEnginesSeeded,
+    standardFunEnginesSeeded,
+    setEngines,
+    setFunEnginesSeeded,
+    setStandardFunEnginesSeeded,
+  ]);
+
+  // First run: sensible engine defaults for every variant and time control,
+  // and the included engines pinned in the analysis panel. Only fills what is
+  // missing, and only for the engines that ship with the app when installed.
+  const [, setDefaultEngineMatrix] = useAtom(defaultEngineMatrixAtom);
+  const [pinnedEngineIds, setPinnedEngineIds] = useAtom(pinnedEngineIdsAtom);
+  const [engineDefaultsSeeded, setEngineDefaultsSeeded] = useAtom(engineDefaultsSeededAtom);
+  useEffect(() => {
+    if (engineDefaultsSeeded || engines.length === 0) return;
+    const defaults = defaultEngineMatrixFor(engines);
+    if (Object.keys(defaults).length === 0) return;
+    setDefaultEngineMatrix((prev) => {
+      const missing = Object.entries(defaults).filter(([key]) => !prev[key]);
+      if (missing.length === 0) return prev;
+      const next = { ...prev };
+      for (const [key, speeds] of missing) next[key] = speeds;
+      return next;
+    });
+    const pins = defaultPinnedEngineIds(engines);
+    if (pinnedEngineIds.length === 0) setPinnedEngineIds(pins);
+    // Mark done only once both included engines are installed, so adding Fairy later still fills variants.
+    if (pins.length === 2) {
+      setEngineDefaultsSeeded(true);
+    }
+  }, [
+    engines,
+    engineDefaultsSeeded,
+    pinnedEngineIds,
+    setEngineDefaultsSeeded,
+    setDefaultEngineMatrix,
+    setPinnedEngineIds,
+  ]);
 
   const toggleEnginesDirectly = useCallback(() => {
     if (!hasLoadedEngines) {
@@ -1086,25 +1135,7 @@ function Ribbon({
                 ...VARIANTS.filter((variant) => variant.key !== "standard").map((variant) => ({
                   label: variant.label,
                   icon: IconChess,
-                  onClick: async () => {
-                    const fen = variant.startFen();
-                    const id = genID();
-                    sessionStorage.setItem(
-                      id,
-                      JSON.stringify({
-                        version: 0,
-                        state: defaultTree(fen, headerName(variant)),
-                      }),
-                    );
-                    await createTab({
-                      id,
-                      tab: { name: variant.label, type: "play" },
-                      setTabs: setOpenTabs,
-                      setActiveTab: setActiveTabId,
-                    });
-                    navigate({ to: "/" });
-                    setLastAction(`New ${variant.label} game`);
-                  },
+                  onClick: () => onOpenGameSetup(null, variant.key),
                 })),
               ],
             },
@@ -2651,11 +2682,6 @@ function Workbench({
     // Enable loaded engines on the next tick so BoardAnalysis is mounted if switching modes.
     setTimeout(() => setEnableAll(true), 0);
   }, [activeTabId, navigate, newTab, setEnableAll, setTabs, tabs]);
-  // Only standard games are remembered: "New Game" means a standard game.
-  const [lastStandardGame, setLastStandardGame] = useState<{
-    players: { white: OpponentSettings; black: OpponentSettings };
-    mode: "blitz" | "long" | "custom";
-  } | null>(null);
   const openGameSetup = useCallback(
     (preset: "blitz" | "long" | null = null, variant?: VariantKey) => {
       setSetupPreset(preset);
@@ -2682,7 +2708,7 @@ function Workbench({
       variant: VariantKey = "standard",
     ) => {
       if (variant === "standard") {
-        setLastStandardGame({ players, mode });
+        setSelectedTimeMode(mode);
       }
       const info = variantInfo(variant);
       const variantStartFen = variant === "standard" ? undefined : info.startFen();
@@ -2727,12 +2753,8 @@ function Workbench({
     [startGameWithPlayers],
   );
   const onNewGame = useCallback(() => {
-    if (lastStandardGame) {
-      startGameWithPlayers(lastStandardGame.players, lastStandardGame.mode);
-      return;
-    }
-    void newTab("play", "New Game");
-  }, [lastStandardGame, newTab, startGameWithPlayers]);
+    openGameSetup(null, "standard");
+  }, [openGameSetup]);
 
   const PAGE_TABS: { path: string; label: string }[] = [
     { path: "/accounts", label: t("Workbench.Accounts") },

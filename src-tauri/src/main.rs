@@ -9,6 +9,7 @@ mod db;
 mod engine;
 mod error;
 mod game;
+mod insights;
 mod simulation;
 mod vision;
 
@@ -52,7 +53,7 @@ use crate::db::{
 };
 use crate::game::{
     abort_game, get_game_engine_logs, get_game_state, make_game_move, resign_game, start_game,
-    take_back_game_move, offer_draw, ClockUpdateEvent, GameMoveEvent, GameOverEvent,
+    take_back_game_move, offer_draw, pause_game, ClockUpdateEvent, GameMoveEvent, GameOverEvent,
 };
 
 use crate::fs::set_file_as_executable;
@@ -199,11 +200,13 @@ fn main() {
             offer_draw,
             resign_game,
             abort_game,
+            pause_game,
             get_game_engine_logs,
             get_progress,
             clear_progress,
             get_sound_server_port,
             run_simulation,
+            insights::parse_insight_games,
             cancel_simulation,
             updater::update_channel
         ))

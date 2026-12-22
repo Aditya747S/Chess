@@ -35,6 +35,7 @@ import {
   enableAllAtom,
   engineMovesFamily,
   enginesAtom,
+  visibleEngineIdsAtom,
 } from "@/state/atoms";
 import { getVariationLine } from "@/utils/chess";
 import { getPiecesCount, hasCaptures, isOp1, positionFromFen } from "@/utils/chessops";
@@ -74,9 +75,10 @@ function AnalysisPanel() {
     (_, newEngines) => newEngines,
   );
 
+  const visibleEngineIds = useAtomValue(visibleEngineIdsAtom);
   const loadedEngines = useMemo(
-    () => optimisticEngines.filter((e) => e.loaded),
-    [optimisticEngines],
+    () => optimisticEngines.filter((e) => e.loaded && visibleEngineIds.has(e.id)),
+    [optimisticEngines, visibleEngineIds],
   );
 
   const [, enable] = useAtom(enableAllAtom);

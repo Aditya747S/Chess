@@ -30,7 +30,7 @@ export function EnginesSelect({
     <Select
       allowDeselect={false}
       data={engines?.map((engine) => ({
-        label: engine.name,
+        label: engine.elo ? `${engine.name} (${engine.elo})` : engine.name,
         value: engine.id,
       }))}
       value={engine?.id ?? ""}
