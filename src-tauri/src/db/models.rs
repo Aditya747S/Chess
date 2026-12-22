@@ -26,7 +26,7 @@ pub struct Event {
     pub games_count: i32,
 }
 
-#[derive(Serialize, Deserialize, Clone, Default, Type, Eq, PartialEq, Hash)]
+#[derive(Serialize, Deserialize, Clone, Copy, Default, Type, Eq, PartialEq, Hash)]
 pub enum Outcome {
     #[serde(rename = "1-0")]
     WhiteWin,

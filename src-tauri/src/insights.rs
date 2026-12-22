@@ -299,7 +299,7 @@ fn phase_for_ply(ply: u32) -> &'static str {
     }
 }
 
-fn resolve_mate_zero(score: InsightScore, color: Color) -> InsightScore {
+pub(crate) fn resolve_mate_zero(score: InsightScore, color: Color) -> InsightScore {
     if score.score_type == "mate" && score.value == 0 {
         return InsightScore {
             score_type: "mate".to_string(),
@@ -310,7 +310,7 @@ fn resolve_mate_zero(score: InsightScore, color: Color) -> InsightScore {
 }
 
 /// Side-to-move POV centipawns: mate scores become a signed ceiling.
-fn normalized_cp(score: &InsightScore, color: Color) -> f64 {
+pub(crate) fn normalized_cp(score: &InsightScore, color: Color) -> f64 {
     let mut cp = score.value as f64;
     if color == Color::Black {
         cp = -cp;
@@ -321,22 +321,22 @@ fn normalized_cp(score: &InsightScore, color: Color) -> f64 {
     cp.clamp(-CP_CEILING, CP_CEILING)
 }
 
-fn win_chance(centipawns: f64) -> f64 {
+pub(crate) fn win_chance(centipawns: f64) -> f64 {
     50.0 + 50.0 * (2.0 / (1.0 + (-0.00368208 * centipawns).exp()) - 1.0)
 }
 
-fn accuracy(prev: &InsightScore, next: &InsightScore, color: Color) -> f64 {
+pub(crate) fn accuracy(prev: &InsightScore, next: &InsightScore, color: Color) -> f64 {
     let prev_cp = normalized_cp(prev, color);
     let next_cp = normalized_cp(next, color);
     (103.1668 * (-0.04354 * (win_chance(prev_cp) - win_chance(next_cp))).exp() - 3.1669 + 1.0)
         .clamp(0.0, 100.0)
 }
 
-fn cp_loss(prev: &InsightScore, next: &InsightScore, color: Color) -> f64 {
+pub(crate) fn cp_loss(prev: &InsightScore, next: &InsightScore, color: Color) -> f64 {
     (normalized_cp(prev, color) - normalized_cp(next, color)).max(0.0)
 }
 
-fn classify_by_win_chance_drop(
+pub(crate) fn classify_by_win_chance_drop(
     prev: &InsightScore,
     next: &InsightScore,
     color: Color,
@@ -353,7 +353,7 @@ fn classify_by_win_chance_drop(
     }
 }
 
-fn parse_insight_game(game: InsightGameInput) -> InsightGamePlies {
+pub(crate) fn parse_insight_game(game: InsightGameInput) -> InsightGamePlies {
     let variant = game
         .variant
         .as_deref()
@@ -396,6 +396,22 @@ fn parse_insight_game(game: InsightGameInput) -> InsightGamePlies {
             ),
             _ => (None, None, None),
         };
+        // Annotated quality wins unless a winning position was thrown away.
+        let mut quality = raw.quality;
+        if let (Some(before), Some(after)) = (&eval_before, &eval_after) {
+            let before_win = win_chance(normalized_cp(before, raw.color));
+            let after_win = win_chance(normalized_cp(after, raw.color));
+            let can_relabel = quality.is_none()
+                || matches!(
+                    quality.as_deref(),
+                    Some("inaccuracy" | "mistake" | "blunder")
+                );
+            if can_relabel && before_win >= 70.0 && after_win < 50.0 {
+                quality = Some("miss".to_string());
+            } else if quality.is_none() {
+                quality = classify_by_win_chance_drop(before, after, raw.color).map(str::to_string);
+            }
+        }
         let ply = (index + 1) as u32;
         plies.push(InsightPly {
             ply,
@@ -406,7 +422,7 @@ fn parse_insight_game(game: InsightGameInput) -> InsightGamePlies {
             },
             san: raw.san,
             eval_after,
-            quality: raw.quality,
+            quality,
             clock_sec: raw.clock_sec,
             piece,
             to_square,
@@ -425,6 +441,203 @@ fn parse_insight_game(game: InsightGameInput) -> InsightGamePlies {
 #[specta::specta]
 pub fn parse_insight_games(games: Vec<InsightGameInput>) -> Vec<InsightGamePlies> {
     games.into_iter().map(parse_insight_game).collect()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct InsightRatingGame {
+    pub index: u32,
+    pub date: String,
+    pub opponent_elo: f64,
+    pub score: f64,
+    pub eval_score: Option<f64>,
+    pub accuracy: Option<f64>,
+    pub player_elo: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct InsightRatingPoint {
+    pub index: u32,
+    pub date: String,
+    pub opponent_elo: f64,
+    pub player_elo: Option<f64>,
+    pub score: f64,
+    pub expected: f64,
+    pub performance: i32,
+    pub eval_score: Option<f64>,
+    pub accuracy: Option<f64>,
+    pub rolling_score: f64,
+    pub rolling_expected: f64,
+    pub rolling_performance: i32,
+    pub rolling_perf_error: i32,
+}
+
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct InsightRatingResult {
+    pub curve: Vec<InsightRatingPoint>,
+    pub estimated_rating: Option<i32>,
+}
+
+const ROLLING_WINDOW: usize = 10;
+/// How much an analyzed game's win expectancy counts against its result.
+const ANALYSIS_WEIGHT: f64 = 0.5;
+/// Games of prior weight given to the player's own rating when shrinking.
+const PRIOR_GAMES: f64 = 10.0;
+
+/// Chronologically comparable key for the database's `YYYY.MM.DD` dates.
+fn insight_date_key(date: &str) -> i64 {
+    let mut parts = date.split('.');
+    let (Some(year), Some(month), Some(day)) = (parts.next(), parts.next(), parts.next()) else {
+        return 0;
+    };
+    let (Ok(year), Ok(month), Ok(day)) = (
+        year.parse::<i64>(),
+        month.parse::<i64>(),
+        day.parse::<i64>(),
+    ) else {
+        return 0;
+    };
+    year * 10_000 + month * 100 + day
+}
+
+fn expected_score(opponent_elo: f64, rating: f64) -> f64 {
+    1.0 / (1.0 + 10f64.powf((opponent_elo - rating) / 400.0))
+}
+
+/// An analyzed game's average win expectancy is a second estimate of the
+/// player's score; blending it with the result damps single-game noise.
+fn effective_rating_score(game: &InsightRatingGame) -> f64 {
+    match game.eval_score {
+        None => game.score,
+        Some(eval_score) => (1.0 - ANALYSIS_WEIGHT) * game.score + ANALYSIS_WEIGHT * eval_score,
+    }
+}
+
+/// Elo whose expected score against `games` matches `scores` (bisection).
+fn fit_elo(games: &[InsightRatingGame], scores: &[f64]) -> f64 {
+    if games.is_empty() {
+        return 0.0;
+    }
+    let total_score: f64 = scores.iter().sum();
+    let mut lo = games
+        .iter()
+        .map(|game| game.opponent_elo)
+        .fold(f64::INFINITY, f64::min)
+        - 1000.0;
+    let mut hi = games
+        .iter()
+        .map(|game| game.opponent_elo)
+        .fold(f64::NEG_INFINITY, f64::max)
+        + 1000.0;
+    for _ in 0..100 {
+        let mid = (lo + hi) / 2.0;
+        let expected_total: f64 = games
+            .iter()
+            .map(|game| expected_score(game.opponent_elo, mid))
+            .sum();
+        if expected_total < total_score {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    (lo + hi) / 2.0
+}
+
+/// Standard error of a window's Elo, from the variance of its mean score.
+fn elo_standard_error(scores: &[f64]) -> f64 {
+    let n = scores.len() as f64;
+    if n == 0.0 {
+        return 0.0;
+    }
+    let mean = scores.iter().sum::<f64>() / n;
+    let p = mean.clamp(0.01, 0.99);
+    400.0 / (std::f64::consts::LN_10 * (n * p * (1.0 - p)).sqrt())
+}
+
+fn round3(value: f64) -> f64 {
+    (value * 1000.0).round() / 1000.0
+}
+
+/// Elo fit by matching total expected score, plus a rolling performance curve.
+pub fn build_rating_curve(games: &[InsightRatingGame]) -> InsightRatingResult {
+    if games.is_empty() {
+        return InsightRatingResult {
+            curve: Vec::new(),
+            estimated_rating: None,
+        };
+    }
+
+    // The database query is newest-first; the curve is chronological.
+    let mut ordered = games.to_vec();
+    ordered.sort_by_key(|game| (insight_date_key(&game.date), game.index));
+
+    let scores: Vec<f64> = ordered.iter().map(effective_rating_score).collect();
+    let estimated_rating = fit_elo(&ordered, &scores).round() as i32;
+    let expected = |opponent_elo: f64| expected_score(opponent_elo, estimated_rating as f64);
+
+    let curve = ordered
+        .iter()
+        .enumerate()
+        .map(|(index, game)| {
+            let window = &ordered[index.saturating_sub(ROLLING_WINDOW - 1)..=index];
+            let window_scores: Vec<f64> = window.iter().map(effective_rating_score).collect();
+
+            // MLE of this window, shrunk toward the player's own rating.
+            let local_elo = fit_elo(window, &window_scores);
+            let player_elos: Vec<f64> = window.iter().filter_map(|item| item.player_elo).collect();
+            let prior_elo = if player_elos.is_empty() {
+                None
+            } else {
+                Some(player_elos.iter().sum::<f64>() / player_elos.len() as f64)
+            };
+            let weight = if prior_elo.is_none() {
+                1.0
+            } else {
+                window.len() as f64 / (window.len() as f64 + PRIOR_GAMES)
+            };
+            let rolling_performance = match prior_elo {
+                None => local_elo,
+                Some(prior) => weight * local_elo + (1.0 - weight) * prior,
+            };
+
+            let effective = effective_rating_score(game);
+            let clamped = effective.clamp(0.01, 0.99);
+            let performance = game.opponent_elo + 400.0 * (clamped / (1.0 - clamped)).log10();
+
+            InsightRatingPoint {
+                index: (index + 1) as u32,
+                date: game.date.clone(),
+                opponent_elo: game.opponent_elo,
+                player_elo: game.player_elo,
+                score: game.score,
+                expected: round3(expected(game.opponent_elo)),
+                performance: performance.round() as i32,
+                eval_score: game.eval_score.map(round3),
+                accuracy: game.accuracy.map(round3),
+                rolling_score: round3(
+                    window.iter().map(|item| item.score).sum::<f64>() / window.len() as f64,
+                ),
+                rolling_expected: round3(
+                    window
+                        .iter()
+                        .map(|item| expected(item.opponent_elo))
+                        .sum::<f64>()
+                        / window.len() as f64,
+                ),
+                rolling_performance: rolling_performance.round() as i32,
+                rolling_perf_error: (1.96 * weight * elo_standard_error(&window_scores)).round()
+                    as i32,
+            }
+        })
+        .collect();
+
+    InsightRatingResult {
+        curve,
+        estimated_rating: Some(estimated_rating),
+    }
 }
 
 #[cfg(test)]
@@ -465,6 +678,46 @@ mod tests {
         assert_eq!(cp_loss(&prev, &next, Color::Black), 0.0);
     }
 
+    fn rating_game(
+        index: u32,
+        date: &str,
+        opponent_elo: f64,
+        score: f64,
+        eval_score: Option<f64>,
+    ) -> InsightRatingGame {
+        InsightRatingGame {
+            index,
+            date: date.into(),
+            opponent_elo,
+            score,
+            eval_score,
+            accuracy: None,
+            player_elo: None,
+        }
+    }
+
+    #[test]
+    fn builds_a_rolling_rating_curve() {
+        let games = vec![
+            rating_game(0, "2024.01.03", 2000.0, 0.0, None),
+            rating_game(1, "2024.01.02", 2000.0, 0.5, None),
+            rating_game(2, "2024.01.01", 2000.0, 1.0, None),
+        ];
+        let result = build_rating_curve(&games);
+        assert_eq!(result.curve.len(), 3);
+        assert_eq!(result.curve[0].date, "2024.01.01");
+        assert!((result.curve[2].rolling_score - 0.5).abs() < 1e-9);
+        assert!(result.estimated_rating.is_some());
+    }
+
+    #[test]
+    fn engine_analysis_shifts_the_effective_score() {
+        let plain = build_rating_curve(&[rating_game(0, "2024.01.01", 2000.0, 0.0, None)]);
+        let analyzed = build_rating_curve(&[rating_game(0, "2024.01.01", 2000.0, 0.0, Some(0.8))]);
+        assert!(analyzed.curve[0].performance > plain.curve[0].performance);
+        assert!((analyzed.curve[0].eval_score.unwrap() - 0.8).abs() < 1e-9);
+    }
+
     #[test]
     fn replays_a_game_and_attributes_pieces() {
         let game = InsightGameInput {
@@ -480,5 +733,6 @@ mod tests {
         assert_eq!(rows[2].piece, "knight");
         assert_eq!(rows[2].phase, "opening");
         assert!(rows[3].cp_loss.is_some());
+        assert_eq!(rows[3].quality.as_deref(), Some("mistake"));
     }
 }

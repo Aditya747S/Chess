@@ -65,6 +65,14 @@ export interface DatasetFilters {
 
 export const DEFAULT_DATASET_FILTERS: DatasetFilters = { variants: "all", speeds: [] };
 
+export interface DatasetStreamOptions {
+  /** Inclusive date bounds in the database's YYYY.MM.DD format. */
+  startDate?: string;
+  endDate?: string;
+  /** Stream only the most recent N games, newest first. */
+  lastN?: number | null;
+}
+
 export const GAME_SPEEDS: { value: GameSpeed; label: string }[] = [
   { value: "bullet", label: "Bullet" },
   { value: "blitz", label: "Blitz" },
@@ -183,20 +191,28 @@ function matchesBucketKey(key: string, filters: DatasetFilters): boolean {
 export async function* streamDatasetGames(
   file: string,
   filter?: (game: NormalizedGame) => boolean,
+  options: DatasetStreamOptions = {},
 ): AsyncGenerator<NormalizedGame> {
+  const lastN =
+    options.lastN && options.lastN > 0 ? Math.floor(options.lastN) : null;
   let page = 1;
+  let seen = 0;
   while (true) {
     const res = await query_games(file, {
+      start_date: options.startDate || undefined,
+      end_date: options.endDate || undefined,
       options: {
         page,
         pageSize: DATASET_PAGE_SIZE,
         skipCount: page > 1,
-        sort: "id",
-        direction: "asc",
+        sort: lastN === null ? "id" : "date",
+        direction: lastN === null ? "asc" : "desc",
       },
     });
     if (res.data.length === 0) return;
     for (const game of res.data) {
+      if (lastN !== null && seen >= lastN) return;
+      seen += 1;
       if (!filter || filter(game)) yield game;
     }
     if (res.data.length < DATASET_PAGE_SIZE) return;

@@ -51,6 +51,7 @@ export function asKibitzerInstance(engine: Engine): Engine {
     ...engine,
     id: kibitzerInstanceId(engine.id),
     name: `${engine.name} (Kibitzer)`,
+    loaded: true,
   };
 }
 

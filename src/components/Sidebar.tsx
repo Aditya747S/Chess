@@ -18,7 +18,7 @@ import cx from "clsx";
 import { useAtom } from "jotai";
 import { useTranslation } from "react-i18next";
 import { activeTabAtom, tabsAtom } from "@/state/atoms";
-import { createTab, type Tab } from "@/utils/tabs";
+import { createTab, releaseTab, type Tab } from "@/utils/tabs";
 import classes from "./Sidebar.module.css";
 
 interface NavbarLinkProps {
@@ -64,6 +64,7 @@ export function SideBar() {
   const [activeTab, setActiveTab] = useAtom(activeTabAtom);
 
   const handleCloseTab = (value: string) => {
+    releaseTab(value);
     setTabs((prev) => {
       const next = prev.filter((item) => item.value !== value);
       if (value === activeTab) {

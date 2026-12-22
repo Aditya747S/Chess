@@ -8,9 +8,9 @@ import {
   Text,
   useCombobox,
 } from "@mantine/core";
-import { useAtom } from "jotai";
+import { useAtom, useAtomValue } from "jotai";
 import { useTranslation } from "react-i18next";
-import { is3dAtom, pieceSetAtom } from "@/state/atoms";
+import { customPieceSetsAtom, is3dAtom, pieceSetAtom } from "@/state/atoms";
 import { PIECE_SETS_2D, PIECE_SETS_3D } from "@/utils/boardAssets";
 import PieceComponent from "../common/Piece";
 
@@ -35,8 +35,11 @@ export default function PiecesSelect() {
 
   const [pieceSet, setPieceSet] = useAtom(pieceSetAtom);
   const [is3d] = useAtom(is3dAtom);
+  const customSets = useAtomValue(customPieceSetsAtom);
 
-  const pieceSets = is3d ? PIECE_SETS_3D : PIECE_SETS_2D;
+  const pieceSets = is3d
+    ? PIECE_SETS_3D
+    : [...PIECE_SETS_2D, ...customSets.map((set) => ({ label: set.name, value: set.id }))];
 
   const options = pieceSets.map((item) => (
     <Combobox.Option

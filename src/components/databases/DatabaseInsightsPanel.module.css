@@ -207,7 +207,7 @@
   grid-template-columns: repeat(8, 1fr);
   gap: 2px;
   width: 100%;
-  max-width: 320px;
+  max-width: 640px;
 }
 
 .heatCell {
@@ -238,4 +238,62 @@
   inset: 0;
   background: var(--mantine-color-red-6);
   pointer-events: none;
+}
+
+.activityWrap {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+}
+
+.activityAxis {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.activityAxis span {
+  height: 16px;
+  min-width: 18px;
+  font-size: 9px;
+  line-height: 16px;
+  text-align: right;
+  color: var(--ui-ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.activityScroll {
+  flex: 1;
+  min-width: 0;
+}
+
+.activityHeat {
+  display: flex;
+  gap: 8px;
+  width: max-content;
+  padding-bottom: 6px;
+}
+
+.activityYear {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.activityMonths {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.activityCell {
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+  background: var(--ui-accent);
+}
+
+.activityCell[data-empty] {
+  background: var(--ui-surface-subtle);
 }

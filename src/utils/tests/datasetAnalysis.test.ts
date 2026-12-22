@@ -18,9 +18,13 @@ const mockedQuery = vi.mocked(query_games);
 const game = (id: number, overrides: Partial<NormalizedGame> = {}) =>
   ({ id, ...overrides }) as unknown as NormalizedGame;
 
-async function collect(file: string, filter?: (game: NormalizedGame) => boolean) {
+async function collect(
+  file: string,
+  filter?: (game: NormalizedGame) => boolean,
+  options?: Parameters<typeof streamDatasetGames>[2],
+) {
   const games: NormalizedGame[] = [];
-  const iterator = streamDatasetGames(file, filter);
+  const iterator = streamDatasetGames(file, filter, options);
   while (true) {
     const next = await iterator.next();
     if (next.done) break;
@@ -66,6 +70,35 @@ describe("streamDatasetGames", () => {
     expect((await collect("dataset.duckdb", (g) => g.id !== 2)).map((g) => g.id)).toEqual([
       1, 3,
     ]);
+  });
+
+  test("passes a date range to the query", async () => {
+    mockedQuery.mockResolvedValueOnce({ data: [game(1)], count: 1 });
+
+    await collect("dataset.duckdb", undefined, {
+      startDate: "2024.01.01",
+      endDate: "2024.12.31",
+    });
+
+    expect(mockedQuery.mock.calls[0][1]).toMatchObject({
+      start_date: "2024.01.01",
+      end_date: "2024.12.31",
+    });
+  });
+
+  test("streams only the last N games, newest first", async () => {
+    mockedQuery.mockResolvedValueOnce({
+      data: [game(10), game(9), game(8)],
+      count: 3,
+    });
+
+    expect(
+      (await collect("dataset.duckdb", undefined, { lastN: 2 })).map((g) => g.id),
+    ).toEqual([10, 9]);
+    expect(mockedQuery.mock.calls[0][1].options).toMatchObject({
+      sort: "date",
+      direction: "desc",
+    });
   });
 });
 

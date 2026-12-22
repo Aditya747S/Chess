@@ -5,9 +5,10 @@ import { useContext, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAtomValue } from "jotai";
 import { TreeStateContext } from "@/components/common/TreeStateContext";
-import { is3dAtom, pieceSetAtom } from "@/state/atoms";
+import { is3dAtom, customPieceSetsAtom, pieceSetAtom } from "@/state/atoms";
 import { getPGN } from "@/utils/chess";
 import { normalizePieceSet } from "@/utils/boardAssets";
+import { customPieceSetCss } from "@/utils/customPieceSets";
 import { escapeHtml, type PrintDocumentKind } from "@/utils/print";
 
 const IS_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -27,8 +28,12 @@ export default function PrintController() {
   const store = useContext(TreeStateContext);
   const [document, setDocument] = useState<{ title: string; body: string } | null>(null);
   const selectedPieceSet = useAtomValue(pieceSetAtom);
+  const customPieceSets = useAtomValue(customPieceSetsAtom);
   const is3d = useAtomValue(is3dAtom);
   const pieceSet = normalizePieceSet(selectedPieceSet, is3d);
+  const customPieceSet = is3d
+    ? undefined
+    : customPieceSets.find((set) => set.id === pieceSet);
   useEffect(() => {
     if (!store) return;
     const onPrint = (event: Event) => {
@@ -99,7 +104,11 @@ export default function PrintController() {
 
   return <Modal opened={document !== null} onClose={() => setDocument(null)} title={document?.title ?? t("Print.Title")} size="lg" centered>
     {document && <>
-      <link rel="stylesheet" href={`/pieces${is3d ? "-3d" : ""}/${pieceSet}.css`} />
+      {customPieceSet ? (
+        <style>{customPieceSetCss(customPieceSet)}</style>
+      ) : (
+        <link rel="stylesheet" href={`/pieces${is3d ? "-3d" : ""}/${pieceSet}.css`} />
+      )}
       <Group justify="flex-end" mb="sm" className="print-controls">
         <Button onClick={printDocument} leftSection={<span aria-hidden="true">⎙</span>}>{t("Print.PrintSavePdf")}</Button>
       </Group>

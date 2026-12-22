@@ -139,6 +139,38 @@ test("restarts the shared search with MultiPV at the legal-move maximum and rest
   );
 });
 
+test("reopening keeps driving every active engine at full MultiPV", async () => {
+  const store = await render(START_FEN, `${START_FEN}:`, [], "standard", true);
+  await flush();
+  expect(getBestMovesMock).toHaveBeenLastCalledWith(
+    engine,
+    "tab-1",
+    { t: "Infinite" },
+    {
+      fen: START_FEN,
+      moves: [],
+      extraOptions: [{ name: "MultiPV", value: "20" }],
+    },
+  );
+
+  close(store);
+  await flush();
+  getBestMovesMock.mockClear();
+
+  act(() => store.set(explainMovesOpenAtom, true));
+  await flush();
+  expect(getBestMovesMock).toHaveBeenCalledWith(
+    engine,
+    "tab-1",
+    { t: "Infinite" },
+    {
+      fen: START_FEN,
+      moves: [],
+      extraOptions: [{ name: "MultiPV", value: "20" }],
+    },
+  );
+});
+
 test("every variant's legal moves can be described", () => {
   for (const info of VARIANTS) {
     const variant = headerName(info);

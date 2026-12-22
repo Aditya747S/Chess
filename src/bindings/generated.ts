@@ -494,6 +494,9 @@ async pauseGame(gameId: string, paused: boolean) : Promise<Result<null, string>>
 async parseInsightGames(games: InsightGameInput[]) : Promise<InsightGamePlies[]> {
     return await TAURI_INVOKE("parse_insight_games", { games });
 },
+async computeInsights(games: NormalizedGame[], playerName: string) : Promise<string> {
+    return await TAURI_INVOKE("compute_insights", { games, playerName });
+},
 async getGameEngineLogs(gameId: string, color: string) : Promise<Result<EngineLog[], string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_game_engine_logs", { gameId, color }) };

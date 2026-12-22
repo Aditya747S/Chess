@@ -197,8 +197,118 @@ export interface PlayerInsights {
   archetypes: InsightArchetype[];
   /** Games per month. */
   activity: ActivityMonth[];
+  /** Optional advanced summaries: filled by the Rust fast path only. */
+  opponentAnalysis?: OpponentAnalysis;
+  ratingAnalytics?: RatingAnalytics;
+  clockAnalytics?: ClockAnalytics;
+  timeMetadata?: TimeMetadata;
+  eventAnalytics?: EventAnalytics;
+  openingColors?: OpeningColorStat[];
+  phaseOutcomes?: PhaseOutcomeStat[];
   strengths: string[];
   weaknesses: string[];
+}
+
+export interface OpponentAnalysis {
+  games: number;
+  accuracy: number | null;
+  acpl: number | null;
+  accuracyDiff: number | null;
+  betterAccuracy: { games: number; scorePct: number | null };
+  worseAccuracy: { games: number; scorePct: number | null };
+  conversion: { bucket: string; games: number; scorePct: number | null }[];
+  quickLosses: { opening: string; games: number }[];
+  errors: {
+    player: number;
+    opponent: number;
+    fewerGames: number;
+    fewerScorePct: number | null;
+    moreGames: number;
+    moreScorePct: number | null;
+  };
+}
+
+export interface RatingAnalytics {
+  calibration: {
+    label: string;
+    games: number;
+    expectedPct: number;
+    actualPct: number;
+    wins: number;
+    draws: number;
+    losses: number;
+  }[];
+  brier: number | null;
+  gamesWithExpected: number;
+  expectedPct: number | null;
+  actualPct: number | null;
+  scoreVsExpected: number | null;
+  peakWindow: { index: number; date: string; performance: number } | null;
+  troughWindow: { index: number; date: string; performance: number } | null;
+  volatility: number;
+  maxDrawdown: number;
+  evalPerformance: number | null;
+}
+
+export interface ClockAnalytics {
+  gamesWithClock: number;
+  totalGames: number;
+  avgClockDiffPct: number | null;
+  avgMinClockPct: number | null;
+  avgSecondsPerMove: number | null;
+  movesBelow30Pct: number;
+  movesBelow10Pct: number;
+  flagLosses: number;
+  accuracyByClock: { label: string; moves: number; accuracy: number; errorRate: number }[];
+  thinkTime: {
+    medianSeconds: number;
+    longThinkLoss: number | null;
+    longThinkMoves: number;
+    shortThinkLoss: number | null;
+    shortThinkMoves: number;
+  } | null;
+  /** Your accuracy while the opponent's clock is low. */
+  opponentPressure: {
+    under30: { moves: number; accuracy: number | null; errorRate: number | null };
+    under10: { moves: number; accuracy: number | null; errorRate: number | null };
+  };
+  timeAtMove: { move: number; win: number | null; draw: number | null; loss: number | null }[];
+  finalClock: { win: number | null; draw: number | null; loss: number | null };
+}
+
+export interface TimeMetadata {
+  weekdays: { label: number; games: number; scorePct: number | null; accuracy: number | null }[];
+  hours: { label: string; games: number; scorePct: number | null; accuracy: number | null }[];
+}
+
+export interface GroupPerformance {
+  label: string | number;
+  games: number;
+  scorePct: number | null;
+  accuracy: number | null;
+  avgOpponentElo: number | null;
+  performance: number | null;
+}
+
+export interface EventAnalytics {
+  events: GroupPerformance[];
+  sites: GroupPerformance[];
+  rounds: GroupPerformance[];
+}
+
+export interface OpeningColorStat {
+  opening: string;
+  color: Color;
+  games: number;
+  scorePct: number | null;
+  accuracy: number | null;
+}
+
+export interface PhaseOutcomeStat {
+  outcome: "win" | "draw" | "loss";
+  phase: keyof GamePhaseAccuracy;
+  accuracy: number;
+  games: number;
 }
 
 export interface DetectedAccount {
@@ -210,6 +320,7 @@ export interface RatingPoint {
   index: number;
   date: string;
   opponentElo: number;
+  playerElo: number | null;
   score: number;
   expected: number;
   performance: number;
@@ -236,7 +347,7 @@ export interface PieceErrorStat {
 
 export interface TimePressureBucket {
   bucket: string;
-  maxClockSec: number;
+  maxClockPct: number;
   moves: number;
   avgLossCp: number;
   errorRate: number;
@@ -371,7 +482,6 @@ export interface ActivityMonth {
   month: string;
   games: number;
 }
-
 
 export function parseInsightsDate(date: string | null | undefined): number | null {
   const match = date?.match(/^(\d{4})\.(\d{2})\.(\d{2})$/);
@@ -550,7 +660,7 @@ function endgameTypeOf(pos: Position): string {
   return `${side(white)} vs ${side(black)}`;
 }
 
-interface RatingGame {
+export interface RatingGame {
   index: number;
   date: string;
   opponentElo: number;
@@ -652,6 +762,7 @@ function buildRatingCurve(games: RatingGame[]): {
       index: index + 1,
       date: game.date,
       opponentElo: game.opponentElo,
+      playerElo: game.playerElo,
       score: game.score,
       expected: round3(expected(game.opponentElo)),
       performance: Math.round(performance(game)),
@@ -701,6 +812,16 @@ interface ClockSample {
   error: boolean;
 }
 
+/** Base seconds of a PGN time control: "300+0", "40/7200:1800", "180+2". */
+export function timeControlSeconds(timeControl: string | null | undefined): number | null {
+  const value = timeControl?.trim();
+  if (!value || value === "-" || value === "?") return null;
+  const first = value.split(":")[0];
+  const base = (first.split("/").pop() ?? first).split("+")[0]?.trim();
+  const seconds = Number(base);
+  return Number.isFinite(seconds) && seconds > 0 ? seconds : null;
+}
+
 /** Clock quartiles are derived from the player's own moves, not fixed seconds. */
 function buildTimePressure(samples: ClockSample[]): {
   buckets: TimePressureBucket[];
@@ -733,7 +854,7 @@ function buildTimePressure(samples: ClockSample[]): {
     else restLosses.push(...items.map((item) => item.cpLoss));
     buckets.push({
       bucket: names[index],
-      maxClockSec: Math.round(Number.isFinite(max) ? max : sorted[sorted.length - 1].clockSec),
+      maxClockPct: Math.round(Number.isFinite(max) ? max : sorted[sorted.length - 1].clockSec),
       moves: items.length,
       avgLossCp: round1(items.reduce((sum, item) => sum + item.cpLoss, 0) / items.length),
       errorRate: round1((items.filter((item) => item.error).length / items.length) * 100),
@@ -1203,7 +1324,9 @@ export function getOpeningLabel(
   return { eco, name, key };
 }
 
-function countPlayersInGames(games: NormalizedGame[]): Map<string, { display: string; count: number }> {
+function countPlayersInGames(
+  games: NormalizedGame[],
+): Map<string, { display: string; count: number }> {
   const counts = new Map<string, { display: string; count: number }>();
   for (const game of games) {
     for (const raw of [game.white, game.black]) {
@@ -1392,6 +1515,30 @@ export interface InsightSample {
   worstLossCp: number;
   phaseAccuracy: Record<keyof GamePhaseAccuracy, number | null>;
   phaseAcpl: Record<keyof GamePhaseAccuracy, number | null>;
+  /** Advanced per-game fields; the Rust fast path fills them, the TS preview may not. */
+  plies?: number;
+  playerElo?: number | null;
+  opponentAccuracy?: number | null;
+  opponentAcpl?: number | null;
+  accuracyDiff?: number | null;
+  expectedScore?: number | null;
+  playerErrors?: number;
+  opponentErrors?: number;
+  avgClockDiffPct?: number | null;
+  minClockPct?: number | null;
+  finalClock?: number | null;
+  avgSpent?: number | null;
+  movesBelow30Pct?: number;
+  movesBelow10Pct?: number;
+  clockAt20Pct?: number | null;
+  clockAt30Pct?: number | null;
+  clockAt40Pct?: number | null;
+  /** 0 = Monday … 6 = Sunday. */
+  weekday?: number | null;
+  hour?: number | null;
+  event?: string | null;
+  site?: string | null;
+  round?: string | null;
 }
 
 export function computePlayerInsights(
@@ -1579,6 +1726,8 @@ export function computePlayerInsights(
     terminationMap.set(termination, (terminationMap.get(termination) ?? 0) + 1);
 
     const plies = parsedGames?.get(game.id) ?? parseMainlineAnnotations(game.moves);
+    // Time pressure is measured as a share of the starting clock, like the Rust path.
+    const startClock = timeControlSeconds(game.time_control);
     const summary = computeGameAccuracyFromPlies(plies);
     const sideAccuracy = color === "white" ? summary.whiteAccuracy : summary.blackAccuracy;
     const sideAcpl = color === "white" ? summary.whiteAcpl : summary.blackAcpl;
@@ -1587,8 +1736,7 @@ export function computePlayerInsights(
 
     const gameScore =
       outcome === "win" ? 1 : outcome === "draw" ? 0.5 : outcome === "loss" ? 0 : null;
-    const sideWinChance =
-      color === "white" ? summary.whiteAvgWinChance : summary.blackAvgWinChance;
+    const sideWinChance = color === "white" ? summary.whiteAvgWinChance : summary.blackAvgWinChance;
     const playerElo = isWhite ? game.white_elo : game.black_elo;
     if (gameScore !== null && opponentElo && opponentElo > 0) {
       ratingGames.push({
@@ -1673,8 +1821,7 @@ export function computePlayerInsights(
         const cpLoss = ply.cpLoss ?? getCPLoss(prevEval, evalAfter, color);
         const quality = classifyByWinChanceDrop(prevEval, evalAfter, color);
         const winChance = ply.winChanceAfter ?? getWinChance(normalizeScore(evalAfter, color));
-        peakWinChance =
-          peakWinChance === null ? winChance : Math.max(peakWinChance, winChance);
+        peakWinChance = peakWinChance === null ? winChance : Math.max(peakWinChance, winChance);
         finalWinChance = winChance;
         worstLossCp = Math.max(worstLossCp, cpLoss);
         const role = ply.piece ?? pieceRoleFromSan(ply.san);
@@ -1775,7 +1922,13 @@ export function computePlayerInsights(
           squareAcc.set(square, stat);
         }
         if (ply.clockSec !== null) {
-          clockSamples.push({ clockSec: ply.clockSec, cpLoss, error: isError });
+          clockSamples.push({
+            clockSec: startClock
+              ? Math.min(100, Math.max(0, (ply.clockSec / startClock) * 100))
+              : ply.clockSec,
+            cpLoss,
+            error: isError,
+          });
         }
       }
       prevEval = evalAfter;
@@ -1812,7 +1965,7 @@ export function computePlayerInsights(
       gameTrend.push({
         index: gameTrend.length + 1,
         date: game.date ?? "",
-        opponent: color === "white" ? (game.black || "?") : (game.white || "?"),
+        opponent: color === "white" ? game.black || "?" : game.white || "?",
         color: color === "white" ? "W" : "B",
         accuracy: sideAccuracy,
         acpl: sideAcpl,
@@ -1936,16 +2089,11 @@ export function computePlayerInsights(
 
   const avgAccuracy =
     analyzedGames > 0 ? round1((whiteAccSum + blackAccSum) / analyzedGames) : null;
-  const whiteAccuracy =
-    whiteAnalyzedGames > 0 ? round1(whiteAccSum / whiteAnalyzedGames) : null;
-  const blackAccuracy =
-    blackAnalyzedGames > 0 ? round1(blackAccSum / blackAnalyzedGames) : null;
-  const avgAcpl =
-    analyzedGames > 0 ? round1((whiteAcplSum + blackAcplSum) / analyzedGames) : null;
-  const whiteAcpl =
-    whiteAnalyzedGames > 0 ? round1(whiteAcplSum / whiteAnalyzedGames) : null;
-  const blackAcpl =
-    blackAnalyzedGames > 0 ? round1(blackAcplSum / blackAnalyzedGames) : null;
+  const whiteAccuracy = whiteAnalyzedGames > 0 ? round1(whiteAccSum / whiteAnalyzedGames) : null;
+  const blackAccuracy = blackAnalyzedGames > 0 ? round1(blackAccSum / blackAnalyzedGames) : null;
+  const avgAcpl = analyzedGames > 0 ? round1((whiteAcplSum + blackAcplSum) / analyzedGames) : null;
+  const whiteAcpl = whiteAnalyzedGames > 0 ? round1(whiteAcplSum / whiteAnalyzedGames) : null;
+  const blackAcpl = blackAnalyzedGames > 0 ? round1(blackAcplSum / blackAnalyzedGames) : null;
 
   const avgOpponentElo =
     opponentEloCount > 0 ? Math.round(opponentEloSum / opponentEloCount) : null;
@@ -2115,8 +2263,8 @@ export function computePlayerInsights(
     ),
     linearTrend(
       "Centipawn loss vs clock",
-      "cp/min",
-      clockSamples.map((sample) => ({ x: sample.clockSec / 60, y: sample.cpLoss })),
+      "cp/%",
+      clockSamples.map((sample) => ({ x: sample.clockSec, y: sample.cpLoss })),
     ),
     linearTrend(
       "Score vs opponent rating",
@@ -2141,11 +2289,7 @@ export function computePlayerInsights(
       avgLossCp: round1(entry.cpLossSum / entry.moves),
     }))
     .sort((a, b) => b.moves - a.moves);
-  const {
-    buckets: timePressure,
-    lowestLosses,
-    restLosses,
-  } = buildTimePressure(clockSamples);
+  const { buckets: timePressure, lowestLosses, restLosses } = buildTimePressure(clockSamples);
   const moveTimeline = buildMoveTimeline(moveSamples);
   const squareErrors: SquareErrorStat[] = [...squareAcc.entries()]
     .map(([square, stat]) => ({
@@ -2165,8 +2309,7 @@ export function computePlayerInsights(
         key,
         games: cluster.games,
         openings: [...cluster.openings].slice(0, 5),
-        scorePct:
-          decided > 0 ? round1(((cluster.wins + cluster.draws * 0.5) / decided) * 100) : 0,
+        scorePct: decided > 0 ? round1(((cluster.wins + cluster.draws * 0.5) / decided) * 100) : 0,
       };
     });
 
@@ -2268,7 +2411,9 @@ export function computePlayerInsights(
     const accuracies = items
       .map((sample) => sample.accuracy)
       .filter((value): value is number => value !== null);
-    const acpls = items.map((sample) => sample.acpl).filter((value): value is number => value !== null);
+    const acpls = items
+      .map((sample) => sample.acpl)
+      .filter((value): value is number => value !== null);
     return {
       result,
       games: items.length,
@@ -2499,7 +2644,8 @@ export function computePlayerInsights(
     },
     {
       label: "Score",
-      value: (s) => (s.outcome === null ? null : s.outcome === "win" ? 1 : s.outcome === "draw" ? 0.5 : 0),
+      value: (s) =>
+        s.outcome === null ? null : s.outcome === "win" ? 1 : s.outcome === "draw" ? 0.5 : 0,
       format: shareFormat,
     },
   ];
@@ -2544,9 +2690,7 @@ export function computePlayerInsights(
     if (groups.size < 2) continue;
     for (const [name, members] of groups) {
       for (const metric of metrics) {
-        const slice = members
-          .map(metric.value)
-          .filter((value): value is number => value !== null);
+        const slice = members.map(metric.value).filter((value): value is number => value !== null);
         const rest = [...groups.entries()]
           .filter(([other]) => other !== name)
           .flatMap(([, items]) => items.map(metric.value))
@@ -2689,7 +2833,14 @@ export type InsightMetricKey =
   | "fastShare"
   | "peakWinChance"
   | "finalWinChance"
-  | "worstLoss";
+  | "worstLoss"
+  | "opponentAccuracy"
+  | "accuracyDiff"
+  | "expectedScore"
+  | "clockDiff"
+  | "minClock"
+  | "playerErrors"
+  | "opponentErrors";
 
 export type InsightDimensionKey =
   | "opening"
@@ -2701,7 +2852,12 @@ export type InsightDimensionKey =
   | "firstMove"
   | "form"
   | "result"
-  | "month";
+  | "month"
+  | "weekday"
+  | "hour"
+  | "event"
+  | "site"
+  | "round";
 
 export type InsightAggregation = "average" | "median" | "games";
 
@@ -2729,13 +2885,90 @@ export const INSIGHT_METRICS: InsightMetricInfo[] = [
   { key: "accuracy", label: "Accuracy", format: (v) => `${round1(v)}%`, supportsPhase: true },
   { key: "acpl", label: "Avg centipawn loss", format: (v) => `${round1(v)}`, supportsPhase: true },
   { key: "score", label: "Score", format: (v) => `${Math.round(v * 100)}%`, supportsPhase: false },
-  { key: "blunders", label: "Blunders per game", format: (v) => `${round1(v)}`, supportsPhase: false },
-  { key: "mistakes", label: "Mistakes per game", format: (v) => `${round1(v)}`, supportsPhase: false },
-  { key: "misses", label: "Missed wins per game", format: (v) => `${round1(v)}`, supportsPhase: false },
-  { key: "fastShare", label: "Fast-move share", format: (v) => `${Math.round(v * 100)}%`, supportsPhase: false },
-  { key: "peakWinChance", label: "Peak win chance", format: (v) => `${round1(v)}%`, supportsPhase: false },
-  { key: "finalWinChance", label: "Final win chance", format: (v) => `${round1(v)}%`, supportsPhase: false },
-  { key: "worstLoss", label: "Worst loss (cp)", format: (v) => `${round1(v)}`, supportsPhase: false },
+  {
+    key: "blunders",
+    label: "Blunders per game",
+    format: (v) => `${round1(v)}`,
+    supportsPhase: false,
+  },
+  {
+    key: "mistakes",
+    label: "Mistakes per game",
+    format: (v) => `${round1(v)}`,
+    supportsPhase: false,
+  },
+  {
+    key: "misses",
+    label: "Missed wins per game",
+    format: (v) => `${round1(v)}`,
+    supportsPhase: false,
+  },
+  {
+    key: "fastShare",
+    label: "Fast-move share",
+    format: (v) => `${Math.round(v * 100)}%`,
+    supportsPhase: false,
+  },
+  {
+    key: "peakWinChance",
+    label: "Peak win chance",
+    format: (v) => `${round1(v)}%`,
+    supportsPhase: false,
+  },
+  {
+    key: "finalWinChance",
+    label: "Final win chance",
+    format: (v) => `${round1(v)}%`,
+    supportsPhase: false,
+  },
+  {
+    key: "worstLoss",
+    label: "Worst loss (cp)",
+    format: (v) => `${round1(v)}`,
+    supportsPhase: false,
+  },
+  {
+    key: "opponentAccuracy",
+    label: "Opponent accuracy",
+    format: (v) => `${round1(v)}%`,
+    supportsPhase: false,
+  },
+  {
+    key: "accuracyDiff",
+    label: "Accuracy difference",
+    format: (v) => `${v > 0 ? "+" : ""}${round1(v)}%`,
+    supportsPhase: false,
+  },
+  {
+    key: "expectedScore",
+    label: "Expected score",
+    format: (v) => `${Math.round(v * 100)}%`,
+    supportsPhase: false,
+  },
+  {
+    key: "clockDiff",
+    label: "Clock difference",
+    format: (v) => `${v > 0 ? "+" : ""}${Math.round(v)}%`,
+    supportsPhase: false,
+  },
+  {
+    key: "minClock",
+    label: "Lowest clock",
+    format: (v) => `${Math.round(v)}%`,
+    supportsPhase: false,
+  },
+  {
+    key: "playerErrors",
+    label: "Your errors per game",
+    format: (v) => `${round1(v)}`,
+    supportsPhase: false,
+  },
+  {
+    key: "opponentErrors",
+    label: "Opponent errors per game",
+    format: (v) => `${round1(v)}`,
+    supportsPhase: false,
+  },
 ];
 
 export const INSIGHT_METRIC_KEYS: Record<InsightMetricKey, string> = {
@@ -2749,6 +2982,13 @@ export const INSIGHT_METRIC_KEYS: Record<InsightMetricKey, string> = {
   peakWinChance: "Insights.Metric.PeakWinChance",
   finalWinChance: "Insights.Metric.FinalWinChance",
   worstLoss: "Insights.Metric.WorstLoss",
+  opponentAccuracy: "Insights.Metric.OpponentAccuracy",
+  accuracyDiff: "Insights.Metric.AccuracyDiff",
+  expectedScore: "Insights.Metric.ExpectedScore",
+  clockDiff: "Insights.Metric.ClockDiff",
+  minClock: "Insights.Metric.MinClock",
+  playerErrors: "Insights.Metric.YourErrors",
+  opponentErrors: "Insights.Metric.OpponentErrors",
 };
 
 export const INSIGHT_DIMENSIONS: { key: InsightDimensionKey; label: string }[] = [
@@ -2762,6 +3002,11 @@ export const INSIGHT_DIMENSIONS: { key: InsightDimensionKey; label: string }[] =
   { key: "form", label: "Recent form" },
   { key: "result", label: "Result" },
   { key: "month", label: "Month" },
+  { key: "weekday", label: "Weekday" },
+  { key: "hour", label: "Hour of day" },
+  { key: "event", label: "Event" },
+  { key: "site", label: "Site" },
+  { key: "round", label: "Round" },
 ];
 
 export const INSIGHT_DIMENSION_KEYS: Record<InsightDimensionKey, string> = {
@@ -2775,6 +3020,11 @@ export const INSIGHT_DIMENSION_KEYS: Record<InsightDimensionKey, string> = {
   form: "Insights.Dimension.RecentForm",
   result: "Board.Analysis.Result",
   month: "Insights.Dimension.Month",
+  weekday: "Insights.Dimension.Weekday",
+  hour: "Insights.Dimension.Hour",
+  event: "Insights.Dimension.Event",
+  site: "Insights.Dimension.Site",
+  round: "Insights.Dimension.Round",
 };
 
 export interface InsightChartPoint {
@@ -2811,8 +3061,30 @@ const sampleMetricValue = (sample: InsightSample, metric: InsightMetricKey): num
       return sample.finalWinChance;
     case "worstLoss":
       return sample.worstLossCp;
+    case "opponentAccuracy":
+      return sample.opponentAccuracy ?? null;
+    case "accuracyDiff":
+      return sample.accuracyDiff ?? null;
+    case "expectedScore":
+      return sample.expectedScore ?? null;
+    case "clockDiff":
+      return sample.avgClockDiffPct ?? null;
+    case "minClock":
+      return sample.minClockPct ?? null;
+    case "playerErrors":
+      return sample.playerErrors ?? null;
+    case "opponentErrors":
+      return sample.opponentErrors ?? null;
   }
 };
+
+/** Localized short weekday name, index 0 = Monday. */
+function weekdayLabel(index: number): string {
+  // 2024-01-01 was a Monday.
+  return new Intl.DateTimeFormat(undefined, { weekday: "short" }).format(
+    new Date(2024, 0, 1 + index),
+  );
+}
 
 /** Splits opponents into up to four equally populated rating bands. */
 function ratingSlotResolver(samples: InsightSample[]): (elo: number | null) => string | null {
@@ -2823,8 +3095,9 @@ function ratingSlotResolver(samples: InsightSample[]): (elo: number | null) => s
   if (sorted.length === 0) return () => null;
 
   const count = Math.min(4, sorted.length);
-  const edges = Array.from({ length: count + 1 }, (_, i) =>
-    sorted[Math.min(sorted.length - 1, Math.floor((sorted.length * i) / count))],
+  const edges = Array.from(
+    { length: count + 1 },
+    (_, i) => sorted[Math.min(sorted.length - 1, Math.floor((sorted.length * i) / count))],
   );
   const ranges: { label: string; max: number }[] = [];
   for (let i = 0; i < count; i += 1) {
@@ -2904,7 +3177,10 @@ export function buildInsightChart(
           add(sample.firstMove, value);
           break;
         case "form":
-          add(samples.length < 6 ? null : sample.index < half ? "Earlier games" : "Recent games", value);
+          add(
+            samples.length < 6 ? null : sample.index < half ? "Earlier games" : "Recent games",
+            value,
+          );
           break;
         case "result":
           add(
@@ -2928,6 +3204,26 @@ export function buildInsightChart(
           );
           break;
         }
+        case "weekday":
+          add(sample.weekday == null ? null : weekdayLabel(sample.weekday), value);
+          break;
+        case "hour":
+          add(
+            sample.hour == null
+              ? null
+              : `${Math.floor(sample.hour / 3) * 3}–${Math.floor(sample.hour / 3) * 3 + 2}`,
+            value,
+          );
+          break;
+        case "event":
+          add(sample.event ?? null, value);
+          break;
+        case "site":
+          add(sample.site ?? null, value);
+          break;
+        case "round":
+          add(sample.round?.trim().match(/\d+/)?.[0] ?? null, value);
+          break;
       }
     }
   }
@@ -2936,7 +3232,9 @@ export function buildInsightChart(
     const sorted = [...values].sort((a, b) => a - b);
     const value =
       aggregation === "median"
-        ? (sorted[Math.floor((sorted.length - 1) / 2)] + sorted[Math.ceil((sorted.length - 1) / 2)]) / 2
+        ? (sorted[Math.floor((sorted.length - 1) / 2)] +
+            sorted[Math.ceil((sorted.length - 1) / 2)]) /
+          2
         : aggregation === "games"
           ? values.length
           : values.reduce((sum, item) => sum + item, 0) / values.length;
@@ -2946,17 +3244,24 @@ export function buildInsightChart(
   if (dimension === "phase") return points;
   if (dimension === "form") {
     return points.sort(
-      (a, b) =>
-        (a.label === "Earlier games" ? 0 : 1) - (b.label === "Earlier games" ? 0 : 1),
+      (a, b) => (a.label === "Earlier games" ? 0 : 1) - (b.label === "Earlier games" ? 0 : 1),
     );
   }
   if (dimension === "opponentRating") {
-    return points.sort(
-      (a, b) => Number(a.label.split("–")[0]) - Number(b.label.split("–")[0]),
-    );
+    return points.sort((a, b) => Number(a.label.split("–")[0]) - Number(b.label.split("–")[0]));
   }
   if (dimension === "month") {
     return points.sort((a, b) => a.label.localeCompare(b.label));
+  }
+  if (dimension === "weekday") {
+    const order = Array.from({ length: 7 }, (_, index) => weekdayLabel(index));
+    return points.sort((a, b) => order.indexOf(a.label) - order.indexOf(b.label));
+  }
+  if (dimension === "hour") {
+    return points.sort((a, b) => Number(a.label.split("–")[0]) - Number(b.label.split("–")[0]));
+  }
+  if (dimension === "round") {
+    return points.sort((a, b) => Number(a.label) - Number(b.label));
   }
   if (dimension === "result") {
     const order = ["Win", "Draw", "Loss"];

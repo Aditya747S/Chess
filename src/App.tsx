@@ -29,6 +29,7 @@ import {
   fontSizeAtom,
   is3dAtom,
   pieceSetAtom,
+  customPieceSetsAtom,
   primaryColorAtom,
   spellCheckAtom,
   storedDatabasesDirAtom,
@@ -66,6 +67,7 @@ import { ask } from "@tauri-apps/plugin-dialog";
 import { relaunch } from "@tauri-apps/plugin-process";
 import ErrorComponent from "@/components/ErrorComponent";
 import { normalizeBoardImage, normalizePieceSet } from "@/utils/boardAssets";
+import { customPieceSetCss } from "@/utils/customPieceSets";
 import { getDatabasesDir, getDocumentDir, getEnginesDir, getPuzzlesDir } from "@/utils/directories";
 import { initUserAgent } from "@/utils/http";
 import { checkForUpdate } from "@/utils/updater";
@@ -216,11 +218,13 @@ function useAppStartup() {
 export default function App() {
   const primaryColor = useAtomValue(primaryColorAtom);
   const pieceSet = useAtomValue(pieceSetAtom);
+  const customPieceSets = useAtomValue(customPieceSetsAtom);
   const setBoardImage = useSetAtom(boardImageAtom);
   const setPieceSet = useSetAtom(pieceSetAtom);
   const fontSize = useAtomValue(fontSizeAtom);
   const spellCheck = useAtomValue(spellCheckAtom);
   const is3d = useAtomValue(is3dAtom);
+  const customPieceSet = is3d ? undefined : customPieceSets.find((set) => set.id === pieceSet);
   const setDatabaseConversionState = useSetAtom(databaseConversionStateAtom);
 
   // Keep the selected board and pieces valid whenever the dimension changes.
@@ -316,10 +320,14 @@ export default function App() {
 
   return (
     <DndProvider backend={HTML5Backend}>
-      <link
-        rel="stylesheet"
-        href={`/pieces${is3d ? "-3d" : ""}/${normalizePieceSet(pieceSet, is3d)}.css`}
-      />
+      {customPieceSet ? (
+        <style>{customPieceSetCss(customPieceSet)}</style>
+      ) : (
+        <link
+          rel="stylesheet"
+          href={`/pieces${is3d ? "-3d" : ""}/${normalizePieceSet(pieceSet, is3d)}.css`}
+        />
+      )}
 
       <MantineProvider
         cssVariablesResolver={v8CssVariablesResolver}

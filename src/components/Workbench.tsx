@@ -126,7 +126,7 @@ import BoardsPage from "@/components/tabs/BoardsPage";
 import { defaultEngineMatrixFor, defaultPinnedEngineIds } from "@/utils/defaultEngineSetup";
 import { planFunEngines } from "@/utils/funEngines";
 import { dispatchHotkey } from "@/utils/hotkeys";
-import { createTab, genID } from "@/utils/tabs";
+import { createTab, genID, releaseTab } from "@/utils/tabs";
 import { defaultTree } from "@/utils/treeReducer";
 import { headerName, type VariantKey, variantInfo, VARIANTS } from "@/utils/variants";
 import {
@@ -1013,10 +1013,7 @@ function Ribbon({
   const handleCloseTab = useCallback(
     (value: string) => {
       const remaining = openTabs.filter((item) => item.value !== value);
-      if (IS_TAURI) {
-        void commands.killEngines(value).catch(() => {});
-        void commands.abortGame(`${value}-game`).catch(() => {});
-      }
+      releaseTab(value);
       sessionStorage.removeItem(value);
       if (remaining.length === 0) {
         setOpenTabs([]);
@@ -1044,10 +1041,7 @@ function Ribbon({
     if (!activeTabId || openTabs.length <= 1) return;
     for (const item of openTabs) {
       if (item.value === activeTabId) continue;
-      if (IS_TAURI) {
-        void commands.killEngines(item.value).catch(() => {});
-        void commands.abortGame(`${item.value}-game`).catch(() => {});
-      }
+      releaseTab(item.value);
       sessionStorage.removeItem(item.value);
     }
     setOpenTabs((prev) => prev.filter((item) => item.value === activeTabId));
@@ -2341,10 +2335,7 @@ function StatusBar() {
       if (IS_TAURI) void commands.abortGame(tournamentRun.activeGameId);
       setTournamentRun(null);
     }
-    if (IS_TAURI) {
-      void commands.killEngines(value).catch(() => {});
-      void commands.abortGame(`${value}-game`).catch(() => {});
-    }
+    releaseTab(value);
     sessionStorage.removeItem(value);
 
     if (remaining.length === 0) {

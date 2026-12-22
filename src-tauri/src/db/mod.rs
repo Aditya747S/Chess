@@ -31,6 +31,7 @@ use log::info;
 
 pub use self::legacy::convert_legacy_database;
 pub use self::models::NormalizedGame;
+pub use self::models::Outcome;
 pub use self::models::Puzzle;
 pub(crate) use self::search::PositionCache;
 pub use self::search::{is_position_in_db, search_position, PositionQueryJs};

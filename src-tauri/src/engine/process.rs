@@ -1,4 +1,4 @@
-use std::{collections::VecDeque, fmt::Display, path::PathBuf, process::Stdio};
+use std::{collections::VecDeque, fmt::Display, path::PathBuf, process::Stdio, time::Duration};
 
 use log::error;
 use serde::Serialize;
@@ -48,7 +48,10 @@ impl BaseEngine {
         command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+            .stderr(Stdio::piped())
+            // Never leave an engine alive if its handle is dropped, including
+            // when an analysis future is cancelled before its cleanup runs.
+            .kill_on_drop(true);
 
         #[cfg(target_os = "windows")]
         command.creation_flags(CREATE_NO_WINDOW);
@@ -107,9 +110,13 @@ impl BaseEngine {
 
     pub async fn init_uci(&mut self) -> Result<(), Error> {
         self.send("uci").await?;
-        self.wait_for("uciok").await?;
+        tokio::time::timeout(Duration::from_secs(20), self.wait_for("uciok"))
+            .await
+            .map_err(|_| Error::EngineTimeout("uci handshake timed out".to_string()))??;
         self.send("isready").await?;
-        self.wait_for("readyok").await?;
+        tokio::time::timeout(Duration::from_secs(20), self.wait_for("readyok"))
+            .await
+            .map_err(|_| Error::EngineTimeout("engine did not become ready".to_string()))??;
         Ok(())
     }
 

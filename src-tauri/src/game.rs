@@ -727,16 +727,34 @@ impl GameManager {
     }
 
     pub async fn offer_draw(&self, game_id: &str) -> Result<(), Error> {
-        let game = self.games.get(game_id).ok_or_else(|| Error::GameNotFound(game_id.to_string()))?;
+        let game = self
+            .games
+            .get(game_id)
+            .ok_or_else(|| Error::GameNotFound(game_id.to_string()))?;
         let mut controller = game.write().await;
-        if controller.status != GameStatus::Playing || controller.engine_thinking || controller.pondering {
+        if controller.status != GameStatus::Playing
+            || controller.engine_thinking
+            || controller.pondering
+        {
             return Err(Error::NotEngineTurn);
         }
-        let humans = usize::from(matches!(&controller.config.white, PlayerConfig::Human { .. }))
-            + usize::from(matches!(&controller.config.black, PlayerConfig::Human { .. }));
-        let engines = usize::from(matches!(&controller.config.white, PlayerConfig::Engine { .. }))
-            + usize::from(matches!(&controller.config.black, PlayerConfig::Engine { .. }));
-        if humans != 1 || engines != 1 { return Err(Error::NotEngineTurn); }
+        let humans = usize::from(matches!(
+            &controller.config.white,
+            PlayerConfig::Human { .. }
+        )) + usize::from(matches!(
+            &controller.config.black,
+            PlayerConfig::Human { .. }
+        ));
+        let engines = usize::from(matches!(
+            &controller.config.white,
+            PlayerConfig::Engine { .. }
+        )) + usize::from(matches!(
+            &controller.config.black,
+            PlayerConfig::Engine { .. }
+        ));
+        if humans != 1 || engines != 1 {
+            return Err(Error::NotEngineTurn);
+        }
         controller.draw_offer_pending = true;
         Ok(())
     }
@@ -1323,7 +1341,11 @@ async fn maybe_start_engine(
 
 fn engine_go_mode(ctrl: &GameController, turn: Color, go: Option<GoMode>) -> GoMode {
     let (white_time, black_time) = ctrl.get_current_times();
-    let current_time = if turn == Color::White { white_time } else { black_time };
+    let current_time = if turn == Color::White {
+        white_time
+    } else {
+        black_time
+    };
     if current_time.is_some() {
         let (winc, binc) = ctrl
             .clock
@@ -1390,17 +1412,13 @@ async fn start_ponder(
             name: "MultiPV".to_string(),
             value: "1".to_string(),
         });
-        if variant != Variant::Chess
-            && !extra_options
-                .iter()
-                .any(|option| option.name.eq_ignore_ascii_case("UCI_Variant"))
-        {
-            extra_options.push(EngineOption {
-                name: "UCI_Variant".to_string(),
-                value: variant.uci().to_string(),
-            });
-        }
-
+        // Always override a stale UCI_Variant from the engine settings: the
+        // engine must match the position's rules, not its last configuration.
+        extra_options.retain(|option| !option.name.eq_ignore_ascii_case("UCI_Variant"));
+        extra_options.push(EngineOption {
+            name: "UCI_Variant".to_string(),
+            value: variant.uci().to_string(),
+        });
         let options = EngineOptions {
             fen: ctrl.initial_fen.clone(),
             moves: ponder_moves,
@@ -1542,6 +1560,13 @@ async fn game_loop(
                         }
                     } else {
                     let best = state.rx.borrow_and_update().as_ref().cloned();
+                    if best.as_ref().is_some_and(|best| best.stopped) {
+                        // The ponder was stopped by analysis taking the process;
+                        // no replacement bestmove will arrive for it.
+                        let mut ctrl = controller.write().await;
+                        ctrl.pondering = false;
+                        continue;
+                    }
                     let mut ctrl = controller.write().await;
                     ctrl.pondering = false;
                     let valid = best.as_ref().is_some_and(|best| {
@@ -1596,6 +1621,26 @@ async fn game_loop(
                 // While paused the loop stays idle: no ponder is kept and no search starts.
                 let paused = { controller.read().await.paused };
                 if paused {
+                    if let Some(task) = engine_task.take() {
+                        task.abort();
+                    }
+                    if let Some(state) = ponder.take() {
+                        let mut proc = state.engine.lock().await;
+                        proc.game_finish(&game_id).await;
+                    }
+                    {
+                        let mut ctrl = controller.write().await;
+                        ctrl.engine_thinking = false;
+                        ctrl.pondering = false;
+                    }
+                    let engines = {
+                        let ctrl = controller.read().await;
+                        vec![ctrl.white_engine.clone(), ctrl.black_engine.clone()]
+                    };
+                    for engine in engines.into_iter().flatten() {
+                        let mut proc = engine.lock().await;
+                        proc.game_finish(&game_id).await;
+                    }
                     continue;
                 }
                 let actual_move = {
@@ -1754,7 +1799,10 @@ async fn wait_for_engine_bestmove(
             if value.uci.is_empty() {
                 return Err(Error::EngineDisconnected);
             }
-            return Ok(value);
+            if !value.stopped {
+                return Ok(value);
+            }
+            // Stop acknowledgement; wait for the replacement search's real move.
         }
         rx.changed().await.map_err(|_| Error::EngineDisconnected)?;
     }
@@ -1768,41 +1816,15 @@ async fn search_game_engine(
     options: EngineOptions,
     go_mode: GoMode,
 ) -> Result<EngineBestMove, Error> {
-    let (mut stopped_rx, was_running) = {
+    let mut rx = {
         let mut proc = engine.lock().await;
-        proc.game_begin(game_id).await?
+        proc.game_begin_search(game_id, options, &go_mode).await?
     };
-
-    if was_running {
-        // Wait for the interrupted search to acknowledge the stop before reusing the stream.
-        let _ = tokio::time::timeout(Duration::from_millis(500), async {
-            loop {
-                let is_stopped = { stopped_rx.borrow().is_some() };
-                if is_stopped {
-                    break;
-                }
-                if stopped_rx.changed().await.is_err() {
-                    break;
-                }
-            }
-        })
-        .await;
-    }
-
-    let result: Result<EngineBestMove, Error> = async {
-        let mut rx = {
-            let mut proc = engine.lock().await;
-            proc.game_search(options, &go_mode).await?
-        };
-        wait_for_engine_bestmove(&mut rx).await
-    }
-    .await;
-
+    let result = wait_for_engine_bestmove(&mut rx).await;
     {
         let mut proc = engine.lock().await;
         proc.game_finish(game_id).await;
     }
-
     result
 }
 
@@ -1899,16 +1921,13 @@ async fn request_engine_move(
         name: "MultiPV".to_string(),
         value: "1".to_string(),
     });
-    if variant != Variant::Chess
-        && !extra_options
-            .iter()
-            .any(|o| o.name.eq_ignore_ascii_case("UCI_Variant"))
-    {
-        extra_options.push(EngineOption {
-            name: "UCI_Variant".to_string(),
-            value: variant.uci().to_string(),
-        });
-    }
+    // Always override a stale UCI_Variant from the engine settings: the engine
+    // must match the position's rules, not its last configuration.
+    extra_options.retain(|o| !o.name.eq_ignore_ascii_case("UCI_Variant"));
+    extra_options.push(EngineOption {
+        name: "UCI_Variant".to_string(),
+        value: variant.uci().to_string(),
+    });
     let engine_options = EngineOptions {
         fen: initial_fen,
         moves,
@@ -1919,6 +1938,7 @@ async fn request_engine_move(
         uci: best_move,
         score_cp,
         ponder,
+        stopped: _,
     } = search_game_engine(engine_arc, game_id, engine_options, go_mode).await?;
     // Scores are reported from White's side; the draw offer wants the engine's own view.
     let engine_score_cp = score_cp.map(|score| if turn == Color::Black { -score } else { score });
@@ -1939,9 +1959,18 @@ async fn request_engine_move(
         // UCI has no draw-offer command. Use the engine's score from its own
         // point of view as its response: accept at <= +1.00, otherwise decline.
         if engine_score_cp.is_some_and(|score| score <= 100) {
-            let result = GameResult::Draw { reason: DrawReason::Agreement };
-            ctrl.status = GameStatus::Finished { result: result.clone() };
-            GameOverEvent { game_id: game_id.to_string(), result, moves: ctrl.moves.clone() }.emit(app)?;
+            let result = GameResult::Draw {
+                reason: DrawReason::Agreement,
+            };
+            ctrl.status = GameStatus::Finished {
+                result: result.clone(),
+            };
+            GameOverEvent {
+                game_id: game_id.to_string(),
+                result,
+                moves: ctrl.moves.clone(),
+            }
+            .emit(app)?;
             return Ok(None);
         }
     }

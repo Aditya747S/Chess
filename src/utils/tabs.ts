@@ -96,6 +96,16 @@ export function genID() {
     return S4() + S4();
 }
 
+/**
+ * Releases everything a tab owns when it closes: its game loop and every engine
+ * process keyed by that tab. Every path that removes a tab must call this.
+ */
+export function releaseTab(value: string): void {
+    if (!IS_TAURI) return;
+    void commands.killEngines(value).catch(() => {});
+    void commands.abortGame(`${value}-game`).catch(() => {});
+}
+
 export async function createTab({
     id: presetId,
     tab,

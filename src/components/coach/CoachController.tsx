@@ -352,7 +352,13 @@ function CoachControllerInner({ store }: { store: StoreApi<TreeStoreState> }) {
 
   return (
     <>
-      <ExplainMovesModal fen={fen} engineKey={currentEngineKey} variant={variant} />
+      <ExplainMovesModal
+        fen={fen}
+        engineKey={currentEngineKey}
+        variant={variant}
+        searchFen={root.fen}
+        searchMoves={variationMoves}
+      />
       <Modal
         opened={coachAlert !== null}
         onClose={() => setCoachAlert(null)}

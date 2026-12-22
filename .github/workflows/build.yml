@@ -32,6 +32,9 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          name: ${{ github.ref_name }}
+          tag_name: ${{ github.ref_name }}
+          draft: false
           files: |
             out/Chess-source.zip
             out/Chess-source.tar.gz
@@ -116,9 +119,9 @@ jobs:
         with:
           args: --bundles deb,rpm,appimage
           tagName: v__VERSION__
-          releaseName: "Chess v__VERSION__"
+          releaseName: "v__VERSION__"
           releaseBody: "Desktop builds for Chess (Linux .deb/.rpm/.AppImage/.flatpak, Windows, macOS) plus source archives (.zip & .tar.gz)."
-          releaseDraft: true
+          releaseDraft: false
           prerelease: false
 
       - name: Build Linux Flatpak bundle
@@ -192,6 +195,9 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          name: ${{ github.ref_name }}
+          tag_name: ${{ github.ref_name }}
+          draft: false
           files: out/Chess_${{ matrix.arch }}.flatpak
 
   build-windows:
@@ -271,9 +277,9 @@ jobs:
           args: ${{ matrix.args }}
           updaterJsonPreferNsis: true
           tagName: v__VERSION__
-          releaseName: "Chess v__VERSION__"
+          releaseName: "v__VERSION__"
           releaseBody: "Desktop builds for Chess (Linux .deb/.rpm/.AppImage/.flatpak, Windows, macOS) plus source archives (.zip & .tar.gz)."
-          releaseDraft: true
+          releaseDraft: false
           prerelease: false
 
       - name: Package Windows MSIX (Store)
@@ -294,6 +300,9 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          name: ${{ github.ref_name }}
+          tag_name: ${{ github.ref_name }}
+          draft: false
           files: src-tauri/target/msix/*.msix
 
   build-macos:
@@ -385,9 +394,9 @@ jobs:
         with:
           args: ${{ matrix.args }}
           tagName: v__VERSION__
-          releaseName: "Chess v__VERSION__"
+          releaseName: "v__VERSION__"
           releaseBody: "Desktop builds for Chess (Linux .deb/.rpm/.AppImage/.flatpak, Windows, macOS) plus source archives (.zip & .tar.gz)."
-          releaseDraft: true
+          releaseDraft: false
           prerelease: false
 
       - name: Verify macOS signature and notarization

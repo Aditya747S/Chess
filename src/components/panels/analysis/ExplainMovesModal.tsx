@@ -1,6 +1,6 @@
 import { Portal, ScrollArea } from "@mantine/core";
 import { IconInfoCircle } from "@tabler/icons-react";
-import { useAtom, useAtomValue, useSetAtom } from "jotai";
+import { atom, useAtomValue, useSetAtom } from "jotai";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { BestMoves, EngineOption, GoMode, ScoreValue } from "@/bindings";
@@ -10,7 +10,6 @@ import {
   engineProgressFamily,
   enginesAtom,
   playingEngineIdsAtom,
-  primaryKibitzerFamily,
   tabEngineSettingsFamily,
 } from "@/state/atoms";
 import {
@@ -43,6 +42,15 @@ interface DisplayMoveRow {
   pv: string;
   reason: string;
   tags: string[];
+}
+
+interface RestoreEntry {
+  engine: LocalEngine;
+  tab: string;
+  fen: string;
+  moves: string[];
+  go: GoMode;
+  restoreOptions: EngineOption[];
 }
 
 const QUALITY_META: Record<
@@ -90,19 +98,42 @@ const GROUP_ORDER: MoveQuality[] = [
   "blunder",
 ];
 
+const EMPTY_MOVES: string[] = [];
+
+function groupRows(
+  rows: DisplayMoveRow[],
+  filterQuality: MoveQuality | "all",
+): { quality: MoveQuality; items: DisplayMoveRow[] }[] {
+  const map = new Map<MoveQuality, DisplayMoveRow[]>();
+  for (const q of GROUP_ORDER) map.set(q, []);
+  for (const row of rows) {
+    map.get(row.quality)?.push(row);
+  }
+  return GROUP_ORDER.filter(
+    (q) => (map.get(q)?.length ?? 0) > 0 && (filterQuality === "all" || filterQuality === q),
+  ).map((q) => ({
+    quality: q,
+    items: map.get(q)!,
+  }));
+}
+
 /**
- * Explains the lines the tab's engine is currently producing. It never sends
- * anything to the engine, so an infinite analysis or a game keeps calculating
- * while the panel updates.
+ * Explains the lines all active local engines are producing. While open it
+ * drives those processes with MultiPV at the legal-move maximum and restores
+ * their previous options on close.
  */
 export function ExplainMovesModal({
   fen,
   engineKey,
   variant,
+  searchFen,
+  searchMoves,
 }: {
   fen: string;
   engineKey?: string;
   variant?: string | null;
+  searchFen?: string;
+  searchMoves?: string[];
 }) {
   const { t } = useTranslation();
   const opened = useAtomValue(explainMovesOpenAtom);
@@ -111,87 +142,61 @@ export function ExplainMovesModal({
   const playingIds = useAtomValue(playingEngineIdsAtom);
   const setCoachShapes = useSetAtom(coachShapeOverrideAtom);
   const setExplainOwner = useSetAtom(explainEngineOwnerAtom);
-  // Prefer the engine playing this game, then any loaded local engine.
-  const localEngine = useMemo(() => {
-    const local = (engines ?? []).filter((e) => e.type === "local");
-    return (
-      local.find((e) => playingIds.has(e.id) && e.loaded) ??
-      local.find((e) => playingIds.has(e.id)) ??
-      local.find((e) => e.loaded) ??
-      local[0] ??
-      null
-    );
-  }, [engines, playingIds]);
 
-  const engineMovesMap = useAtomValue(
-    engineMovesFamily({
-      tab: activeTab ?? "",
-      engine: localEngine?.id ?? "",
-    }),
-  );
-  // The analysis board may stream lines from a different (kibitzer) engine.
-  const primaryEngine = useAtomValue(primaryKibitzerFamily(variant));
-  const primaryEngineMovesMap = useAtomValue(
-    engineMovesFamily({
-      tab: activeTab ?? "",
-      engine: primaryEngine?.id ?? "",
-    }),
-  );
-
-  // The engine whose process produces the explanations: a kibitzer that is not
-  // playing the game first, then the engine playing it, then any local engine.
-  const targetEngine = useMemo(() => {
-    if (primaryEngine && !playingIds.has(primaryEngine.id)) return primaryEngine;
-    if (localEngine && !playingIds.has(localEngine.id)) return localEngine;
-    return primaryEngine ?? localEngine;
-  }, [playingIds, localEngine, primaryEngine]);
-
-  const [tabSettings] = useAtom(
-    tabEngineSettingsFamily({
-      tab: activeTab ?? "",
-      engineId: targetEngine?.id ?? "",
-      defaultSettings: targetEngine?.settings ?? undefined,
-      defaultGo: targetEngine?.go ?? undefined,
-      defaultEnabled: targetEngine ? isKibitzerInstance(targetEngine.id) : false,
-    }),
-  );
-
-  // The shared engine process streams its MultiPV lines into these atoms.
-  // Prefer the engine that is actually producing the explanations.
-  const linesKey = engineKey ?? `${fen}:`;
-  const localLines = engineMovesMap.get(`${fen}:`) ?? engineMovesMap.get(linesKey);
-  const primaryLines = primaryEngineMovesMap.get(`${fen}:`) ?? primaryEngineMovesMap.get(linesKey);
-  const preferPrimary = Boolean(primaryEngine) && targetEngine?.id === primaryEngine?.id;
-  const liveLines: BestMoves[] = useMemo(
+  // Every loaded or playing local process is an active engine, including the
+  // opponent engine in a game and any other engine started from the engines panel.
+  const activeEngines = useMemo(
     () =>
-      preferPrimary
-        ? primaryLines?.length
-          ? primaryLines
-          : (localLines ?? [])
-        : localLines?.length
-          ? localLines
-          : (primaryLines ?? []),
-    [preferPrimary, localLines, primaryLines],
+      (engines ?? []).filter(
+        (e): e is LocalEngine =>
+          e.type === "local" && (Boolean(e.loaded) || playingIds.has(e.id)),
+      ),
+    [engines, playingIds],
   );
 
-  // A finished search reports 100% progress. The panel is only an observer:
-  // when the main engine stops, the explanations stop updating with it.
-  const localProgress = useAtomValue(
-    engineProgressFamily({ tab: activeTab ?? "", engine: localEngine?.id ?? "" }),
+  const engineSettings = useAtomValue(
+    useMemo(
+      () =>
+        atom((get) =>
+          activeEngines.map((engine) => ({
+            engine,
+            settings: get(
+              tabEngineSettingsFamily({
+                tab: activeTab ?? "",
+                engineId: engine.id,
+                defaultSettings: engine.settings ?? undefined,
+                defaultGo: engine.go ?? undefined,
+                defaultEnabled: isKibitzerInstance(engine.id),
+              }),
+            ),
+          })),
+        ),
+      [activeEngines, activeTab],
+    ),
   );
-  const primaryProgress = useAtomValue(
-    engineProgressFamily({ tab: activeTab ?? "", engine: primaryEngine?.id ?? "" }),
+
+  const engineData = useAtomValue(
+    useMemo(
+      () =>
+        atom((get) =>
+          activeEngines.map((engine) => ({
+            engine,
+            moves: get(engineMovesFamily({ tab: activeTab ?? "", engine: engine.id })),
+            progress: get(engineProgressFamily({ tab: activeTab ?? "", engine: engine.id })),
+          })),
+        ),
+      [activeEngines, activeTab],
+    ),
   );
-  const sourceProgress = preferPrimary
-    ? primaryLines?.length
-      ? primaryProgress
-      : localProgress
-    : localLines?.length
-      ? localProgress
-      : primaryLines?.length
-        ? primaryProgress
-        : Math.min(localProgress, primaryProgress);
-  const engineRunning = sourceProgress < 100;
+
+  // The engine search position matches the tree search the listener stores
+  // payloads under; fall back to the current position for direct callers.
+  const searchMovesKey = (searchMoves ?? EMPTY_MOVES).join(",");
+  const resolvedSearchMoves = useMemo(
+    () => (searchMovesKey ? searchMovesKey.split(",") : EMPTY_MOVES),
+    [searchMovesKey],
+  );
+  const searchFenValue = searchFen ?? fen;
 
   const [hoveredUci, setHoveredUci] = useState<string | null>(null);
   const [filterQuality, setFilterQuality] = useState<MoveQuality | "all">("all");
@@ -222,16 +227,7 @@ export function ExplainMovesModal({
 
   const legalMoveCount = Math.max(1, descriptors.length);
 
-  // While explanations are open, restart the shared search with MultiPV at the
-  // effective maximum (one line per legal move). Closing restores the tab's
-  // original engine options.
-  const overrideRef = useRef<{
-    engine: LocalEngine;
-    tab: string;
-    fen: string;
-    go: GoMode;
-    restoreOptions: EngineOption[];
-  } | null>(null);
+  const overrideRef = useRef<Map<string, RestoreEntry>>(new Map());
   // One engine request at a time: rapid FEN changes must not interleave
   // setoption/go commands, or MultiPV ends up on the wrong value.
   const requestSeqRef = useRef(0);
@@ -240,102 +236,134 @@ export function ExplainMovesModal({
     queueRef.current = queueRef.current.then(job, job);
   }, []);
 
+  const restoreEngine = useCallback(() => {
+    const previous = overrideRef.current;
+    overrideRef.current = new Map();
+    requestSeqRef.current++;
+    setExplainOwner(null);
+    if (previous.size === 0) return;
+    enqueueEngineRequest(async () => {
+      for (const entry of previous.values()) {
+        await getBestMoves(entry.engine, entry.tab, entry.go, {
+          fen: entry.fen,
+          moves: entry.moves,
+          extraOptions: entry.restoreOptions,
+        });
+      }
+    });
+  }, [enqueueEngineRequest, setExplainOwner]);
+
   useEffect(() => {
     if (!opened) return;
-    const engine = targetEngine;
     const tab = activeTab;
-    if (!engine || engine.type !== "local" || !tab) return;
-    // A running game owns the engine playing it. Driving that process stops the
-    // game's search and can leave the engine waiting forever. A kibitzer instance
-    // is a separate process, so it stays usable while the game runs.
-    if (playingIds.has(engine.id)) {
-      overrideRef.current = null;
-      requestSeqRef.current++;
-      setExplainOwner(null);
+    if (!tab || activeEngines.length === 0) {
+      restoreEngine();
       return;
     }
 
     const seq = ++requestSeqRef.current;
-    const baseOptions: EngineOption[] = (tabSettings.settings ?? [])
-      .filter((s) => s.name.toLowerCase() !== "uci_variant")
-      .map((s) => ({ name: s.name, value: s.value?.toString() ?? "" }));
-    const rules = rulesFromVariant(variant);
-    const variantOptions: EngineOption[] =
-      rules === "chess" ? [] : [{ name: "UCI_Variant", value: rules }];
-    // Always put MultiPV back explicitly, even when the tab never set one.
-    const tabMultiPv = baseOptions.find((o) => o.name.toLowerCase() === "multipv")?.value ?? "1";
-    const restoreOptions: EngineOption[] = [
-      ...baseOptions.filter((o) => o.name.toLowerCase() !== "multipv"),
-      ...variantOptions,
-      { name: "MultiPV", value: tabMultiPv },
-    ];
+    const enginesToDrive = activeEngines;
+    const engineIds = enginesToDrive.map((engine) => engine.id);
+    const settingsById = new Map(engineSettings.map((entry) => [entry.engine.id, entry.settings]));
 
     void (async () => {
-      const config = await getEngineConfigCached(engine.path);
+      const configs = await Promise.all(
+        enginesToDrive.map((engine) => getEngineConfigCached(engine.path).catch(() => null)),
+      );
       if (seq !== requestSeqRef.current) return;
 
-      let engineMax = legalMoveCount;
-      const multipvOption = config?.options.find(
-        (o) => o.type === "spin" && o.value.name.toLowerCase() === "multipv",
-      );
-      if (multipvOption?.type === "spin" && multipvOption.value.max !== null) {
-        engineMax = Number(multipvOption.value.max);
+      const requests = enginesToDrive.map((engine, index) => {
+        const settings = settingsById.get(engine.id);
+        const baseOptions: EngineOption[] = (settings?.settings ?? [])
+          .filter((s) => s.name.toLowerCase() !== "uci_variant")
+          .map((s) => ({ name: s.name, value: s.value?.toString() ?? "" }));
+        const rules = rulesFromVariant(variant);
+        const variantOptions: EngineOption[] =
+          rules === "chess" ? [] : [{ name: "UCI_Variant", value: rules }];
+        // Always put MultiPV back explicitly, even when the tab never set one.
+        const tabMultiPv = baseOptions.find((o) => o.name.toLowerCase() === "multipv")?.value ?? "1";
+        const restoreOptions: EngineOption[] = [
+          ...baseOptions.filter((o) => o.name.toLowerCase() !== "multipv"),
+          ...variantOptions,
+          { name: "MultiPV", value: tabMultiPv },
+        ];
+
+        const config = configs[index];
+        let engineMax = legalMoveCount;
+        const multipvOption = config?.options.find(
+          (o) => o.type === "spin" && o.value.name.toLowerCase() === "multipv",
+        );
+        if (multipvOption?.type === "spin" && multipvOption.value.max !== null) {
+          engineMax = Number(multipvOption.value.max);
+        }
+        // The reader only completes a set when all requested lines arrive, so
+        // never ask for more than the engine can produce.
+        const maxPv = Math.max(1, Math.min(engineMax, legalMoveCount));
+        const explainOptions: EngineOption[] = [
+          ...baseOptions.filter((o) => o.name.toLowerCase() !== "multipv"),
+          ...variantOptions,
+          { name: "MultiPV", value: String(maxPv) },
+        ];
+        return {
+          engine,
+          go: settings?.go ?? ({ t: "Infinite" } as GoMode),
+          restoreOptions,
+          explainOptions,
+        };
+      });
+
+      const next = new Map<string, RestoreEntry>();
+      for (const req of requests) {
+        next.set(req.engine.id, {
+          engine: req.engine,
+          tab,
+          fen: searchFenValue,
+          moves: resolvedSearchMoves,
+          go: req.go,
+          restoreOptions: req.restoreOptions,
+        });
       }
-      // The reader only completes a set when all requested lines arrive, so
-      // never ask for more than the engine can produce.
-      const maxPv = Math.max(1, Math.min(engineMax, legalMoveCount));
-      const explainOptions: EngineOption[] = [
-        ...baseOptions.filter((o) => o.name.toLowerCase() !== "multipv"),
-        ...variantOptions,
-        { name: "MultiPV", value: String(maxPv) },
-      ];
 
       enqueueEngineRequest(async () => {
         if (seq !== requestSeqRef.current) return;
-        // Claim the process so the board's analysis stops restarting this search.
-        setExplainOwner({ tab, engine: engine.id });
-        const previous = overrideRef.current;
-        overrideRef.current = { engine, tab, fen, go: tabSettings.go, restoreOptions };
-        if (previous && previous.engine.id !== engine.id) {
-          await getBestMoves(previous.engine, previous.tab, previous.go, {
-            fen: previous.fen,
-            moves: [],
-            extraOptions: previous.restoreOptions,
+        setExplainOwner({ tab, engines: engineIds });
+        const previousEntries = overrideRef.current;
+        for (const [id, entry] of previousEntries) {
+          if (seq !== requestSeqRef.current) return;
+          if (!engineIds.includes(id)) {
+            await getBestMoves(entry.engine, entry.tab, entry.go, {
+              fen: entry.fen,
+              moves: entry.moves,
+              extraOptions: entry.restoreOptions,
+            });
+          }
+        }
+        if (seq !== requestSeqRef.current) return;
+        overrideRef.current = next;
+        for (const req of requests) {
+          if (seq !== requestSeqRef.current) return;
+          await getBestMoves(req.engine, tab, req.go, {
+            fen: searchFenValue,
+            moves: resolvedSearchMoves,
+            extraOptions: req.explainOptions,
           });
         }
-        await getBestMoves(engine, tab, tabSettings.go, {
-          fen,
-          moves: [],
-          extraOptions: explainOptions,
-        });
       });
     })();
   }, [
     opened,
     fen,
-    targetEngine,
+    searchFenValue,
+    resolvedSearchMoves,
+    activeEngines,
+    engineSettings,
     activeTab,
-    tabSettings,
     variant,
     legalMoveCount,
-    playingIds,
     enqueueEngineRequest,
+    restoreEngine,
+    setExplainOwner,
   ]);
-
-  const restoreEngine = useCallback(() => {
-    const previous = overrideRef.current;
-    overrideRef.current = null;
-    requestSeqRef.current++;
-    setExplainOwner(null);
-    if (!previous) return;
-    enqueueEngineRequest(async () => {
-      await getBestMoves(previous.engine, previous.tab, previous.go, {
-        fen: previous.fen,
-        moves: [],
-        extraOptions: previous.restoreOptions,
-      });
-    });
-  }, [enqueueEngineRequest]);
 
   useEffect(() => {
     if (opened) return;
@@ -344,37 +372,70 @@ export function ExplainMovesModal({
 
   useEffect(() => () => restoreEngine(), [restoreEngine]);
 
-  const rows: DisplayMoveRow[] = useMemo(() => {
-    if (!pos || liveLines.length === 0) return [];
+  const linesKey = engineKey ?? `${searchFenValue}:${resolvedSearchMoves.join(",")}`;
+
+  const rowsByEngine = useMemo(() => {
+    const result = new Map<string, DisplayMoveRow[]>();
+    if (!pos) return result;
     const turn = pos.turn;
     // Engine scores are White-POV; show them from the side to move.
     const pov = turn === "black" ? -1 : 1;
     const toPov = (score: ScoreValue): ScoreValue =>
       pov === 1 ? score : { type: score.type, value: -score.value };
 
-    const bestScore = liveLines[0].score.value;
+    for (const data of engineData) {
+      const liveLines: BestMoves[] =
+        data.moves.get(linesKey) ?? data.moves.get(`${fen}:`) ?? [];
+      if (liveLines.length === 0) {
+        result.set(data.engine.id, []);
+        continue;
+      }
+      const bestScore = liveLines[0].score.value;
+      result.set(
+        data.engine.id,
+        liveLines.map((line) => {
+          const uci = line.uciMoves[0] ?? "";
+          const desc = descriptorByUci.get(uci) ?? null;
+          const quality = classifyMoveQuality(
+            line.score.value,
+            bestScore,
+            turn,
+            desc ?? undefined,
+          );
+          return {
+            uci,
+            san: line.sanMoves[0] ?? desc?.san ?? uci,
+            from: desc?.from ?? uci.slice(0, 2),
+            to: desc?.to ?? uci.slice(2, 4),
+            quality,
+            scoreText: formatScore(toPov(line.score.value)),
+            depth: line.depth,
+            pv: line.sanMoves.slice(0, 5).join(" "),
+            reason: desc?.reason ?? t("ExplainMoves.EngineCandidate"),
+            tags: desc?.tags ?? [],
+          };
+        }),
+      );
+    }
+    return result;
+  }, [pos, engineData, linesKey, fen, descriptorByUci, t]);
 
-    return liveLines.map((line) => {
-      const uci = line.uciMoves[0] ?? "";
-      const desc = descriptorByUci.get(uci) ?? null;
-      const quality = classifyMoveQuality(line.score.value, bestScore, turn, desc ?? undefined);
-      return {
-        uci,
-        san: line.sanMoves[0] ?? desc?.san ?? uci,
-        from: desc?.from ?? uci.slice(0, 2),
-        to: desc?.to ?? uci.slice(2, 4),
-        quality,
-        scoreText: formatScore(toPov(line.score.value)),
-        depth: line.depth,
-        pv: line.sanMoves.slice(0, 5).join(" "),
-        reason: desc?.reason ?? t("ExplainMoves.EngineCandidate"),
-        tags: desc?.tags ?? [],
-      };
-    });
-  }, [pos, liveLines, descriptorByUci, t]);
+  const allRows = useMemo(
+    () => [...rowsByEngine.values()].flat(),
+    [rowsByEngine],
+  );
+  const hasEngineData = allRows.length > 0;
+
+  const groupedByEngine = useMemo(() => {
+    const map = new Map<string, { quality: MoveQuality; items: DisplayMoveRow[] }[]>();
+    for (const [engineId, rows] of rowsByEngine) {
+      map.set(engineId, groupRows(rows, filterQuality));
+    }
+    return map;
+  }, [rowsByEngine, filterQuality]);
 
   const positionalFallbackRows: DisplayMoveRow[] = useMemo(() => {
-    if (!pos || rows.length > 0) return [];
+    if (!pos || allRows.length > 0) return [];
     return descriptors.slice(0, 24).map((desc) => {
       const from = desc.uci.slice(0, 2);
       const to = desc.uci.slice(2, 4);
@@ -401,23 +462,12 @@ export function ExplainMovesModal({
         tags: desc.tags,
       };
     });
-  }, [pos, rows.length, descriptors]);
+  }, [pos, allRows.length, descriptors]);
 
-  const activeRows = rows.length > 0 ? rows : positionalFallbackRows;
-
-  const grouped = useMemo(() => {
-    const map = new Map<MoveQuality, DisplayMoveRow[]>();
-    for (const q of GROUP_ORDER) map.set(q, []);
-    for (const row of activeRows) {
-      map.get(row.quality)?.push(row);
-    }
-    return GROUP_ORDER.filter(
-      (q) => (map.get(q)?.length ?? 0) > 0 && (filterQuality === "all" || filterQuality === q),
-    ).map((q) => ({
-      quality: q,
-      items: map.get(q)!,
-    }));
-  }, [activeRows, filterQuality]);
+  const fallbackGrouped = useMemo(
+    () => groupRows(positionalFallbackRows, filterQuality),
+    [positionalFallbackRows, filterQuality],
+  );
 
   const previewArrow = (row: DisplayMoveRow | null) => {
     if (!row || !row.from || !row.to) {
@@ -440,7 +490,89 @@ export function ExplainMovesModal({
     ]);
   };
 
-  const hasEngineData = rows.length > 0;
+  const renderGroups = (groups: { quality: MoveQuality; items: DisplayMoveRow[] }[]) =>
+    groups.map(({ quality, items }) => {
+      const meta = QUALITY_META[quality];
+      return (
+        <section key={quality} className={classes.group}>
+          <div className={classes.groupHeader}>
+            <span className={classes.groupLabelWrap}>
+              <span
+                className={`${classes.qualityDot} ${meta.dotClass}`}
+                aria-hidden="true"
+              />
+              <span className={classes.groupLabel}>{t(meta.labelKey)}</span>
+            </span>
+            <span className={classes.groupCount}>{items.length}</span>
+          </div>
+          {items.map((row) => {
+            const isActive = hoveredUci === row.uci;
+            return (
+              <button
+                key={row.uci}
+                type="button"
+                data-quality={quality}
+                className={`${classes.moveRow} ${isActive ? classes.moveRowActive : ""}`}
+                onMouseEnter={() => previewArrow(row)}
+                onMouseLeave={() => previewArrow(null)}
+                onFocus={() => previewArrow(row)}
+                onBlur={() => previewArrow(null)}
+                onClick={() => previewArrow(row)}
+              >
+                <div className={classes.rowTop}>
+                  <span className={classes.moveSanWrap}>
+                    <span
+                      className={`${classes.qualityDot} ${meta.dotClass}`}
+                      aria-hidden="true"
+                    />
+                    <span className={classes.moveSan}>{row.san}</span>
+                  </span>
+                  <span className={classes.scoreMeta}>
+                    <span className={`${classes.scoreValue} ${meta.scoreClass}`}>
+                      {row.scoreText}
+                    </span>
+                    {row.depth > 0 && (
+                      <span className={classes.depthLabel}>d{row.depth}</span>
+                    )}
+                  </span>
+                </div>
+
+                <div className={classes.reason}>{row.reason}</div>
+
+                {row.tags.length > 0 && (
+                  <div className={classes.metaRow}>
+                    {row.tags.map((tag) => (
+                      <span
+                        key={tag}
+                        className={`${classes.tag} ${
+                          tag === "hanging"
+                            ? classes.tagDanger
+                            : tag === "checkmate" || tag === "fork"
+                              ? classes.tagPositive
+                              : ""
+                        }`}
+                      >
+                        {tag}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {row.pv && (
+                  <div className={classes.pvLine}>
+                    <span className={classes.pvPrefix}>PV</span>
+                    {row.pv}
+                  </div>
+                )}
+              </button>
+            );
+          })}
+        </section>
+      );
+    });
+
+  const engineRunning = engineData.some((data) => data.progress < 100);
+  const firstEngine = activeEngines[0] ?? null;
   const sideToMove = pos?.turn === "black" ? "Black" : "White";
 
   if (!opened) return null;
@@ -461,13 +593,13 @@ export function ExplainMovesModal({
             </span>
           </div>
           <span className={classes.metaText}>
-            {!localEngine
+            {!firstEngine
               ? t("ExplainMoves.NoEngine")
               : !engineRunning
                 ? t("ExplainMoves.EngineStopped")
                 : hasEngineData
                   ? t("ExplainMoves.LiveLines")
-                  : t("ExplainMoves.WaitingFor", { engine: localEngine.name })}
+                  : t("ExplainMoves.WaitingFor", { engine: firstEngine.name })}
           </span>
         </div>
 
@@ -486,10 +618,10 @@ export function ExplainMovesModal({
               onClick={() => setFilterQuality("all")}
             >
               <span>{t("ExplainMoves.All")}</span>
-              <span className={classes.filterCount}>{rows.length}</span>
+              <span className={classes.filterCount}>{allRows.length}</span>
             </button>
-            {GROUP_ORDER.filter((q) => rows.some((r) => r.quality === q)).map((q) => {
-              const count = rows.filter((r) => r.quality === q).length;
+            {GROUP_ORDER.filter((q) => allRows.some((r) => r.quality === q)).map((q) => {
+              const count = allRows.filter((r) => r.quality === q).length;
               const isActive = filterQuality === q;
               return (
                 <button
@@ -520,87 +652,36 @@ export function ExplainMovesModal({
             </div>
           )}
 
-          {activeRows.length === 0 && (
+          {!hasEngineData && positionalFallbackRows.length === 0 && (
             <div className={classes.emptyState}>{t("ExplainMoves.NoCandidates")}</div>
           )}
 
-          {activeRows.length > 0 &&
-            grouped.map(({ quality, items }) => {
-              const meta = QUALITY_META[quality];
+          {!hasEngineData && renderGroups(fallbackGrouped)}
+
+          {hasEngineData &&
+            engineData.map(({ engine, progress }) => {
+              const rows = rowsByEngine.get(engine.id) ?? [];
+              const groups = groupedByEngine.get(engine.id) ?? [];
+              const running = progress < 100;
               return (
-                <section key={quality} className={classes.group}>
-                  <div className={classes.groupHeader}>
-                    <span className={classes.groupLabelWrap}>
-                      <span
-                        className={`${classes.qualityDot} ${meta.dotClass}`}
-                        aria-hidden="true"
-                      />
-                      <span className={classes.groupLabel}>{t(meta.labelKey)}</span>
+                <section key={engine.id} className={classes.engineSection}>
+                  <div className={classes.engineHeader}>
+                    <span className={classes.engineName}>{engine.name}</span>
+                    <span className={classes.engineStatus}>
+                      {running
+                        ? rows.length > 0
+                          ? t("ExplainMoves.LiveLines")
+                          : t("ExplainMoves.WaitingFor", { engine: engine.name })
+                        : t("ExplainMoves.EngineStopped")}
                     </span>
-                    <span className={classes.groupCount}>{items.length}</span>
                   </div>
-                  {items.map((row) => {
-                    const isActive = hoveredUci === row.uci;
-                    return (
-                      <button
-                        key={row.uci}
-                        type="button"
-                        data-quality={quality}
-                        className={`${classes.moveRow} ${isActive ? classes.moveRowActive : ""}`}
-                        onMouseEnter={() => previewArrow(row)}
-                        onMouseLeave={() => previewArrow(null)}
-                        onFocus={() => previewArrow(row)}
-                        onBlur={() => previewArrow(null)}
-                        onClick={() => previewArrow(row)}
-                      >
-                        <div className={classes.rowTop}>
-                          <span className={classes.moveSanWrap}>
-                            <span
-                              className={`${classes.qualityDot} ${meta.dotClass}`}
-                              aria-hidden="true"
-                            />
-                            <span className={classes.moveSan}>{row.san}</span>
-                          </span>
-                          <span className={classes.scoreMeta}>
-                            <span className={`${classes.scoreValue} ${meta.scoreClass}`}>
-                              {row.scoreText}
-                            </span>
-                            {row.depth > 0 && (
-                              <span className={classes.depthLabel}>d{row.depth}</span>
-                            )}
-                          </span>
-                        </div>
-
-                        <div className={classes.reason}>{row.reason}</div>
-
-                        {row.tags.length > 0 && (
-                          <div className={classes.metaRow}>
-                            {row.tags.map((tag) => (
-                              <span
-                                key={tag}
-                                className={`${classes.tag} ${
-                                  tag === "hanging"
-                                    ? classes.tagDanger
-                                    : tag === "checkmate" || tag === "fork"
-                                      ? classes.tagPositive
-                                      : ""
-                                }`}
-                              >
-                                {tag}
-                              </span>
-                            ))}
-                          </div>
-                        )}
-
-                        {row.pv && (
-                          <div className={classes.pvLine}>
-                            <span className={classes.pvPrefix}>PV</span>
-                            {row.pv}
-                          </div>
-                        )}
-                      </button>
-                    );
-                  })}
+                  {rows.length === 0 ? (
+                    <div className={classes.engineWaiting}>
+                      {t("ExplainMoves.WaitingFor", { engine: engine.name })}
+                    </div>
+                  ) : (
+                    renderGroups(groups)
+                  )}
                 </section>
               );
             })}

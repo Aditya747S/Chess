@@ -2,7 +2,7 @@ import { parseUci } from "chessops";
 import { INITIAL_FEN, makeFen } from "chessops/fen";
 import equal from "fast-deep-equal";
 import { useAtom, useAtomValue } from "jotai";
-import { startTransition, useContext, useEffect, useMemo } from "react";
+import { startTransition, useContext, useEffect, useMemo, useRef } from "react";
 import { match } from "ts-pattern";
 import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
@@ -37,6 +37,8 @@ import { TreeStateContext } from "../common/TreeStateContext";
 
 function EvalListener() {
   const [engines] = useAtom(enginesAtom);
+  const activeTab = useAtomValue(activeTabAtom);
+  const explainEngineOwner = useAtomValue(explainEngineOwnerAtom);
   const threat = useAtomValue(currentThreatAtom);
   const store = useContext(TreeStateContext)!;
   const fen = useStore(store, (s) => s.root.fen);
@@ -105,13 +107,25 @@ function EvalListener() {
     if (kibitzersNeeded) {
       for (const engine of kibitzerEngines) byId.set(engine.id, engine);
     }
+    // Explain Moves may drive a loaded engine that is not pinned or visible.
+    if (explainEngineOwner?.tab === activeTab) {
+      for (const engine of engines ?? []) {
+        if (explainEngineOwner.engines.includes(engine.id)) byId.set(engine.id, engine);
+      }
+    }
     return [...byId.values()];
-  }, [engines, kibitzerEngines, kibitzersNeeded, visibleEngineIds]);
+  }, [engines, kibitzerEngines, kibitzersNeeded, visibleEngineIds, explainEngineOwner, activeTab]);
+
+  const kibitzerIds = useMemo(
+    () => new Set(kibitzersNeeded ? kibitzerEngines.map((engine) => engine.id) : []),
+    [kibitzersNeeded, kibitzerEngines],
+  );
 
   return analysisEngines.map((e) => (
       <EngineListener
         key={e.id}
         engine={e}
+        isKibitzer={kibitzerIds.has(e.id)}
         firstEngineWithLines={firstEngineWithLines}
         isGameOver={isGameOver}
         finalFen={finalFen || ""}
@@ -129,6 +143,7 @@ function EvalListener() {
 
 function EngineListener({
   engine,
+  isKibitzer,
   firstEngineWithLines,
   isGameOver,
   isCheck,
@@ -142,6 +157,7 @@ function EngineListener({
   variant,
 }: {
   engine: Engine;
+  isKibitzer: boolean;
   firstEngineWithLines: string | null;
   isGameOver: boolean;
   isCheck: boolean;
@@ -158,6 +174,8 @@ function EngineListener({
   const setScore = useStore(store, (s) => s.setScore);
   const activeTab = useAtomValue(activeTabAtom);
   const explainEngineOwner = useAtomValue(explainEngineOwnerAtom);
+  const isExplainOwned =
+    explainEngineOwner?.tab === activeTab && explainEngineOwner.engines.includes(engine.id);
   const variantRules = rulesFromVariant(variant);
 
   const [, setProgress] = useAtom(engineProgressFamily({ engine: engine.id, tab: activeTab! }));
@@ -177,6 +195,7 @@ function EngineListener({
   const enabled = settings.enabled;
   const playingIds = useAtomValue(playingEngineIdsAtom);
   const isPlayingEngine = playingIds.has(engine.id);
+  const isActive = enabled || isPlayingEngine || isExplainOwned || isKibitzer;
 
   useEffect(() => {
     if (!kibitzerProcess || engine.type !== "local" || !activeTab) return;
@@ -186,8 +205,24 @@ function EngineListener({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [kibitzerProcess, engine.id, engine.type, activeTab]);
 
+  // A loaded engine used as a kibitzer is started for the coach even when it is
+  // paused in the analysis panel; stop it again when that use ends or unmounts.
+  const stopKibitzerOnUnmount = useRef(false);
   useEffect(() => {
-    if (!enabled && !isPlayingEngine) return;
+    stopKibitzerOnUnmount.current =
+      isKibitzer && !kibitzerProcess && !enabled && !isPlayingEngine && !isExplainOwned;
+  }, [isKibitzer, kibitzerProcess, enabled, isPlayingEngine, isExplainOwned]);
+  useEffect(() => {
+    if (engine.type !== "local" || !activeTab) return;
+    return () => {
+      if (stopKibitzerOnUnmount.current) {
+        void stopEngine(engine as LocalEngine, activeTab);
+      }
+    };
+  }, [engine.id, engine.type, activeTab]);
+
+  useEffect(() => {
+    if (!isActive) return;
     if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return;
     const unlisten = events.bestMovesPayload.listen(({ payload }) => {
       const ev = payload.bestLines;
@@ -196,7 +231,7 @@ function EngineListener({
         payload.tab === activeTab &&
         payload.fen === searchingFen &&
         equal(payload.moves, searchingMoves) &&
-        (enabled || isPlayingEngine) &&
+        (enabled || isPlayingEngine || isExplainOwned || isKibitzer) &&
         !isGameOver
       ) {
         startTransition(() => {
@@ -228,6 +263,8 @@ function EngineListener({
     setScore,
     enabled,
     isPlayingEngine,
+    isExplainOwned,
+    isKibitzer,
     isGameOver,
     isCheck,
     searchingFen,
@@ -260,13 +297,13 @@ function EngineListener({
       // The Explain Moves panel owns this process while open: it restarts the
       // search with its own MultiPV settings and restores them on close, so two
       // drivers would keep cancelling each other.
-      if (explainEngineOwner?.engine === engine.id && explainEngineOwner.tab === activeTab) {
+      if (isExplainOwned) {
         return;
       }
       // The playing engine is driven by the game loop, but analysis still asks for
       // the process: get_best_moves refuses during the engine's own search and takes
       // it over while the game is merely pondering on the opponent's turn.
-      if (enabled || isPlayingEngine) {
+      if (enabled || isPlayingEngine || isKibitzer) {
         if (isAntichess && !engineSupportsVariant(engine, variant)) {
           if (engine.type === "local") {
             stopEngine(engine, activeTab!);
@@ -313,6 +350,7 @@ function EngineListener({
     [
       enabled,
       isPlayingEngine,
+      isKibitzer,
       JSON.stringify(settings.settings),
       settings.go,
       searchingFen,
@@ -324,7 +362,7 @@ function EngineListener({
       getBestMoves,
       setEngineVariation,
       engine,
-      explainEngineOwner,
+      isExplainOwned,
     ],
   );
   return null;

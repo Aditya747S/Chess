@@ -8,7 +8,6 @@ import { useTranslation } from "react-i18next";
 import { Mosaic, MosaicWindow, type MosaicBranch, type MosaicNode } from "react-mosaic-component";
 import { useStore as useZustandStore } from "zustand";
 import { match } from "ts-pattern";
-import { commands } from "@/bindings";
 import {
   activeTabAtom,
   isCompactLayoutAtom,
@@ -35,9 +34,8 @@ import {
   clockStyleAtom,
   workbenchActiveEngineAtom,
 } from "@/state/workbench";
-import { createTab, genID, isPersistentGameOrigin, type Tab } from "@/utils/tabs";
+import { createTab, genID, isPersistentGameOrigin, releaseTab, type Tab } from "@/utils/tabs";
 import type { TreeState } from "@/utils/treeReducer";
-import { unwrap } from "@/utils/unwrap";
 import BoardAnalysis from "../boards/BoardAnalysis";
 import BoardGame from "../boards/BoardGame";
 import ShowMaterial from "../common/ShowMaterial";
@@ -331,7 +329,7 @@ export default function BoardsPage() {
   }, [tabs, setActiveTab, setTabs, t]);
 
   const closeTab = useCallback(
-    async (value: string | null, forced?: boolean) => {
+    (value: string | null, forced?: boolean) => {
       if (pendingClose && !forced) return;
       if (value !== null) {
         const tabs = atomStore.get(tabsAtom);
@@ -357,8 +355,7 @@ export default function BoardsPage() {
           }
         }
         startTransition(() => setTabs((prev) => prev.filter((tab) => tab.value !== value)));
-        unwrap(await commands.killEngines(value));
-        await commands.abortGame(`${value}-game`);
+        releaseTab(value);
       }
     },
     [atomStore, pendingClose, setTabs, setActiveTab],

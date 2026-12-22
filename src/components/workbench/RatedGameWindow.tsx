@@ -133,7 +133,7 @@ export function RatedGameWindow({
   const [boardSize, setBoardSize] = useState<number>(520);
 
   const selectedEngine = useMemo(
-    () => localEngines.find((e) => e.path === opponentId) ?? null,
+    () => localEngines.find((e) => e.id === opponentId) ?? null,
     [localEngines, opponentId],
   );
   const vsEngine = selectedEngine !== null;
@@ -296,7 +296,7 @@ export function RatedGameWindow({
       setPaused(false);
       setResult(null);
 
-      const engine = localEngines.find((e) => e.path === nextOpponentId) ?? null;
+      const engine = localEngines.find((e) => e.id === nextOpponentId) ?? null;
       if (engine) {
         setStatusMsg(t("RatedGame.Status.StartingVsEngine", { engine: engine.name }));
         void startEngineRatedGame(engine, preset, side, nextVariant, startFen);
@@ -568,12 +568,12 @@ export function RatedGameWindow({
   const opponentData = [
     { value: "human", label: t("RatedGame.HumanLocal") },
     ...localEngines.map((e) => ({
-      value: e.path,
+      value: e.id,
       label: t("RatedGame.OpponentEngine", { engine: e.name }),
     })),
   ];
 
-  const draftEngine = localEngines.find((e) => e.path === draftOpponentId) ?? null;
+  const draftEngine = localEngines.find((e) => e.id === draftOpponentId) ?? null;
 
   const confirmSetup = () => {
     if (draftEngine && !engineSupportsVariant(draftEngine, draftVariantKey)) {

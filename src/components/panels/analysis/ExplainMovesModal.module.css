@@ -286,6 +286,46 @@
   min-height: 0;
 }
 
+.engineSection {
+  display: flex;
+  flex-direction: column;
+}
+
+.engineHeader {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 14px;
+  background: var(--ui-surface-subtle);
+  border-bottom: 1px solid var(--ui-border-subtle);
+}
+
+.engineName {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--ui-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.engineStatus {
+  font-size: 11px;
+  color: var(--ui-ink-muted);
+  white-space: nowrap;
+}
+
+.engineWaiting {
+  padding: 12px 14px;
+  color: var(--ui-ink-muted);
+  font-size: 12px;
+  border-bottom: 1px solid var(--ui-border-subtle);
+}
+
 .group {
   display: flex;
   flex-direction: column;

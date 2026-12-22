@@ -13,6 +13,7 @@ import {
   Switch,
   Text,
 } from "@mantine/core";
+import { DateInput } from "@mantine/dates";
 import { notifications } from "@mantine/notifications";
 import {
   IconAlertTriangle,
@@ -21,6 +22,7 @@ import {
   IconPlayerPlay,
   IconPlayerStop,
 } from "@tabler/icons-react";
+import dayjs from "dayjs";
 import { useAtom, useAtomValue } from "jotai";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -34,6 +36,7 @@ import {
   type DatasetBucket,
   type DatasetFilters,
   type DatasetGoMode,
+  type DatasetStreamOptions,
   datasetBucketKey,
   datasetBucketsIncludeVariants,
   detectSystemResources,
@@ -150,6 +153,19 @@ export function DatasetAnalysisModal() {
   const [annotateVariations, setAnnotateVariations] = useState<boolean>(true);
   const [variantScope, setVariantScope] = useState<DatasetFilters["variants"]>("all");
   const [speedFilters, setSpeedFilters] = useState<GameSpeed[]>([]);
+  const [gameScope, setGameScope] = useState<"all" | "lastN" | "dateRange">("all");
+  const [lastNGames, setLastNGames] = useState<number>(100);
+  const [startDate, setStartDate] = useState<string | undefined>();
+  const [endDate, setEndDate] = useState<string | undefined>();
+  const streamOptions = useMemo<DatasetStreamOptions>(
+    () =>
+      gameScope === "lastN"
+        ? { lastN: Math.max(1, Math.floor(lastNGames || 1)) }
+        : gameScope === "dateRange"
+          ? { startDate, endDate }
+          : {},
+    [gameScope, lastNGames, startDate, endDate],
+  );
   const filters = useMemo<DatasetFilters>(
     () => ({ variants: variantScope, speeds: speedFilters }),
     [variantScope, speedFilters],
@@ -226,14 +242,14 @@ export function DatasetAnalysisModal() {
     setScanning(true);
     setScanProgress(0);
     const dbMeta = databases.find((d) => d.value === selectedDb);
-    const expectedTotal = dbMeta?.gameCount ?? 0;
+    const expectedTotal = streamOptions.lastN ?? dbMeta?.gameCount ?? 0;
 
     (async () => {
       try {
         let seen = 0;
         let lastPct = -1;
         const buckets = new Map<string, DatasetBucket>();
-        const games = streamDatasetGames(selectedDb);
+        const games = streamDatasetGames(selectedDb, undefined, streamOptions);
         while (true) {
           const next = await games.next();
           if (cancelled) {
@@ -272,7 +288,7 @@ export function DatasetAnalysisModal() {
     return () => {
       cancelled = true;
     };
-  }, [opened, selectedDb, databases]);
+  }, [opened, selectedDb, databases, streamOptions]);
 
   const goMode: DatasetGoMode = useMemo(
     () =>
@@ -383,6 +399,12 @@ export function DatasetAnalysisModal() {
   useEffect(() => {
     return () => {
       if (timerRef.current) window.clearInterval(timerRef.current);
+      // The modal cannot be closed mid-run, but an app teardown must not leave
+      // engines searching: cancel every job the batch still owns.
+      cancelRef.current = true;
+      for (const id of activeJobIdsRef.current) {
+        commands.cancelAnalysis(id).catch(() => {});
+      }
     };
   }, []);
 
@@ -450,11 +472,23 @@ export function DatasetAnalysisModal() {
       return next;
     };
 
-    const games = streamDatasetGames(scanned.file, (game) => matchesDatasetFilters(game, filters));
+    const games = streamDatasetGames(
+      scanned.file,
+      (game) => matchesDatasetFilters(game, filters),
+      streamOptions,
+    );
 
     const runWorker = async (workerId: number) => {
       while (!cancelRef.current) {
-        const next = await games.next();
+        let next: IteratorResult<NormalizedGame>;
+        try {
+          next = await games.next();
+        } catch {
+          // A failed page read ends the batch cleanly instead of rejecting
+          // Promise.all while the other workers still have engines running.
+          failed += 1;
+          break;
+        }
         if (next.done || cancelRef.current) break;
         const game = next.value;
 
@@ -536,7 +570,8 @@ export function DatasetAnalysisModal() {
     };
 
     try {
-      await Promise.all(Array.from({ length: workerCount }, (_, i) => runWorker(i + 1)));
+      // allSettled: one worker failing must not abandon the others mid-search.
+      await Promise.allSettled(Array.from({ length: workerCount }, (_, i) => runWorker(i + 1)));
     } finally {
       if (timerRef.current) {
         window.clearInterval(timerRef.current);
@@ -731,6 +766,65 @@ export function DatasetAnalysisModal() {
             </span>
           }
         >
+          <SegmentedControl
+            fullWidth
+            size="xs"
+            value={gameScope}
+            onChange={(value) =>
+              setGameScope((value as "all" | "lastN" | "dateRange" | null) ?? "all")
+            }
+            disabled={running}
+            data={[
+              { value: "all", label: t("DatasetAnalysis.AllGames") },
+              { value: "lastN", label: t("DatasetAnalysis.LastNGames") },
+              { value: "dateRange", label: t("DatasetAnalysis.DateRange") },
+            ]}
+          />
+          {gameScope === "lastN" && (
+            <NumberInput
+              label={t("DatasetAnalysis.LastNGamesCount")}
+              value={lastNGames}
+              onChange={(v) => setLastNGames(Math.max(1, Number(v) || 1))}
+              min={1}
+              max={Math.max(1, databases.find((d) => d.value === selectedDb)?.gameCount ?? 1000000)}
+              w={160}
+              size="xs"
+              radius="xs"
+              disabled={running}
+            />
+          )}
+          {gameScope === "dateRange" && (
+            <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
+              <DateInput
+                label={t("Common.From")}
+                placeholder="YYYY-MM-DD"
+                clearable
+                valueFormat="YYYY-MM-DD"
+                maxDate={endDate ? dayjs(endDate, "YYYY.MM.DD").toDate() : undefined}
+                value={startDate ? dayjs(startDate, "YYYY.MM.DD").toDate() : null}
+                onChange={(value) =>
+                  setStartDate(value ? dayjs(value).format("YYYY.MM.DD") : undefined)
+                }
+                size="xs"
+                radius="xs"
+                disabled={running}
+              />
+              <DateInput
+                label={t("Common.To")}
+                placeholder="YYYY-MM-DD"
+                clearable
+                valueFormat="YYYY-MM-DD"
+                minDate={startDate ? dayjs(startDate, "YYYY.MM.DD").toDate() : undefined}
+                value={endDate ? dayjs(endDate, "YYYY.MM.DD").toDate() : null}
+                onChange={(value) =>
+                  setEndDate(value ? dayjs(value).format("YYYY.MM.DD") : undefined)
+                }
+                size="xs"
+                radius="xs"
+                disabled={running}
+              />
+            </SimpleGrid>
+          )}
           <SegmentedControl
             fullWidth
             size="xs"

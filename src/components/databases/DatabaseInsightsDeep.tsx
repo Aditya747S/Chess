@@ -1,6 +1,11 @@
-import { Badge, Group, Progress, SimpleGrid, Stack, Table, Text } from "@mantine/core";
+import { Badge, Group, Progress, ScrollArea, SimpleGrid, Stack, Table, Text } from "@mantine/core";
 import { useTranslation } from "react-i18next";
-import type { InsightArchetype, PlayerInsights, SkillKey } from "@/utils/databaseInsights";
+import type {
+  ActivityMonth,
+  InsightArchetype,
+  PlayerInsights,
+  SkillKey,
+} from "@/utils/databaseInsights";
 import classes from "./DatabaseInsightsPanel.module.css";
 
 const PHASES = ["opening", "middlegame", "endgame"] as const;
@@ -44,6 +49,68 @@ export const ARCHETYPE_KEYS: Record<InsightArchetype, string> = {
 const pct = (value: number | null) => (value === null ? "–" : `${value.toFixed(1)}%`);
 const num = (value: number | null) => (value === null ? "–" : value.toFixed(1));
 const count = (value: number | null) => (value === null ? "–" : `${value}%`);
+
+const MONTHS = Array.from({ length: 12 }, (_, index) => index + 1);
+
+/**
+ * One column per year, twelve month squares stacked in each. Scrolls
+ * horizontally so long histories stay readable.
+ */
+function ActivityHeatmap({ activity, max }: { activity: ActivityMonth[]; max: number }) {
+  const { t } = useTranslation();
+  const byYear = new Map<number, number[]>();
+  for (const entry of activity) {
+    const [year, month] = entry.month.split(".").map(Number);
+    if (!year || !month) continue;
+    const months = byYear.get(year) ?? Array.from({ length: 12 }, () => 0);
+    months[month - 1] = entry.games;
+    byYear.set(year, months);
+  }
+  const years = [...byYear.keys()].sort((a, b) => a - b);
+  if (years.length === 0) return null;
+  const first = years[0];
+  const last = years[years.length - 1];
+  const range = Array.from({ length: last - first + 1 }, (_, index) => first + index);
+
+  return (
+    <div className={classes.activityWrap}>
+      <div className={classes.activityAxis} aria-hidden="true">
+        {MONTHS.map((month) => (
+          <span key={month}>{month}</span>
+        ))}
+        <span />
+      </div>
+      <ScrollArea type="always" scrollbars="x" offsetScrollbars className={classes.activityScroll}>
+        <div className={classes.activityHeat}>
+          {range.map((year) => (
+            <div key={year} className={classes.activityYear}>
+              <div className={classes.activityMonths}>
+                {MONTHS.map((month) => {
+                  const games = byYear.get(year)?.[month - 1] ?? 0;
+                  return (
+                    <div
+                      key={month}
+                      className={classes.activityCell}
+                      data-empty={games === 0 || undefined}
+                      style={{ opacity: games === 0 ? 0.18 : 0.3 + (games / max) * 0.7 }}
+                      title={`${year}.${String(month).padStart(2, "0")} · ${t(
+                        "Insights.GamesShort",
+                        { count: games },
+                      )}`}
+                    />
+                  );
+                })}
+              </div>
+              <Text size="xs" ff="monospace" c="dimmed">
+                {year}
+              </Text>
+            </div>
+          ))}
+        </div>
+      </ScrollArea>
+    </div>
+  );
+}
 
 /** Sections that need more than the headline metrics: pieces per phase, bands, endgames, form. */
 export function DatabaseInsightsDeep({ insights }: { insights: PlayerInsights }) {
@@ -464,21 +531,7 @@ export function DatabaseInsightsDeep({ insights }: { insights: PlayerInsights })
             <span className={classes.sectionTitle}>{t("Insights.Deep.Activity")}</span>
             <span className={classes.meta}>{t("Insights.Deep.ActivityMeta")}</span>
           </div>
-          <Stack gap={6}>
-            {activity.map((entry) => (
-              <div key={entry.month} className={classes.phaseRow}>
-                <div className={classes.phaseHeader}>
-                  <Text size="xs" ff="monospace">
-                    {entry.month}
-                  </Text>
-                  <Text size="xs" c="dimmed">
-                    {t("Insights.GamesShort", { count: entry.games })}
-                  </Text>
-                </div>
-                <Progress value={(entry.games / maxActivity) * 100} size={6} radius="xl" />
-              </div>
-            ))}
-          </Stack>
+          <ActivityHeatmap activity={activity} max={maxActivity} />
         </div>
       )}
     </Stack>

@@ -10,6 +10,7 @@ mod engine;
 mod error;
 mod game;
 mod insights;
+mod insights_dataset;
 mod simulation;
 mod vision;
 
@@ -207,6 +208,7 @@ fn main() {
             get_sound_server_port,
             run_simulation,
             insights::parse_insight_games,
+            insights_dataset::compute_insights,
             cancel_simulation,
             updater::update_channel
         ))

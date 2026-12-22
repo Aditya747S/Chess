@@ -26,6 +26,7 @@ import { DEFAULT_TIME_CONTROL, type OpponentSettings } from "@/components/boards
 import { type Position, positionSchema } from "@/components/files/opening";
 import type { LocalOptions } from "@/components/panels/database/DatabasePanel";
 import { positionFromFen, swapMove } from "@/utils/chessops";
+import type { CustomPieceSet } from "@/utils/customPieceSets";
 import type { DefaultEngineMatrix } from "@/utils/defaultEngines";
 import type { SuccessDatabaseInfo } from "@/utils/db";
 import { type Engine, type EngineSettings, engineSchema } from "@/utils/engines";
@@ -309,6 +310,12 @@ export const soundVolumeAtom = atomWithStorage<number>("sound-volume", 0.8, unde
 export const pieceSetAtom = atomWithStorage<string>(
   "piece-set-v3",
   "merida",
+  undefined,
+  INIT_STORAGE_OPTS,
+);
+export const customPieceSetsAtom = atomWithStorage<CustomPieceSet[]>(
+  "custom-piece-sets",
+  [],
   undefined,
   INIT_STORAGE_OPTS,
 );

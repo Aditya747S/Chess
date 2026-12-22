@@ -1,3 +1,5 @@
+import { isCustomPieceSetId } from "./customPieceSets";
+
 export const BOARD_IMAGES_2D = [
   "aero-blue.svg",
   "blue.png",
@@ -110,6 +112,8 @@ export function normalizeBoardImage(board: string | null | undefined, is3d: bool
 }
 
 export function normalizePieceSet(pieceSet: string | null | undefined, is3d: boolean): string {
+  // Custom designs are 2D image sets; 3D mode falls back to a bundled set.
+  if (!is3d && isCustomPieceSetId(pieceSet)) return pieceSet as string;
   const pieceSets = is3d ? PIECE_SETS_3D : PIECE_SETS_2D;
   if (pieceSet && pieceSets.some((p) => p.value === pieceSet)) return pieceSet;
   return is3d ? "Staunton" : "merida";

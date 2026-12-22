@@ -116,10 +116,10 @@ export const gameCommandAtom = atom<{
 } | null>(null);
 
 /**
- * Engine process currently driven by the Explain Moves panel. Analysis leaves
- * that process alone so the two don't keep restarting each other's search.
+ * Engine processes currently driven by the Explain Moves panel. Analysis leaves
+ * those processes alone so the two don't keep restarting each other's search.
  */
-export const explainEngineOwnerAtom = atom<{ tab: string; engine: string } | null>(null);
+export const explainEngineOwnerAtom = atom<{ tab: string; engines: string[] } | null>(null);
 
 /** Active Opening Training ("Learn moves") session */
 export const openingTrainingSessionAtom = atom<{

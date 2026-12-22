@@ -13,6 +13,7 @@ import { assistedCalcOpenAtom, competitionModeAtom, engineTournamentRunAtom, kib
 import type { Tab } from "@/utils/tabs";
 import type { LocalEngine } from "@/utils/engines";
 import {
+  asKibitzerInstance,
   findCompatibleKibitzers,
   findDefaultKibitzer,
   findKibitzerEngines,
@@ -72,6 +73,12 @@ describe("findDefaultKibitzer", () => {
   test("falls back to the variant's default engine when none is loaded", () => {
     const [kibitzer] = findKibitzerEngines([engine("sf")], new Set(), "Standard", matrix);
     expect(kibitzer.id).toBe("sf::kibitzer");
+    expect(kibitzer.loaded).toBe(true);
+  });
+
+  test("synthetic kibitzers are treated as loaded so board arrows include them", () => {
+    const synthetic = asKibitzerInstance(engine("sf"));
+    expect(synthetic.loaded).toBe(true);
   });
 });
 

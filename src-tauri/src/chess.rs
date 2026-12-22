@@ -16,8 +16,7 @@ use log::{info, warn};
 use nonzero_ext::*;
 use serde::{Deserialize, Serialize};
 use shakmaty::{
-    fen::Fen, uci::UciMove, variant::Variant, ByColor, CastlingMode, Chess, Color,
-    Position, Role,
+    fen::Fen, uci::UciMove, variant::Variant, ByColor, CastlingMode, Chess, Color, Position, Role,
 };
 use specta::Type;
 use tauri_specta::Event;
@@ -57,6 +56,14 @@ pub struct EngineProcess {
     game_owner: Option<String>,
     /// True while the game's ownership is only a speculative ponder search.
     pondering: bool,
+    /// Number of bestmoves still expected from searches stopped by `stop`.
+    pending_stop_acks: u32,
+    /// Game whose move search analysis preempted; analysis runs a bounded search
+    /// with that game's go mode so the game still receives its move.
+    deferred_game: Option<(String, GoMode)>,
+    /// MultiPV most recently requested by analysis, so a game search keeps
+    /// producing full lines while Explain Moves is open.
+    analysis_multipv: u16,
     best_move_tx: watch::Sender<Option<EngineBestMove>>,
     last_score_cp: Option<i32>,
 }
@@ -67,6 +74,8 @@ pub struct EngineBestMove {
     pub score_cp: Option<i32>,
     /// The engine's expected reply, used to ponder on the opponent's turn.
     pub ponder: Option<String>,
+    /// True when this bestmove only acknowledges a stop, not a completed search.
+    pub stopped: bool,
 }
 
 impl EngineProcess {
@@ -91,6 +100,9 @@ impl EngineProcess {
                 start: Instant::now(),
                 game_owner: None,
                 pondering: false,
+                pending_stop_acks: 0,
+                deferred_game: None,
+                analysis_multipv: 1,
                 best_move_tx,
                 last_score_cp: None,
             },
@@ -186,6 +198,13 @@ impl EngineProcess {
     }
 
     pub(crate) async fn stop(&mut self) -> Result<(), Error> {
+        // Verified against Stockfish: the stopped search always prints its
+        // bestmove before the next `go` starts producing lines, even when
+        // position/setoption are sent immediately after `stop`.
+        if self.running {
+            self.pending_stop_acks = self.pending_stop_acks.saturating_add(1);
+        }
+        self.deferred_game = None;
         self.base.stop().await?;
         self.running = false;
         self.pondering = false;
@@ -206,21 +225,35 @@ impl EngineProcess {
         self.base.get_logs()
     }
 
-    /// Claim the process for a game and stop whatever analysis was running.
-    /// Returns a receiver for the engine's acknowledgement and whether a search was active.
-    pub(crate) async fn game_begin(
+    /// Claim the process for a game search and start it immediately. Stopping a
+    /// previous search is tracked by pending stop acknowledgements, so there is
+    /// no gap in which analysis could claim the process first.
+    pub(crate) async fn game_begin_search(
         &mut self,
         game_id: &str,
-    ) -> Result<(watch::Receiver<Option<EngineBestMove>>, bool), Error> {
+        mut options: EngineOptions,
+        go_mode: &GoMode,
+    ) -> Result<watch::Receiver<Option<EngineBestMove>>, Error> {
         self.game_owner = Some(game_id.to_string());
-        let was_running = self.running;
+        self.pondering = false;
+        self.deferred_game = None;
+        let requested = requested_multipv(&options).max(1);
+        let multipv = requested.max(self.analysis_multipv).max(1);
+        if multipv != requested {
+            options
+                .extra_options
+                .retain(|o| !o.name.eq_ignore_ascii_case("MultiPV"));
+            options.extra_options.push(EngineOption {
+                name: "MultiPV".to_string(),
+                value: multipv.to_string(),
+            });
+        }
+        self.stop().await?;
+        self.set_options(options).await?;
         let rx = self.best_move_tx.subscribe();
         self.best_move_tx.send_replace(None);
-        if let Err(err) = self.stop().await {
-            self.game_owner = None;
-            return Err(err);
-        }
-        Ok((rx, was_running))
+        self.go(go_mode).await?;
+        Ok(rx)
     }
 
     /// Whether the game still owns this process (analysis did not take it over).
@@ -233,18 +266,6 @@ impl EngineProcess {
         self.running && self.game_owner.is_none()
     }
 
-    /// Start the game's search on the shared process.
-    pub(crate) async fn game_search(
-        &mut self,
-        options: EngineOptions,
-        go_mode: &GoMode,
-    ) -> Result<watch::Receiver<Option<EngineBestMove>>, Error> {
-        self.set_options(options).await?;
-        self.best_move_tx.send_replace(None);
-        self.go(go_mode).await?;
-        Ok(self.best_move_tx.subscribe())
-    }
-
     /// Start pondering the opponent's expected reply. The process stays owned by
     /// the game until the ponder is stopped or hits.
     pub(crate) async fn game_ponder(
@@ -254,10 +275,13 @@ impl EngineProcess {
         go_mode: &GoMode,
     ) -> Result<watch::Receiver<Option<EngineBestMove>>, Error> {
         self.game_owner = Some(game_id.to_string());
+        self.pondering = false;
         if self.running {
             self.stop().await?;
         }
+        self.deferred_game = None;
         self.set_options(options).await?;
+        let rx = self.best_move_tx.subscribe();
         self.best_move_tx.send_replace(None);
         self.go_mode = go_mode.clone();
         self.last_score_cp = None;
@@ -265,7 +289,7 @@ impl EngineProcess {
         self.running = true;
         self.pondering = true;
         self.start = Instant::now();
-        Ok(self.best_move_tx.subscribe())
+        Ok(rx)
     }
 
     /// The opponent played the pondered move: keep searching and turn it into a real search.
@@ -276,6 +300,13 @@ impl EngineProcess {
 
     /// Release the process back to analysis. Only the game that owns it may do this.
     pub(crate) async fn game_finish(&mut self, game_id: &str) {
+        if self
+            .deferred_game
+            .as_ref()
+            .is_some_and(|(id, _)| id == game_id)
+        {
+            self.deferred_game = None;
+        }
         if self.game_owner.as_deref() != Some(game_id) {
             return;
         }
@@ -340,6 +371,15 @@ fn score_to_cp(score: &Score) -> Option<i32> {
             0
         }),
     }
+}
+
+fn requested_multipv(options: &EngineOptions) -> u16 {
+    options
+        .extra_options
+        .iter()
+        .find(|o| o.name.eq_ignore_ascii_case("MultiPV"))
+        .and_then(|o| o.value.parse().ok())
+        .unwrap_or(1)
 }
 
 fn parse_uci_attrs(
@@ -411,22 +451,37 @@ pub struct EngineOptions {
 #[tauri::command]
 #[specta::specta]
 pub async fn kill_engines(tab: String, state: tauri::State<'_, AppState>) -> Result<(), Error> {
+    // Engine keys are the tab id itself, or "<tab>-<suffix>" for tab-owned games.
+    let tab_prefix = format!("{tab}-");
     let keys: Vec<_> = state
         .engine_processes
         .iter()
-        .map(|x| x.key().clone())
+        .filter(|entry| {
+            let owner = entry.key().0.as_str();
+            owner == tab || owner.starts_with(&tab_prefix)
+        })
+        .map(|entry| entry.key().clone())
         .collect();
-    for key in keys.clone() {
-        if key.0.starts_with(&tab) {
-            {
-                let process = state.engine_processes.get(&key).unwrap();
-                let mut process = process.lock().await;
-                process.kill().await?;
-            }
-            state.engine_processes.remove(&key);
+    let mut first_error = None;
+    for key in keys {
+        // Take the process out first so the tab's engines are always released,
+        // even when one of them fails to quit cleanly.
+        let Some(process) = state
+            .engine_processes
+            .remove(&key)
+            .map(|(_, process)| process)
+        else {
+            continue;
+        };
+        let mut process = process.lock().await;
+        if let Err(error) = process.kill().await {
+            first_error.get_or_insert(error);
         }
     }
-    Ok(())
+    match first_error {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
 }
 
 #[tauri::command]
@@ -437,11 +492,15 @@ pub async fn kill_engine(
     state: tauri::State<'_, AppState>,
 ) -> Result<(), Error> {
     let key = (tab, engine);
-    if let Some(process) = state.engine_processes.get(&key) {
-        let mut process = process.lock().await;
-        process.kill().await?;
-    }
-    Ok(())
+    let Some(process) = state
+        .engine_processes
+        .remove(&key)
+        .map(|(_, process)| process)
+    else {
+        return Ok(());
+    };
+    let mut process = process.lock().await;
+    process.kill().await
 }
 #[tauri::command]
 #[specta::specta]
@@ -527,6 +586,10 @@ fn spawn_engine_reader(
             let mut proc = process.lock().await;
             match parse_uci_line(&line) {
                 UciMessage::Info(attrs) => {
+                    if proc.pending_stop_acks > 0 {
+                        proc.base.log_engine(&line);
+                        continue;
+                    }
                     let fen = match proc.options.fen.parse() {
                         Ok(fen) => fen,
                         Err(_) => {
@@ -572,17 +635,14 @@ fn spawn_engine_reader(
                                                 // No exact budget is known; estimate the
                                                 // usual clock/30 + increment so the bar moves
                                                 // instead of sitting at 99.99%.
-                                                let (clock, inc) = if proc.search_turn
-                                                    == Color::White
-                                                {
-                                                    (pt.white, pt.winc)
-                                                } else {
-                                                    (pt.black, pt.binc)
-                                                };
-                                                let budget =
-                                                    ((clock / 30) + inc).max(200) as f64;
-                                                ((proc.start.elapsed().as_millis() as f64
-                                                    / budget)
+                                                let (clock, inc) =
+                                                    if proc.search_turn == Color::White {
+                                                        (pt.white, pt.winc)
+                                                    } else {
+                                                        (pt.black, pt.binc)
+                                                    };
+                                                let budget = ((clock / 30) + inc).max(200) as f64;
+                                                ((proc.start.elapsed().as_millis() as f64 / budget)
                                                     * 100.0)
                                                     .min(99.0)
                                             }
@@ -595,8 +655,7 @@ fn spawn_engine_reader(
                                             .and_then(|m| score_to_cp(&m.score));
                                         // Move the completed set instead of cloning it on
                                         // every info burst; best_moves is cleared below.
-                                        proc.last_best_moves =
-                                            std::mem::take(&mut proc.best_moves);
+                                        proc.last_best_moves = std::mem::take(&mut proc.best_moves);
                                         proc.last_progress = progress as f32;
                                         if lim.check().is_ok() {
                                             let payload = BestMovesPayload {
@@ -624,7 +683,20 @@ fn spawn_engine_reader(
                         },
                     }
                 }
-                UciMessage::BestMove { best_move, ponder, .. } => {
+                UciMessage::BestMove {
+                    best_move, ponder, ..
+                } => {
+                    if proc.pending_stop_acks > 0 {
+                        proc.pending_stop_acks -= 1;
+                        proc.best_move_tx.send_replace(Some(EngineBestMove {
+                            uci: engine_move_to_uci(best_move),
+                            score_cp: proc.last_score_cp,
+                            ponder: ponder.map(engine_move_to_uci),
+                            stopped: true,
+                        }));
+                        proc.base.log_engine(&line);
+                        continue;
+                    }
                     let payload = BestMovesPayload {
                         best_lines: proc.last_best_moves.clone(),
                         engine: id.clone(),
@@ -636,12 +708,14 @@ fn spawn_engine_reader(
                     if let Err(err) = payload.emit(&app) {
                         warn!("Failed to emit engine best move: {:?}", err);
                     }
+                    proc.deferred_game = None;
                     proc.last_progress = 100.0;
                     proc.running = false;
                     proc.best_move_tx.send_replace(Some(EngineBestMove {
                         uci: engine_move_to_uci(best_move),
                         score_cp: proc.last_score_cp,
                         ponder: ponder.map(engine_move_to_uci),
+                        stopped: false,
                     }));
                 }
                 _ => {}
@@ -652,10 +726,13 @@ fn spawn_engine_reader(
         {
             let mut proc = process.lock().await;
             proc.running = false;
+            proc.pending_stop_acks = 0;
+            proc.deferred_game = None;
             proc.best_move_tx.send_replace(Some(EngineBestMove {
                 uci: String::new(),
                 score_cp: None,
                 ponder: None,
+                stopped: false,
             }));
         }
 
@@ -770,38 +847,74 @@ pub async fn get_best_moves(
     }
 
     let process = ensure_engine_process(&state.engine_processes, &app, &tab, &id, &engine).await?;
+    let requested = requested_multipv(&options).max(1);
+    let target = parse_game_position_and_apply_moves(&options.fen, &options.moves, variant)?;
+    let target_multipv = requested.min(target.legal_moves_len().max(1) as u16);
 
-    {
-        let mut process = process.lock().await;
-        if process.game_owner.is_some() {
-            if !process.pondering {
+    let mut process = process.lock().await;
+    process.analysis_multipv = requested;
+
+    if process.game_owner.is_some() {
+        if process.pondering {
+            // Never take the ponder away for an analysis of another variant:
+            // the game would be left waiting for a bestmove that never comes.
+            if variant_from_options(&process.options.extra_options) != target.variant() {
                 return Ok(None);
             }
             // A game only ponders on the opponent's turn, so the visible analysis
             // wins: stop the speculative search and release the game's ownership.
-            // The game loop drops the ponder result when it no longer owns the process.
             process.stop().await?;
             process.game_owner = None;
-        }
-        if options == process.options && go_mode == process.go_mode && process.running {
-            return Ok(Some((
-                process.last_progress,
-                process.last_best_moves.clone(),
-            )));
-        }
-        process.stop().await?;
-    }
-    // give time for engine to stop and process previous lines
-    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    {
-        let mut process = process.lock().await;
-        // A game may have claimed the process while we waited.
-        if process.game_owner.is_some() {
+        } else if process.running {
+            let current_same = parse_game_position_and_apply_moves(
+                &process.options.fen,
+                &process.options.moves,
+                variant_from_options(&process.options.extra_options),
+            )
+            .map(|p| p.variant() == target.variant() && p.position_key() == target.position_key())
+            .unwrap_or(false);
+            if !current_same {
+                return Ok(None);
+            }
+            let same_key =
+                process.options.fen == options.fen && process.options.moves == options.moves;
+            if same_key && process.real_multipv >= target_multipv {
+                return Ok(Some((
+                    process.last_progress,
+                    process.last_best_moves.clone(),
+                )));
+            }
+            // Take over the game's search without freezing it: keep the game's
+            // go mode so the same search still delivers the game's move.
+            let (game_id, deferred_go) = match process.deferred_game.clone() {
+                Some((id, go)) => (id, go),
+                None => (
+                    process.game_owner.clone().unwrap_or_default(),
+                    process.go_mode.clone(),
+                ),
+            };
+            process.stop().await?;
+            process.deferred_game = Some((game_id, deferred_go.clone()));
+            process.set_options(options).await?;
+            process.go(&deferred_go).await?;
+            return Ok(None);
+        } else {
+            // The game's search just finished; let the game loop consume it.
             return Ok(None);
         }
-        process.set_options(options).await?;
-        process.go(&go_mode).await?;
     }
+
+    if options == process.options && go_mode == process.go_mode && process.running {
+        return Ok(Some((
+            process.last_progress,
+            process.last_best_moves.clone(),
+        )));
+    }
+    if process.running {
+        process.stop().await?;
+    }
+    process.set_options(options).await?;
+    process.go(&go_mode).await?;
     Ok(None)
 }
 
@@ -908,16 +1021,28 @@ fn deep_go_mode(options: &DeepAnalysisOptions, ply: u8, budget: usize) -> GoMode
             } else {
                 0
             };
-            GoMode::Time(per_position.saturating_add(root_extra).min(u64::from(u32::MAX)) as u32)
+            GoMode::Time(
+                per_position
+                    .saturating_add(root_extra)
+                    .min(u64::from(u32::MAX)) as u32,
+            )
         }
         "depth" => {
             let moves = options.depth_moves.max(1)
-                + if ply == 0 { options.root_extra_depth_moves } else { 0 };
+                + if ply == 0 {
+                    options.root_extra_depth_moves
+                } else {
+                    0
+                };
             GoMode::Depth(moves.saturating_mul(2))
         }
         _ => {
             let seconds = options.time_seconds.max(1)
-                + if ply == 0 { options.root_extra_time_seconds } else { 0 };
+                + if ply == 0 {
+                    options.root_extra_time_seconds
+                } else {
+                    0
+                };
             GoMode::Time(seconds.saturating_mul(1_000))
         }
     }
@@ -938,7 +1063,10 @@ async fn deep_search_position(
         name: "MultiPV".to_string(),
         value: multipv.max(1).to_string(),
     };
-    if let Some(option) = extra_options.iter_mut().find(|option| option.name == "MultiPV") {
+    if let Some(option) = extra_options
+        .iter_mut()
+        .find(|option| option.name == "MultiPV")
+    {
         *option = multipv_option;
     } else {
         extra_options.push(multipv_option);
@@ -1015,7 +1143,9 @@ pub async fn deep_analyze(
         return Err(Error::InvalidAnalysisOptions);
     }
     let cancel_flag = Arc::new(AtomicBool::new(false));
-    state.analysis_cancel_flags.insert(id.clone(), cancel_flag.clone());
+    state
+        .analysis_cancel_flags
+        .insert(id.clone(), cancel_flag.clone());
     let mut proc = match EngineProcess::new(PathBuf::from(engine)).await {
         Ok((proc, reader)) => (proc, reader),
         Err(error) => {
@@ -1025,7 +1155,11 @@ pub async fn deep_analyze(
     };
     let budget = deep_node_budget(&options);
     let max_nodes = 2_000usize;
-    let mut queue = VecDeque::from([PendingDeepNode { moves, path: Vec::new(), ply: 0 }]);
+    let mut queue = VecDeque::from([PendingDeepNode {
+        moves,
+        path: Vec::new(),
+        ply: 0,
+    }]);
     let mut result = Vec::new();
     let mut visited = 0usize;
     let mut truncated = false;
@@ -1075,9 +1209,12 @@ pub async fn deep_analyze(
                 continue;
             }
             for candidate in best.iter().take(multipv) {
-                let Some(uci) = candidate.uci_moves.first() else { continue };
+                let Some(uci) = candidate.uci_moves.first() else {
+                    continue;
+                };
                 if options.cut_bad_lines {
-                    if let (Some(best_score), Some(score)) = (best_score, best_score_cp(candidate)) {
+                    if let (Some(best_score), Some(score)) = (best_score, best_score_cp(candidate))
+                    {
                         let loss = match position.turn() {
                             Color::White => best_score - score,
                             Color::Black => score - best_score,
@@ -1106,14 +1243,18 @@ pub async fn deep_analyze(
             }
         }
         Ok(())
-    }.await;
+    }
+    .await;
 
     match analysis_result {
         Ok(()) => {
             let _ = proc.0.kill().await;
             update_progress(&state.progress_state, &app, id.clone(), 100.0, true)?;
             state.analysis_cancel_flags.remove(&id);
-            Ok(DeepAnalysisResult { nodes: result, truncated })
+            Ok(DeepAnalysisResult {
+                nodes: result,
+                truncated,
+            })
         }
         Err(error) => {
             let _ = proc.0.kill().await;
@@ -1140,6 +1281,24 @@ pub async fn cancel_analysis(id: String, state: tauri::State<'_, AppState>) -> R
         flag.store(true, Ordering::SeqCst);
     }
     Ok(())
+}
+
+/// Floor for one position in a batch analysis: slow machines and long fixed-depth
+/// searches are not cut off, while a hung engine still gets stopped.
+const MIN_POSITION_DEADLINE: Duration = Duration::from_secs(300);
+
+/// Five times the per-move budget leaves headroom for a hard position. Time
+/// searches state their budget; depth/node searches use the observed move time.
+fn position_deadline(go_mode: &GoMode, observed_move_time: Option<Duration>) -> Duration {
+    let budget = match go_mode {
+        GoMode::Time(ms) => Some(Duration::from_millis(u64::from(*ms))),
+        GoMode::Infinite => None,
+        _ => observed_move_time,
+    };
+    match budget {
+        Some(budget) => MIN_POSITION_DEADLINE.max(budget.saturating_mul(5)),
+        None => MIN_POSITION_DEADLINE,
+    }
 }
 
 #[tauri::command]
@@ -1210,6 +1369,9 @@ pub async fn analyze_game(
         }
 
         let mut novelty_found = false;
+        // Running estimate of how long one move takes here, for depth/node searches.
+        let mut observed_move_time: Option<Duration> = None;
+        let mut observed_moves: u32 = 0;
 
         for (i, (_, moves, _)) in fens.iter().enumerate() {
             if cancel_flag.load(Ordering::SeqCst) {
@@ -1248,15 +1410,18 @@ pub async fn analyze_game(
             proc.go(&go_mode).await?;
 
             // An engine that stops responding must not stall the whole batch.
-            let position_timeout = match &go_mode {
-                GoMode::Time(ms) => Duration::from_millis(u64::from(*ms) + 15_000),
-                GoMode::Infinite => Duration::from_secs(300),
-                _ => Duration::from_secs(180),
-            };
+            // A time search knows its budget; fixed depth/nodes are estimated
+            // from how long moves actually took on this machine.
+            let position_timeout = position_deadline(&go_mode, observed_move_time);
 
             let mut current_analysis = MoveAnalysis::default();
+            // One deadline for the whole position, not per line: an engine that
+            // keeps streaming info lines without a bestmove must not run forever.
+            let search_start = Instant::now();
+            let deadline = search_start + position_timeout;
             loop {
-                let line = match tokio::time::timeout(position_timeout, reader.next_line()).await {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                let line = match tokio::time::timeout(remaining, reader.next_line()).await {
                     Ok(Ok(Some(line))) => line,
                     Ok(Ok(None)) => return Err(Error::EngineDisconnected),
                     Ok(Err(error)) => return Err(error.into()),
@@ -1302,6 +1467,12 @@ pub async fn analyze_game(
                     _ => {}
                 }
             }
+            let elapsed = search_start.elapsed();
+            observed_move_time = Some(match (observed_move_time, observed_moves) {
+                (Some(previous), moves) if moves > 0 => (previous * moves + elapsed) / (moves + 1),
+                _ => elapsed,
+            });
+            observed_moves += 1;
             analysis.push(current_analysis);
         }
 

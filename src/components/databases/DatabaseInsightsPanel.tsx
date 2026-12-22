@@ -35,12 +35,11 @@ import {
 } from "recharts";
 import useSWR from "swr";
 import { useStore } from "zustand";
-import type { NormalizedGame, InsightPly } from "@/bindings";
+import type { NormalizedGame } from "@/bindings";
 import { commands } from "@/bindings";
 import {
   buildInsightChart,
   CLOCK_BUCKET_KEYS,
-  computePlayerInsights,
   detectAccountPlayer,
   formatInsightsDate,
   INSIGHT_AGGREGATION_KEYS,
@@ -56,8 +55,9 @@ import {
   listPlayersFromGames,
   parseInsightsDate,
   type OpeningPerformance,
-  type ParsedPly,
+  type OpeningColorStat,
   type PhaseAccuracy,
+  type PlayerInsights,
   TERMINATION_KEYS,
   TREND_LABEL_KEYS,
 } from "@/utils/databaseInsights";
@@ -78,19 +78,15 @@ const ALL_GAMES_PAGE_SIZE = 2_147_483_647;
 const DAY_MS = 86_400_000;
 const IS_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
-/** Rust rows carry the pre-computed maths; only the string unions need narrowing. */
-function toParsedPlies(rows: InsightPly[]): ParsedPly[] {
-  return rows.map((row) => ({
-    ...row,
-    color: row.color === "black" ? "black" : "white",
-    evalAfter: row.evalAfter
-      ? { type: row.evalAfter.type as "cp" | "mate", value: row.evalAfter.value }
-      : null,
-    quality: row.quality as ParsedPly["quality"],
-    phase: row.phase as ParsedPly["phase"],
-  }));
-}
+const ACCURACY_DIFF_KEYS: Record<string, string> = {
+  muchBetter: "Insights.Bucket.muchBetter",
+  better: "Insights.Bucket.better",
+  even: "Insights.Bucket.even",
+  worse: "Insights.Bucket.worse",
+  muchWorse: "Insights.Bucket.muchWorse",
+};
 
+/** Rust rows carry the pre-computed maths; only the string unions need narrowing. */
 type ScopeMode = "recent" | "all" | "range";
 
 const PIECE_ROLE_KEYS: Record<string, string> = {
@@ -122,6 +118,57 @@ function formatClock(totalSeconds: number): string {
   const minutes = Math.floor(totalSeconds / 60);
   const seconds = Math.round(totalSeconds % 60);
   return `${minutes}:${String(seconds).padStart(2, "0")}`;
+}
+
+function fmt(value: number | null | undefined, digits = 1, suffix = ""): string {
+  return value === null || value === undefined ? "—" : `${value.toFixed(digits)}${suffix}`;
+}
+
+function fmtSigned(value: number | null | undefined, digits = 1, suffix = ""): string {
+  if (value === null || value === undefined) return "—";
+  return `${value > 0 ? "+" : ""}${value.toFixed(digits)}${suffix}`;
+}
+
+function MiniStat({ label, value }: { label: string; value: string }) {
+  return (
+    <div>
+      <Text size="xs" c="dimmed">
+        {label}
+      </Text>
+      <Text size="sm" fw={600}>
+        {value}
+      </Text>
+    </div>
+  );
+}
+
+/** A labelled bar: words stay short, the proportion carries the meaning. */
+function BarRow({
+  label,
+  meta,
+  value,
+  color,
+}: {
+  label: string;
+  meta?: string;
+  value: number;
+  color?: string;
+}) {
+  return (
+    <div className={classes.phaseRow}>
+      <div className={classes.phaseHeader}>
+        <Text size="xs" ff="monospace">
+          {label}
+        </Text>
+        {meta && (
+          <Text size="xs" c="dimmed">
+            {meta}
+          </Text>
+        )}
+      </div>
+      <Progress value={Math.max(0, Math.min(100, value))} size={8} radius="xl" color={color} />
+    </div>
+  );
 }
 
 function truncate(value: string, max = 18): string {
@@ -347,6 +394,34 @@ function OpeningList({ title, openings }: { title: string; openings: OpeningPerf
   );
 }
 
+function OpeningColorTable({ rows }: { rows: OpeningColorStat[] }) {
+  const { t } = useTranslation();
+  return (
+    <Table highlightOnHover horizontalSpacing="sm" verticalSpacing={6} className={classes.table}>
+      <Table.Thead>
+        <Table.Tr>
+          <Table.Th>{t("Insights.Opening")}</Table.Th>
+          <Table.Th>{t("Insights.Dimension.Color")}</Table.Th>
+          <Table.Th>{t("Common.Games")}</Table.Th>
+          <Table.Th>{t("Insights.Score")}</Table.Th>
+          <Table.Th>{t("Insights.Metric.Accuracy")}</Table.Th>
+        </Table.Tr>
+      </Table.Thead>
+      <Table.Tbody>
+        {rows.map((row) => (
+          <Table.Tr key={`${row.opening}|${row.color}`}>
+            <Table.Td>{row.opening}</Table.Td>
+            <Table.Td>{row.color === "white" ? t("Common.White") : t("Common.Black")}</Table.Td>
+            <Table.Td>{row.games}</Table.Td>
+            <Table.Td>{fmt(row.scorePct, 1, "%")}</Table.Td>
+            <Table.Td>{fmt(row.accuracy, 1, "%")}</Table.Td>
+          </Table.Tr>
+        ))}
+      </Table.Tbody>
+    </Table>
+  );
+}
+
 function DatabaseInsightsPanel() {
   const { t } = useTranslation();
   const store = useContext(DatabaseViewStateContext)!;
@@ -426,7 +501,10 @@ function DatabaseInsightsPanel() {
 
   const games = data?.data ?? [];
   const filteredGames = useMemo(
-    () => games.filter((game) => matchesDatasetFilters(game, { variants: variantScope, speeds: speedFilters })),
+    () =>
+      games.filter((game) =>
+        matchesDatasetFilters(game, { variants: variantScope, speeds: speedFilters }),
+      ),
     [games, variantScope, speedFilters],
   );
   const databaseTotal = database?.game_count ?? data?.count ?? games.length;
@@ -451,29 +529,26 @@ function DatabaseInsightsPanel() {
   // responsive while React recomputes it in the background.
   const deferredFilteredGames = useDeferredValue(filteredGames);
 
-  // The heavy per-move maths runs in Rust; the panel only aggregates the rows.
-  const { data: parsedGames } = useSWR(
+  // The whole aggregation runs in Rust. There is deliberately no TypeScript
+  // fallback: computing it on the UI thread is what made the panel hang.
+  const { data: rustInsights, error: insightsError } = useSWR(
     IS_TAURI && activePlayer && deferredFilteredGames.length > 0
-      ? ["insight-plies", deferredFilteredGames.map((game) => game.id).join(",")]
+      ? [
+          "player-insights-rust",
+          deferredFilteredGames.map((game) => game.id).join(","),
+          activePlayer,
+        ]
       : null,
     async () => {
-      const rows = await commands.parseInsightGames(
-        deferredFilteredGames.map((game) => ({
-          id: game.id,
-          moves: game.moves,
-          fen: game.fen,
-          variant: game.other?.Variant ?? game.other?.variant ?? null,
-        })),
-      );
-      return new Map(rows.map((row) => [row.id, toParsedPlies(row.plies)]));
+      const json = await commands.computeInsights(deferredFilteredGames, activePlayer ?? "");
+      return JSON.parse(json) as PlayerInsights;
     },
-    { revalidateOnFocus: false },
+    { revalidateOnFocus: false, keepPreviousData: true },
   );
 
-  const insights = useMemo(() => {
-    if (!activePlayer || deferredFilteredGames.length === 0) return null;
-    return computePlayerInsights(deferredFilteredGames, activePlayer, parsedGames);
-  }, [deferredFilteredGames, activePlayer, parsedGames]);
+  const insights = rustInsights ?? null;
+  const ratingCurve = insights?.ratingCurve ?? [];
+  const estimatedRating = insights?.estimatedRating ?? null;
 
   const [chartMetric, setChartMetric] = useState<InsightMetricKey>("accuracy");
   const [chartDimension, setChartDimension] = useState<InsightDimensionKey>("opening");
@@ -488,17 +563,40 @@ function DatabaseInsightsPanel() {
     [insights, chartMetric, chartDimension, chartAggregation],
   );
 
+  // Grouped bars: accuracy per phase, split by result.
+  const phaseOutcomeData = useMemo(() => {
+    const rows = insights?.phaseOutcomes ?? [];
+    const phaseLabel: Record<string, string> = {
+      opening: t("Insights.Opening"),
+      middlegame: t("Board.Analysis.Middlegame"),
+      endgame: t("Board.Analysis.Endgame"),
+    };
+    return (["opening", "middlegame", "endgame"] as const)
+      .map((phase) => {
+        const phaseRows = rows.filter((row) => row.phase === phase);
+        const value = (outcome: "win" | "draw" | "loss") =>
+          phaseRows.find((row) => row.outcome === outcome)?.accuracy ?? null;
+        return {
+          phase: phaseLabel[phase],
+          win: value("win"),
+          draw: value("draw"),
+          loss: value("loss"),
+        };
+      })
+      .filter((row) => row.win !== null || row.draw !== null || row.loss !== null);
+  }, [insights, t]);
+
   // Keep the rolling-performance error bars inside the y-axis domain.
   const ratingDomain = useMemo(() => {
     let min = Number.POSITIVE_INFINITY;
     let max = Number.NEGATIVE_INFINITY;
-    for (const point of insights?.ratingCurve ?? []) {
+    for (const point of ratingCurve) {
       min = Math.min(min, point.opponentElo, point.rollingPerformance - point.rollingPerfError);
       max = Math.max(max, point.opponentElo, point.rollingPerformance + point.rollingPerfError);
     }
     if (!Number.isFinite(min) || !Number.isFinite(max)) return undefined;
     return [Math.floor(min / 100) * 100, Math.ceil(max / 100) * 100] as [number, number];
-  }, [insights]);
+  }, [ratingCurve]);
   const chartIsOrdered =
     chartDimension === "phase" ||
     chartDimension === "opponentRating" ||
@@ -714,601 +812,909 @@ function DatabaseInsightsPanel() {
             </Text>
           </Center>
         ) : (
-          insights && (
-            <>
-              {insights.analyzedGames === 0 && (
-                <Alert icon={<IconInfoCircle size="1rem" />} color="blue" variant="light">
-                  <Trans
-                    i18nKey="Insights.NoEvaluations"
-                    values={{ player: insights.player }}
-                    components={{ strong: <strong /> }}
-                  />
-                </Alert>
-              )}
-
-              <div className={classes.metrics}>
-                <div className={classes.metric}>
-                  <div className={classes.metricLabel}>{t("Insights.GamesAndScore")}</div>
-                  <div className={classes.metricValue}>{insights.games.toLocaleString()}</div>
-                  <div className={classes.metricSub}>
-                    {t("Insights.RecordLine", {
-                      wins: insights.wins,
-                      draws: insights.draws,
-                      losses: insights.losses,
-                      score: insights.scorePct,
-                    })}
-                  </div>
-                </div>
-                <div className={classes.metric}>
-                  <div className={classes.metricLabel}>{t("Insights.OverallAccuracy")}</div>
-                  <div
-                    className={classes.metricValue}
-                    style={{ color: accuracyInk(insights.avgAccuracy) }}
-                  >
-                    {insights.avgAccuracy !== null ? `${insights.avgAccuracy.toFixed(1)}%` : "—"}
-                  </div>
-                  <div className={classes.metricSub}>
-                    {t("Insights.AnalyzedGames", { count: insights.analyzedGames })}
-                  </div>
-                </div>
-                <div className={classes.metric}>
-                  <div className={classes.metricLabel}>{t("Insights.ColorAccuracy")}</div>
-                  <div
-                    className={classes.metricValue}
-                    style={{
-                      color: accuracyInk(
-                        insights.whiteAccuracy !== null && insights.blackAccuracy !== null
-                          ? (insights.whiteAccuracy + insights.blackAccuracy) / 2
-                          : null,
-                      ),
-                    }}
-                  >
-                    {insights.whiteAccuracy !== null
-                      ? `${insights.whiteAccuracy.toFixed(1)}%`
-                      : "—"}{" "}
-                    /{" "}
-                    {insights.blackAccuracy !== null
-                      ? `${insights.blackAccuracy.toFixed(1)}%`
-                      : "—"}
-                  </div>
-                  <div className={classes.metricSub}>
-                    {t("Insights.ColorGamesLine", {
-                      white: insights.whiteGames,
-                      black: insights.blackGames,
-                    })}
-                  </div>
-                </div>
-                <div className={classes.metric}>
-                  <div className={classes.metricLabel}>{t("Insights.AvgCentipawnLoss")}</div>
-                  <div className={classes.metricValue}>
-                    {insights.avgAcpl !== null ? insights.avgAcpl.toFixed(1) : "—"}
-                  </div>
-                  <div className={classes.metricSub}>
-                    {t("Insights.AcplByColor", {
-                      white: insights.whiteAcpl !== null ? insights.whiteAcpl.toFixed(1) : "—",
-                      black: insights.blackAcpl !== null ? insights.blackAcpl.toFixed(1) : "—",
-                    })}
-                  </div>
-                </div>
-                <div className={classes.metric}>
-                  <div className={classes.metricLabel}>{t("Insights.Performance")}</div>
-                  <div className={classes.metricValue}>{insights.performanceRating ?? "—"}</div>
-                  <div className={classes.metricSub}>
-                    {t("Insights.PerformanceLine", {
-                      elo: insights.avgOpponentElo ?? "—",
-                      white: insights.whitePerformance ?? "—",
-                      black: insights.blackPerformance ?? "—",
-                    })}
-                  </div>
-                </div>
-                <div className={classes.metric}>
-                  <div className={classes.metricLabel}>{t("Insights.Streaks")}</div>
-                  <div className={classes.metricValue}>
-                    {t("Insights.StreakWl", {
-                      wins: insights.longestWinStreak,
-                      losses: insights.longestLossStreak,
-                    })}
-                  </div>
-                  <div className={classes.metricSub}>
-                    {t("Insights.CurrentStreak", {
-                      value:
-                        insights.currentStreak > 0
-                          ? `${insights.currentStreak}W`
-                          : insights.currentStreak < 0
-                            ? `${-insights.currentStreak}L`
-                            : "—",
-                    })}
-                  </div>
-                </div>
-                <div className={classes.metric}>
-                  <div className={classes.metricLabel}>{t("Insights.TimePerMove")}</div>
-                  <div className={classes.metricValue}>
-                    {insights.timeManagement
-                      ? `${insights.timeManagement.avgMoveSeconds.toFixed(1)}s`
-                      : "—"}
-                  </div>
-                  <div className={classes.metricSub}>
-                    {insights.timeManagement
-                      ? t("Insights.TimeLeftLine", {
-                          white:
-                            insights.timeManagement.finalWhiteSec !== null
-                              ? formatClock(insights.timeManagement.finalWhiteSec)
-                              : "—",
-                          black:
-                            insights.timeManagement.finalBlackSec !== null
-                              ? formatClock(insights.timeManagement.finalBlackSec)
-                              : "—",
-                        })
-                      : t("Insights.NoClockData")}
-                  </div>
-                </div>
-                <div className={classes.metric}>
-                  <div className={classes.metricLabel}>{t("Insights.MissedWins")}</div>
-                  <div className={classes.metricValue}>{insights.moveCounts.miss}</div>
-                  <div className={classes.metricSub}>{t("Insights.MissedWinsHint")}</div>
-                </div>
-              </div>
-
-              <div className={classes.section}>
-                <div className={classes.sectionHeader}>
-                  <span className={classes.sectionTitle}>{t("Insights.MoveQualityDistribution")}</span>
-                  <span className={classes.meta}>
-                    {t("Insights.TaggedMoves", { count: totalTagged })}
-                  </span>
-                </div>
-                {totalTagged > 0 && (
-                  <Progress.Root size={6} radius="xl">
-                    {qualityTiles.map((tile) =>
-                      tile.value > 0 ? (
-                        <Progress.Section
-                          key={tile.label}
-                          value={(tile.value / totalTagged) * 100}
-                          color={tile.color}
-                          title={`${tile.label}: ${tile.value}`}
-                        />
-                      ) : null,
-                    )}
-                  </Progress.Root>
-                )}
-                <div className={classes.qualityGrid}>
-                  {qualityTiles.map((tile) => (
-                    <div key={tile.label} className={classes.qualityCell}>
-                      <span className={classes.qualityLabel}>
-                        <span
-                          className={classes.qualityDot}
-                          style={{
-                            backgroundColor: `var(--mantine-color-${tile.color}-6)`,
-                          }}
-                        />
-                        {tile.label}
-                      </span>
-                      <span className={classes.qualityValue}>{tile.value.toLocaleString()}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {insights.gameTrend.length >= 2 && (
-                <div className={classes.section}>
-                  <div className={classes.sectionHeader}>
-                    <span className={classes.sectionTitle}>{t("Insights.AccuracyTrend")}</span>
-                    <span className={classes.meta}>
-                      {t("Insights.AnalyzedGames", { count: insights.gameTrend.length })}
-                    </span>
-                  </div>
-                  <div style={{ width: "100%", height: 180 }}>
-                    <ResponsiveContainer width="100%" height="100%">
-                      <LineChart
-                        data={insights.gameTrend}
-                        margin={{ top: 6, right: 12, bottom: 2, left: -12 }}
-                      >
-                        <CartesianGrid
-                          strokeDasharray="3 3"
-                          stroke="var(--ui-border-subtle)"
-                          vertical={false}
-                        />
-                        <XAxis
-                          dataKey="index"
-                          tick={{ fontSize: 11, fill: "var(--ui-ink-subtle)" }}
-                          tickLine={false}
-                          axisLine={false}
-                        />
-                        <YAxis
-                          domain={[0, 100]}
-                          tick={{ fontSize: 11, fill: "var(--ui-ink-subtle)" }}
-                          tickLine={false}
-                          axisLine={false}
-                        />
-                        <RechartsTooltip
-                          contentStyle={{
-                            background: "var(--ui-surface)",
-                            border: "1px solid var(--ui-border)",
-                            borderRadius: "var(--ui-radius-sm)",
-                            fontSize: 12,
-                          }}
-                          formatter={(val: unknown) => [
-                            `${Number(val).toFixed(1)}%`,
-                            t("Board.Analysis.Accuracy"),
-                          ]}
-                          labelFormatter={(idx) => {
-                            const row = insights.gameTrend[Number(idx) - 1];
-                            return row
-                              ? t("Insights.TrendPoint", {
-                                  index: idx,
-                                  opponent: row.opponent,
-                                  color: row.color,
-                                })
-                              : t("Insights.PointIndex", { index: idx });
-                          }}
-                        />
-                        <Line
-                          type="monotone"
-                          dataKey="accuracy"
-                          stroke="var(--ui-accent)"
-                          strokeWidth={1.75}
-                          dot={false}
-                          activeDot={{ r: 4 }}
-                        />
-                      </LineChart>
-                    </ResponsiveContainer>
-                  </div>
-                </div>
-              )}
-
-              {insights.ratingCurve.length >= 2 && (
-                <div className={classes.section}>
-                  <div className={classes.sectionHeader}>
-                    <span className={classes.sectionTitle}>{t("Insights.RatingPerformance")}</span>
-                    <span className={classes.meta}>
-                      {insights.estimatedRating !== null
-                        ? t("Insights.EstimatedElo", { rating: insights.estimatedRating })
-                        : ""}
-                    </span>
-                  </div>
-                  <div style={{ width: "100%", height: 180 }}>
-                    <ResponsiveContainer width="100%" height="100%">
-                      <LineChart
-                        data={insights.ratingCurve}
-                        margin={{ top: 6, right: 12, bottom: 2, left: -12 }}
-                      >
-                        <CartesianGrid
-                          strokeDasharray="3 3"
-                          stroke="var(--ui-border-subtle)"
-                          vertical={false}
-                        />
-                        <XAxis
-                          dataKey="index"
-                          tick={{ fontSize: 11, fill: "var(--ui-ink-subtle)" }}
-                          tickLine={false}
-                          axisLine={false}
-                        />
-                        <YAxis
-                          domain={ratingDomain}
-                          tick={{ fontSize: 11, fill: "var(--ui-ink-subtle)" }}
-                          tickLine={false}
-                          axisLine={false}
-                        />
-                        <RechartsTooltip
-                          contentStyle={{
-                            background: "var(--ui-surface)",
-                            border: "1px solid var(--ui-border)",
-                            borderRadius: "var(--ui-radius-sm)",
-                            fontSize: 12,
-                          }}
-                          labelFormatter={(idx) => {
-                            const row = insights.ratingCurve[Number(idx) - 1];
-                            if (!row) return t("Insights.PointIndex", { index: idx });
-                            return row.accuracy === null
-                              ? t("Insights.RatingPoint", { index: idx, date: row.date })
-                              : t("Insights.RatingPointAccuracy", {
-                                  index: idx,
-                                  date: row.date,
-                                  accuracy: row.accuracy,
-                                });
-                          }}
-                        />
-                        <Line
-                          type="monotone"
-                          dataKey="rollingPerformance"
-                          name={t("Insights.RollingPerformance")}
-                          stroke="var(--ui-accent)"
-                          strokeWidth={1.75}
-                          dot={false}
-                          activeDot={{ r: 4 }}
-                        >
-                          <ErrorBar
-                            dataKey="rollingPerfError"
-                            direction="y"
-                            width={3}
-                            stroke="var(--ui-accent)"
-                            strokeOpacity={0.45}
-                          />
-                        </Line>
-                        <Line
-                          type="monotone"
-                          dataKey="opponentElo"
-                          name={t("Insights.OpponentElo")}
-                          stroke="var(--ui-ink-subtle)"
-                          strokeWidth={1.25}
-                          strokeDasharray="4 3"
-                          dot={false}
-                        />
-                      </LineChart>
-                    </ResponsiveContainer>
-                  </div>
-                </div>
-              )}
-
-              <div className={classes.section}>
-                <div className={classes.sectionHeader}>
-                  <span className={classes.sectionTitle}>{t("Insights.ChartBuilder")}</span>
-                  <span className={classes.meta}>{chartTitle}</span>
-                </div>
-                <Group gap="xs" mb="sm" wrap="wrap">
-                  <Select
-                    size="xs"
-                    w={190}
-                    aria-label={t("Insights.ChartMetric")}
-                    data={INSIGHT_METRICS.map((item) => ({
-                      value: item.key,
-                      label: t(INSIGHT_METRIC_KEYS[item.key]),
-                    }))}
-                    value={chartMetric}
-                    allowDeselect={false}
-                    onChange={(value) => {
-                      if (!value) return;
-                      const next = value as InsightMetricKey;
-                      setChartMetric(next);
-                      const info = INSIGHT_METRICS.find((item) => item.key === next);
-                      if (chartDimension === "phase" && !info?.supportsPhase) {
-                        setChartDimension("opening");
-                      }
-                    }}
-                  />
-                  <Select
-                    size="xs"
-                    w={190}
-                    aria-label={t("Insights.ChartDimension")}
-                    data={INSIGHT_DIMENSIONS.map((item) => ({
-                      value: item.key,
-                      label: t(INSIGHT_DIMENSION_KEYS[item.key]),
-                      disabled:
-                        item.key === "phase" &&
-                        (!chartMetricInfo.supportsPhase || chartAggregation === "games"),
-                    }))}
-                    value={chartDimension}
-                    allowDeselect={false}
-                    onChange={(value) => value && setChartDimension(value as InsightDimensionKey)}
-                  />
-                  <Select
-                    size="xs"
-                    w={130}
-                    aria-label={t("Insights.ChartAggregation")}
-                    data={INSIGHT_AGGREGATIONS.map((item) => ({
-                      value: item.key,
-                      label: t(INSIGHT_AGGREGATION_KEYS[item.key]),
-                    }))}
-                    value={chartAggregation}
-                    allowDeselect={false}
-                    onChange={(value) => {
-                      if (!value) return;
-                      const next = value as InsightAggregation;
-                      setChartAggregation(next);
-                      if (next === "games" && chartDimension === "phase") {
-                        setChartDimension("opening");
-                      }
-                    }}
-                  />
-                </Group>
-                {chartData.length === 0 ? (
-                  <Text size="xs" c="dimmed">
-                    {t("Insights.NoChartData")}
+          <>
+            {insightsError && (
+              <Alert
+                color="red"
+                variant="light"
+                icon={<IconAlertTriangle size="1rem" />}
+                title={t("Insights.ComputeFailed")}
+              >
+                {insightsError instanceof Error ? insightsError.message : String(insightsError)}
+              </Alert>
+            )}
+            {!insights && !insightsError && (
+              <Center py="xl">
+                <Stack align="center" gap="xs">
+                  <Loader size="sm" />
+                  <Text size="sm" c="dimmed">
+                    {t("Insights.Computing")}
                   </Text>
-                ) : chartIsOrdered ? (
-                  <div style={{ width: "100%", height: 220 }}>
-                    <ResponsiveContainer width="100%" height="100%">
-                      <LineChart
-                        data={chartData}
-                        margin={{ top: 6, right: 12, bottom: 2, left: -12 }}
-                      >
-                        <CartesianGrid
-                          strokeDasharray="3 3"
-                          stroke="var(--ui-border-subtle)"
-                          vertical={false}
-                        />
-                        <XAxis
-                          dataKey="label"
-                          interval={0}
-                          tickFormatter={(value) =>
-                            t(INSIGHT_CHART_LABEL_KEYS[String(value)] ?? String(value))
-                          }
-                          tick={{ fontSize: 11, fill: "var(--ui-ink-subtle)" }}
-                          tickLine={false}
-                          axisLine={false}
-                        />
-                        <YAxis
-                          tickFormatter={(value) => chartFormat(Number(value))}
-                          tick={{ fontSize: 11, fill: "var(--ui-ink-subtle)" }}
-                          tickLine={false}
-                          axisLine={false}
-                        />
-                        <RechartsTooltip
-                          contentStyle={{
-                            background: "var(--ui-surface)",
-                            border: "1px solid var(--ui-border)",
-                            borderRadius: "var(--ui-radius-sm)",
-                            fontSize: 12,
-                          }}
-                          formatter={(value: unknown) => [
-                            chartFormat(Number(value)),
-                            chartMetricLabel,
-                          ]}
-                        />
-                        <Line
-                          type="monotone"
-                          dataKey="value"
-                          stroke="var(--ui-accent)"
-                          strokeWidth={2}
-                          dot={{ r: 3 }}
-                          activeDot={{ r: 5 }}
-                        />
-                      </LineChart>
-                    </ResponsiveContainer>
-                  </div>
-                ) : (
-                  <div style={{ width: "100%", height: Math.max(180, chartData.length * 26 + 40) }}>
-                    <ResponsiveContainer width="100%" height="100%">
-                      <BarChart
-                        data={chartData}
-                        layout="vertical"
-                        margin={{ top: 4, right: 20, bottom: 4, left: 8 }}
-                        barCategoryGap={6}
-                      >
-                        <CartesianGrid
-                          strokeDasharray="3 3"
-                          stroke="var(--ui-border-subtle)"
-                          horizontal={false}
-                        />
-                        <XAxis
-                          type="number"
-                          tickFormatter={(value) => chartFormat(Number(value))}
-                          tick={{ fontSize: 11, fill: "var(--ui-ink-subtle)" }}
-                          tickLine={false}
-                          axisLine={false}
-                        />
-                        <YAxis
-                          type="category"
-                          dataKey="label"
-                          width={140}
-                          tickFormatter={(value) =>
-                            truncate(t(INSIGHT_CHART_LABEL_KEYS[String(value)] ?? String(value)))
-                          }
-                          tick={{ fontSize: 11, fill: "var(--ui-ink-subtle)" }}
-                          tickLine={false}
-                          axisLine={false}
-                        />
-                        <RechartsTooltip
-                          contentStyle={{
-                            background: "var(--ui-surface)",
-                            border: "1px solid var(--ui-border)",
-                            borderRadius: "var(--ui-radius-sm)",
-                            fontSize: 12,
-                          }}
-                          formatter={(
-                            value: unknown,
-                            _name: unknown,
-                            item: { payload?: { games?: number } },
-                          ) => [
-                            t("Insights.BarTooltip", {
-                              value: chartFormat(Number(value)),
-                              count: item?.payload?.games ?? 0,
-                            }),
-                            chartMetricLabel,
-                          ]}
-                        />
-                        <Bar
-                          dataKey="value"
-                          fill="var(--ui-accent)"
-                          radius={[0, 4, 4, 0]}
-                          maxBarSize={18}
-                        />
-                      </BarChart>
-                    </ResponsiveContainer>
-                  </div>
+                </Stack>
+              </Center>
+            )}
+            {insights && (
+              <>
+                {insights.analyzedGames === 0 && (
+                  <Alert icon={<IconInfoCircle size="1rem" />} color="blue" variant="light">
+                    <Trans
+                      i18nKey="Insights.NoEvaluations"
+                      values={{ player: insights.player }}
+                      components={{ strong: <strong /> }}
+                    />
+                  </Alert>
                 )}
-              </div>
 
-              {insights.trends.length > 0 && (
+                <div className={classes.metrics}>
+                  <div className={classes.metric}>
+                    <div className={classes.metricLabel}>{t("Insights.GamesAndScore")}</div>
+                    <div className={classes.metricValue}>{insights.games.toLocaleString()}</div>
+                    <div className={classes.metricSub}>
+                      {t("Insights.RecordLine", {
+                        wins: insights.wins,
+                        draws: insights.draws,
+                        losses: insights.losses,
+                        score: insights.scorePct,
+                      })}
+                    </div>
+                  </div>
+                  <div className={classes.metric}>
+                    <div className={classes.metricLabel}>{t("Insights.OverallAccuracy")}</div>
+                    <div
+                      className={classes.metricValue}
+                      style={{ color: accuracyInk(insights.avgAccuracy) }}
+                    >
+                      {insights.avgAccuracy !== null ? `${insights.avgAccuracy.toFixed(1)}%` : "—"}
+                    </div>
+                    <div className={classes.metricSub}>
+                      {t("Insights.AnalyzedGames", { count: insights.analyzedGames })}
+                    </div>
+                  </div>
+                  <div className={classes.metric}>
+                    <div className={classes.metricLabel}>{t("Insights.ColorAccuracy")}</div>
+                    <div
+                      className={classes.metricValue}
+                      style={{
+                        color: accuracyInk(
+                          insights.whiteAccuracy !== null && insights.blackAccuracy !== null
+                            ? (insights.whiteAccuracy + insights.blackAccuracy) / 2
+                            : null,
+                        ),
+                      }}
+                    >
+                      {insights.whiteAccuracy !== null
+                        ? `${insights.whiteAccuracy.toFixed(1)}%`
+                        : "—"}{" "}
+                      /{" "}
+                      {insights.blackAccuracy !== null
+                        ? `${insights.blackAccuracy.toFixed(1)}%`
+                        : "—"}
+                    </div>
+                    <div className={classes.metricSub}>
+                      {t("Insights.ColorGamesLine", {
+                        white: insights.whiteGames,
+                        black: insights.blackGames,
+                      })}
+                    </div>
+                  </div>
+                  <div className={classes.metric}>
+                    <div className={classes.metricLabel}>{t("Insights.AvgCentipawnLoss")}</div>
+                    <div className={classes.metricValue}>
+                      {insights.avgAcpl !== null ? insights.avgAcpl.toFixed(1) : "—"}
+                    </div>
+                    <div className={classes.metricSub}>
+                      {t("Insights.AcplByColor", {
+                        white: insights.whiteAcpl !== null ? insights.whiteAcpl.toFixed(1) : "—",
+                        black: insights.blackAcpl !== null ? insights.blackAcpl.toFixed(1) : "—",
+                      })}
+                    </div>
+                  </div>
+                  <div className={classes.metric}>
+                    <div className={classes.metricLabel}>{t("Insights.Performance")}</div>
+                    <div className={classes.metricValue}>{insights.performanceRating ?? "—"}</div>
+                    <div className={classes.metricSub}>
+                      {t("Insights.PerformanceLine", {
+                        elo: insights.avgOpponentElo ?? "—",
+                        white: insights.whitePerformance ?? "—",
+                        black: insights.blackPerformance ?? "—",
+                      })}
+                    </div>
+                  </div>
+                  <div className={classes.metric}>
+                    <div className={classes.metricLabel}>{t("Insights.Streaks")}</div>
+                    <div className={classes.metricValue}>
+                      {t("Insights.StreakWl", {
+                        wins: insights.longestWinStreak,
+                        losses: insights.longestLossStreak,
+                      })}
+                    </div>
+                    <div className={classes.metricSub}>
+                      {t("Insights.CurrentStreak", {
+                        value:
+                          insights.currentStreak > 0
+                            ? `${insights.currentStreak}W`
+                            : insights.currentStreak < 0
+                              ? `${-insights.currentStreak}L`
+                              : "—",
+                      })}
+                    </div>
+                  </div>
+                  <div className={classes.metric}>
+                    <div className={classes.metricLabel}>{t("Insights.TimePerMove")}</div>
+                    <div className={classes.metricValue}>
+                      {insights.timeManagement
+                        ? `${insights.timeManagement.avgMoveSeconds.toFixed(1)}s`
+                        : "—"}
+                    </div>
+                    <div className={classes.metricSub}>
+                      {insights.timeManagement
+                        ? t("Insights.TimeLeftLine", {
+                            white:
+                              insights.timeManagement.finalWhiteSec !== null
+                                ? formatClock(insights.timeManagement.finalWhiteSec)
+                                : "—",
+                            black:
+                              insights.timeManagement.finalBlackSec !== null
+                                ? formatClock(insights.timeManagement.finalBlackSec)
+                                : "—",
+                          })
+                        : t("Insights.NoClockData")}
+                    </div>
+                  </div>
+                  <div className={classes.metric}>
+                    <div className={classes.metricLabel}>{t("Insights.MissedWins")}</div>
+                    <div className={classes.metricValue}>{insights.moveCounts.miss}</div>
+                    <div className={classes.metricSub}>{t("Insights.MissedWinsHint")}</div>
+                  </div>
+                </div>
+
                 <div className={classes.section}>
                   <div className={classes.sectionHeader}>
-                    <span className={classes.sectionTitle}>{t("Insights.Trends")}</span>
-                    <span className={classes.meta}>{t("Insights.TrendsMeta")}</span>
+                    <span className={classes.sectionTitle}>
+                      {t("Insights.MoveQualityDistribution")}
+                    </span>
+                    <span className={classes.meta}>
+                      {t("Insights.TaggedMoves", { count: totalTagged })}
+                    </span>
                   </div>
-                  <Table
-                    highlightOnHover
-                    horizontalSpacing="sm"
-                    verticalSpacing={6}
-                    className={classes.table}
-                  >
-                    <Table.Thead>
-                      <Table.Tr>
-                        <Table.Th>{t("Insights.Measure")}</Table.Th>
-                        <Table.Th>{t("Insights.Slope")}</Table.Th>
-                        <Table.Th>R²</Table.Th>
-                        <Table.Th>t</Table.Th>
-                        <Table.Th>{t("Common.Games")}</Table.Th>
-                      </Table.Tr>
-                    </Table.Thead>
-                    <Table.Tbody>
-                      {insights.trends.map((trend) => (
-                        <Table.Tr key={trend.label}>
-                          <Table.Td>{t(TREND_LABEL_KEYS[trend.label] ?? trend.label)}</Table.Td>
-                          <Table.Td>
-                            <Text size="xs" ff="monospace" fw={600}>
-                              {trend.slope > 0 ? "+" : ""}
-                              {trend.slope} {trend.unit}
-                            </Text>
-                          </Table.Td>
-                          <Table.Td>{trend.r2.toFixed(2)}</Table.Td>
-                          <Table.Td>{trend.t.toFixed(2)}</Table.Td>
-                          <Table.Td>{trend.samples}</Table.Td>
-                        </Table.Tr>
-                      ))}
-                    </Table.Tbody>
-                  </Table>
+                  {totalTagged > 0 && (
+                    <Progress.Root size={6} radius="xl">
+                      {qualityTiles.map((tile) =>
+                        tile.value > 0 ? (
+                          <Progress.Section
+                            key={tile.label}
+                            value={(tile.value / totalTagged) * 100}
+                            color={tile.color}
+                            title={`${tile.label}: ${tile.value}`}
+                          />
+                        ) : null,
+                      )}
+                    </Progress.Root>
+                  )}
+                  <div className={classes.qualityGrid}>
+                    {qualityTiles.map((tile) => (
+                      <div key={tile.label} className={classes.qualityCell}>
+                        <span className={classes.qualityLabel}>
+                          <span
+                            className={classes.qualityDot}
+                            style={{
+                              backgroundColor: `var(--mantine-color-${tile.color}-6)`,
+                            }}
+                          />
+                          {tile.label}
+                        </span>
+                        <span className={classes.qualityValue}>{tile.value.toLocaleString()}</span>
+                      </div>
+                    ))}
+                  </div>
                 </div>
-              )}
 
-              <SimpleGrid cols={{ base: 1, md: 2 }} spacing="sm">
-                {insights.pieceErrors.length > 0 && (
+                {insights.gameTrend.length >= 2 && (
                   <div className={classes.section}>
                     <div className={classes.sectionHeader}>
-                      <span className={classes.sectionTitle}>{t("Insights.ErrorsByPiece")}</span>
+                      <span className={classes.sectionTitle}>{t("Insights.AccuracyTrend")}</span>
                       <span className={classes.meta}>
-                        {t("Insights.MovesCount", {
-                          count: insights.pieceErrors.reduce((sum, piece) => sum + piece.moves, 0),
+                        {t("Insights.AnalyzedGames", { count: insights.gameTrend.length })}
+                      </span>
+                    </div>
+                    <div style={{ width: "100%", height: 180 }}>
+                      <ResponsiveContainer width="100%" height="100%">
+                        <LineChart
+                          data={insights.gameTrend}
+                          margin={{ top: 6, right: 12, bottom: 2, left: -12 }}
+                        >
+                          <CartesianGrid
+                            strokeDasharray="3 3"
+                            stroke="var(--ui-border-subtle)"
+                            vertical={false}
+                          />
+                          <XAxis
+                            dataKey="index"
+                            tick={{ fontSize: 11, fill: "var(--ui-ink-subtle)" }}
+                            tickLine={false}
+                            axisLine={false}
+                          />
+                          <YAxis
+                            domain={[0, 100]}
+                            tick={{ fontSize: 11, fill: "var(--ui-ink-subtle)" }}
+                            tickLine={false}
+                            axisLine={false}
+                          />
+                          <RechartsTooltip
+                            contentStyle={{
+                              background: "var(--ui-surface)",
+                              border: "1px solid var(--ui-border)",
+                              borderRadius: "var(--ui-radius-sm)",
+                              fontSize: 12,
+                            }}
+                            formatter={(val: unknown) => [
+                              `${Number(val).toFixed(1)}%`,
+                              t("Board.Analysis.Accuracy"),
+                            ]}
+                            labelFormatter={(idx) => {
+                              const row = insights.gameTrend[Number(idx) - 1];
+                              return row
+                                ? t("Insights.TrendPoint", {
+                                    index: idx,
+                                    opponent: row.opponent,
+                                    color: row.color,
+                                  })
+                                : t("Insights.PointIndex", { index: idx });
+                            }}
+                          />
+                          <Line
+                            type="monotone"
+                            dataKey="accuracy"
+                            stroke="var(--ui-accent)"
+                            strokeWidth={1.75}
+                            dot={false}
+                            activeDot={{ r: 4 }}
+                          />
+                        </LineChart>
+                      </ResponsiveContainer>
+                    </div>
+                  </div>
+                )}
+
+                {ratingCurve.length >= 2 && (
+                  <div className={classes.section}>
+                    <div className={classes.sectionHeader}>
+                      <span className={classes.sectionTitle}>
+                        {t("Insights.RatingPerformance")}
+                      </span>
+                      <span className={classes.meta}>
+                        {estimatedRating !== null
+                          ? t("Insights.EstimatedElo", { rating: estimatedRating })
+                          : ""}
+                      </span>
+                    </div>
+                    <div style={{ width: "100%", height: 180 }}>
+                      <ResponsiveContainer width="100%" height="100%">
+                        <LineChart
+                          data={ratingCurve}
+                          margin={{ top: 6, right: 12, bottom: 2, left: -12 }}
+                        >
+                          <CartesianGrid
+                            strokeDasharray="3 3"
+                            stroke="var(--ui-border-subtle)"
+                            vertical={false}
+                          />
+                          <XAxis
+                            dataKey="index"
+                            tick={{ fontSize: 11, fill: "var(--ui-ink-subtle)" }}
+                            tickLine={false}
+                            axisLine={false}
+                          />
+                          <YAxis
+                            domain={ratingDomain}
+                            tick={{ fontSize: 11, fill: "var(--ui-ink-subtle)" }}
+                            tickLine={false}
+                            axisLine={false}
+                          />
+                          <RechartsTooltip
+                            contentStyle={{
+                              background: "var(--ui-surface)",
+                              border: "1px solid var(--ui-border)",
+                              borderRadius: "var(--ui-radius-sm)",
+                              fontSize: 12,
+                            }}
+                            labelFormatter={(idx) => {
+                              const row = ratingCurve[Number(idx) - 1];
+                              if (!row) return t("Insights.PointIndex", { index: idx });
+                              return row.accuracy === null
+                                ? t("Insights.RatingPoint", { index: idx, date: row.date })
+                                : t("Insights.RatingPointAccuracy", {
+                                    index: idx,
+                                    date: row.date,
+                                    accuracy: row.accuracy,
+                                  });
+                            }}
+                          />
+                          <Line
+                            type="monotone"
+                            dataKey="rollingPerformance"
+                            name={t("Insights.RollingPerformance")}
+                            stroke="var(--ui-accent)"
+                            strokeWidth={1.75}
+                            dot={false}
+                            activeDot={{ r: 4 }}
+                          >
+                            <ErrorBar
+                              dataKey="rollingPerfError"
+                              direction="y"
+                              width={3}
+                              stroke="var(--ui-accent)"
+                              strokeOpacity={0.45}
+                            />
+                          </Line>
+                          <Line
+                            type="monotone"
+                            dataKey="opponentElo"
+                            name={t("Insights.OpponentElo")}
+                            stroke="var(--ui-ink-subtle)"
+                            strokeWidth={1.25}
+                            strokeDasharray="4 3"
+                            dot={false}
+                          />
+                          <Line
+                            type="monotone"
+                            dataKey="playerElo"
+                            name={t("Insights.YourElo")}
+                            stroke="var(--ui-ink)"
+                            strokeWidth={1.25}
+                            dot={false}
+                            connectNulls
+                          />
+                        </LineChart>
+                      </ResponsiveContainer>
+                    </div>
+                  </div>
+                )}
+
+                {insights.opponentAnalysis && insights.opponentAnalysis.games > 0 && (
+                  <div className={classes.section}>
+                    <div className={classes.sectionHeader}>
+                      <span className={classes.sectionTitle}>{t("Insights.Opponent")}</span>
+                      <span className={classes.meta}>
+                        {t("Insights.AnalyzedGames", { count: insights.opponentAnalysis.games })}
+                      </span>
+                    </div>
+                    <SimpleGrid cols={{ base: 2, md: 4 }} spacing="xs">
+                      <MiniStat
+                        label={t("Insights.Metric.OpponentAccuracy")}
+                        value={fmt(insights.opponentAnalysis.accuracy, 1, "%")}
+                      />
+                      <MiniStat
+                        label={t("Insights.Metric.AvgCentipawnLoss")}
+                        value={fmt(insights.opponentAnalysis.acpl)}
+                      />
+                      <MiniStat
+                        label={t("Insights.Metric.AccuracyDiff")}
+                        value={fmtSigned(insights.opponentAnalysis.accuracyDiff, 1, "%")}
+                      />
+                      <MiniStat
+                        label={t("Insights.Metric.YourErrors")}
+                        value={`${insights.opponentAnalysis.errors.player} / ${insights.opponentAnalysis.errors.opponent}`}
+                      />
+                    </SimpleGrid>
+                    {insights.opponentAnalysis.conversion.length > 0 && (
+                      <Stack gap={6}>
+                        {insights.opponentAnalysis.conversion.map((row) => (
+                          <BarRow
+                            key={row.bucket}
+                            label={t(ACCURACY_DIFF_KEYS[row.bucket] ?? row.bucket)}
+                            meta={t("Insights.GamesShort", { count: row.games })}
+                            value={row.scorePct ?? 0}
+                          />
+                        ))}
+                      </Stack>
+                    )}
+                    {insights.opponentAnalysis.quickLosses.length > 0 && (
+                      <Text size="xs" c="dimmed">
+                        {t("Insights.QuickLosses")}:{" "}
+                        {insights.opponentAnalysis.quickLosses
+                          .map((row) => `${row.opening} (${row.games})`)
+                          .join(" · ")}
+                      </Text>
+                    )}
+                  </div>
+                )}
+
+                {insights.ratingAnalytics && insights.ratingAnalytics.gamesWithExpected > 0 && (
+                  <div className={classes.section}>
+                    <div className={classes.sectionHeader}>
+                      <span className={classes.sectionTitle}>
+                        {t("Insights.RatingCalibration")}
+                      </span>
+                      <span className={classes.meta}>
+                        {t("Insights.GamesCount", {
+                          count: insights.ratingAnalytics.gamesWithExpected,
                         })}
                       </span>
                     </div>
-                    <Table
-                      highlightOnHover
-                      horizontalSpacing="sm"
-                      verticalSpacing={6}
-                      className={classes.table}
-                    >
-                      <Table.Thead>
-                        <Table.Tr>
-                          <Table.Th>{t("Insights.Piece")}</Table.Th>
-                          <Table.Th>{t("Insights.Moves")}</Table.Th>
-                          <Table.Th>?!</Table.Th>
-                          <Table.Th>?</Table.Th>
-                          <Table.Th>??</Table.Th>
-                          <Table.Th>{t("Insights.AvgLoss")}</Table.Th>
-                        </Table.Tr>
-                      </Table.Thead>
-                      <Table.Tbody>
-                        {insights.pieceErrors.map((piece) => (
-                          <Table.Tr key={piece.role}>
-                            <Table.Td>
-                              {t(PIECE_ROLE_KEYS[piece.role] ?? piece.role)}
-                            </Table.Td>
-                            <Table.Td>{piece.moves}</Table.Td>
-                            <Table.Td>{piece.inaccuracies}</Table.Td>
-                            <Table.Td>{piece.mistakes}</Table.Td>
-                            <Table.Td>{piece.blunders}</Table.Td>
-                            <Table.Td>{piece.avgLossCp.toFixed(1)}</Table.Td>
-                          </Table.Tr>
-                        ))}
-                      </Table.Tbody>
-                    </Table>
+                    <SimpleGrid cols={{ base: 2, md: 5 }} spacing="xs">
+                      <MiniStat
+                        label={t("Insights.BrierScore")}
+                        value={fmt(insights.ratingAnalytics.brier, 3)}
+                      />
+                      <MiniStat
+                        label={t("Insights.ScoreVsExpected")}
+                        value={fmtSigned(insights.ratingAnalytics.scoreVsExpected, 1, "%")}
+                      />
+                      <MiniStat
+                        label={t("Insights.Volatility")}
+                        value={fmt(insights.ratingAnalytics.volatility, 0)}
+                      />
+                      <MiniStat
+                        label={t("Insights.MaxDrawdown")}
+                        value={fmt(insights.ratingAnalytics.maxDrawdown, 0)}
+                      />
+                      <MiniStat
+                        label={t("Insights.EvalPerformance")}
+                        value={
+                          insights.ratingAnalytics.evalPerformance === null
+                            ? "—"
+                            : String(insights.ratingAnalytics.evalPerformance)
+                        }
+                      />
+                    </SimpleGrid>
+                    {insights.ratingAnalytics.calibration.length > 0 && (
+                      <div style={{ width: "100%", height: 180 }}>
+                        <ResponsiveContainer width="100%" height="100%">
+                          <BarChart
+                            data={insights.ratingAnalytics.calibration}
+                            margin={{ top: 6, right: 12, bottom: 2, left: -12 }}
+                          >
+                            <CartesianGrid
+                              strokeDasharray="3 3"
+                              stroke="var(--ui-border-subtle)"
+                              vertical={false}
+                            />
+                            <XAxis
+                              dataKey="label"
+                              tick={{ fontSize: 10, fill: "var(--ui-ink-subtle)" }}
+                              tickLine={false}
+                              axisLine={false}
+                            />
+                            <YAxis
+                              domain={[0, 100]}
+                              tick={{ fontSize: 11, fill: "var(--ui-ink-subtle)" }}
+                              tickLine={false}
+                              axisLine={false}
+                            />
+                            <RechartsTooltip
+                              cursor={{ fill: "var(--ui-hover)" }}
+                              contentStyle={{
+                                background: "var(--ui-surface)",
+                                border: "1px solid var(--ui-border)",
+                                borderRadius: "var(--ui-radius-sm)",
+                                fontSize: 12,
+                              }}
+                            />
+                            <Bar
+                              dataKey="expectedPct"
+                              name={t("Insights.Expected")}
+                              fill="var(--ui-ink-subtle)"
+                              radius={[2, 2, 0, 0]}
+                            />
+                            <Bar
+                              dataKey="actualPct"
+                              name={t("Insights.Actual")}
+                              fill="var(--ui-accent)"
+                              radius={[2, 2, 0, 0]}
+                            />
+                          </BarChart>
+                        </ResponsiveContainer>
+                      </div>
+                    )}
                   </div>
                 )}
 
-                {insights.timePressure.length > 0 && (
+                {insights.clockAnalytics && insights.clockAnalytics.gamesWithClock > 0 && (
                   <div className={classes.section}>
                     <div className={classes.sectionHeader}>
-                      <span className={classes.sectionTitle}>{t("Insights.TimePressure")}</span>
-                      <span className={classes.meta}>{t("Insights.TimePressureMeta")}</span>
+                      <span className={classes.sectionTitle}>{t("Insights.Clock")}</span>
+                      <span className={classes.meta}>
+                        {t("Insights.GamesCount", {
+                          count: insights.clockAnalytics.gamesWithClock,
+                        })}
+                      </span>
+                    </div>
+                    <SimpleGrid cols={{ base: 2, md: 4 }} spacing="xs">
+                      <MiniStat
+                        label={t("Insights.Metric.ClockDiff")}
+                        value={fmtSigned(insights.clockAnalytics.avgClockDiffPct, 0, "%")}
+                      />
+                      <MiniStat
+                        label={t("Insights.Metric.MinClock")}
+                        value={fmt(insights.clockAnalytics.avgMinClockPct, 0, "%")}
+                      />
+                      <MiniStat
+                        label={t("Insights.MovesUnder10s")}
+                        value={String(insights.clockAnalytics.movesBelow10Pct)}
+                      />
+                      <MiniStat
+                        label={t("Insights.FlagLosses")}
+                        value={String(insights.clockAnalytics.flagLosses)}
+                      />
+                    </SimpleGrid>
+                    {insights.clockAnalytics.accuracyByClock.length > 0 && (
+                      <div style={{ width: "100%", height: 180 }}>
+                        <ResponsiveContainer width="100%" height="100%">
+                          <BarChart
+                            data={insights.clockAnalytics.accuracyByClock}
+                            margin={{ top: 6, right: 12, bottom: 2, left: -12 }}
+                          >
+                            <CartesianGrid
+                              strokeDasharray="3 3"
+                              stroke="var(--ui-border-subtle)"
+                              vertical={false}
+                            />
+                            <XAxis
+                              dataKey="label"
+                              tick={{ fontSize: 10, fill: "var(--ui-ink-subtle)" }}
+                              tickLine={false}
+                              axisLine={false}
+                            />
+                            <YAxis
+                              domain={[0, 100]}
+                              tick={{ fontSize: 11, fill: "var(--ui-ink-subtle)" }}
+                              tickLine={false}
+                              axisLine={false}
+                            />
+                            <RechartsTooltip
+                              cursor={{ fill: "var(--ui-hover)" }}
+                              contentStyle={{
+                                background: "var(--ui-surface)",
+                                border: "1px solid var(--ui-border)",
+                                borderRadius: "var(--ui-radius-sm)",
+                                fontSize: 12,
+                              }}
+                            />
+                            <Bar
+                              dataKey="accuracy"
+                              name={t("Insights.Metric.Accuracy")}
+                              fill="var(--ui-accent)"
+                              radius={[2, 2, 0, 0]}
+                            />
+                            <Bar
+                              dataKey="errorRate"
+                              name={t("Insights.ErrorRate")}
+                              fill="var(--mantine-color-orange-6)"
+                              radius={[2, 2, 0, 0]}
+                            />
+                          </BarChart>
+                        </ResponsiveContainer>
+                      </div>
+                    )}
+                    {insights.clockAnalytics.thinkTime && (
+                      <Text size="xs" c="dimmed">
+                        {t("Insights.ThinkTime")}:{" "}
+                        {t("Insights.LongThinkLoss", {
+                          value: fmt(insights.clockAnalytics.thinkTime.longThinkLoss),
+                        })}{" "}
+                        ·{" "}
+                        {t("Insights.ShortThinkLoss", {
+                          value: fmt(insights.clockAnalytics.thinkTime.shortThinkLoss),
+                        })}
+                      </Text>
+                    )}
+                    {insights.clockAnalytics.timeAtMove.length > 0 && (
+                      <div style={{ width: "100%", height: 180 }}>
+                        <ResponsiveContainer width="100%" height="100%">
+                          <BarChart
+                            data={insights.clockAnalytics.timeAtMove}
+                            margin={{ top: 6, right: 12, bottom: 2, left: -12 }}
+                          >
+                            <CartesianGrid
+                              strokeDasharray="3 3"
+                              stroke="var(--ui-border-subtle)"
+                              vertical={false}
+                            />
+                            <XAxis
+                              dataKey="move"
+                              tick={{ fontSize: 11, fill: "var(--ui-ink-subtle)" }}
+                              tickLine={false}
+                              axisLine={false}
+                            />
+                            <YAxis
+                              domain={[0, 100]}
+                              tick={{ fontSize: 11, fill: "var(--ui-ink-subtle)" }}
+                              tickLine={false}
+                              axisLine={false}
+                            />
+                            <RechartsTooltip
+                              cursor={{ fill: "var(--ui-hover)" }}
+                              contentStyle={{
+                                background: "var(--ui-surface)",
+                                border: "1px solid var(--ui-border)",
+                                borderRadius: "var(--ui-radius-sm)",
+                                fontSize: 12,
+                              }}
+                            />
+                            <Bar
+                              dataKey="win"
+                              name={t("Insights.Result.Win")}
+                              fill="var(--mantine-color-green-6)"
+                              radius={[2, 2, 0, 0]}
+                            />
+                            <Bar
+                              dataKey="draw"
+                              name={t("Insights.Result.Draw")}
+                              fill="var(--mantine-color-gray-5)"
+                              radius={[2, 2, 0, 0]}
+                            />
+                            <Bar
+                              dataKey="loss"
+                              name={t("Insights.Result.Loss")}
+                              fill="var(--mantine-color-red-6)"
+                              radius={[2, 2, 0, 0]}
+                            />
+                          </BarChart>
+                        </ResponsiveContainer>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {phaseOutcomeData.length > 0 && (
+                  <div className={classes.section}>
+                    <div className={classes.sectionHeader}>
+                      <span className={classes.sectionTitle}>{t("Insights.PhaseAccuracy")}</span>
+                      <span className={classes.meta}>{t("Insights.Deep.ByResult")}</span>
+                    </div>
+                    <div style={{ width: "100%", height: 180 }}>
+                      <ResponsiveContainer width="100%" height="100%">
+                        <BarChart
+                          data={phaseOutcomeData}
+                          margin={{ top: 6, right: 12, bottom: 2, left: -12 }}
+                        >
+                          <CartesianGrid
+                            strokeDasharray="3 3"
+                            stroke="var(--ui-border-subtle)"
+                            vertical={false}
+                          />
+                          <XAxis
+                            dataKey="phase"
+                            tick={{ fontSize: 11, fill: "var(--ui-ink-subtle)" }}
+                            tickLine={false}
+                            axisLine={false}
+                          />
+                          <YAxis
+                            domain={[0, 100]}
+                            tick={{ fontSize: 11, fill: "var(--ui-ink-subtle)" }}
+                            tickLine={false}
+                            axisLine={false}
+                          />
+                          <RechartsTooltip
+                            cursor={{ fill: "var(--ui-hover)" }}
+                            contentStyle={{
+                              background: "var(--ui-surface)",
+                              border: "1px solid var(--ui-border)",
+                              borderRadius: "var(--ui-radius-sm)",
+                              fontSize: 12,
+                            }}
+                          />
+                          <Bar
+                            dataKey="win"
+                            name={t("Insights.Result.Win")}
+                            fill="var(--mantine-color-green-6)"
+                            radius={[2, 2, 0, 0]}
+                          />
+                          <Bar
+                            dataKey="draw"
+                            name={t("Insights.Result.Draw")}
+                            fill="var(--mantine-color-gray-5)"
+                            radius={[2, 2, 0, 0]}
+                          />
+                          <Bar
+                            dataKey="loss"
+                            name={t("Insights.Result.Loss")}
+                            fill="var(--mantine-color-red-6)"
+                            radius={[2, 2, 0, 0]}
+                          />
+                        </BarChart>
+                      </ResponsiveContainer>
+                    </div>
+                  </div>
+                )}
+
+                {(insights.openingColors?.length ?? 0) > 0 && (
+                  <div className={classes.section}>
+                    <div className={classes.sectionHeader}>
+                      <span className={classes.sectionTitle}>{t("Insights.Opening")}</span>
+                      <span className={classes.meta}>{t("Insights.ResultsByColor")}</span>
+                    </div>
+                    <OpeningColorTable rows={insights.openingColors ?? []} />
+                  </div>
+                )}
+
+                <div className={classes.section}>
+                  <div className={classes.sectionHeader}>
+                    <span className={classes.sectionTitle}>{t("Insights.ChartBuilder")}</span>
+                    <span className={classes.meta}>{chartTitle}</span>
+                  </div>
+                  <Group gap="xs" mb="sm" wrap="wrap">
+                    <Select
+                      size="xs"
+                      w={190}
+                      aria-label={t("Insights.ChartMetric")}
+                      data={INSIGHT_METRICS.map((item) => ({
+                        value: item.key,
+                        label: t(INSIGHT_METRIC_KEYS[item.key]),
+                      }))}
+                      value={chartMetric}
+                      allowDeselect={false}
+                      onChange={(value) => {
+                        if (!value) return;
+                        const next = value as InsightMetricKey;
+                        setChartMetric(next);
+                        const info = INSIGHT_METRICS.find((item) => item.key === next);
+                        if (chartDimension === "phase" && !info?.supportsPhase) {
+                          setChartDimension("opening");
+                        }
+                      }}
+                    />
+                    <Select
+                      size="xs"
+                      w={190}
+                      aria-label={t("Insights.ChartDimension")}
+                      data={INSIGHT_DIMENSIONS.map((item) => ({
+                        value: item.key,
+                        label: t(INSIGHT_DIMENSION_KEYS[item.key]),
+                        disabled:
+                          item.key === "phase" &&
+                          (!chartMetricInfo.supportsPhase || chartAggregation === "games"),
+                      }))}
+                      value={chartDimension}
+                      allowDeselect={false}
+                      onChange={(value) => value && setChartDimension(value as InsightDimensionKey)}
+                    />
+                    <Select
+                      size="xs"
+                      w={130}
+                      aria-label={t("Insights.ChartAggregation")}
+                      data={INSIGHT_AGGREGATIONS.map((item) => ({
+                        value: item.key,
+                        label: t(INSIGHT_AGGREGATION_KEYS[item.key]),
+                      }))}
+                      value={chartAggregation}
+                      allowDeselect={false}
+                      onChange={(value) => {
+                        if (!value) return;
+                        const next = value as InsightAggregation;
+                        setChartAggregation(next);
+                        if (next === "games" && chartDimension === "phase") {
+                          setChartDimension("opening");
+                        }
+                      }}
+                    />
+                  </Group>
+                  {chartData.length === 0 ? (
+                    <Text size="xs" c="dimmed">
+                      {t("Insights.NoChartData")}
+                    </Text>
+                  ) : chartIsOrdered ? (
+                    <div style={{ width: "100%", height: 220 }}>
+                      <ResponsiveContainer width="100%" height="100%">
+                        <LineChart
+                          data={chartData}
+                          margin={{ top: 6, right: 12, bottom: 2, left: -12 }}
+                        >
+                          <CartesianGrid
+                            strokeDasharray="3 3"
+                            stroke="var(--ui-border-subtle)"
+                            vertical={false}
+                          />
+                          <XAxis
+                            dataKey="label"
+                            interval={0}
+                            tickFormatter={(value) =>
+                              t(INSIGHT_CHART_LABEL_KEYS[String(value)] ?? String(value))
+                            }
+                            tick={{ fontSize: 11, fill: "var(--ui-ink-subtle)" }}
+                            tickLine={false}
+                            axisLine={false}
+                          />
+                          <YAxis
+                            tickFormatter={(value) => chartFormat(Number(value))}
+                            tick={{ fontSize: 11, fill: "var(--ui-ink-subtle)" }}
+                            tickLine={false}
+                            axisLine={false}
+                          />
+                          <RechartsTooltip
+                            contentStyle={{
+                              background: "var(--ui-surface)",
+                              border: "1px solid var(--ui-border)",
+                              borderRadius: "var(--ui-radius-sm)",
+                              fontSize: 12,
+                            }}
+                            formatter={(value: unknown) => [
+                              chartFormat(Number(value)),
+                              chartMetricLabel,
+                            ]}
+                          />
+                          <Line
+                            type="monotone"
+                            dataKey="value"
+                            stroke="var(--ui-accent)"
+                            strokeWidth={2}
+                            dot={{ r: 3 }}
+                            activeDot={{ r: 5 }}
+                          />
+                        </LineChart>
+                      </ResponsiveContainer>
+                    </div>
+                  ) : (
+                    <div
+                      style={{ width: "100%", height: Math.max(180, chartData.length * 26 + 40) }}
+                    >
+                      <ResponsiveContainer width="100%" height="100%">
+                        <BarChart
+                          data={chartData}
+                          layout="vertical"
+                          margin={{ top: 4, right: 20, bottom: 4, left: 8 }}
+                          barCategoryGap={6}
+                        >
+                          <CartesianGrid
+                            strokeDasharray="3 3"
+                            stroke="var(--ui-border-subtle)"
+                            horizontal={false}
+                          />
+                          <XAxis
+                            type="number"
+                            tickFormatter={(value) => chartFormat(Number(value))}
+                            tick={{ fontSize: 11, fill: "var(--ui-ink-subtle)" }}
+                            tickLine={false}
+                            axisLine={false}
+                          />
+                          <YAxis
+                            type="category"
+                            dataKey="label"
+                            width={140}
+                            tickFormatter={(value) =>
+                              truncate(t(INSIGHT_CHART_LABEL_KEYS[String(value)] ?? String(value)))
+                            }
+                            tick={{ fontSize: 11, fill: "var(--ui-ink-subtle)" }}
+                            tickLine={false}
+                            axisLine={false}
+                          />
+                          <RechartsTooltip
+                            contentStyle={{
+                              background: "var(--ui-surface)",
+                              border: "1px solid var(--ui-border)",
+                              borderRadius: "var(--ui-radius-sm)",
+                              fontSize: 12,
+                            }}
+                            formatter={(
+                              value: unknown,
+                              _name: unknown,
+                              item: { payload?: { games?: number } },
+                            ) => [
+                              t("Insights.BarTooltip", {
+                                value: chartFormat(Number(value)),
+                                count: item?.payload?.games ?? 0,
+                              }),
+                              chartMetricLabel,
+                            ]}
+                          />
+                          <Bar
+                            dataKey="value"
+                            fill="var(--ui-accent)"
+                            radius={[0, 4, 4, 0]}
+                            maxBarSize={18}
+                          />
+                        </BarChart>
+                      </ResponsiveContainer>
+                    </div>
+                  )}
+                </div>
+
+                {insights.trends.length > 0 && (
+                  <div className={classes.section}>
+                    <div className={classes.sectionHeader}>
+                      <span className={classes.sectionTitle}>{t("Insights.Trends")}</span>
+                      <span className={classes.meta}>{t("Insights.TrendsMeta")}</span>
                     </div>
                     <Table
                       highlightOnHover
@@ -1318,267 +1724,282 @@ function DatabaseInsightsPanel() {
                     >
                       <Table.Thead>
                         <Table.Tr>
-                          <Table.Th>{t("Insights.Clock")}</Table.Th>
-                          <Table.Th>{t("Insights.Moves")}</Table.Th>
-                          <Table.Th>{t("Insights.AvgLoss")}</Table.Th>
-                          <Table.Th>{t("Insights.ErrorRate")}</Table.Th>
+                          <Table.Th>{t("Insights.Measure")}</Table.Th>
+                          <Table.Th>{t("Insights.Slope")}</Table.Th>
+                          <Table.Th>R²</Table.Th>
+                          <Table.Th>t</Table.Th>
+                          <Table.Th>{t("Common.Games")}</Table.Th>
                         </Table.Tr>
                       </Table.Thead>
                       <Table.Tbody>
-                        {insights.timePressure.map((bucket) => (
-                          <Table.Tr key={bucket.bucket}>
+                        {insights.trends.map((trend) => (
+                          <Table.Tr key={trend.label}>
+                            <Table.Td>{t(TREND_LABEL_KEYS[trend.label] ?? trend.label)}</Table.Td>
                             <Table.Td>
-                              {t(CLOCK_BUCKET_KEYS[bucket.bucket] ?? bucket.bucket)}
-                              <div className={classes.meta}>
-                                {t("Insights.UpToClock", { clock: formatClock(bucket.maxClockSec) })}
-                              </div>
+                              <Text size="xs" ff="monospace" fw={600}>
+                                {trend.slope > 0 ? "+" : ""}
+                                {trend.slope} {trend.unit}
+                              </Text>
                             </Table.Td>
-                            <Table.Td>{bucket.moves}</Table.Td>
-                            <Table.Td>{bucket.avgLossCp.toFixed(1)}</Table.Td>
-                            <Table.Td>{bucket.errorRate.toFixed(0)}%</Table.Td>
+                            <Table.Td>{trend.r2.toFixed(2)}</Table.Td>
+                            <Table.Td>{trend.t.toFixed(2)}</Table.Td>
+                            <Table.Td>{trend.samples}</Table.Td>
                           </Table.Tr>
                         ))}
                       </Table.Tbody>
                     </Table>
                   </div>
                 )}
-              </SimpleGrid>
 
-              {insights.squareErrors.length > 0 && (
-                <div className={classes.section}>
-                  <div className={classes.sectionHeader}>
-                    <span className={classes.sectionTitle}>{t("Insights.ErrorHeatmap")}</span>
-                    <span className={classes.meta}>{t("Insights.HeatmapMeta")}</span>
-                  </div>
-                  <div className={classes.heatmap}>
-                    {heatSquares.map((square) => {
-                      const stat = squareIndex.get(square);
-                      const ratio = stat ? Math.min(1, stat.avgLossCp / maxSquareLoss) : 0;
-                      return (
-                        <div
-                          key={square}
-                          className={classes.heatCell}
-                          data-empty={!stat || undefined}
-                          title={
-                            stat
-                              ? t("Insights.SquareTooltip", {
-                                  square,
-                                  loss: stat.avgLossCp,
-                                  errors: stat.errors,
-                                  moves: stat.moves,
-                                })
-                              : square
-                          }
-                        >
-                          {stat && (
-                            <div
-                              className={classes.heatFill}
-                              style={{ opacity: 0.08 + ratio * 0.72 }}
-                            />
-                          )}
-                          <span>{square}</span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {insights.moveTimeline.length > 0 && (
-                <div className={classes.section}>
-                  <div className={classes.sectionHeader}>
-                    <span className={classes.sectionTitle}>{t("Insights.ErrorTimeline")}</span>
-                    <span className={classes.meta}>{t("Insights.TimelineMeta")}</span>
-                  </div>
-                  <div style={{ width: "100%", height: 200 }}>
-                    <ResponsiveContainer width="100%" height="100%">
-                      <LineChart
-                        data={insights.moveTimeline}
-                        margin={{ top: 6, right: 12, bottom: 2, left: -12 }}
+                <SimpleGrid cols={{ base: 1, md: 2 }} spacing="sm">
+                  {insights.pieceErrors.length > 0 && (
+                    <div className={classes.section}>
+                      <div className={classes.sectionHeader}>
+                        <span className={classes.sectionTitle}>{t("Insights.ErrorsByPiece")}</span>
+                        <span className={classes.meta}>
+                          {t("Insights.MovesCount", {
+                            count: insights.pieceErrors.reduce(
+                              (sum, piece) => sum + piece.moves,
+                              0,
+                            ),
+                          })}
+                        </span>
+                      </div>
+                      <Table
+                        highlightOnHover
+                        horizontalSpacing="sm"
+                        verticalSpacing={6}
+                        className={classes.table}
                       >
-                        <CartesianGrid
-                          strokeDasharray="3 3"
-                          stroke="var(--ui-border-subtle)"
-                          vertical={false}
-                        />
-                        <XAxis
-                          dataKey="bucket"
-                          tick={{ fontSize: 11, fill: "var(--ui-ink-subtle)" }}
-                          tickLine={false}
-                          axisLine={false}
-                        />
-                        <YAxis
-                          tick={{ fontSize: 11, fill: "var(--ui-ink-subtle)" }}
-                          tickLine={false}
-                          axisLine={false}
-                        />
-                        <RechartsTooltip
-                          contentStyle={{
-                            background: "var(--ui-surface)",
-                            border: "1px solid var(--ui-border)",
-                            borderRadius: "var(--ui-radius-sm)",
-                            fontSize: 12,
-                          }}
-                          formatter={(
-                            value: unknown,
-                            _name: unknown,
-                            item: { payload?: { errorRate?: number } },
-                          ) => [
-                            t("Insights.TimelineTooltip", {
-                              loss: Number(value).toFixed(1),
-                              rate: item?.payload?.errorRate ?? 0,
-                            }),
-                            t("Insights.AverageLoss"),
-                          ]}
-                        />
-                        <Line
-                          type="monotone"
-                          dataKey="avgLossCp"
-                          stroke="var(--ui-accent)"
-                          strokeWidth={1.75}
-                          dot={{ r: 3 }}
-                          activeDot={{ r: 5 }}
-                        />
-                      </LineChart>
-                    </ResponsiveContainer>
-                  </div>
-                </div>
-              )}
+                        <Table.Thead>
+                          <Table.Tr>
+                            <Table.Th>{t("Insights.Piece")}</Table.Th>
+                            <Table.Th>{t("Insights.Moves")}</Table.Th>
+                            <Table.Th>?!</Table.Th>
+                            <Table.Th>?</Table.Th>
+                            <Table.Th>??</Table.Th>
+                            <Table.Th>{t("Insights.AvgLoss")}</Table.Th>
+                          </Table.Tr>
+                        </Table.Thead>
+                        <Table.Tbody>
+                          {insights.pieceErrors.map((piece) => (
+                            <Table.Tr key={piece.role}>
+                              <Table.Td>{t(PIECE_ROLE_KEYS[piece.role] ?? piece.role)}</Table.Td>
+                              <Table.Td>{piece.moves}</Table.Td>
+                              <Table.Td>{piece.inaccuracies}</Table.Td>
+                              <Table.Td>{piece.mistakes}</Table.Td>
+                              <Table.Td>{piece.blunders}</Table.Td>
+                              <Table.Td>{piece.avgLossCp.toFixed(1)}</Table.Td>
+                            </Table.Tr>
+                          ))}
+                        </Table.Tbody>
+                      </Table>
+                    </div>
+                  )}
 
-              <div className={classes.section}>
-                <div className={classes.sectionHeader}>
-                  <span className={classes.sectionTitle}>{t("Insights.PhaseAccuracy")}</span>
-                </div>
-                <Stack gap="sm">
-                  <PhaseBar
-                    label={t("Insights.Opening")}
-                    sublabel={t("Insights.Moves1to12")}
-                    phase={insights.phases.opening}
-                  />
-                  <PhaseBar
-                    label={t("Board.Analysis.Middlegame")}
-                    sublabel={t("Insights.Moves13to30")}
-                    phase={insights.phases.middlegame}
-                  />
-                  <PhaseBar
-                    label={t("Board.Analysis.Endgame")}
-                    sublabel={t("Insights.Moves31plus")}
-                    phase={insights.phases.endgame}
-                  />
-                </Stack>
-              </div>
+                  {insights.timePressure.length > 0 && (
+                    <div className={classes.section}>
+                      <div className={classes.sectionHeader}>
+                        <span className={classes.sectionTitle}>{t("Insights.TimePressure")}</span>
+                        <span className={classes.meta}>{t("Insights.TimePressureMeta")}</span>
+                      </div>
+                      <Table
+                        highlightOnHover
+                        horizontalSpacing="sm"
+                        verticalSpacing={6}
+                        className={classes.table}
+                      >
+                        <Table.Thead>
+                          <Table.Tr>
+                            <Table.Th>{t("Insights.Clock")}</Table.Th>
+                            <Table.Th>{t("Insights.Moves")}</Table.Th>
+                            <Table.Th>{t("Insights.AvgLoss")}</Table.Th>
+                            <Table.Th>{t("Insights.ErrorRate")}</Table.Th>
+                          </Table.Tr>
+                        </Table.Thead>
+                        <Table.Tbody>
+                          {insights.timePressure.map((bucket) => (
+                            <Table.Tr key={bucket.bucket}>
+                              <Table.Td>
+                                {t(CLOCK_BUCKET_KEYS[bucket.bucket] ?? bucket.bucket)}
+                                <div className={classes.meta}>
+                                  {t("Insights.UpToClock", {
+                                    clock: `${Math.round(bucket.maxClockPct)}%`,
+                                  })}
+                                </div>
+                              </Table.Td>
+                              <Table.Td>{bucket.moves}</Table.Td>
+                              <Table.Td>{bucket.avgLossCp.toFixed(1)}</Table.Td>
+                              <Table.Td>{bucket.errorRate.toFixed(0)}%</Table.Td>
+                            </Table.Tr>
+                          ))}
+                        </Table.Tbody>
+                      </Table>
+                    </div>
+                  )}
+                </SimpleGrid>
 
-              <DatabaseInsightsDeep insights={insights} />
-
-              <SimpleGrid cols={{ base: 1, md: 2 }} spacing="sm">
-                <div className={classes.section}>
-                  <div className={classes.sectionHeader}>
-                    <span className={classes.sectionTitle}>{t("Insights.ResultsByColor")}</span>
-                  </div>
-                  <Stack gap="sm">
-                    {[
-                      {
-                        label: t("Databases.Side.White"),
-                        record: insights.whiteRecord,
-                        games: insights.whiteGames,
-                      },
-                      {
-                        label: t("Databases.Side.Black"),
-                        record: insights.blackRecord,
-                        games: insights.blackGames,
-                      },
-                    ].map(({ label, record, games }) => {
-                      const score = scorePctOf(record);
-                      const decided = record.wins + record.draws + record.losses;
-                      const share = (n: number) => (decided > 0 ? (n / decided) * 100 : 0);
-                      return (
-                        <div key={label} className={classes.phaseRow}>
-                          <div className={classes.phaseHeader}>
-                            <Text size="sm" fw={500}>
-                              {label}
-                            </Text>
-                            <Text size="xs" ff="monospace" c="dimmed">
-                              {t("Insights.ColorRecordLine", {
-                                wins: record.wins,
-                                draws: record.draws,
-                                losses: record.losses,
-                                score,
-                                games,
-                              })}
-                            </Text>
-                          </div>
-                          <Progress.Root size={6} radius="xl">
-                            <Progress.Section value={share(record.wins)} color="teal" />
-                            <Progress.Section value={share(record.draws)} color="gray" />
-                            <Progress.Section value={share(record.losses)} color="red" />
-                          </Progress.Root>
-                        </div>
-                      );
-                    })}
-                  </Stack>
-                </div>
-                <div className={classes.section}>
-                  <div className={classes.sectionHeader}>
-                    <span className={classes.sectionTitle}>{t("Insights.GameEndings")}</span>
-                    <span className={classes.meta}>
-                      {t("Insights.GamesCount", {
-                        count: insights.terminations.reduce((sum, t) => sum + t.count, 0),
-                      })}
-                    </span>
-                  </div>
-                  {insights.terminations.length === 0 ? (
-                    <Text size="xs" c="dimmed">
-                      {t("Insights.NoTerminationData")}
-                    </Text>
-                  ) : (
-                    <Stack gap={8}>
-                      {insights.terminations.map((term) => {
-                        const total = insights.terminations.reduce((sum, x) => sum + x.count, 0);
+                {insights.squareErrors.length > 0 && (
+                  <div className={classes.section}>
+                    <div className={classes.sectionHeader}>
+                      <span className={classes.sectionTitle}>{t("Insights.ErrorHeatmap")}</span>
+                      <span className={classes.meta}>{t("Insights.HeatmapMeta")}</span>
+                    </div>
+                    <div className={classes.heatmap}>
+                      {heatSquares.map((square) => {
+                        const stat = squareIndex.get(square);
+                        const ratio = stat ? Math.min(1, stat.avgLossCp / maxSquareLoss) : 0;
                         return (
-                          <div key={term.key} className={classes.phaseRow}>
-                            <div className={classes.phaseHeader}>
-                              <Text size="sm">{t(TERMINATION_KEYS[term.key] ?? term.key)}</Text>
-                              <Text size="xs" ff="monospace" c="dimmed">
-                                {term.count} · {Math.round((term.count / total) * 100)}%
-                              </Text>
-                            </div>
-                            <Progress
-                              value={(term.count / total) * 100}
-                              color="blue"
-                              size={6}
-                              radius="xl"
-                            />
+                          <div
+                            key={square}
+                            className={classes.heatCell}
+                            data-empty={!stat || undefined}
+                            title={
+                              stat
+                                ? t("Insights.SquareTooltip", {
+                                    square,
+                                    loss: stat.avgLossCp,
+                                    errors: stat.errors,
+                                    moves: stat.moves,
+                                  })
+                                : square
+                            }
+                          >
+                            {stat && (
+                              <div
+                                className={classes.heatFill}
+                                style={{ opacity: 0.08 + ratio * 0.72 }}
+                              />
+                            )}
+                            <span>{square}</span>
                           </div>
                         );
                       })}
-                    </Stack>
-                  )}
-                </div>
-              </SimpleGrid>
+                    </div>
+                  </div>
+                )}
 
-              <SimpleGrid cols={{ base: 1, md: 2 }} spacing="sm">
+                {insights.moveTimeline.length > 0 && (
+                  <div className={classes.section}>
+                    <div className={classes.sectionHeader}>
+                      <span className={classes.sectionTitle}>{t("Insights.ErrorTimeline")}</span>
+                      <span className={classes.meta}>{t("Insights.TimelineMeta")}</span>
+                    </div>
+                    <div style={{ width: "100%", height: 200 }}>
+                      <ResponsiveContainer width="100%" height="100%">
+                        <LineChart
+                          data={insights.moveTimeline}
+                          margin={{ top: 6, right: 12, bottom: 2, left: -12 }}
+                        >
+                          <CartesianGrid
+                            strokeDasharray="3 3"
+                            stroke="var(--ui-border-subtle)"
+                            vertical={false}
+                          />
+                          <XAxis
+                            dataKey="bucket"
+                            tick={{ fontSize: 11, fill: "var(--ui-ink-subtle)" }}
+                            tickLine={false}
+                            axisLine={false}
+                          />
+                          <YAxis
+                            tick={{ fontSize: 11, fill: "var(--ui-ink-subtle)" }}
+                            tickLine={false}
+                            axisLine={false}
+                          />
+                          <RechartsTooltip
+                            contentStyle={{
+                              background: "var(--ui-surface)",
+                              border: "1px solid var(--ui-border)",
+                              borderRadius: "var(--ui-radius-sm)",
+                              fontSize: 12,
+                            }}
+                            formatter={(
+                              value: unknown,
+                              _name: unknown,
+                              item: { payload?: { errorRate?: number } },
+                            ) => [
+                              t("Insights.TimelineTooltip", {
+                                loss: Number(value).toFixed(1),
+                                rate: item?.payload?.errorRate ?? 0,
+                              }),
+                              t("Insights.AverageLoss"),
+                            ]}
+                          />
+                          <Line
+                            type="monotone"
+                            dataKey="avgLossCp"
+                            stroke="var(--ui-accent)"
+                            strokeWidth={1.75}
+                            dot={{ r: 3 }}
+                            activeDot={{ r: 5 }}
+                          />
+                        </LineChart>
+                      </ResponsiveContainer>
+                    </div>
+                  </div>
+                )}
+
                 <div className={classes.section}>
                   <div className={classes.sectionHeader}>
-                    <span className={classes.sectionTitle}>{t("Insights.ResultsByTimeControl")}</span>
+                    <span className={classes.sectionTitle}>{t("Insights.PhaseAccuracy")}</span>
                   </div>
-                  {insights.speedRecords.length === 0 ? (
-                    <Text size="xs" c="dimmed">
-                      {t("Insights.NoTimeControlData")}
-                    </Text>
-                  ) : (
+                  <Stack gap="sm">
+                    <PhaseBar
+                      label={t("Insights.Opening")}
+                      sublabel={t("Insights.Moves1to12")}
+                      phase={insights.phases.opening}
+                    />
+                    <PhaseBar
+                      label={t("Board.Analysis.Middlegame")}
+                      sublabel={t("Insights.Moves13to30")}
+                      phase={insights.phases.middlegame}
+                    />
+                    <PhaseBar
+                      label={t("Board.Analysis.Endgame")}
+                      sublabel={t("Insights.Moves31plus")}
+                      phase={insights.phases.endgame}
+                    />
+                  </Stack>
+                </div>
+
+                <DatabaseInsightsDeep insights={insights} />
+
+                <SimpleGrid cols={{ base: 1, md: 2 }} spacing="sm">
+                  <div className={classes.section}>
+                    <div className={classes.sectionHeader}>
+                      <span className={classes.sectionTitle}>{t("Insights.ResultsByColor")}</span>
+                    </div>
                     <Stack gap="sm">
-                      {insights.speedRecords.map(({ speed, record }) => {
+                      {[
+                        {
+                          label: t("Databases.Side.White"),
+                          record: insights.whiteRecord,
+                          games: insights.whiteGames,
+                        },
+                        {
+                          label: t("Databases.Side.Black"),
+                          record: insights.blackRecord,
+                          games: insights.blackGames,
+                        },
+                      ].map(({ label, record, games }) => {
+                        const score = scorePctOf(record);
                         const decided = record.wins + record.draws + record.losses;
                         const share = (n: number) => (decided > 0 ? (n / decided) * 100 : 0);
                         return (
-                          <div key={speed} className={classes.phaseRow}>
+                          <div key={label} className={classes.phaseRow}>
                             <div className={classes.phaseHeader}>
                               <Text size="sm" fw={500}>
-                                {t(GAME_SPEED_KEYS[speed])}
+                                {label}
                               </Text>
                               <Text size="xs" ff="monospace" c="dimmed">
-                                {record.wins}W · {record.draws}D · {record.losses}L ·{" "}
-                                {scorePctOf(record)}%
+                                {t("Insights.ColorRecordLine", {
+                                  wins: record.wins,
+                                  draws: record.draws,
+                                  losses: record.losses,
+                                  score,
+                                  games,
+                                })}
                               </Text>
                             </div>
                             <Progress.Root size={6} radius="xl">
@@ -1590,234 +2011,338 @@ function DatabaseInsightsPanel() {
                         );
                       })}
                     </Stack>
-                  )}
-                </div>
-                <div className={classes.section}>
-                  <div className={classes.sectionHeader}>
-                    <span className={classes.sectionTitle}>{t("Board.Analysis.FirstMoves")}</span>
-                    <span className={classes.meta}>
-                      {t("Insights.DistinctCount", { count: insights.firstMoves.length })}
-                    </span>
                   </div>
-                  {insights.firstMoves.length === 0 ? (
-                    <Text size="xs" c="dimmed">
-                      {t("Insights.NoMovesRecorded")}
-                    </Text>
-                  ) : (
-                    <Stack gap={6}>
-                      {insights.firstMoves.slice(0, 8).map((entry) => (
-                        <Group key={entry.move} justify="space-between" wrap="nowrap" gap="sm">
-                          <Text size="sm" ff="monospace">
-                            {entry.move}
-                          </Text>
-                          <Group gap={10} wrap="nowrap">
-                            <Text size="xs" c="dimmed" ff="monospace">
-                              {entry.scorePct.toFixed(0)}%
-                            </Text>
-                            <Text size="xs" c="dimmed" ff="monospace">
-                              {t("Insights.GamesShort", { count: entry.games })}
-                            </Text>
-                          </Group>
-                        </Group>
-                      ))}
-                    </Stack>
-                  )}
-                </div>
-              </SimpleGrid>
+                  <div className={classes.section}>
+                    <div className={classes.sectionHeader}>
+                      <span className={classes.sectionTitle}>{t("Insights.GameEndings")}</span>
+                      <span className={classes.meta}>
+                        {t("Insights.GamesCount", {
+                          count: insights.terminations.reduce((sum, t) => sum + t.count, 0),
+                        })}
+                      </span>
+                    </div>
+                    {insights.terminations.length === 0 ? (
+                      <Text size="xs" c="dimmed">
+                        {t("Insights.NoTerminationData")}
+                      </Text>
+                    ) : (
+                      <Stack gap={8}>
+                        {insights.terminations.map((term) => {
+                          const total = insights.terminations.reduce((sum, x) => sum + x.count, 0);
+                          return (
+                            <div key={term.key} className={classes.phaseRow}>
+                              <div className={classes.phaseHeader}>
+                                <Text size="sm">{t(TERMINATION_KEYS[term.key] ?? term.key)}</Text>
+                                <Text size="xs" ff="monospace" c="dimmed">
+                                  {term.count} · {Math.round((term.count / total) * 100)}%
+                                </Text>
+                              </div>
+                              <Progress
+                                value={(term.count / total) * 100}
+                                color="blue"
+                                size={6}
+                                radius="xl"
+                              />
+                            </div>
+                          );
+                        })}
+                      </Stack>
+                    )}
+                  </div>
+                </SimpleGrid>
 
-              <SimpleGrid cols={{ base: 1, md: 2 }} spacing="sm">
-                <div className={classes.section}>
-                  <div className={classes.sectionHeader}>
-                    <span className={classes.sectionTitle}>{t("Insights.MovePatterns")}</span>
+                <SimpleGrid cols={{ base: 1, md: 2 }} spacing="sm">
+                  <div className={classes.section}>
+                    <div className={classes.sectionHeader}>
+                      <span className={classes.sectionTitle}>
+                        {t("Insights.ResultsByTimeControl")}
+                      </span>
+                    </div>
+                    {insights.speedRecords.length === 0 ? (
+                      <Text size="xs" c="dimmed">
+                        {t("Insights.NoTimeControlData")}
+                      </Text>
+                    ) : (
+                      <Stack gap="sm">
+                        {insights.speedRecords.map(({ speed, record }) => {
+                          const decided = record.wins + record.draws + record.losses;
+                          const share = (n: number) => (decided > 0 ? (n / decided) * 100 : 0);
+                          return (
+                            <div key={speed} className={classes.phaseRow}>
+                              <div className={classes.phaseHeader}>
+                                <Text size="sm" fw={500}>
+                                  {t(GAME_SPEED_KEYS[speed])}
+                                </Text>
+                                <Text size="xs" ff="monospace" c="dimmed">
+                                  {record.wins}W · {record.draws}D · {record.losses}L ·{" "}
+                                  {scorePctOf(record)}%
+                                </Text>
+                              </div>
+                              <Progress.Root size={6} radius="xl">
+                                <Progress.Section value={share(record.wins)} color="teal" />
+                                <Progress.Section value={share(record.draws)} color="gray" />
+                                <Progress.Section value={share(record.losses)} color="red" />
+                              </Progress.Root>
+                            </div>
+                          );
+                        })}
+                      </Stack>
+                    )}
                   </div>
-                  <Stack gap={6}>
-                    {(
-                      [
-                        [t("Insights.Captures"), insights.movePatterns.captures],
-                        [t("Insights.Checks"), insights.movePatterns.checks],
-                        [t("Insights.Checkmates"), insights.movePatterns.mates],
-                        [t("Insights.Castles"), insights.movePatterns.castles],
-                        [t("Insights.Promotions"), insights.movePatterns.promotions],
-                      ] as [string, number][]
-                    ).map(([label, value]) => (
-                      <Group key={label} justify="space-between" wrap="nowrap">
-                        <Text size="sm">{label}</Text>
-                        <Text size="sm" ff="monospace" fw={600}>
-                          {value.toLocaleString()}
-                        </Text>
-                      </Group>
-                    ))}
-                  </Stack>
-                </div>
-                <div className={classes.section}>
-                  <div className={classes.sectionHeader}>
-                    <span className={classes.sectionTitle}>{t("Insights.GameLength")}</span>
+                  <div className={classes.section}>
+                    <div className={classes.sectionHeader}>
+                      <span className={classes.sectionTitle}>{t("Board.Analysis.FirstMoves")}</span>
+                      <span className={classes.meta}>
+                        {t("Insights.DistinctCount", { count: insights.firstMoves.length })}
+                      </span>
+                    </div>
+                    {insights.firstMoves.length === 0 ? (
+                      <Text size="xs" c="dimmed">
+                        {t("Insights.NoMovesRecorded")}
+                      </Text>
+                    ) : (
+                      <Stack gap={6}>
+                        {insights.firstMoves.slice(0, 8).map((entry) => (
+                          <Group key={entry.move} justify="space-between" wrap="nowrap" gap="sm">
+                            <Text size="sm" ff="monospace">
+                              {entry.move}
+                            </Text>
+                            <Group gap={10} wrap="nowrap">
+                              <Text size="xs" c="dimmed" ff="monospace">
+                                {entry.scorePct.toFixed(0)}%
+                              </Text>
+                              <Text size="xs" c="dimmed" ff="monospace">
+                                {t("Insights.GamesShort", { count: entry.games })}
+                              </Text>
+                            </Group>
+                          </Group>
+                        ))}
+                      </Stack>
+                    )}
                   </div>
-                  {insights.gameLength === null ? (
-                    <Text size="xs" c="dimmed">
-                      {t("Insights.NoGameLengthData")}
-                    </Text>
-                  ) : (
+                </SimpleGrid>
+
+                <SimpleGrid cols={{ base: 1, md: 2 }} spacing="sm">
+                  <div className={classes.section}>
+                    <div className={classes.sectionHeader}>
+                      <span className={classes.sectionTitle}>{t("Insights.MovePatterns")}</span>
+                    </div>
                     <Stack gap={6}>
                       {(
                         [
-                          [
-                            t("Insights.AverageGame"),
-                            t("Insights.Plies", { count: insights.gameLength.avgPlies }),
-                          ],
-                          [
-                            t("Insights.AverageWin"),
-                            insights.gameLength.avgWinPlies !== null
-                              ? t("Insights.Plies", { count: insights.gameLength.avgWinPlies })
-                              : "—",
-                          ],
-                          [
-                            t("Insights.AverageLostGame"),
-                            insights.gameLength.avgLossPlies !== null
-                              ? t("Insights.Plies", { count: insights.gameLength.avgLossPlies })
-                              : "—",
-                          ],
-                        ] as [string, string][]
+                          [t("Insights.Captures"), insights.movePatterns.captures],
+                          [t("Insights.Checks"), insights.movePatterns.checks],
+                          [t("Insights.Checkmates"), insights.movePatterns.mates],
+                          [t("Insights.Castles"), insights.movePatterns.castles],
+                          [t("Insights.Promotions"), insights.movePatterns.promotions],
+                        ] as [string, number][]
                       ).map(([label, value]) => (
                         <Group key={label} justify="space-between" wrap="nowrap">
                           <Text size="sm">{label}</Text>
                           <Text size="sm" ff="monospace" fw={600}>
-                            {value}
+                            {value.toLocaleString()}
                           </Text>
                         </Group>
                       ))}
                     </Stack>
-                  )}
-                </div>
-              </SimpleGrid>
-
-              <SimpleGrid cols={{ base: 1, md: 2 }} spacing="sm">
-                <div className={classes.section}>
-                  <div className={classes.sectionHeader}>
-                    <span className={classes.sectionTitle}>{t("Insights.Strengths")}</span>
                   </div>
-                  {insights.strengths.length === 0 ? (
-                    <Text size="xs" c="dimmed">
-                      {t("Insights.NoStrengths")}
-                    </Text>
-                  ) : (
-                    <ul className={classes.list}>
-                      {insights.strengths.map((item) => (
-                        <li key={item}>{item}</li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-                <div className={classes.section}>
-                  <div className={classes.sectionHeader}>
-                    <span className={classes.sectionTitle}>{t("Insights.Weaknesses")}</span>
-                  </div>
-                  {insights.weaknesses.length === 0 ? (
-                    <Text size="xs" c="dimmed">
-                      {t("Insights.NoWeaknesses")}
-                    </Text>
-                  ) : (
-                    <ul className={classes.list}>
-                      {insights.weaknesses.map((item) => (
-                        <li key={item}>{item}</li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              </SimpleGrid>
-
-              <SimpleGrid cols={{ base: 1, md: 2 }} spacing="sm">
-                <OpeningList title={t("Insights.BestOpenings")} openings={insights.bestOpenings} />
-                <OpeningList
-                  title={t("Insights.OpeningsToReview")}
-                  openings={insights.worstOpenings}
-                />
-              </SimpleGrid>
-
-              {insights.openings.length > 0 && (
-                <div className={classes.section}>
-                  <div className={classes.sectionHeader}>
-                    <span className={classes.sectionTitle}>{t("Insights.OpeningPerformance")}</span>
-                    <span className={classes.meta}>
-                      {t("Insights.OpeningsCount", { count: insights.openings.length })}
-                    </span>
-                  </div>
-                  <Table
-                    highlightOnHover
-                    horizontalSpacing="sm"
-                    verticalSpacing={6}
-                    className={classes.table}
-                  >
-                    <Table.Thead>
-                      <Table.Tr>
-                        <Table.Th>{t("Insights.Opening")}</Table.Th>
-                        <Table.Th>{t("Common.Games")}</Table.Th>
-                        <Table.Th>{t("Insights.Wdl")}</Table.Th>
-                        <Table.Th>{t("Insights.Score")}</Table.Th>
-                        <Table.Th>{t("Insights.AvgAccuracy")}</Table.Th>
-                      </Table.Tr>
-                    </Table.Thead>
-                    <Table.Tbody>
-                      {insights.openings.slice(0, 20).map((op) => (
-                        <Table.Tr key={op.key}>
-                          <Table.Td>{op.key}</Table.Td>
-                          <Table.Td>{op.games}</Table.Td>
-                          <Table.Td>
-                            {op.wins} / {op.draws} / {op.losses}
-                          </Table.Td>
-                          <Table.Td>{op.scorePct.toFixed(1)}%</Table.Td>
-                          <Table.Td>
-                            <Text
-                              size="xs"
-                              fw={600}
-                              ff="monospace"
-                              c={accuracyColor(op.avgAccuracy)}
-                            >
-                              {op.avgAccuracy !== null ? `${op.avgAccuracy.toFixed(1)}%` : "—"}
+                  <div className={classes.section}>
+                    <div className={classes.sectionHeader}>
+                      <span className={classes.sectionTitle}>{t("Insights.GameLength")}</span>
+                    </div>
+                    {insights.gameLength === null ? (
+                      <Text size="xs" c="dimmed">
+                        {t("Insights.NoGameLengthData")}
+                      </Text>
+                    ) : (
+                      <Stack gap={6}>
+                        {(
+                          [
+                            [
+                              t("Insights.AverageGame"),
+                              t("Insights.Plies", { count: insights.gameLength.avgPlies }),
+                            ],
+                            [
+                              t("Insights.AverageWin"),
+                              insights.gameLength.avgWinPlies !== null
+                                ? t("Insights.Plies", { count: insights.gameLength.avgWinPlies })
+                                : "—",
+                            ],
+                            [
+                              t("Insights.AverageLostGame"),
+                              insights.gameLength.avgLossPlies !== null
+                                ? t("Insights.Plies", { count: insights.gameLength.avgLossPlies })
+                                : "—",
+                            ],
+                          ] as [string, string][]
+                        ).map(([label, value]) => (
+                          <Group key={label} justify="space-between" wrap="nowrap">
+                            <Text size="sm">{label}</Text>
+                            <Text size="sm" ff="monospace" fw={600}>
+                              {value}
                             </Text>
-                          </Table.Td>
-                        </Table.Tr>
-                      ))}
-                    </Table.Tbody>
-                  </Table>
-                </div>
-              )}
-
-              {insights.transpositions.length > 0 && (
-                <div className={classes.section}>
-                  <div className={classes.sectionHeader}>
-                    <span className={classes.sectionTitle}>
-                      {t("Insights.TranspositionClusters")}
-                    </span>
-                    <span className={classes.meta}>{t("Insights.TranspositionMeta")}</span>
+                          </Group>
+                        ))}
+                      </Stack>
+                    )}
                   </div>
-                  <Table
-                    highlightOnHover
-                    horizontalSpacing="sm"
-                    verticalSpacing={6}
-                    className={classes.table}
-                  >
-                    <Table.Thead>
-                      <Table.Tr>
-                        <Table.Th>{t("Insights.OpeningsSharingPosition")}</Table.Th>
-                        <Table.Th>{t("Common.Games")}</Table.Th>
-                        <Table.Th>{t("Insights.Score")}</Table.Th>
-                      </Table.Tr>
-                    </Table.Thead>
-                    <Table.Tbody>
-                      {insights.transpositions.map((cluster) => (
-                        <Table.Tr key={cluster.key}>
-                          <Table.Td>{cluster.openings.join(" · ")}</Table.Td>
-                          <Table.Td>{cluster.games}</Table.Td>
-                          <Table.Td>{cluster.scorePct.toFixed(0)}%</Table.Td>
+                </SimpleGrid>
+
+                <SimpleGrid cols={{ base: 1, md: 2 }} spacing="sm">
+                  <div className={classes.section}>
+                    <div className={classes.sectionHeader}>
+                      <span className={classes.sectionTitle}>{t("Insights.Strengths")}</span>
+                    </div>
+                    {insights.strengths.length === 0 ? (
+                      <Text size="xs" c="dimmed">
+                        {t("Insights.NoStrengths")}
+                      </Text>
+                    ) : (
+                      <Group gap={4} wrap="wrap">
+                        {insights.strengths.map((item) => (
+                          <Badge
+                            key={item}
+                            size="xs"
+                            variant="light"
+                            color="teal"
+                            title={item}
+                            maw="100%"
+                            tt="none"
+                            styles={{ label: { overflow: "hidden", textOverflow: "ellipsis" } }}
+                          >
+                            {item}
+                          </Badge>
+                        ))}
+                      </Group>
+                    )}
+                  </div>
+                  <div className={classes.section}>
+                    <div className={classes.sectionHeader}>
+                      <span className={classes.sectionTitle}>{t("Insights.Weaknesses")}</span>
+                    </div>
+                    {insights.weaknesses.length === 0 ? (
+                      <Text size="xs" c="dimmed">
+                        {t("Insights.NoWeaknesses")}
+                      </Text>
+                    ) : (
+                      <Group gap={4} wrap="wrap">
+                        {insights.weaknesses.map((item) => (
+                          <Badge
+                            key={item}
+                            size="xs"
+                            variant="light"
+                            color="red"
+                            title={item}
+                            maw="100%"
+                            tt="none"
+                            styles={{ label: { overflow: "hidden", textOverflow: "ellipsis" } }}
+                          >
+                            {item}
+                          </Badge>
+                        ))}
+                      </Group>
+                    )}
+                  </div>
+                </SimpleGrid>
+
+                <SimpleGrid cols={{ base: 1, md: 2 }} spacing="sm">
+                  <OpeningList
+                    title={t("Insights.BestOpenings")}
+                    openings={insights.bestOpenings}
+                  />
+                  <OpeningList
+                    title={t("Insights.OpeningsToReview")}
+                    openings={insights.worstOpenings}
+                  />
+                </SimpleGrid>
+
+                {insights.openings.length > 0 && (
+                  <div className={classes.section}>
+                    <div className={classes.sectionHeader}>
+                      <span className={classes.sectionTitle}>
+                        {t("Insights.OpeningPerformance")}
+                      </span>
+                      <span className={classes.meta}>
+                        {t("Insights.OpeningsCount", { count: insights.openings.length })}
+                      </span>
+                    </div>
+                    <Table
+                      highlightOnHover
+                      horizontalSpacing="sm"
+                      verticalSpacing={6}
+                      className={classes.table}
+                    >
+                      <Table.Thead>
+                        <Table.Tr>
+                          <Table.Th>{t("Insights.Opening")}</Table.Th>
+                          <Table.Th>{t("Common.Games")}</Table.Th>
+                          <Table.Th>{t("Insights.Wdl")}</Table.Th>
+                          <Table.Th>{t("Insights.Score")}</Table.Th>
+                          <Table.Th>{t("Insights.AvgAccuracy")}</Table.Th>
                         </Table.Tr>
-                      ))}
-                    </Table.Tbody>
-                  </Table>
-                </div>
-              )}
-            </>
-          )
+                      </Table.Thead>
+                      <Table.Tbody>
+                        {insights.openings.slice(0, 20).map((op) => (
+                          <Table.Tr key={op.key}>
+                            <Table.Td>{op.key}</Table.Td>
+                            <Table.Td>{op.games}</Table.Td>
+                            <Table.Td>
+                              {op.wins} / {op.draws} / {op.losses}
+                            </Table.Td>
+                            <Table.Td>{op.scorePct.toFixed(1)}%</Table.Td>
+                            <Table.Td>
+                              <Text
+                                size="xs"
+                                fw={600}
+                                ff="monospace"
+                                c={accuracyColor(op.avgAccuracy)}
+                              >
+                                {op.avgAccuracy !== null ? `${op.avgAccuracy.toFixed(1)}%` : "—"}
+                              </Text>
+                            </Table.Td>
+                          </Table.Tr>
+                        ))}
+                      </Table.Tbody>
+                    </Table>
+                  </div>
+                )}
+
+                {insights.transpositions.length > 0 && (
+                  <div className={classes.section}>
+                    <div className={classes.sectionHeader}>
+                      <span className={classes.sectionTitle}>
+                        {t("Insights.TranspositionClusters")}
+                      </span>
+                      <span className={classes.meta}>{t("Insights.TranspositionMeta")}</span>
+                    </div>
+                    <Table
+                      highlightOnHover
+                      horizontalSpacing="sm"
+                      verticalSpacing={6}
+                      className={classes.table}
+                    >
+                      <Table.Thead>
+                        <Table.Tr>
+                          <Table.Th>{t("Insights.OpeningsSharingPosition")}</Table.Th>
+                          <Table.Th>{t("Common.Games")}</Table.Th>
+                          <Table.Th>{t("Insights.Score")}</Table.Th>
+                        </Table.Tr>
+                      </Table.Thead>
+                      <Table.Tbody>
+                        {insights.transpositions.map((cluster) => (
+                          <Table.Tr key={cluster.key}>
+                            <Table.Td>{cluster.openings.join(" · ")}</Table.Td>
+                            <Table.Td>{cluster.games}</Table.Td>
+                            <Table.Td>{cluster.scorePct.toFixed(0)}%</Table.Td>
+                          </Table.Tr>
+                        ))}
+                      </Table.Tbody>
+                    </Table>
+                  </div>
+                )}
+              </>
+            )}
+          </>
         )}
       </Stack>
     </ScrollArea>
