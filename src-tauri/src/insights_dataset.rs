@@ -2107,8 +2107,9 @@ pub fn compute_player_insights(games: Vec<NormalizedGame>, player_name: String) 
     let phase_times: Vec<Value> = (0..3)
         .filter(|index| phase_time_acc[*index].1 > 0)
         .map(|index| {
+            let phase = ["opening", "middlegame", "endgame"][index];
             json!({
-                "phase": ["opening", "middlegame", "endgame"][index],
+                "phase": phase,
                 "moves": phase_time_acc[index].1,
                 "avgSeconds": round1(phase_time_acc[index].0 / phase_time_acc[index].1 as f64),
             })

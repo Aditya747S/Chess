@@ -8,7 +8,8 @@ export type UpdateCheck =
 
 /**
  * Checks for an update, unless the installation is updated by a store or the
- * system package manager (MSIX, Mac App Store, Flatpak, Snap, .deb, .rpm).
+ * system package manager (MSIX, Mac App Store, Flatpak, Snap, .deb, .rpm,
+ * Homebrew).
  */
 export async function checkForUpdate(): Promise<UpdateCheck> {
   const channel = await commands.updateChannel();

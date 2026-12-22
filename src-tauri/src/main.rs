@@ -2,6 +2,8 @@
     all(not(debug_assertions), target_os = "windows"),
     windows_subsystem = "windows"
 )]
+// The big json! outputs in the insights aggregations expand deeply.
+#![recursion_limit = "256"]
 
 mod chess;
 mod coach;
