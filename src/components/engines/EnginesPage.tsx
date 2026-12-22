@@ -22,11 +22,13 @@ import {
   Tooltip,
 } from "@mantine/core";
 import { useToggle } from "@mantine/hooks";
+import { notifications } from "@mantine/notifications";
 import {
   IconCloud,
   IconCopy,
   IconCpu,
   IconFolder,
+  IconMoodSmile,
   IconPhotoPlus,
   IconPlus,
 } from "@tabler/icons-react";
@@ -40,13 +42,14 @@ import useSWRImmutable from "swr/immutable";
 import { match, P } from "ts-pattern";
 import { commands } from "@/bindings";
 import { Route } from "@/routes/engines";
-import { enginesAtom } from "@/state/atoms";
+import { enginesAtom, funEnginesSeededAtom } from "@/state/atoms";
 import {
   type Engine,
   engineSchema,
   type LocalEngine,
   requiredEngineSettings,
 } from "@/utils/engines";
+import { createFunEngines, findVariantEngine, missingFunEnginePresets } from "@/utils/funEngines";
 import { unwrap } from "@/utils/unwrap";
 import PageSearch from "../common/PageSearch";
 import ConfirmModal from "../common/ConfirmModal";
@@ -62,6 +65,7 @@ export default function EnginesPage() {
   const { t } = useTranslation();
 
   const [engines, setEngines] = useAtom(enginesAtom);
+  const [, setFunEnginesSeeded] = useAtom(funEnginesSeededAtom);
   const enginesList = useMemo(() => engines ?? [], [engines]);
   const [opened, setOpened] = useState(false);
   const [search, setSearch] = useState("");
@@ -96,6 +100,19 @@ export default function EnginesPage() {
   const hasSearch = search.trim().length > 0;
   const hasEngines = enginesList.length > 0;
 
+  const addFunEngines = () => {
+    const base = findVariantEngine(enginesList);
+    if (!base) {
+      notifications.show({ message: t("Engines.Fun.NeedVariantEngine"), color: "red" });
+      return;
+    }
+    const created = createFunEngines(base, enginesList, missingFunEnginePresets(enginesList));
+    if (created.length === 0) return;
+    setFunEnginesSeeded(true);
+    setEngines(async (prev) => [...(await prev), ...created]);
+    notifications.show({ message: t("Engines.Fun.Added") });
+  };
+
   return (
     <Stack h="100%">
       <AddEngine opened={opened} setOpened={setOpened} />
@@ -112,6 +129,11 @@ export default function EnginesPage() {
                 <Tooltip label={t("Common.AddNew")}>
                   <ActionIcon variant="default" size="lg" onClick={() => setOpened(true)}>
                     <IconPlus size="1rem" />
+                  </ActionIcon>
+                </Tooltip>
+                <Tooltip label={t("Engines.Fun.Add")}>
+                  <ActionIcon variant="default" size="lg" onClick={addFunEngines}>
+                    <IconMoodSmile size="1rem" />
                   </ActionIcon>
                 </Tooltip>
               </Group>

@@ -317,6 +317,8 @@ fn main() {
                         log::warn!("Failed to install default opening book: {err}");
                     }
                 }
+
+                install_bundled_engines(&data_dir, &resource_dir);
             }
 
             #[cfg(any(target_os = "linux", windows))]
@@ -390,4 +392,87 @@ fn is_bmi2_compatible() -> bool {
 fn memory_size() -> u32 {
     let total_bytes = sysinfo::System::new_all().total_memory();
     (total_bytes / 1024 / 1024) as u32
+}
+
+/// Copies the engines shipped as app resources into the user's engines directory
+/// and seeds the engine list, so a fresh install can analyse and play right away.
+fn install_bundled_engines(data_dir: &std::path::Path, resource_dir: &std::path::Path) {
+    let engines_dir = data_dir.join("engines");
+    let bundled_dir = resource_dir.join("engines");
+    let extension = if cfg!(windows) { ".exe" } else { "" };
+
+    let mut installed = Vec::new();
+    for (file_name, label, version, elo, supports_variants) in [
+        ("stockfish", "Stockfish 19", "19", 3635, false),
+        ("fairy-stockfish", "Fairy-Stockfish", "14.0.1", 3300, true),
+    ] {
+        let file = format!("{file_name}{extension}");
+        let source = bundled_dir.join(&file);
+        if !source.is_file() {
+            continue;
+        }
+        let target = engines_dir.join(&file);
+        if !target.is_file() {
+            if let Err(err) =
+                std::fs::create_dir_all(&engines_dir).and_then(|_| std::fs::copy(&source, &target))
+            {
+                log::warn!("Failed to install bundled engine {file}: {err}");
+                continue;
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                if let Err(err) =
+                    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755))
+                {
+                    log::warn!("Failed to make bundled engine {file} executable: {err}");
+                }
+            }
+        }
+        installed.push((file_name, label, version, elo, supports_variants, target));
+    }
+
+    // shortcut: an existing engine list is kept, so the user's removals stay removed;
+    // only a missing or empty list is seeded.
+    let engines_json = engines_dir.join("engines.json");
+    if installed.is_empty() {
+        return;
+    }
+    if let Ok(existing) = std::fs::read_to_string(&engines_json) {
+        if existing.trim() != "[]" {
+            return;
+        }
+    }
+
+    let mut entries = Vec::new();
+    for (file_name, label, version, elo, supports_variants, path) in &installed {
+        let mut settings = vec![
+            serde_json::json!({ "name": "Threads", "value": 1 }),
+            serde_json::json!({ "name": "Hash", "value": 16 }),
+            serde_json::json!({ "name": "MultiPV", "value": 1 }),
+        ];
+        if *supports_variants {
+            settings.push(serde_json::json!({ "name": "UCI_Variant", "value": "chess" }));
+        }
+        entries.push(serde_json::json!({
+            "type": "local",
+            "id": format!("bundled-{file_name}"),
+            "name": label,
+            "version": version,
+            "path": path.to_string_lossy(),
+            "elo": elo,
+            "loaded": true,
+            "go": { "t": "Infinite" },
+            "settings": settings,
+        }));
+    }
+
+    match serde_json::to_vec_pretty(&entries) {
+        Ok(json) => {
+            if let Err(err) = std::fs::write(&engines_json, json) {
+                log::warn!("Failed to seed the default engine list: {err}");
+            }
+        }
+        Err(err) => log::warn!("Failed to serialize the default engine list: {err}"),
+    }
 }

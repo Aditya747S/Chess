@@ -44,9 +44,11 @@ jobs:
           - platform: ubuntu-24.04
             arch: amd64
             aix_target: linux_amd64
+            engine_target: x86_64-unknown-linux-gnu
           - platform: ubuntu-24.04-arm
             arch: arm64
             aix_target: linux_arm64
+            engine_target: aarch64-unknown-linux-gnu
     runs-on: ${{ matrix.platform }}
     steps:
       - name: Checkout repository
@@ -98,6 +100,11 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: pnpm prepare:aix-extension
 
+      - name: Download bundled engines
+        env:
+          ENGINE_TARGET_TRIPLE: ${{ matrix.engine_target }}
+        run: pnpm prepare:engines
+
       - name: Build Chess (.deb, .rpm, .AppImage)
         uses: tauri-apps/tauri-action@v1
         env:
@@ -122,6 +129,7 @@ jobs:
           cp src-tauri/target/release/chess flatpak-build/bin/chess
           cp aixchess.duckdb_extension flatpak-build/lib/chess/aixchess.duckdb_extension
           cp -r sound flatpak-build/lib/chess/sound
+          cp -r src-tauri/resources/engines flatpak-build/lib/chess/engines
           cp -r src-tauri/resources/vision flatpak-build/lib/chess/vision
           cp src-tauri/icons/128x128.png flatpak-build/share/icons/hicolor/128x128/apps/app.chess.desktop.png
           cat > flatpak-build/share/applications/app.chess.desktop.desktop <<'EOF'
@@ -158,6 +166,7 @@ jobs:
                   "install -Dm755 bin/chess /app/bin/chess",
                   "install -Dm644 lib/chess/aixchess.duckdb_extension /app/lib/chess/aixchess.duckdb_extension",
                   "cp -r lib/chess/sound /app/lib/chess/sound",
+                  "cp -r lib/chess/engines /app/lib/chess/engines",
                   "cp -r lib/chess/vision /app/lib/chess/vision",
                   "install -Dm644 share/applications/app.chess.desktop.desktop /app/share/applications/app.chess.desktop.desktop",
                   "install -Dm644 share/icons/hicolor/128x128/apps/app.chess.desktop.png /app/share/icons/hicolor/128x128/apps/app.chess.desktop.png"
@@ -196,12 +205,14 @@ jobs:
             rust_targets: ""
             msix_arch: x64
             msix_target: ""
+            engine_target: x86_64-pc-windows-msvc
           - platform: windows-latest
             args: --target aarch64-pc-windows-msvc --config src-tauri/target/windows-runtime-arm64.json
             aix_target: windows_arm64
             rust_targets: aarch64-pc-windows-msvc
             msix_arch: arm64
             msix_target: aarch64-pc-windows-msvc
+            engine_target: aarch64-pc-windows-msvc
 
     runs-on: ${{ matrix.platform }}
 
@@ -238,6 +249,11 @@ jobs:
           AIX_EXTENSION_TARGET: ${{ matrix.aix_target }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: pnpm prepare:aix-extension
+
+      - name: Download bundled engines
+        env:
+          ENGINE_TARGET_TRIPLE: ${{ matrix.engine_target }}
+        run: pnpm prepare:engines
 
       - name: Prepare Windows runtime
         shell: pwsh
@@ -289,10 +305,12 @@ jobs:
             args: --target aarch64-apple-darwin
             aix_target: osx_arm64
             rust_targets: aarch64-apple-darwin
+            engine_target: aarch64-apple-darwin
           - platform: macos-latest
             args: --target x86_64-apple-darwin
             aix_target: osx_amd64
             rust_targets: x86_64-apple-darwin
+            engine_target: x86_64-apple-darwin
 
     runs-on: ${{ matrix.platform }}
 
@@ -329,6 +347,11 @@ jobs:
           AIX_EXTENSION_TARGET: ${{ matrix.aix_target }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: pnpm prepare:aix-extension
+
+      - name: Download bundled engines
+        env:
+          ENGINE_TARGET_TRIPLE: ${{ matrix.engine_target }}
+        run: pnpm prepare:engines
 
       - name: Configure macOS signing
         shell: bash
@@ -421,6 +444,11 @@ jobs:
           AIX_EXTENSION_TARGET: osx_arm64
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: pnpm prepare:aix-extension
+
+      - name: Download bundled engines
+        env:
+          ENGINE_TARGET_TRIPLE: aarch64-apple-darwin
+        run: pnpm prepare:engines
 
       - name: Import Apple signing certificates
         env:

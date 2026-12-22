@@ -179,6 +179,14 @@ export const enginesAtom = unwrap(
   (prev) => prev,
 );
 
+/** Whether the predefined fun engines were already created from the variant engine. */
+export const funEnginesSeededAtom = atomWithStorage<boolean>(
+  "fun-engines-seeded",
+  false,
+  undefined,
+  { getOnInit: true },
+);
+
 // Settings
 
 export const tableViewAtom = atomWithStorage<boolean>("table-view", false);

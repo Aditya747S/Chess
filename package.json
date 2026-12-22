@@ -1,10 +1,11 @@
 {
   "name": "chess",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "private": true,
   "type": "module",
   "scripts": {
     "prepare:aix-extension": "node ./scripts/prepare-aix-extension.mjs",
+    "prepare:engines": "node ./scripts/fetch-engines.mjs",
     "generate:opening-book": "node ./scripts/generate-opening-book.mjs",
     "start-vite": "vite",
     "build-vite": "tsc --noEmit && vite build",

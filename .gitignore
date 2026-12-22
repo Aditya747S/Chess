@@ -11,6 +11,8 @@ src-tauri/target/
 
 # Local downloaded/generated binaries & packaging artifacts
 aixchess.duckdb_extension
+src-tauri/resources/engines/*
+!src-tauri/resources/engines/.gitkeep
 out/
 flatpak-build/
 flatpak-out/

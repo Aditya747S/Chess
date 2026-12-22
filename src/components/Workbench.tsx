@@ -81,6 +81,7 @@ import {
   enginesAtom,
   flipBoardAfterMoveAtom,
   fontSizeAtom,
+  funEnginesSeededAtom,
   is3dAtom,
   showEvalBarAtom,
   showMaterialAtom,
@@ -118,6 +119,7 @@ import {
 } from "@/state/workbench";
 import { commands } from "@/bindings";
 import BoardsPage from "@/components/tabs/BoardsPage";
+import { createFunEngines, findVariantEngine, missingFunEnginePresets } from "@/utils/funEngines";
 import { dispatchHotkey } from "@/utils/hotkeys";
 import { createTab, genID } from "@/utils/tabs";
 import { defaultTree } from "@/utils/treeReducer";
@@ -746,10 +748,25 @@ function Ribbon({
   const setCurrentTabSelected = useSetAtom(currentTabSelectedAtom);
   const setCurrentAnalysisTab = useSetAtom(currentAnalysisTabAtom);
   const setCurrentDbTab = useSetAtom(currentDbTabAtom);
-  const engines = useAtomValue(enginesAtom) ?? [];
+  const [storedEngines, setEngines] = useAtom(enginesAtom);
+  const engines = storedEngines ?? [];
   const allEnabled = useAtomValue(allEnabledAtom);
   const enableAll = useSetAtom(enableAllAtom);
   const hasLoadedEngines = engines.some((e) => e.loaded);
+
+  // Once a variant engine is available, predefine the fun engines so they are
+  // usable without any setup. Runs once; removals and renames are kept after.
+  const [funEnginesSeeded, setFunEnginesSeeded] = useAtom(funEnginesSeededAtom);
+  useEffect(() => {
+    if (funEnginesSeeded) return;
+    const base = findVariantEngine(engines);
+    if (!base) return;
+    const missing = missingFunEnginePresets(engines);
+    setFunEnginesSeeded(true);
+    if (missing.length === 0) return;
+    const created = createFunEngines(base, engines, missing);
+    setEngines(async (prev) => [...(await prev), ...created]);
+  }, [engines, funEnginesSeeded, setEngines, setFunEnginesSeeded]);
 
   const toggleEnginesDirectly = useCallback(() => {
     if (!hasLoadedEngines) {
