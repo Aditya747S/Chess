@@ -382,12 +382,6 @@ export const nativeBarAtom = atomWithStorage<boolean>(
   INIT_STORAGE_OPTS,
 );
 export const isCompactLayoutAtom = atom<boolean>(false);
-export const showSidebarAtom = atomWithStorage<boolean>(
-  "show-sidebar-v2",
-  false,
-  undefined,
-  INIT_STORAGE_OPTS,
-);
 export const showTabBarAtom = atomWithStorage<boolean>(
   "show-tabbar-v2",
   false,

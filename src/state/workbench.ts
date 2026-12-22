@@ -70,6 +70,8 @@ export const showEvalPanelAtom = atomWithStorage<boolean>(
 
 /** Live telemetry shown in the status bar and clocks dock */
 export const lastActionAtom = atom<string>("Ready");
+/** Tabs waiting for the unsaved-changes confirmation before they close. */
+export const pendingCloseTabsAtom = atom<string[]>([]);
 export const workbenchOpeningAtom = atom<string>("");
 export const workbenchTimeControlAtom = atom<string>("");
 export const workbenchScoreAtom = atom<string>("");

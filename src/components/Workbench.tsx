@@ -64,7 +64,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { exit } from "@tauri-apps/plugin-process";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { useAtom, useAtomValue, useSetAtom, useStore as useJotaiStore } from "jotai";
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   activeTabAtom,
@@ -110,6 +110,7 @@ import {
   gameSetupRequestAtom,
   lastActionAtom,
   openingTrainingSessionAtom,
+  pendingCloseTabsAtom,
   pendingGameStartAtom,
   ribbonCollapsedAtom,
   showClockDockAtom,
@@ -127,6 +128,7 @@ import { defaultEngineMatrixFor, defaultPinnedEngineIds } from "@/utils/defaultE
 import { planFunEngines } from "@/utils/funEngines";
 import { dispatchHotkey } from "@/utils/hotkeys";
 import { createTab, genID, releaseTab } from "@/utils/tabs";
+import { tabHasUnsavedChanges } from "@/utils/tabClose";
 import { defaultTree } from "@/utils/treeReducer";
 import { headerName, type VariantKey, variantInfo, VARIANTS } from "@/utils/variants";
 import {
@@ -707,6 +709,7 @@ function Ribbon({
   const [collapsed, setCollapsed] = useAtom(ribbonCollapsedAtom);
   const [openTabs, setOpenTabs] = useAtom(tabsAtom);
   const [activeTabId, setActiveTabId] = useAtom(activeTabAtom);
+  const setPendingCloseTabs = useSetAtom(pendingCloseTabsAtom);
   const setGameCommand = useSetAtom(gameCommandAtom);
   const jotaiStore = useJotaiStore();
   const [showStatusBar, setShowStatusBar] = useAtom(showStatusBarAtom);
@@ -736,16 +739,16 @@ function Ribbon({
 
   const report = useCallback(
     (label: string, fn: () => void) => () => {
-      setLastAction(`Done - ${label}`);
       fn();
+      setLastAction(label);
     },
     [setLastAction],
   );
 
   const hotspot = useCallback(
     (combo: string, label?: string) => () => {
-      if (label) setLastAction(`Done - ${label}`);
       dispatchHotkey(combo);
+      if (label) setLastAction(label);
     },
     [setLastAction],
   );
@@ -1012,6 +1015,10 @@ function Ribbon({
 
   const handleCloseTab = useCallback(
     (value: string) => {
+      if (tabHasUnsavedChanges(openTabs.find((item) => item.value === value))) {
+        setPendingCloseTabs((prev) => (prev.includes(value) ? prev : [...prev, value]));
+        return;
+      }
       const remaining = openTabs.filter((item) => item.value !== value);
       releaseTab(value);
       sessionStorage.removeItem(value);
@@ -1034,19 +1041,27 @@ function Ribbon({
       }
       setLastAction("Closed tab");
     },
-    [activeTabId, openTabs, setActiveTabId, setLastAction, setOpenTabs],
+    [activeTabId, openTabs, setActiveTabId, setLastAction, setOpenTabs, setPendingCloseTabs],
   );
 
   const handleCloseOtherTabs = useCallback(() => {
     if (!activeTabId || openTabs.length <= 1) return;
-    for (const item of openTabs) {
-      if (item.value === activeTabId) continue;
+    const others = openTabs.filter((item) => item.value !== activeTabId);
+    const dirty = others.filter(tabHasUnsavedChanges);
+    if (dirty.length > 0) {
+      setPendingCloseTabs((prev) => [
+        ...prev,
+        ...dirty.map((item) => item.value).filter((value) => !prev.includes(value)),
+      ]);
+    }
+    for (const item of others) {
+      if (dirty.includes(item)) continue;
       releaseTab(item.value);
       sessionStorage.removeItem(item.value);
     }
-    setOpenTabs((prev) => prev.filter((item) => item.value === activeTabId));
-    setLastAction("Closed other tabs");
-  }, [activeTabId, openTabs, setLastAction, setOpenTabs]);
+    setOpenTabs((prev) => prev.filter((item) => item.value === activeTabId || dirty.includes(item)));
+    setLastAction(dirty.length > 0 ? "Some tabs have unsaved changes" : "Closed other tabs");
+  }, [activeTabId, openTabs, setLastAction, setOpenTabs, setPendingCloseTabs]);
 
   // Ctrl+F1 toggles ribbon collapse
   useEffect(() => {
@@ -2180,6 +2195,8 @@ function Ribbon({
             <Menu.Label>{t("Workbench.OpenTabsCount", { count: openTabs.length })}</Menu.Label>
             {openTabs.map((tab) => {
               const isActive = tab.value === activeTabId;
+              const TabIcon =
+                tab.type === "play" ? IconChess : tab.type === "puzzles" ? IconPuzzle : IconZoomCheck;
               return (
                 <div key={tab.value} className={classes.tabRow}>
                   <button
@@ -2190,7 +2207,7 @@ function Ribbon({
                       navigate({ to: "/" });
                     }}
                   >
-                    <IconChess size={13} style={{ flex: "none", opacity: isActive ? 1 : 0.7 }} />
+                    <TabIcon size={13} style={{ flex: "none", opacity: isActive ? 1 : 0.7 }} />
                     <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{tab.name}</span>
                   </button>
                   <button
@@ -2321,6 +2338,7 @@ function StatusBar() {
   const [activeId, setActiveTabId] = useAtom(activeTabAtom);
   const [tournamentRun, setTournamentRun] = useAtom(engineTournamentRunAtom);
   const setLastAction = useSetAtom(lastActionAtom);
+  const setPendingCloseTabs = useSetAtom(pendingCloseTabsAtom);
   const engines = useAtomValue(enginesAtom);
   const lastAction = useAtomValue(lastActionAtom);
   const coachMessage = useAtomValue(coachMessageAtom);
@@ -2330,6 +2348,10 @@ function StatusBar() {
   const loaded = engines?.filter((engine) => engine.loaded).length ?? 0;
 
   function closeTab(value: string) {
+    if (tabHasUnsavedChanges(tabs.find((tab) => tab.value === value))) {
+      setPendingCloseTabs((prev) => (prev.includes(value) ? prev : [...prev, value]));
+      return;
+    }
     const remaining = tabs.filter((tab) => tab.value !== value);
     if (tournamentRun?.tabId === value) {
       if (IS_TAURI) void commands.abortGame(tournamentRun.activeGameId);
@@ -2359,12 +2381,15 @@ function StatusBar() {
 
   return (
     <footer className={classes.statusBar}>
-      <div className={classes.statusItem}>{opening || lastAction}</div>
-      {coachMessage && <div className={classes.statusItem}>{coachMessage}</div>}
-      {opening && lastAction !== "Ready" && <div className={classes.statusItem}>{lastAction}</div>}
+      <div className={classes.statusMessages} role="status" aria-live="polite">
+        {opening && <div className={classes.statusItem}>{opening}</div>}
+        <div className={classes.statusItem}>{lastAction}</div>
+        {coachMessage && <div className={classes.statusItem}>{coachMessage}</div>}
+      </div>
       <div className={classes.statusTabs} role="tablist" aria-label={t("Common.OpenTabs")}>
         {tabs.map((tab) => {
           const isActive = tab.value === activeId;
+          const dirty = tabHasUnsavedChanges(tab);
           return (
             <div
               key={tab.value}
@@ -2374,7 +2399,7 @@ function StatusBar() {
                 type="button"
                 role="tab"
                 aria-selected={isActive}
-                title={tab.name}
+                title={dirty ? `${tab.name} - ${t("Tab.UnsavedChanges")}` : tab.name}
                 className={classes.statusTabButton}
                 onClick={() => {
                   setActiveTabId(tab.value);
@@ -2382,6 +2407,11 @@ function StatusBar() {
                 }}
               >
                 {tab.name}
+                {dirty && (
+                  <span className={classes.statusTabDirty} aria-hidden="true">
+                    •
+                  </span>
+                )}
               </button>
               <button
                 type="button"
@@ -2523,7 +2553,44 @@ function Workbench({
   const showStatusBar = useAtomValue(showStatusBarAtom);
   const [minimizedPath, setMinimizedPath] = useState<string | null>(null);
   const [isPopupMaximized, setIsPopupMaximized] = useState(false);
+  const pagePaneRef = useRef<HTMLElement | null>(null);
   const isPopupMinimized = !isBoardRoute && minimizedPath === pathname;
+
+  // The page pane floats over the board, so it must behave as a modal for
+  // keyboard and assistive tech: own the focus, keep Tab inside, restore on close.
+  useEffect(() => {
+    if (isBoardRoute || isPopupMinimized) return;
+    const pane = pagePaneRef.current;
+    if (!pane) return;
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const focusables = () =>
+      Array.from(
+        pane.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      ).filter((element) => element.offsetParent !== null);
+    focusables()[0]?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Tab") return;
+      const items = focusables();
+      if (items.length === 0) return;
+      const first = items[0];
+      const last = items[items.length - 1];
+      const active = document.activeElement;
+      if (event.shiftKey && (active === first || !pane.contains(active))) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && (active === last || !pane.contains(active))) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    pane.addEventListener("keydown", onKeyDown);
+    return () => {
+      pane.removeEventListener("keydown", onKeyDown);
+      previous?.focus();
+    };
+  }, [isBoardRoute, isPopupMinimized]);
 
   const newTab = useCallback(
     async (type: "analysis" | "play", name: string) => {
@@ -2638,7 +2705,7 @@ function Workbench({
   const activeTimeMode: "analysis" | "blitz" | "long" | "custom" =
     currentTabType === "play"
       ? selectedTimeMode === "analysis"
-        ? "blitz"
+        ? "analysis"
         : selectedTimeMode
       : "analysis";
 
@@ -2939,14 +3006,17 @@ function Workbench({
         )}
       <div className={classes.workspace} data-page-open={!isBoardRoute || undefined}>
         {/* The board workspace stays mounted across routes so play state and engines survive page navigation. */}
-        <div className={classes.boardPane}>
+        <div className={classes.boardPane} inert={!isBoardRoute && !isPopupMinimized}>
           <BoardsPage />
         </div>
         {!isBoardRoute && (
           <>
             {!isPopupMinimized && <div className={classes.pageBackdrop} aria-hidden="true" />}
             <main
+              ref={pagePaneRef}
               className={classes.pagePane}
+              role="dialog"
+              aria-modal="true"
               aria-label={activePageTitle}
               data-minimized={isPopupMinimized || undefined}
               data-maximized={isPopupMaximized || undefined}

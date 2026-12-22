@@ -847,6 +847,16 @@
   white-space: nowrap;
 }
 
+.statusMessages {
+  display: flex;
+  min-width: 0;
+}
+
+.statusTabDirty {
+  margin-left: 4px;
+  color: var(--ui-accent);
+}
+
 .statusTabs {
   display: flex;
   align-items: center;

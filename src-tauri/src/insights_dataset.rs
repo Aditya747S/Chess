@@ -6,9 +6,10 @@
 
 use std::collections::{HashMap, HashSet};
 
+use chrono::Datelike;
 use serde::Serialize;
 use serde_json::{json, Value};
-use shakmaty::{variant::Variant, Color, Role};
+use shakmaty::{variant::Variant, Color, Position, Role};
 
 use crate::db::{NormalizedGame, Outcome};
 use crate::engine::{variant_from_name, GamePosition};
@@ -79,7 +80,7 @@ struct PhaseAcc {
     count: u32,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct PhaseAccuracy {
     accuracy: Option<f64>,
@@ -1087,7 +1088,6 @@ pub fn compute_player_insights(games: Vec<NormalizedGame>, player_name: String) 
         } else {
             max_white_clock
         });
-        let mut player_errors = 0u32;
         let mut min_clock_pct: Option<f64> = None;
         let mut moves_below_30_pct = 0u32;
         let mut moves_below_10_pct = 0u32;
@@ -1187,10 +1187,6 @@ pub fn compute_player_insights(games: Vec<NormalizedGame>, player_name: String) 
                         }
                     }
                     prev_move_error = Some(is_error);
-
-                    if is_error {
-                        player_errors += 1;
-                    }
 
                     let prev_clock = if is_white {
                         prev_white_clock

@@ -3,7 +3,7 @@ import { ActionIcon, Box, Divider, Group, ScrollArea, Stack, Tabs, Text } from "
 import { useElementSize, useHotkeys } from "@mantine/hooks";
 import { IconPlus, IconX } from "@tabler/icons-react";
 import { useAtom, useAtomValue, useSetAtom, useStore } from "jotai";
-import { startTransition, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { startTransition, useCallback, useContext, useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Mosaic, MosaicWindow, type MosaicBranch, type MosaicNode } from "react-mosaic-component";
 import { useStore as useZustandStore } from "zustand";
@@ -32,9 +32,11 @@ import {
   explainMovesOpenAtom,
   fullscreenBoardModeAtom,
   clockStyleAtom,
+  pendingCloseTabsAtom,
   workbenchActiveEngineAtom,
 } from "@/state/workbench";
-import { createTab, genID, isPersistentGameOrigin, releaseTab, type Tab } from "@/utils/tabs";
+import { createTab, genID, releaseTab, type Tab } from "@/utils/tabs";
+import { tabHasUnsavedChanges } from "@/utils/tabClose";
 import type { TreeState } from "@/utils/treeReducer";
 import BoardAnalysis from "../boards/BoardAnalysis";
 import BoardGame from "../boards/BoardGame";
@@ -315,8 +317,8 @@ export default function BoardsPage() {
   const [tabs, setTabs] = useAtom(tabsAtom);
   const [activeTab, setActiveTab] = useAtom(activeTabAtom);
   const atomStore = useStore();
-  const [pendingClose, setPendingClose] = useState<string | null>(null);
-  const pendingTab = tabs.find((tab) => tab.value === pendingClose);
+  const [pendingCloseTabs, setPendingCloseTabs] = useAtom(pendingCloseTabsAtom);
+  const pendingTab = tabs.find((tab) => tab.value === pendingCloseTabs[0]);
 
   useEffect(() => {
     if (tabs.length === 0) {
@@ -330,17 +332,14 @@ export default function BoardsPage() {
 
   const closeTab = useCallback(
     (value: string | null, forced?: boolean) => {
-      if (pendingClose && !forced) return;
       if (value !== null) {
         const tabs = atomStore.get(tabsAtom);
         const activeTab = atomStore.get(activeTabAtom);
         const closedTab = tabs.find((tab) => tab.value === value);
         if (!closedTab) return;
-        if (!forced && closedTab.type === "analysis" && isPersistentGameOrigin(closedTab)) {
-          if (treeStorage.getItem(value)?.state?.dirty) {
-            setPendingClose(value);
-            return;
-          }
+        if (!forced && tabHasUnsavedChanges(closedTab)) {
+          setPendingCloseTabs((prev) => (prev.includes(value) ? prev : [...prev, value]));
+          return;
         }
         if (value === activeTab) {
           const index = tabs.findIndex((tab) => tab.value === value);
@@ -358,7 +357,7 @@ export default function BoardsPage() {
         releaseTab(value);
       }
     },
-    [atomStore, pendingClose, setTabs, setActiveTab],
+    [atomStore, setPendingCloseTabs, setTabs, setActiveTab],
   );
 
   function selectTab(index: number) {
@@ -464,7 +463,7 @@ export default function BoardsPage() {
             const state = treeStorage.getItem(pendingTab.value)?.state;
             return state && createTreeStore(undefined, state);
           }}
-          onClose={() => setPendingClose(null)}
+          onClose={() => setPendingCloseTabs([])}
           onConfirm={() => closeTab(pendingTab.value, true)}
         />
       )}
