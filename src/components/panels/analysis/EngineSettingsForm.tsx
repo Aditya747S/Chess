@@ -141,11 +141,13 @@ function EngineSettingsForm({
                 <ActionIcon
                   variant="default"
                   onClick={() => {
-                    killEngine(engine, activeTab!);
+                    // Disable before releasing the process so EvalListener cannot
+                    // restart the search in between.
                     setSettings((prev) => ({
                       ...prev,
                       enabled: false,
                     }));
+                    void killEngine(engine, activeTab!).catch(() => {});
                   }}
                 >
                   <IconPlayerStopFilled size="1rem" />

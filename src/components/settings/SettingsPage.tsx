@@ -23,6 +23,7 @@ import {
   IconReload,
   IconRobot,
   IconSearch,
+  IconTargetArrow,
   IconVolume,
 } from "@tabler/icons-react";
 import { useLoaderData } from "@tanstack/react-router";
@@ -74,6 +75,7 @@ import classes from "./SettingsPage.module.css";
 import SettingsSwitch from "./SettingsSwitch";
 import SoundSelect from "./SoundSelect";
 import ThemeButton from "./ThemeButton";
+import TrainingResources from "./TrainingResources";
 import VolumeSlider from "./VolumeSlider";
 
 type SettingCategory =
@@ -85,7 +87,8 @@ type SettingCategory =
   | "directories"
   | "engines"
   | "kibitzers"
-  | "repertoire";
+  | "repertoire"
+  | "training";
 
 interface SettingItem {
   id: string;
@@ -519,12 +522,25 @@ export default function Page() {
         category: "appearance",
         title: t("Settings.Appearance.AccentColor"),
         description: t("Settings.Appearance.AccentColor.Desc"),
-        keywords: ["accent", "color", "primary"],
+        keywords: ["accent", "color", "primary", "theme", "preset"],
+        align: "flex-start",
         render: () => (
-          <div style={{ width: 200 }}>
+          <div style={{ width: 340, maxWidth: "100%" }}>
             <ColorControl />
           </div>
         ),
+      },
+      {
+        id: "training-resources",
+        category: "training",
+        title: t("Settings.TrainingResources", "Training resources"),
+        description: t(
+          "Settings.TrainingResources.Desc",
+          "Download and manage the games and collections used by training.",
+        ),
+        keywords: ["training", "resources", "download", "games", "collection", "gm"],
+        align: "flex-start",
+        render: () => <TrainingResources />,
       },
       // Repertoire settings
       {
@@ -755,6 +771,11 @@ export default function Page() {
         description: t("Settings.Repertoire.Desc"),
         icon: <IconBook size="1rem" />,
       },
+      training: {
+        title: t("Settings.Training", "Training"),
+        description: t("Settings.Training.Desc", "Training resources and defaults."),
+        icon: <IconTargetArrow size="1rem" />,
+      },
     }),
     [t],
   );
@@ -808,7 +829,12 @@ export default function Page() {
               </Text>
             </Group>
             {categorySettings.map((setting) => (
-              <SettingRow key={setting.id} title={setting.title} description={setting.description} align={setting.align}>
+              <SettingRow
+                key={setting.id}
+                title={setting.title}
+                description={setting.description}
+                align={setting.align}
+              >
                 {setting.render()}
               </SettingRow>
             ))}
@@ -906,6 +932,9 @@ export default function Page() {
             <Tabs.Tab value="repertoire" leftSection={<IconBook size="1rem" />}>
               {t("Settings.Repertoire")}
             </Tabs.Tab>
+            <Tabs.Tab value="training" leftSection={<IconTargetArrow size="1rem" />}>
+              {t("Settings.Training", "Training")}
+            </Tabs.Tab>
           </Tabs.List>
           <Stack flex={1} px="md">
             <ScrollArea>
@@ -955,9 +984,9 @@ export default function Page() {
                     Default Engine
                   </Text>
                   <Text size="xs" c="dimmed" mt={3} mb="lg">
-                    Pick a default engine for every variant and time control. Use a row's
-                    checkboxes to fill that variant or every variant below; engines that cannot
-                    play a variant are skipped and reported.
+                    Pick a default engine for every variant and time control. Use a row's checkboxes
+                    to fill that variant or every variant below; engines that cannot play a variant
+                    are skipped and reported.
                   </Text>
                   {renderCategorySettings("engines")}
                 </Tabs.Panel>
@@ -967,8 +996,8 @@ export default function Page() {
                     Kibitzers
                   </Text>
                   <Text size="xs" c="dimmed" mt={3} mb="lg">
-                    Pick the engine kibitzers use by default. Turn off "Same as default engines"
-                    to choose separately for each variant and time control.
+                    Pick the engine kibitzers use by default. Turn off "Same as default engines" to
+                    choose separately for each variant and time control.
                   </Text>
                   {renderCategorySettings("kibitzers")}
                 </Tabs.Panel>
@@ -1031,6 +1060,16 @@ export default function Page() {
                     {t("Settings.Repertoire.Desc")}
                   </Text>
                   {renderCategorySettings("repertoire")}
+                </Tabs.Panel>
+
+                <Tabs.Panel value="training">
+                  <Text size="lg" fw={500} className={classes.title}>
+                    {t("Settings.Training", "Training")}
+                  </Text>
+                  <Text size="xs" c="dimmed" mt={3} mb="lg">
+                    {t("Settings.Training.Desc", "Training resources and defaults.")}
+                  </Text>
+                  {renderCategorySettings("training")}
                 </Tabs.Panel>
               </Card>
             </ScrollArea>

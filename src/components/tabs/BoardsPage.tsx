@@ -2,7 +2,7 @@ import { DragDropContext, Draggable, Droppable } from "@hello-pangea/dnd";
 import { ActionIcon, Box, Divider, Group, ScrollArea, Stack, Tabs, Text } from "@mantine/core";
 import { useElementSize, useHotkeys } from "@mantine/hooks";
 import { IconPlus, IconX } from "@tabler/icons-react";
-import { useAtom, useAtomValue, useSetAtom, useStore } from "jotai";
+import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { startTransition, useCallback, useContext, useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Mosaic, MosaicWindow, type MosaicBranch, type MosaicNode } from "react-mosaic-component";
@@ -10,6 +10,7 @@ import { useStore as useZustandStore } from "zustand";
 import { match } from "ts-pattern";
 import {
   activeTabAtom,
+  currentBoardEditingAtom,
   isCompactLayoutAtom,
   materialDisplayAtom,
   enginesAtom,
@@ -35,11 +36,12 @@ import {
   pendingCloseTabsAtom,
   workbenchActiveEngineAtom,
 } from "@/state/workbench";
-import { createTab, genID, releaseTab, type Tab } from "@/utils/tabs";
-import { tabHasUnsavedChanges } from "@/utils/tabClose";
+import { createTab, genID, type Tab } from "@/utils/tabs";
+import { useTabClose } from "@/utils/tabClose";
 import type { TreeState } from "@/utils/treeReducer";
 import BoardAnalysis from "../boards/BoardAnalysis";
 import BoardGame from "../boards/BoardGame";
+import { PositionSetupGuard } from "../boards/PositionSetupGuard";
 import ShowMaterial from "../common/ShowMaterial";
 import { TreeStateContext, TreeStateProvider } from "../common/TreeStateContext";
 import Puzzles from "../puzzles/Puzzles";
@@ -47,6 +49,15 @@ import { ClocksDock } from "../workbench/ClocksDock";
 import { EvalHistoryChart } from "../workbench/EvalHistoryChart";
 import { EvalBarPanel } from "../workbench/EvalBarPanel";
 import { AnalysisBoardDock } from "../workbench/AnalysisBoardPanel";
+import { GmTrainingPanel } from "../workbench/GmTrainingWindow";
+import { CampaignPanel } from "../workbench/CampaignWindow";
+import { PathTo2000Panel } from "../workbench/PathTo2000Window";
+import { VisionTrainingPanel } from "../workbench/VisionTrainingModal";
+import { StsTrainingBody } from "../workbench/StsTrainingModal";
+import { Mate15Body } from "../workbench/Mate15Modal";
+import { HalfMatePanel, MateCoursePanel } from "../workbench/EndgameTrainingModal";
+import { TacticalTrainingBody } from "../workbench/TacticalTrainingModal";
+import type { TacticalDrillMode } from "@/utils/tacticalTraining";
 import { BoardTab } from "./BoardTab";
 import ConfirmChangesModal from "./ConfirmChangesModal";
 import NewTabHome from "./NewTabHome";
@@ -58,7 +69,18 @@ import { platform } from "@tauri-apps/plugin-os";
 import { atomWithStorage } from "jotai/utils";
 import classes from "./BoardsPage.module.css";
 
-type ViewId = "left" | "explainMoves" | "analysisBoard" | "clocks" | "topRight" | "bottomRight" | "material" | "evalChart" | "evalBarWhite" | "evalBarBlack";
+type ViewId =
+  | "left"
+  | "explainMoves"
+  | "positionSetup"
+  | "analysisBoard"
+  | "clocks"
+  | "topRight"
+  | "bottomRight"
+  | "material"
+  | "evalChart"
+  | "evalBarWhite"
+  | "evalBarBlack";
 const EMPTY_ENGINES: Engine[] = [];
 
 function hasView(node: MosaicNode<ViewId> | null, id: ViewId): boolean {
@@ -81,7 +103,7 @@ function filterViews(
 }
 
 function addBesideBoard(node: MosaicNode<ViewId>, id: ViewId): MosaicNode<ViewId> {
-  if (id === "explainMoves") return addExplainMovesLeftOfBoard(node);
+  if (id === "explainMoves" || id === "positionSetup") return addLeftOfBoard(node, id);
   if (id === "analysisBoard") return addAnalysisBoardBeside(node);
   if (id === "evalBarWhite" || id === "evalBarBlack") {
     return addEvalBarBesideBoard(node, id);
@@ -113,16 +135,16 @@ function addBesideBoard(node: MosaicNode<ViewId>, id: ViewId): MosaicNode<ViewId
   return node;
 }
 
-function addExplainMovesLeftOfBoard(node: MosaicNode<ViewId>): MosaicNode<ViewId> {
-  if (node === "left") return { direction: "row", first: "explainMoves", second: "left", splitPercentage: 30 };
+function addLeftOfBoard(node: MosaicNode<ViewId>, id: ViewId): MosaicNode<ViewId> {
+  if (node === "left") return { direction: "row", first: id, second: "left", splitPercentage: 30 };
   if (typeof node === "string") return node;
   if (hasView(node.first, "left")) {
     return {
       ...node,
       first:
         node.first === "left"
-          ? { direction: "row", first: "explainMoves", second: "left", splitPercentage: 34 }
-          : addExplainMovesLeftOfBoard(node.first),
+          ? { direction: "row", first: id, second: "left", splitPercentage: 34 }
+          : addLeftOfBoard(node.first, id),
     };
   }
   if (hasView(node.second, "left")) {
@@ -130,15 +152,16 @@ function addExplainMovesLeftOfBoard(node: MosaicNode<ViewId>): MosaicNode<ViewId
       ...node,
       second:
         node.second === "left"
-          ? { direction: "row", first: "explainMoves", second: "left", splitPercentage: 34 }
-          : addExplainMovesLeftOfBoard(node.second),
+          ? { direction: "row", first: id, second: "left", splitPercentage: 34 }
+          : addLeftOfBoard(node.second, id),
     };
   }
   return node;
 }
 
 function addAnalysisBoardBeside(node: MosaicNode<ViewId>): MosaicNode<ViewId> {
-  if (node === "left") return { direction: "row", first: "left", second: "analysisBoard", splitPercentage: 67 };
+  if (node === "left")
+    return { direction: "row", first: "left", second: "analysisBoard", splitPercentage: 67 };
   if (typeof node === "string") return node;
   if (hasView(node.first, "left")) return { ...node, first: addAnalysisBoardBeside(node.first) };
   if (hasView(node.second, "left")) return { ...node, second: addAnalysisBoardBeside(node.second) };
@@ -171,8 +194,10 @@ function addEvalBarBesideBoard(node: MosaicNode<ViewId>, id: ViewId): MosaicNode
 
   const firstHasBoard = hasView(node.first, "left");
   const secondHasBoard = hasView(node.second, "left");
-  if (firstHasBoard && !secondHasBoard) return { ...node, first: addEvalBarBesideBoard(node.first, id) };
-  if (secondHasBoard && !firstHasBoard) return { ...node, second: addEvalBarBesideBoard(node.second, id) };
+  if (firstHasBoard && !secondHasBoard)
+    return { ...node, first: addEvalBarBesideBoard(node.first, id) };
+  if (secondHasBoard && !firstHasBoard)
+    return { ...node, second: addEvalBarBesideBoard(node.second, id) };
   return node;
 }
 
@@ -182,9 +207,12 @@ function completeVisibleLayout(
   verticalClock: boolean,
 ): MosaicNode<ViewId> {
   // Preserve the user's dragged/resized clock position if it is already placed in the layout.
-  const keepExistingClock = verticalClock && hasView(node, "clocks") && visiblePanels.includes("clocks");
+  const keepExistingClock =
+    verticalClock && hasView(node, "clocks") && visiblePanels.includes("clocks");
   const layoutPanels =
-    verticalClock && !keepExistingClock ? visiblePanels.filter((id) => id !== "clocks") : visiblePanels;
+    verticalClock && !keepExistingClock
+      ? visiblePanels.filter((id) => id !== "clocks")
+      : visiblePanels;
   let layout = filterViews(node, new Set(["left", ...layoutPanels])) ?? "left";
   for (const id of layoutPanels) {
     if (!hasView(layout, id)) layout = addBesideBoard(layout, id);
@@ -196,10 +224,12 @@ function completeVisibleLayout(
 }
 
 function addNarrowClockBesideBoard(node: MosaicNode<ViewId>): MosaicNode<ViewId> {
-  if (node === "left") return { direction: "row", first: "left", second: "clocks", splitPercentage: 72 };
+  if (node === "left")
+    return { direction: "row", first: "left", second: "clocks", splitPercentage: 72 };
   if (typeof node === "string") return node;
   if (hasView(node.first, "left")) return { ...node, first: addNarrowClockBesideBoard(node.first) };
-  if (hasView(node.second, "left")) return { ...node, second: addNarrowClockBesideBoard(node.second) };
+  if (hasView(node.second, "left"))
+    return { ...node, second: addNarrowClockBesideBoard(node.second) };
   return node;
 }
 
@@ -223,7 +253,11 @@ function DockWindow({
       title={title}
       path={path}
       draggable={!board}
-      className={board ? classes.boardMosaicWindow : `${classes.panelMosaicWindow} ${narrow ? classes.evalBarMosaicWindow : ""}`}
+      className={
+        board
+          ? classes.boardMosaicWindow
+          : `${classes.panelMosaicWindow} ${narrow ? classes.evalBarMosaicWindow : ""}`
+      }
       renderToolbar={(_props, draggable) => (
         <div
           className={`${draggable ? "draggable" : ""} ${
@@ -275,9 +309,13 @@ function MaterialBalancePanel() {
 
   return (
     <Stack p="sm" gap="sm" aria-label={t("Board.MaterialBalance")}>
-      <Text size="xs" c="dimmed">{t("Board.CurrentMaterialBalance")}</Text>
+      <Text size="xs" c="dimmed">
+        {t("Board.CurrentMaterialBalance")}
+      </Text>
       {materialDisplay === "none" ? (
-        <Text size="sm" c="dimmed">{t("Board.MaterialDisplayDisabled")}</Text>
+        <Text size="sm" c="dimmed">
+          {t("Board.MaterialDisplayDisabled")}
+        </Text>
       ) : (
         <Text size="sm" fw={600}>
           {materialDiff === 0
@@ -289,12 +327,16 @@ function MaterialBalancePanel() {
         </Text>
       )}
       <Group justify="space-between" wrap="nowrap">
-        <Text size="sm" fw={600}>{t("Common.White")}</Text>
+        <Text size="sm" fw={600}>
+          {t("Common.White")}
+        </Text>
         <ShowMaterial fen={currentNode.fen} color="white" mode={materialDisplay} />
       </Group>
       <Divider />
       <Group justify="space-between" wrap="nowrap">
-        <Text size="sm" fw={600}>{t("Common.Black")}</Text>
+        <Text size="sm" fw={600}>
+          {t("Common.Black")}
+        </Text>
         <ShowMaterial fen={currentNode.fen} color="black" mode={materialDisplay} />
       </Group>
     </Stack>
@@ -316,8 +358,8 @@ export default function BoardsPage() {
 
   const [tabs, setTabs] = useAtom(tabsAtom);
   const [activeTab, setActiveTab] = useAtom(activeTabAtom);
-  const atomStore = useStore();
   const [pendingCloseTabs, setPendingCloseTabs] = useAtom(pendingCloseTabsAtom);
+  const { closeTab } = useTabClose();
   const pendingTab = tabs.find((tab) => tab.value === pendingCloseTabs[0]);
 
   useEffect(() => {
@@ -329,36 +371,6 @@ export default function BoardsPage() {
       });
     }
   }, [tabs, setActiveTab, setTabs, t]);
-
-  const closeTab = useCallback(
-    (value: string | null, forced?: boolean) => {
-      if (value !== null) {
-        const tabs = atomStore.get(tabsAtom);
-        const activeTab = atomStore.get(activeTabAtom);
-        const closedTab = tabs.find((tab) => tab.value === value);
-        if (!closedTab) return;
-        if (!forced && tabHasUnsavedChanges(closedTab)) {
-          setPendingCloseTabs((prev) => (prev.includes(value) ? prev : [...prev, value]));
-          return;
-        }
-        if (value === activeTab) {
-          const index = tabs.findIndex((tab) => tab.value === value);
-          if (tabs.length > 1) {
-            if (index === tabs.length - 1) {
-              startTransition(() => setActiveTab(tabs[index - 1].value));
-            } else {
-              startTransition(() => setActiveTab(tabs[index + 1].value));
-            }
-          } else {
-            startTransition(() => setActiveTab(null));
-          }
-        }
-        startTransition(() => setTabs((prev) => prev.filter((tab) => tab.value !== value)));
-        releaseTab(value);
-      }
-    },
-    [atomStore, setPendingCloseTabs, setTabs, setActiveTab],
-  );
 
   function selectTab(index: number) {
     setActiveTab(tabs[Math.min(index, tabs.length - 1)].value);
@@ -410,7 +422,7 @@ export default function BoardsPage() {
       if (e.metaKey && e.key.toLowerCase() === "w") {
         e.preventDefault();
         e.stopPropagation();
-        closeTab(activeTab);
+        if (activeTab) closeTab(activeTab);
       }
     };
 
@@ -449,110 +461,119 @@ export default function BoardsPage() {
   ]);
 
   return (
-    <Tabs
-      value={activeTab}
-      onChange={(v) => setActiveTab(v)}
-      keepMounted={false}
-      className={classes.tabsContainer}
-    >
-      {pendingTab && (
-        <ConfirmChangesModal
-          opened
-          tab={pendingTab}
-          getStore={() => {
-            const state = treeStorage.getItem(pendingTab.value)?.state;
-            return state && createTreeStore(undefined, state);
-          }}
-          onClose={() => setPendingCloseTabs([])}
-          onConfirm={() => closeTab(pendingTab.value, true)}
-        />
-      )}
-      {/* Open tabs now live in the vertical left rail (and ribbon Tabs menu) so the chessboard keeps 100% vertical height. */}
-      {/* oxlint-disable-next-line no-constant-binary-expression */}
-      {false && showTabBar && (
-        <ScrollArea scrollbarSize={6} className={classes.tabsHeader}>
-          <DragDropContext
-            onDragEnd={({ destination, source }) =>
-              destination?.index !== undefined &&
-              setTabs((prev) => {
-                const result = Array.from(prev);
-                const [removed] = result.splice(source.index, 1);
-                result.splice(destination.index, 0, removed);
-                return result;
-              })
+    <>
+      <PositionSetupGuard />
+      <Tabs
+        value={activeTab}
+        onChange={(v) => setActiveTab(v)}
+        keepMounted={false}
+        className={classes.tabsContainer}
+      >
+        {pendingTab && (
+          <ConfirmChangesModal
+            opened
+            tab={pendingTab}
+            getStore={() => {
+              const state = treeStorage.getItem(pendingTab.value)?.state;
+              return state && createTreeStore(undefined, state);
+            }}
+            onClose={() => setPendingCloseTabs([])}
+            onConfirm={() => {
+              const value = pendingTab.value;
+              closeTab(value, { force: true });
+              setPendingCloseTabs((prev) => prev.filter((item) => item !== value));
+            }}
+          />
+        )}
+        {/* Open tabs now live in the vertical left rail (and ribbon Tabs menu) so the chessboard keeps 100% vertical height. */}
+        {/* oxlint-disable-next-line no-constant-binary-expression */}
+        {false && showTabBar && (
+          <ScrollArea scrollbarSize={6} className={classes.tabsHeader}>
+            <DragDropContext
+              onDragEnd={({ destination, source }) =>
+                destination?.index !== undefined &&
+                setTabs((prev) => {
+                  const result = Array.from(prev);
+                  const [removed] = result.splice(source.index, 1);
+                  result.splice(destination.index, 0, removed);
+                  return result;
+                })
+              }
+            >
+              <Droppable droppableId="droppable" direction="horizontal">
+                {(provided) => (
+                  <div
+                    ref={provided.innerRef}
+                    {...provided.droppableProps}
+                    style={{ display: "flex" }}
+                  >
+                    {tabs.map((tab, i) => (
+                      <Draggable key={tab.value} draggableId={tab.value} index={i}>
+                        {(provided) => (
+                          <div
+                            ref={provided.innerRef}
+                            {...provided.draggableProps}
+                            {...provided.dragHandleProps}
+                          >
+                            <BoardTab
+                              tab={tab}
+                              tabType={tab.type}
+                              setActiveTab={handleSetActiveTab}
+                              closeTab={closeTab}
+                              renameTab={renameTab}
+                              duplicateTab={duplicateTab}
+                              selected={activeTab === tab.value}
+                            />
+                          </div>
+                        )}
+                      </Draggable>
+                    ))}
+                    {provided.placeholder}
+                    <ActionIcon
+                      variant="default"
+                      radius={0}
+                      onClick={() =>
+                        createTab({
+                          tab: {
+                            name: t("Tab.NewTab"),
+                            type: "new",
+                          },
+                          setTabs,
+                          setActiveTab,
+                        })
+                      }
+                      classNames={{
+                        root: classes.newTab,
+                      }}
+                    >
+                      <IconPlus />
+                    </ActionIcon>
+                    <div className={classes.tabsFiller} />
+                  </div>
+                )}
+              </Droppable>
+            </DragDropContext>
+          </ScrollArea>
+        )}
+        {tabs.map((tab) => (
+          <Tabs.Panel
+            key={tab.value}
+            value={tab.value}
+            h="100%"
+            w="100%"
+            pb="sm"
+            px="xs"
+            bg={
+              tab.type === "new"
+                ? "light-dark(var(--mantine-color-gray-0), transparent)"
+                : undefined
             }
           >
-            <Droppable droppableId="droppable" direction="horizontal">
-              {(provided) => (
-                <div
-                  ref={provided.innerRef}
-                  {...provided.droppableProps}
-                  style={{ display: "flex" }}
-                >
-                  {tabs.map((tab, i) => (
-                    <Draggable key={tab.value} draggableId={tab.value} index={i}>
-                      {(provided) => (
-                        <div
-                          ref={provided.innerRef}
-                          {...provided.draggableProps}
-                          {...provided.dragHandleProps}
-                        >
-                          <BoardTab
-                            tab={tab}
-                            tabType={tab.type}
-                            setActiveTab={handleSetActiveTab}
-                            closeTab={closeTab}
-                            renameTab={renameTab}
-                            duplicateTab={duplicateTab}
-                            selected={activeTab === tab.value}
-                          />
-                        </div>
-                      )}
-                    </Draggable>
-                  ))}
-                  {provided.placeholder}
-                  <ActionIcon
-                    variant="default"
-                    radius={0}
-                    onClick={() =>
-                      createTab({
-                        tab: {
-                          name: t("Tab.NewTab"),
-                          type: "new",
-                        },
-                        setTabs,
-                        setActiveTab,
-                      })
-                    }
-                    classNames={{
-                      root: classes.newTab,
-                    }}
-                  >
-                    <IconPlus />
-                  </ActionIcon>
-                  <div className={classes.tabsFiller} />
-                </div>
-              )}
-            </Droppable>
-          </DragDropContext>
-        </ScrollArea>
-      )}
-      {tabs.map((tab) => (
-        <Tabs.Panel
-          key={tab.value}
-          value={tab.value}
-          h="100%"
-          w="100%"
-          pb="sm"
-          px="xs"
-          bg={
-            tab.type === "new" ? "light-dark(var(--mantine-color-gray-0), transparent)" : undefined
-          }
-        >
-          <TabSwitch tab={tab} />
-        </Tabs.Panel>
-      ))}
-    </Tabs>
+            <TabSwitch tab={tab} />
+          </Tabs.Panel>
+        ))}
+      </Tabs>
+    </>
   );
 }
 
@@ -643,6 +664,7 @@ function TabSwitch({ tab }: { tab: Tab }) {
   const [showEvalBar, setShowEvalBar] = useAtom(showEvalBarAtom);
   const [showAnalysisBoard, setShowAnalysisBoard] = useAtom(analysisBoardOpenAtom);
   const [showExplainMoves, setShowExplainMoves] = useAtom(explainMovesOpenAtom);
+  const [editingMode, setEditingMode] = useAtom(currentBoardEditingAtom);
   const clockStyle = useAtomValue(clockStyleAtom);
   const fullscreenBoardMode = useAtomValue(fullscreenBoardModeAtom);
   const players = useAtomValue(currentPlayersAtom);
@@ -661,7 +683,11 @@ function TabSwitch({ tab }: { tab: Tab }) {
       if (playersBySide.length) return playersBySide.slice(0, 2);
     }
     const loaded = engines.filter((engine) => engine.loaded).slice(0, 2);
-    if (loaded.length) return loaded.map((engine, index) => ({ engine, side: index === 0 ? "White" as const : "Black" as const }));
+    if (loaded.length)
+      return loaded.map((engine, index) => ({
+        engine,
+        side: index === 0 ? ("White" as const) : ("Black" as const),
+      }));
     return [{ engine: null, side: "White" }];
   }, [engines, players, tab.type]);
 
@@ -686,14 +712,20 @@ function TabSwitch({ tab }: { tab: Tab }) {
       if (showExplainMoves && (tab.type === "analysis" || tab.type === "play")) {
         panels.push("explainMoves");
       }
+      if (editingMode && tab.type === "analysis") {
+        panels.push("positionSetup");
+      }
       if (showEvalBar && tab.type !== "new") {
         panels.push("evalBarWhite");
         if (evalSources.length > 1) panels.push("evalBarBlack");
       }
       return panels;
     }
-    if (showAnalysisBoard && (tab.type === "analysis" || tab.type === "play")) panels.push("analysisBoard");
-    if (showExplainMoves && (tab.type === "analysis" || tab.type === "play")) panels.push("explainMoves");
+    if (showAnalysisBoard && (tab.type === "analysis" || tab.type === "play"))
+      panels.push("analysisBoard");
+    if (showExplainMoves && (tab.type === "analysis" || tab.type === "play"))
+      panels.push("explainMoves");
+    if (editingMode && tab.type === "analysis") panels.push("positionSetup");
     if (showClocks) panels.push("clocks");
     if (showGameSetup) panels.push("topRight");
     if (showMoveControls) panels.push("bottomRight");
@@ -704,7 +736,20 @@ function TabSwitch({ tab }: { tab: Tab }) {
       if (evalSources.length > 1) panels.push("evalBarBlack");
     }
     return panels;
-  }, [fullscreenBoardMode, showAnalysisBoard, showExplainMoves, showClocks, showGameSetup, showMoveControls, showMaterial, showEvalPanel, showEvalBar, evalSources.length, tab.type]);
+  }, [
+    fullscreenBoardMode,
+    showAnalysisBoard,
+    showExplainMoves,
+    showClocks,
+    showGameSetup,
+    showMoveControls,
+    showMaterial,
+    showEvalPanel,
+    showEvalBar,
+    editingMode,
+    evalSources.length,
+    tab.type,
+  ]);
   const visibleLayoutNode = useMemo(
     () =>
       completeVisibleLayout(
@@ -725,13 +770,28 @@ function TabSwitch({ tab }: { tab: Tab }) {
         setWindowsState({ currentNode });
       }
     },
-    [fullscreenBoardMode, isCompact, setCompactWindowsState, setFullscreenWindowsState, setWindowsState],
+    [
+      fullscreenBoardMode,
+      isCompact,
+      setCompactWindowsState,
+      setFullscreenWindowsState,
+      setWindowsState,
+    ],
   );
 
   const topRightTitle = match(tab.type)
     .with("analysis", () => "Notation + Openings Book")
     .with("play", () => "Game Setup & Notation")
     .with("puzzles", () => "Puzzles")
+    .with("gm", () => "Grandmaster Training")
+    .with("vision", () => "Board Vision")
+    .with("path", () => "Path to 2000")
+    .with("campaign", () => "Campaigns")
+    .with("sts", () => "STS Training")
+    .with("mate15", () => "Mate 15")
+    .with("mateCourse", () => "Mate course")
+    .with("mateHalf", () => "Mate in 1½")
+    .with("tactics", () => "Tactics Training")
     .with("new", () => "Notation")
     .exhaustive();
 
@@ -739,6 +799,15 @@ function TabSwitch({ tab }: { tab: Tab }) {
     .with("analysis", () => (activeEngine ? `Engine: ${activeEngine}` : "Engine Output"))
     .with("play", () => "Moves & Controls")
     .with("puzzles", () => "Puzzle Controls")
+    .with("gm", () => "Grandmaster Training")
+    .with("vision", () => "Board Vision")
+    .with("path", () => "Path to 2000")
+    .with("campaign", () => "Campaigns")
+    .with("sts", () => "STS Training")
+    .with("mate15", () => "Mate 15")
+    .with("mateCourse", () => "Mate course")
+    .with("mateHalf", () => "Mate in 1½")
+    .with("tactics", () => "Tactics Training")
     .with("new", () => "Engine Output")
     .exhaustive();
 
@@ -753,21 +822,45 @@ function TabSwitch({ tab }: { tab: Tab }) {
       }
       if (id === "clocks") {
         return (
-          <DockWindow title={t("Workbench.Clocks")} path={path} narrow={clockStyle === "vertical"} onClose={() => setShowClocks(false)}>
+          <DockWindow
+            title={t("Workbench.Clocks")}
+            path={path}
+            narrow={clockStyle === "vertical"}
+            onClose={() => setShowClocks(false)}
+          >
             <ClocksDock />
           </DockWindow>
         );
       }
       if (id === "explainMoves") {
         return (
-          <DockWindow title={t("Workbench.ExplainMoves")} path={path} onClose={() => setShowExplainMoves(false)}>
+          <DockWindow
+            title={t("Workbench.ExplainMoves")}
+            path={path}
+            onClose={() => setShowExplainMoves(false)}
+          >
             <div id="explainMoves" className="dockBody" />
+          </DockWindow>
+        );
+      }
+      if (id === "positionSetup") {
+        return (
+          <DockWindow
+            title={t("Workbench.PositionSetup")}
+            path={path}
+            onClose={() => setEditingMode(false)}
+          >
+            <div id="positionSetup" className="dockBody" />
           </DockWindow>
         );
       }
       if (id === "analysisBoard") {
         return (
-          <DockWindow title={t("Workbench.AnalysisBoard")} path={path} onClose={() => setShowAnalysisBoard(false)}>
+          <DockWindow
+            title={t("Workbench.AnalysisBoard")}
+            path={path}
+            onClose={() => setShowAnalysisBoard(false)}
+          >
             <AnalysisBoardDock />
           </DockWindow>
         );
@@ -781,14 +874,22 @@ function TabSwitch({ tab }: { tab: Tab }) {
       }
       if (id === "bottomRight") {
         return (
-          <DockWindow title={bottomRightTitle} path={path} onClose={() => setShowMoveControls(false)}>
+          <DockWindow
+            title={bottomRightTitle}
+            path={path}
+            onClose={() => setShowMoveControls(false)}
+          >
             <div id="bottomRight" className="dockBody" />
           </DockWindow>
         );
       }
       if (id === "evalChart") {
         return (
-          <DockWindow title={t("Workbench.EvaluationChart")} path={path} onClose={() => setShowEvalPanel(false)}>
+          <DockWindow
+            title={t("Workbench.EvaluationChart")}
+            path={path}
+            onClose={() => setShowEvalPanel(false)}
+          >
             <EvalHistoryPanel />
           </DockWindow>
         );
@@ -797,7 +898,12 @@ function TabSwitch({ tab }: { tab: Tab }) {
         const source = evalSources[id === "evalBarWhite" ? 0 : 1];
         if (!source) return null;
         return (
-          <DockWindow title={t("Board.Eval")} path={path} narrow onClose={() => setShowEvalBar(false)}>
+          <DockWindow
+            title={t("Board.Eval")}
+            path={path}
+            narrow
+            onClose={() => setShowEvalBar(false)}
+          >
             <EvalBarPanel
               engineId={source.engine?.id ?? null}
               engineName={source.engine?.name ?? "No engine"}
@@ -807,7 +913,11 @@ function TabSwitch({ tab }: { tab: Tab }) {
         );
       }
       return (
-        <DockWindow title={t("Board.MaterialBalance")} path={path} onClose={() => setShowMaterial(false)}>
+        <DockWindow
+          title={t("Board.MaterialBalance")}
+          path={path}
+          onClose={() => setShowMaterial(false)}
+        >
           <MaterialBalancePanel />
         </DockWindow>
       );
@@ -863,6 +973,55 @@ function TabSwitch({ tab }: { tab: Tab }) {
             <Puzzles id={tab.value} />
           </TreeStateProvider>
         ))
+        .with("gm", () => <GmTrainingPanel key={tab.value} tabId={tab.value} />)
+        .with("vision", () => <VisionTrainingPanel key={tab.value} />)
+        .with("path", () => <PathTo2000Panel key={tab.value} tabId={tab.value} />)
+        .with("campaign", () => <CampaignPanel key={tab.value} tabId={tab.value} />)
+        .with("sts", () => <StsTrainingBody key={tab.value} />)
+        .with("mate15", () => <Mate15Body key={tab.value} />)
+        .with("mateCourse", () => {
+          let initial: { levelId: string; blockIndex: number } | undefined;
+          try {
+            const raw = sessionStorage.getItem(`training-tab-config:${tab.value}`);
+            const parsed = raw ? JSON.parse(raw) : null;
+            if (typeof parsed?.levelId === "string" && typeof parsed?.blockIndex === "number") {
+              initial = { levelId: parsed.levelId, blockIndex: parsed.blockIndex };
+            }
+          } catch {
+            // A missing or corrupt config just opens the course browser.
+          }
+          return <MateCoursePanel key={tab.value} initial={initial} tabbed />;
+        })
+        .with("mateHalf", () => {
+          let initial: { levelIndex: number; positionIndex?: number } | undefined;
+          try {
+            const raw = sessionStorage.getItem(`training-tab-config:${tab.value}`);
+            const parsed = raw ? JSON.parse(raw) : null;
+            if (typeof parsed?.levelIndex === "number") {
+              initial = {
+                levelIndex: parsed.levelIndex,
+                positionIndex:
+                  typeof parsed.positionIndex === "number" ? parsed.positionIndex : undefined,
+              };
+            }
+          } catch {
+            // A missing or corrupt config just opens the level browser.
+          }
+          return <HalfMatePanel key={tab.value} initial={initial} tabbed />;
+        })
+        .with("tactics", () => {
+          let mode: TacticalDrillMode = "attack";
+          try {
+            const raw = sessionStorage.getItem(`training-tab-config:${tab.value}`);
+            const parsed = raw ? JSON.parse(raw) : null;
+            if (parsed?.mode === "defence" || parsed?.mode === "check" || parsed?.mode === "mate") {
+              mode = parsed.mode;
+            }
+          } catch {
+            // A missing or corrupt config just starts the default collection.
+          }
+          return <TacticalTrainingBody key={tab.value} initialMode={mode} />;
+        })
         .exhaustive()}
     </Box>
   );

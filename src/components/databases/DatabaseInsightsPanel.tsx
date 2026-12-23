@@ -62,6 +62,7 @@ import {
   TREND_LABEL_KEYS,
 } from "@/utils/databaseInsights";
 import { MAX_ELO, query_games } from "@/utils/db";
+import { loadLucasFormulas } from "@/utils/lucasFormulas";
 import {
   type GameSpeed,
   GAME_SPEED_KEYS,
@@ -77,6 +78,14 @@ const DEFAULT_SAMPLE_LIMIT = 500;
 const ALL_GAMES_PAGE_SIZE = 2_147_483_647;
 const DAY_MS = 86_400_000;
 const IS_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+const PROFILE_TONE_COLORS: Record<string, string> = {
+  success: "teal",
+  accent: "blue",
+  neutral: "gray",
+  warn: "yellow",
+  danger: "red",
+};
 
 const ACCURACY_DIFF_KEYS: Record<string, string> = {
   muchBetter: "Insights.Bucket.muchBetter",
@@ -529,6 +538,29 @@ function DatabaseInsightsPanel() {
   // responsive while React recomputes it in the background.
   const deferredFilteredGames = useDeferredValue(filteredGames);
 
+  // The formula maths runs in Rust; this only loads the .formula files and
+  // invokes the command. Files are optional assets, so absent ones mean fewer
+  // metrics.
+  const { data: lucasFormulas } = useSWR("lucas-formulas", () => loadLucasFormulas(), {
+    revalidateOnFocus: false,
+    shouldRetryOnError: false,
+  });
+  const { data: lucasMetrics = [] } = useSWR(
+    IS_TAURI && lucasFormulas && deferredFilteredGames.length > 0
+      ? [
+          "lucas-metrics",
+          deferredFilteredGames.map((game) => game.id).join(","),
+          Object.keys(lucasFormulas).sort().join(","),
+        ]
+      : null,
+    () =>
+      commands.computeLucasMetrics(
+        deferredFilteredGames.map((game) => ({ fen: game.fen, moves: game.moves })),
+        lucasFormulas!,
+      ),
+    { revalidateOnFocus: false, keepPreviousData: true },
+  );
+
   // The whole aggregation runs in Rust. There is deliberately no TypeScript
   // fallback: computing it on the UI thread is what made the panel hang.
   const { data: rustInsights, error: insightsError } = useSWR(
@@ -672,6 +704,12 @@ function DatabaseInsightsPanel() {
       ]
     : [];
   const totalTagged = qualityTiles.reduce((sum, tile) => sum + tile.value, 0);
+  const engineProfile = insights?.engineProfile ?? {
+    stats: [],
+    style: null,
+    errorProfile: null,
+    headline: null,
+  };
 
   return (
     <ScrollArea h="100%" offsetScrollbars>
@@ -966,6 +1004,72 @@ function DatabaseInsightsPanel() {
                     <div className={classes.metricValue}>{insights.moveCounts.miss}</div>
                     <div className={classes.metricSub}>{t("Insights.MissedWinsHint")}</div>
                   </div>
+                  {insights.engineAnalysis && insights.engineAnalysis.analyzedMoves > 0 && (
+                    <>
+                      <div className={classes.metric}>
+                        <div className={classes.metricLabel}>
+                          {t("Insights.EngineDepth", { defaultValue: "Engine depth" })}
+                        </div>
+                        <div className={classes.metricValue}>
+                          {insights.engineAnalysis.avgDepth !== null
+                            ? insights.engineAnalysis.avgDepth.toFixed(1)
+                            : "—"}
+                        </div>
+                        <div className={classes.metricSub}>
+                          {t("Insights.EngineDepthLine", {
+                            max: insights.engineAnalysis.maxDepth ?? "—",
+                            moves: insights.engineAnalysis.analyzedMoves.toLocaleString(),
+                            defaultValue: "max {{max}} · {{moves}} moves",
+                          })}
+                        </div>
+                      </div>
+                      <div className={classes.metric}>
+                        <div className={classes.metricLabel}>
+                          {t("Insights.EngineMatch", { defaultValue: "Engine match" })}
+                        </div>
+                        <div className={classes.metricValue}>
+                          {insights.engineAnalysis.bestMoveMatchPct !== null
+                            ? `${insights.engineAnalysis.bestMoveMatchPct.toFixed(1)}%`
+                            : "—"}
+                        </div>
+                        <div className={classes.metricSub}>
+                          {t("Insights.EngineMatchLine", {
+                            multipv:
+                              insights.engineAnalysis.avgMultiPv !== null
+                                ? insights.engineAnalysis.avgMultiPv.toFixed(1)
+                                : "—",
+                            engines:
+                              insights.engineAnalysis.engines.map((entry) => entry.name).join(", ") ||
+                              "—",
+                            defaultValue: "avg MultiPV {{multipv}} · {{engines}}",
+                          })}
+                        </div>
+                      </div>
+                      <div className={classes.metric}>
+                        <div className={classes.metricLabel}>
+                          {t("Insights.EngineWdl", { defaultValue: "Engine WDL" })}
+                        </div>
+                        <div className={classes.metricValue}>
+                          {insights.engineAnalysis.wdl
+                            ? `${Math.round(insights.engineAnalysis.wdl.win)}/${Math.round(insights.engineAnalysis.wdl.draw)}/${Math.round(insights.engineAnalysis.wdl.loss)}`
+                            : "—"}
+                        </div>
+                        <div className={classes.metricSub}>
+                          {t("Insights.EngineWdlLine", {
+                            nodes:
+                              insights.engineAnalysis.totalNodes !== null
+                                ? insights.engineAnalysis.totalNodes.toLocaleString()
+                                : "—",
+                            nps:
+                              insights.engineAnalysis.avgNps !== null
+                                ? Math.round(insights.engineAnalysis.avgNps).toLocaleString()
+                                : "—",
+                            defaultValue: "{{nodes}} nodes · {{nps}} nps",
+                          })}
+                        </div>
+                      </div>
+                    </>
+                  )}
                 </div>
 
                 <div className={classes.section}>
@@ -1008,6 +1112,68 @@ function DatabaseInsightsPanel() {
                     ))}
                   </div>
                 </div>
+
+                {engineProfile.stats.length > 0 && (
+                  <div className={classes.section}>
+                    <div className={classes.sectionHeader}>
+                      <span className={classes.sectionTitle}>
+                        {t("Insights.PlayingProfile", { defaultValue: "Playing profile" })}
+                      </span>
+                      {engineProfile.style && (
+                        <Badge size="xs" variant="light">
+                          {engineProfile.style.label}
+                        </Badge>
+                      )}
+                    </div>
+                    {engineProfile.headline && (
+                      <Text size="xs" c="dimmed">
+                        {engineProfile.headline}
+                      </Text>
+                    )}
+                    <div className={classes.qualityGrid}>
+                      {engineProfile.stats.map((stat) => (
+                        <div key={stat.key} className={classes.qualityCell} title={stat.hint}>
+                          <span className={classes.qualityLabel}>{stat.label}</span>
+                          <span className={classes.qualityValue}>{stat.level}</span>
+                          <Progress.Root size={4} radius="xl">
+                            <Progress.Section
+                              value={stat.score}
+                              color={PROFILE_TONE_COLORS[stat.tone] ?? "gray"}
+                            />
+                          </Progress.Root>
+                        </div>
+                      ))}
+                    </div>
+                    {engineProfile.errorProfile && (
+                      <Text size="xs" c="dimmed">
+                        {engineProfile.errorProfile.label} · {engineProfile.errorProfile.count}
+                      </Text>
+                    )}
+                  </div>
+                )}
+
+                {lucasMetrics.length > 0 && (
+                  <div className={classes.section}>
+                    <div className={classes.sectionHeader}>
+                      <span className={classes.sectionTitle}>
+                        {t("Insights.LucasIndexes", { defaultValue: "Lucas Chess indexes" })}
+                      </span>
+                    </div>
+                    <SimpleGrid cols={{ base: 2, md: 4 }} spacing="xs">
+                      {lucasMetrics.map((metric) => (
+                        <MiniStat
+                          key={metric.name}
+                          label={metric.label}
+                          value={
+                            metric.name === "gamestage"
+                              ? metric.level
+                              : `${metric.value.toFixed(1)} · ${metric.level}`
+                          }
+                        />
+                      ))}
+                    </SimpleGrid>
+                  </div>
+                )}
 
                 {insights.gameTrend.length >= 2 && (
                   <div className={classes.section}>

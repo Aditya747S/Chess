@@ -1,0 +1,64 @@
+[Event "White 1.d4 Repertoire"]
+[Site "Bundled"]
+[Date "2026.01.01"]
+[Round "-"]
+[White "You"]
+[Black "Opponent"]
+[Result "*"]
+[ECO "D53"]
+[Opening "Queen's Gambit Declined"]
+[Orientation "white"]
+
+1. d4 d5 2. c4 e6 3. Nc3 Nf6 4. Bg5 Be7 5. e3 O-O 6. Nf3 {QGD: pressure d5, develop with Bg5, and castle before choosing between cxd5 and Ne5 plans.} *
+
+[Event "White 1.d4 Repertoire"]
+[Site "Bundled"]
+[Date "2026.01.01"]
+[Round "-"]
+[White "You"]
+[Black "Opponent"]
+[Result "*"]
+[ECO "D11"]
+[Opening "Slav Defence"]
+[Orientation "white"]
+
+1. d4 d5 2. c4 c6 3. Nf3 Nf6 4. Nc3 {Slav: keep developing; cxd5 and e4 plans come later. The c8-bishop stays free for Black, so watch b7 and d5.} *
+
+[Event "White 1.d4 Repertoire"]
+[Site "Bundled"]
+[Date "2026.01.01"]
+[Round "-"]
+[White "You"]
+[Black "Opponent"]
+[Result "*"]
+[ECO "D20"]
+[Opening "Queen's Gambit Accepted"]
+[Orientation "white"]
+
+1. d4 d5 2. c4 dxc4 3. Nf3 Nf6 4. e3 {QGA: recapture on c4 next with Bxc4; do not rush, complete development first.} *
+
+[Event "White 1.d4 Repertoire"]
+[Site "Bundled"]
+[Date "2026.01.01"]
+[Round "-"]
+[White "You"]
+[Black "Opponent"]
+[Result "*"]
+[ECO "E60"]
+[Opening "King's Indian Defence"]
+[Orientation "white"]
+
+1. d4 Nf6 2. c4 g6 3. Nc3 Bg7 4. e4 d6 5. Nf3 O-O 6. Be2 {King's Indian: the classical setup. Castle, then choose between O-O with d5 or a queenside plan.} *
+
+[Event "White 1.d4 Repertoire"]
+[Site "Bundled"]
+[Date "2026.01.01"]
+[Round "-"]
+[White "You"]
+[Black "Opponent"]
+[Result "*"]
+[ECO "E40"]
+[Opening "Nimzo-Indian Defence"]
+[Orientation "white"]
+
+1. d4 Nf6 2. c4 e6 3. Nc3 Bb4 4. e3 O-O 5. Bd3 d5 {Nimzo: e3 and Bd3 develop smoothly; the bishop pair is a long-term asset after ...Bxc3.} *

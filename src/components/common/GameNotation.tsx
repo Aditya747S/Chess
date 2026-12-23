@@ -24,6 +24,8 @@ import {
   IconList,
   IconMinus,
   IconPlus,
+  IconWand,
+  IconWandOff,
 } from "@tabler/icons-react";
 import equal from "fast-deep-equal";
 import { useAtom, useAtomValue } from "jotai";
@@ -34,14 +36,17 @@ import { useStore } from "zustand";
 import Comment from "@/components/common/Comment";
 import { TreeStateContext } from "@/components/common/TreeStateContext";
 import {
+  activeTabAtom,
   currentInvisibleAtom,
   currentShowCommentsAtom,
   currentShowVariationsAtom,
   moveNotationTypeAtom,
   tableViewAtom,
 } from "@/state/atoms";
+import { autoAnalysisAnnotationsFamily, autoAnalysisToggleAtom } from "@/state/autoAnalysis";
 import { keyMapAtom } from "@/state/keybinds";
 import { addPieceSymbol } from "@/utils/annotation";
+import { formatAnnotationScore, type MoveAnnotation } from "@/utils/autoAnalysis";
 import { formatScore } from "@/utils/score";
 import { getNodeAtPath, type TreeNode } from "@/utils/treeReducer";
 import CompleteMoveCell from "./CompleteMoveCell";
@@ -98,7 +103,11 @@ function GameNotation({
   useHotkeys(keyMap.COPY_PGN.keys, () => copyPgn());
 
   return (
-    <Paper withBorder flex={1} style={{ position: "relative", overflow: "hidden", minHeight: 0, minWidth: 0 }}>
+    <Paper
+      withBorder
+      flex={1}
+      style={{ position: "relative", overflow: "hidden", minHeight: 0, minWidth: 0 }}
+    >
       <Group h="100%" wrap="nowrap" align="stretch" gap={0} style={{ minHeight: 0, minWidth: 0 }}>
         {controls && (
           <>
@@ -178,7 +187,11 @@ function BranchChoices() {
       {children.map((child, index) => {
         const san = child.san ?? "";
         const move =
-          notation === "lan" ? makeLan(child) : notation === "symbols" && san !== "NULL" ? addPieceSymbol(san) : san;
+          notation === "lan"
+            ? makeLan(child)
+            : notation === "symbols" && san !== "NULL"
+              ? addPieceSymbol(san)
+              : san;
         const number = Math.ceil(child.halfMoves / 2);
         return (
           <UnstyledButton
@@ -207,6 +220,7 @@ function NotationHeader() {
   const [showComments, setShowComments] = useAtom(currentShowCommentsAtom);
   const [showVariations, setShowVariations] = useAtom(currentShowVariationsAtom);
   const [tableView, setTableView] = useAtom(tableViewAtom);
+  const [autoAnalysis, toggleAutoAnalysis] = useAtom(autoAnalysisToggleAtom);
 
   const whiteName = headers.white && headers.white !== "?" ? headers.white : "New game";
   const blackName = headers.black && headers.black !== "?" ? headers.black : "";
@@ -228,6 +242,15 @@ function NotationHeader() {
       <Group justify="space-between" px="sm" py={3}>
         <OpeningName />
         <Group gap="xs">
+          <Tooltip label={t("Board.Tabs.Analysis")}>
+            <ActionIcon
+              size="sm"
+              variant={autoAnalysis ? "light" : "subtle"}
+              onClick={() => toggleAutoAnalysis()}
+            >
+              {autoAnalysis ? <IconWand size="0.9rem" /> : <IconWandOff size="0.9rem" />}
+            </ActionIcon>
+          </Tooltip>
           <Tooltip label={invisible ? t("Notation.ShowMoves") : t("Notation.HideMoves")}>
             <ActionIcon size="sm" onClick={() => setInvisible((v) => !v)}>
               {invisible ? <IconEyeOff size="0.9rem" /> : <IconEye size="0.9rem" />}
@@ -269,6 +292,95 @@ type LineProps = {
 
 type MoveAtPath = { node: TreeNode; nodePath: number[] };
 
+const AUTO_ANALYSIS_STYLE = {
+  better: { color: "teal", labelKey: "Coach.Better" },
+  mistake: { color: "yellow", labelKey: "Annotate.Mistake" },
+  blunder: { color: "red", labelKey: "Annotate.Blunder" },
+} as const;
+
+const INDEX_LABELS: Record<string, string> = {
+  complexity: "Cx",
+  efficientMobility: "EM",
+  narrowness: "Nw",
+  piecesActivity: "PA",
+  exchangeTendency: "XT",
+  winProbability: "WP",
+  positionalPressure: "PP",
+  materialAsymmetry: "MA",
+  gameStage: "GS",
+};
+
+/**
+ * Compact "a better line existed" tag. It sits after the move and collapses to
+ * an ellipsis on click, so it can never cover the move itself.
+ */
+function AutoAnalysisBadge({ annotation }: { annotation: MoveAnnotation }) {
+  const { t } = useTranslation();
+  const [expanded, setExpanded] = useState(true);
+  const { color, labelKey } = AUTO_ANALYSIS_STYLE[annotation.kind];
+  const score = formatAnnotationScore(annotation.bestScore);
+  const best = annotation.bestSan ? `${annotation.bestSan} ${score}` : score;
+  const label = `${t(labelKey)}: ${best}`;
+  const wdl = annotation.wdl
+    ? `W/D/L ${annotation.wdl.map((value) => Math.round(value)).join("/")}`
+    : null;
+  const indices = annotation.indices
+    ? Object.entries(annotation.indices)
+        .filter(([, value]) => Number.isFinite(value) && value !== 0)
+        .map(([key, value]) => `${INDEX_LABELS[key] ?? key} ${value.toFixed(1)}`)
+        .join(" · ")
+    : "";
+  const details = [
+    `${t("ExplainMoves.Quality.Best")}: ${best}`,
+    `${t("Coach.Played")}: ${annotation.playedSan} ${formatAnnotationScore(annotation.playedScore)}`,
+    `Δ ${(annotation.deltaCp / 100).toFixed(2)}`,
+    `${t("Coach.Accuracy", { defaultValue: "Accuracy" })} ${annotation.accuracy.toFixed(1)}%`,
+    `${t("Coach.WinChance", { defaultValue: "Win chance" })} ${annotation.winChanceBefore.toFixed(0)}% → ${annotation.winChanceAfter.toFixed(0)}%`,
+    wdl,
+    `${t("Coach.MoveElo", { defaultValue: "Move Elo" })} ${annotation.estimatedElo} ×${annotation.eloFactor}`,
+    annotation.classification
+      ? `${t("Coach.Classification", { defaultValue: "Class" })} ${annotation.classification}`
+      : null,
+    indices || null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  return (
+    <Tooltip label={details} withArrow multiline maw={280}>
+      <button
+        type="button"
+        aria-expanded={expanded}
+        aria-label={details}
+        onClick={(event) => {
+          event.stopPropagation();
+          setExpanded((value) => !value);
+        }}
+        style={{
+          marginLeft: 4,
+          padding: "0 5px",
+          border: 0,
+          borderRadius: 4,
+          font: "inherit",
+          fontSize: "0.7rem",
+          fontWeight: 700,
+          lineHeight: 1.4,
+          verticalAlign: "middle",
+          cursor: "pointer",
+          color: `var(--mantine-color-${color}-light-color)`,
+          background: `var(--mantine-color-${color}-light)`,
+          maxWidth: expanded ? 170 : 20,
+          overflow: "hidden",
+          textOverflow: "ellipsis",
+          whiteSpace: "nowrap",
+        }}
+      >
+        {expanded ? label : "…"}
+      </button>
+    </Tooltip>
+  );
+}
+
 function NotationMove({
   node,
   nodePath,
@@ -278,23 +390,29 @@ function NotationMove({
 }: LineProps & MoveAtPath & { tableLayout?: boolean }) {
   const showComments = useAtomValue(currentShowCommentsAtom);
   const moveNotationType = useAtomValue(moveNotationTypeAtom);
+  const activeTab = useAtomValue(activeTabAtom);
+  const autoAnnotations = useAtomValue(autoAnalysisAnnotationsFamily(activeTab ?? ""));
+  const autoAnnotation = autoAnnotations.get(nodePath.join("."));
 
   return (
-    <CompleteMoveCell
-      targetRef={targetRef}
-      annotations={node.annotations}
-      comment={node.comment}
-      halfMoves={node.halfMoves}
-      move={moveNotationType === "lan" ? makeLan(node) : node.san === "NULL" ? "NULL" : node.san}
-      fen={node.fen}
-      movePath={nodePath}
-      showComments={showComments}
-      first={first}
-      tableLayout={tableLayout}
-      scoreText={
-        tableLayout && showComments && node.score ? formatScore(node.score.value, 1) : undefined
-      }
-    />
+    <>
+      <CompleteMoveCell
+        targetRef={targetRef}
+        annotations={node.annotations}
+        comment={node.comment}
+        halfMoves={node.halfMoves}
+        move={moveNotationType === "lan" ? makeLan(node) : node.san === "NULL" ? "NULL" : node.san}
+        fen={node.fen}
+        movePath={nodePath}
+        showComments={showComments}
+        first={first}
+        tableLayout={tableLayout}
+        scoreText={
+          tableLayout && showComments && node.score ? formatScore(node.score.value, 1) : undefined
+        }
+      />
+      {autoAnnotation && <AutoAnalysisBadge annotation={autoAnnotation} />}
+    </>
   );
 }
 

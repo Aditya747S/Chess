@@ -1,13 +1,23 @@
+import { parseSan } from "chessops/san";
+import { makeFen } from "chessops/fen";
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import type { NormalizedGame } from "@/bindings";
+import type { MoveAnalysis, NormalizedGame } from "@/bindings";
+import { getPGN } from "@/utils/chess";
+import { positionFromFen } from "@/utils/chessops";
 import { query_games } from "@/utils/db";
+import { moveAccuracy } from "@/utils/score";
+import { createNode, defaultTree } from "@/utils/treeReducer";
 import {
   DATASET_PAGE_SIZE,
   datasetBucketsIncludeVariants,
   type DatasetBucket,
+  formatAnalysisMeta,
   gameSpeed,
+  injectAnalysisIntoTree,
   matchesDatasetFilters,
+  mergeAnalysisMeta,
   streamDatasetGames,
+  stripAnalysisMeta,
   summarizeDatasetBuckets,
 } from "@/utils/datasetAnalysis";
 
@@ -99,6 +109,83 @@ describe("streamDatasetGames", () => {
       sort: "date",
       direction: "desc",
     });
+  });
+});
+
+describe("analysis metadata", () => {
+  test("merges into a comment without duplicating on re-analysis", () => {
+    const meta = formatAnalysisMeta({
+      engine: "Stockfish 17",
+      depth: 22,
+      nodes: 1_234_567,
+      nps: 250_000.4,
+      multipv: 3,
+      bestMove: "e2e4",
+      bestCp: 40,
+      playedCp: 34,
+      cpLoss: 6,
+      accuracy: 94.23,
+      winChance: 52.34,
+      wdl: [450, 400, 150],
+    });
+    expect(meta).toContain("[%wbEngine Stockfish 17]");
+    expect(meta).toContain("[%wbDepth 22]");
+    expect(meta).toContain("[%wbAccuracy 94.2]");
+    expect(meta).toContain("[%wbWdl 450,400,150]");
+
+    const once = mergeAnalysisMeta("A user comment", meta);
+    const twice = mergeAnalysisMeta(once, meta);
+    expect(twice).toBe(once);
+    expect(stripAnalysisMeta(twice)).toBe("A user comment");
+  });
+
+  test("accuracy falls as the win chance drops", () => {
+    expect(moveAccuracy(0, 0)).toBeCloseTo(100, 5);
+    expect(moveAccuracy(200, -200)).toBeLessThan(moveAccuracy(0, 0));
+  });
+
+  test("writes the metadata into the played move and updates on re-analysis", () => {
+    const tree = defaultTree();
+    const [pos] = positionFromFen(tree.root.fen);
+    const move = parseSan(pos!, "e4")!;
+    pos!.play(move);
+    tree.root.children.push(
+      createNode({ fen: makeFen(pos!.toSetup()), move, san: "e4", halfMoves: 1 }),
+    );
+
+    const line = (cp: number, depth: number) => ({
+      nodes: 1000,
+      depth,
+      score: { value: { type: "cp" as const, value: cp }, wdl: [400, 300, 300] as [number, number, number] },
+      uciMoves: ["e2e4"],
+      sanMoves: ["e4"],
+      multipv: 1,
+      nps: 500,
+    });
+    const analysis: MoveAnalysis[] = [
+      { best: [line(20, 20)], novelty: false, is_sacrifice: false },
+      { best: [line(10, 18)], novelty: false, is_sacrifice: false },
+    ];
+
+    const render = () =>
+      getPGN(tree.root, {
+        headers: tree.headers,
+        glyphs: true,
+        comments: true,
+        variations: false,
+        extraMarkups: true,
+      });
+
+    injectAnalysisIntoTree(tree.root, analysis, { showVariations: false, engineName: "Stockfish 17" });
+    const pgn = render();
+    expect(pgn).toContain("[%wbDepth 20]");
+    expect(pgn).toContain("[%wbEngine Stockfish 17]");
+    expect(pgn).toContain("[%wbBestSan e4]");
+    expect(pgn).toContain("[%wbAccuracy");
+
+    injectAnalysisIntoTree(tree.root, analysis, { showVariations: false, engineName: "Stockfish 17" });
+    const twice = render();
+    expect(twice.match(/\[%wbDepth/g)).toHaveLength(1);
   });
 });
 

@@ -46,6 +46,19 @@ describe("fun engines", () => {
     expect(findVariantEngine([localEngine()])).toBeNull();
   });
 
+  test("prefers a standard engine that exposes UCI_Elo over the first one", () => {
+    const weak = localEngine({ id: "weak-1", name: "Weakling", path: "/engines/weakling" });
+    const strong = localEngine({
+      id: "strong-1",
+      name: "Strongling",
+      path: "/engines/strongling",
+      settings: [{ name: "UCI_Elo", value: 2000 }],
+    });
+    expect(findStandardEngine([weak, strong])?.id).toBe("strong-1");
+    // Falls back to the first standard engine when none exposes UCI_Elo.
+    expect(findStandardEngine([weak])?.id).toBe("weak-1");
+  });
+
   test("skips presets that already exist, including suffixed duplicates", () => {
     const existing: Engine[] = [fairy({ name: "Queen Bee" }), fairy({ name: "Knight Owl 2" })];
     const missing = missingFunEnginePresets(existing);

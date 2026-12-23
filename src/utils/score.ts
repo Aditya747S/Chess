@@ -37,6 +37,31 @@ export function getWinChance(centipawns: number) {
     return 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * centipawns)) - 1);
 }
 
+const MATE_CP = 10000;
+const MATE_STEP = 10;
+
+/**
+ * A score in centipawns from the side to move at that position. Mate is folded
+ * into a huge cp value that keeps its sign and gets bigger the closer the mate,
+ * so the usual subtraction still ranks a mate above any normal score.
+ */
+export function scoreToCp(score: ScoreValue): number {
+    if (score.type === "mate") {
+        // Mate 0 means the side to move is already mated, so it is a loss for them.
+        if (score.value === 0) return -MATE_CP;
+        const distance = Math.min(Math.abs(score.value), 99);
+        const magnitude = MATE_CP - distance * MATE_STEP;
+        return score.value > 0 ? magnitude : -magnitude;
+    }
+    return score.value;
+}
+
+/** Lichess-style accuracy from the win chance before and after the move. */
+export function moveAccuracy(beforeCp: number, afterCp: number): number {
+    const drop = getWinChance(beforeCp) - getWinChance(afterCp);
+    return Math.max(0, Math.min(100, 103.1668 * Math.exp(-0.04354 * drop) - 3.1669 + 1));
+}
+
 // Mate zero has no sign. Resolve its winner from the actual position, without
 // changing the stored score (which must still round-trip as [%eval #0]). The
 // signed sentinel is only for consumers that normalize mate scores by sign.

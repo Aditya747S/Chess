@@ -32,8 +32,8 @@ function ConfirmChangesModal({
   }
 
   function confirm() {
+    setSaveFailed(false);
     onConfirm();
-    dismiss();
   }
 
   async function saveAndConfirm() {

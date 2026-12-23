@@ -5,12 +5,12 @@ import { afterEach, expect, test, vi } from "vitest";
 import type { BestMoves } from "@/bindings";
 import { ExplainMovesModal } from "@/components/panels/analysis/ExplainMovesModal";
 import { activeTabAtom, engineMovesFamily } from "@/state/atoms";
-import { explainMovesOpenAtom } from "@/state/workbench";
+import { explainMovesEngineIdAtom, explainMovesOpenAtom } from "@/state/workbench";
 import { positionFromFen } from "@/utils/chessops";
 import { describeMove, listAllLegalMoves } from "@/utils/coach";
 import { headerName, VARIANTS } from "@/utils/variants";
 
-const { engine, getBestMovesMock } = vi.hoisted(() => ({
+const { engine, engine2, getBestMovesMock } = vi.hoisted(() => ({
   engine: {
     type: "local",
     id: "engine-1",
@@ -20,24 +20,83 @@ const { engine, getBestMovesMock } = vi.hoisted(() => ({
     loaded: true,
     settings: [],
   },
+  engine2: {
+    type: "local",
+    id: "engine-2",
+    name: "Second Engine",
+    version: "1.0",
+    path: "/tmp/engine2",
+    loaded: true,
+    settings: [],
+  },
   getBestMovesMock: vi.fn(),
 }));
 getBestMovesMock.mockResolvedValue(null);
 
+const { stopEngineMock, killEngineMock } = vi.hoisted(() => ({
+  stopEngineMock: vi.fn().mockResolvedValue({ status: "ok", data: null }),
+  killEngineMock: vi.fn().mockResolvedValue(undefined),
+}));
+
+vi.mock("@/bindings", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/bindings")>();
+  return { ...actual, commands: { ...actual.commands, stopEngine: stopEngineMock } };
+});
+
 vi.mock("@/utils/engines", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/utils/engines")>();
-  return { ...actual, getBestMoves: getBestMovesMock };
+  return { ...actual, getBestMoves: getBestMovesMock, killEngine: killEngineMock };
 });
 
 vi.mock("@/state/atoms", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/state/atoms")>();
   const { atom } = await import("jotai");
-  return { ...actual, enginesAtom: atom([engine]) };
+  return { ...actual, enginesAtom: atom([engine, engine2]) };
 });
 
 vi.mock("@mantine/core", () => {
   const Container = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
-  return { Portal: Container, ScrollArea: Container };
+  type SelectItem = string | { value: string; label: string };
+  const Select = ({
+    data = [],
+    value,
+    onChange,
+  }: {
+    data?: SelectItem[];
+    value?: string | null;
+    onChange?: (value: string) => void;
+  }) => (
+    <select value={value ?? ""} onChange={(event) => onChange?.(event.currentTarget.value)}>
+      {data.map((item) => {
+        const option = typeof item === "string" ? { value: item, label: item } : item;
+        return (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        );
+      })}
+    </select>
+  );
+  const NumberInput = ({
+    value,
+    onChange,
+    min,
+    max,
+  }: {
+    value?: number | string;
+    onChange?: (value: number) => void;
+    min?: number;
+    max?: number;
+  }) => (
+    <input
+      type="number"
+      value={value}
+      min={min}
+      max={max}
+      onChange={(event) => onChange?.(Number(event.target.value))}
+    />
+  );
+  return { Portal: Container, ScrollArea: Container, Select, NumberInput };
 });
 
 const line = (uci: string, san: string, cp: number, depth = 12): BestMoves => ({
@@ -54,11 +113,15 @@ const container = document.createElement("div");
 document.body.append(container);
 let root = createRoot(container);
 
-afterEach(() => {
+afterEach(async () => {
   act(() => root.unmount());
+  await flush();
   container.innerHTML = "";
   root = createRoot(container);
+  localStorage.removeItem("wb-explain-moves-engine");
   getBestMovesMock.mockClear();
+  stopEngineMock.mockClear();
+  killEngineMock.mockClear();
 });
 
 const START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
@@ -112,7 +175,7 @@ test("renders a crazyhouse drop line", async () => {
   expect(container.textContent).toContain("Q@d4");
 });
 
-test("restarts the shared search with MultiPV at the legal-move maximum and restores it", async () => {
+test("drives the selected engine at the legal-move maximum and kills it on close when it was idle", async () => {
   const store = await render(START_FEN, `${START_FEN}:`, [], "standard", false);
 
   act(() => store.set(explainMovesOpenAtom, true));
@@ -121,22 +184,59 @@ test("restarts the shared search with MultiPV at the legal-move maximum and rest
   expect(getBestMovesMock).toHaveBeenLastCalledWith(
     engine,
     "tab-1",
-    { t: "Infinite" },
+    { t: "Time", c: 2000 },
     {
       fen: START_FEN,
       moves: [],
-      extraOptions: [{ name: "MultiPV", value: "20" }],
+      extraOptions: [
+        { name: "Threads", value: "1" },
+        { name: "Hash", value: "64" },
+        { name: "MultiPV", value: "20" },
+      ],
     },
   );
 
+  killEngineMock.mockClear();
   close(store);
   await flush();
-  expect(getBestMovesMock).toHaveBeenLastCalledWith(
+  expect(killEngineMock).toHaveBeenCalledWith(engine, "tab-1");
+});
+
+test("closing kills an idle engine instead of leaving a process running", async () => {
+  const store = await render(START_FEN, `${START_FEN}:`, [], "standard", true);
+  await flush();
+  killEngineMock.mockClear();
+
+  close(store);
+  await flush();
+  expect(killEngineMock).toHaveBeenCalledWith(engine, "tab-1");
+  // No dummy search is used to apply options before the kill.
+  expect(getBestMovesMock).not.toHaveBeenCalledWith(
     engine,
     "tab-1",
-    { t: "Infinite" },
-    { fen: START_FEN, moves: [], extraOptions: [{ name: "MultiPV", value: "1" }] },
+    { t: "Time", c: 50 },
+    expect.anything(),
   );
+});
+
+test("switching engine kills the previously selected engine when it was idle", async () => {
+  const store = await render(START_FEN, `${START_FEN}:`, [], "standard", true);
+  await flush();
+  killEngineMock.mockClear();
+
+  act(() => store.set(explainMovesEngineIdAtom, engine2.id));
+  await flush();
+  expect(killEngineMock).toHaveBeenCalledWith(engine, "tab-1");
+});
+
+test("closing the panel stops the explanation search on every engine it drove", async () => {
+  const store = await render(START_FEN, `${START_FEN}:`, [], "standard", true);
+  await flush();
+  stopEngineMock.mockClear();
+
+  close(store);
+  await flush();
+  expect(stopEngineMock).toHaveBeenCalledWith(engine.id, "tab-1");
 });
 
 test("reopening keeps driving every active engine at full MultiPV", async () => {
@@ -145,11 +245,15 @@ test("reopening keeps driving every active engine at full MultiPV", async () => 
   expect(getBestMovesMock).toHaveBeenLastCalledWith(
     engine,
     "tab-1",
-    { t: "Infinite" },
+    { t: "Time", c: 2000 },
     {
       fen: START_FEN,
       moves: [],
-      extraOptions: [{ name: "MultiPV", value: "20" }],
+      extraOptions: [
+        { name: "Threads", value: "1" },
+        { name: "Hash", value: "64" },
+        { name: "MultiPV", value: "20" },
+      ],
     },
   );
 
@@ -162,11 +266,15 @@ test("reopening keeps driving every active engine at full MultiPV", async () => 
   expect(getBestMovesMock).toHaveBeenCalledWith(
     engine,
     "tab-1",
-    { t: "Infinite" },
+    { t: "Time", c: 2000 },
     {
       fen: START_FEN,
       moves: [],
-      extraOptions: [{ name: "MultiPV", value: "20" }],
+      extraOptions: [
+        { name: "Threads", value: "1" },
+        { name: "Hash", value: "64" },
+        { name: "MultiPV", value: "20" },
+      ],
     },
   );
 });

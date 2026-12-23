@@ -2,7 +2,6 @@ import { describe, expect, test } from "vitest";
 import { ENDGAME_CATALOG } from "@/data/endgames";
 import { positionFromFen } from "@/utils/chessops";
 import { isEpdHit, parseEpd } from "@/utils/epd";
-import { computeTacticalTargets, TACTICAL_CATALOG } from "@/utils/tacticalTraining";
 import {
     advanceTournamentRun,
     computeStandings,
@@ -21,24 +20,6 @@ describe("Phase 3 training and engine events", () => {
             expect(err, `Invalid FEN in endgame "${entry.title}": ${entry.fen}`).toBeNull();
             expect(pos).not.toBeNull();
         }
-    });
-
-    test("tactical trainer identifies attack, defence, check, and mate targets", () => {
-        for (const entry of TACTICAL_CATALOG) {
-            const [pos, err] = positionFromFen(entry.fen);
-            expect(err).toBeNull();
-            expect(pos).not.toBeNull();
-        }
-
-        // Scholar's mate position: Qh5 can deliver Qxf7#
-        const scholars = TACTICAL_CATALOG.find((e) => e.label === "Scholar's Mate in 1")!;
-        const mateTargets = computeTacticalTargets(scholars.fen, "mate");
-        expect(mateTargets).toContain("h5");
-
-        // Back-rank mate position: Rd1 can deliver Rd8#
-        const backRankEntry = TACTICAL_CATALOG.find((e) => e.label === "Back-Rank Mate in 1")!;
-        const backRank = computeTacticalTargets(backRankEntry.fen, "mate");
-        expect(backRank).toContain("d1");
     });
 
     test("round-robin scheduler and standings compute exact pairings and points", () => {

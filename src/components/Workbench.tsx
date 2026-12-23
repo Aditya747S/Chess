@@ -1,8 +1,12 @@
 import {
   ActionIcon,
+  Button,
+  Group,
   Menu,
   Modal,
   ScrollArea,
+  Stack,
+  Text,
   Tooltip,
   UnstyledButton,
   useMantineColorScheme,
@@ -17,6 +21,7 @@ import {
   IconBook,
   IconBulb,
   IconChartBar,
+  IconCheck,
   IconChess,
   IconChevronDown,
   IconChevronLeft,
@@ -48,6 +53,7 @@ import {
   IconPlayerPlay,
   IconPuzzle,
   IconPrinter,
+  IconRoute,
   IconSettings,
   IconScale,
   IconShield,
@@ -56,6 +62,7 @@ import {
   IconTrophy,
   IconTypography,
   IconUser,
+  IconWorld,
   IconX,
   IconZoomCheck,
   type Icon,
@@ -75,6 +82,7 @@ import {
   currentAnalysisTabAtom,
   currentDbTabAtom,
   currentEvalOpenAtom,
+  currentTabAtom,
   currentTabSelectedAtom,
   currentThreatAtom,
   enableAllAtom,
@@ -92,7 +100,11 @@ import {
   soundVolumeAtom,
   tabsAtom,
 } from "@/state/atoms";
+import { positionSetupActiveAtom } from "@/state/positionSetup";
+import { eloFlavourSelectedAtom } from "@/state/eloFlavours";
+import type { EloFlavour } from "@/utils/eloFlavours";
 import { keyMapAtom } from "@/state/keybinds";
+import { tutorGradeAtom, tutorProgressAtom, tutorSummaryAtom } from "@/state/tutor";
 import {
   analysisBoardOpenAtom,
   calculationContextAtom,
@@ -100,7 +112,12 @@ import {
   coachMessageAtom,
   competitionModeAtom,
   datasetAnalysisOpenAtom,
+  datasetAnalysisQuitRequestAtom,
+  datasetAnalysisRunningAtom,
   deepAnalysisOpenAtom,
+  deepAnalysisQuitRequestAtom,
+  deepAnalysisRunningAtom,
+  deepAnalysisTargetAtom,
   fullscreenBoardModeAtom,
   savedClockStyleBeforeFullscreenAtom,
   assistedCalcOpenAtom,
@@ -110,7 +127,6 @@ import {
   gameSetupRequestAtom,
   lastActionAtom,
   openingTrainingSessionAtom,
-  pendingCloseTabsAtom,
   pendingGameStartAtom,
   ribbonCollapsedAtom,
   showClockDockAtom,
@@ -124,11 +140,17 @@ import {
 } from "@/state/workbench";
 import { commands } from "@/bindings";
 import BoardsPage from "@/components/tabs/BoardsPage";
+import DeepAnalysisModal from "./boards/DeepAnalysisModal";
 import { defaultEngineMatrixFor, defaultPinnedEngineIds } from "@/utils/defaultEngineSetup";
 import { planFunEngines } from "@/utils/funEngines";
+import { strengthLevelFor, strengthSetupFor } from "@/utils/strengthLevels";
 import { dispatchHotkey } from "@/utils/hotkeys";
-import { createTab, genID, releaseTab } from "@/utils/tabs";
-import { tabHasUnsavedChanges } from "@/utils/tabClose";
+import { hasBoardFeatures, hasDockLayout } from "@/utils/tabFeatures";
+import { notifyUnavailable } from "@/utils/notifyUnavailable";
+import { DEFAULT_RIVAL_ELO, gradeById, nextRecommendedRival } from "@/utils/tutorProgress";
+import type { LocalEngine } from "@/utils/engines";
+import { createTab, genID } from "@/utils/tabs";
+import { tabHasUnsavedChanges, useTabClose } from "@/utils/tabClose";
 import { defaultTree } from "@/utils/treeReducer";
 import { headerName, type VariantKey, variantInfo, VARIANTS } from "@/utils/variants";
 import {
@@ -139,9 +161,12 @@ import {
 import classes from "./Workbench.module.css";
 import type { OpponentSettings } from "./boards/OpponentForm";
 import { type TabTargetRequest, TabTargetPrompt } from "./common/TabTargetPrompt";
+import { OpenInTabConfirm } from "./common/OpenInTabConfirm";
+import { TrainingSetupModal } from "./workbench/TrainingSetupModal";
 import { BoardSquareGalleryButton, PieceGalleryButton } from "./workbench/BoardGalleries";
 import { dispatchCoachAction, dispatchInsertNullMove } from "./coach/coachActions";
 import { ClockStyleGalleryButton } from "./workbench/ClockStyleGallery";
+import { ThemePresetPickerButton } from "./workbench/ThemePresetPicker";
 import {
   AccentColorPickerButton,
   AccentColorSync,
@@ -155,12 +180,14 @@ import { CalculationTrainingWindow } from "./workbench/CalculationTrainingWindow
 import { CompetitionRibbon } from "./workbench/CompetitionRibbon";
 import { CustomTimeModal } from "./workbench/CustomTimeModal";
 import { RatedGameWindow } from "./workbench/RatedGameWindow";
+import { EloPlayWindow } from "./workbench/EloPlayWindow";
 import { DatasetAnalysisModal } from "./workbench/DatasetAnalysisModal";
 import { EndgameTrainingModal } from "./workbench/EndgameTrainingModal";
 import { EngineEventModal, type EngineEventMode } from "./workbench/EngineEventModal";
 import { GameSetupModal } from "./workbench/GameSetupModal";
 import { OpeningTrainingModal, type OpeningTrainingEntry } from "./workbench/OpeningTrainingModal";
-import { TacticalTrainingModal } from "./workbench/TacticalTrainingModal";
+import { EndgameLibraryModal } from "./workbench/EndgameLibraryModal";
+import { TrainingIntroModal } from "./workbench/TrainingIntroModal";
 import { TestSuiteModal } from "./workbench/TestSuiteModal";
 import { ThemeBlitzModal } from "./workbench/ThemeBlitzModal";
 import { DefaultKibitzerSettings } from "./settings/DefaultKibitzerSettings";
@@ -205,6 +232,8 @@ type RibbonItem = {
   customIcon?: RibbonBigIconComponent;
   onClick: () => void;
   disabled?: boolean;
+  /** Shown instead of the label in the tooltip when the item is disabled. */
+  disabledHint?: string;
   active?: boolean;
   iconColor?: string;
   iconBg?: string;
@@ -333,21 +362,53 @@ function WindowButtons() {
   );
 }
 
+function MenuCheckItem({
+  checked,
+  onClick,
+  children,
+}: {
+  checked: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <Menu.Item
+      role="menuitemcheckbox"
+      aria-checked={checked}
+      leftSection={checked ? <IconCheck size={14} /> : <span style={{ width: 14 }} />}
+      onClick={onClick}
+    >
+      {children}
+    </Menu.Item>
+  );
+}
+
 function TitleBar({
   onAbout,
   onNewAnalysis,
   onNewGame,
   onOpenFile,
+  onQuit,
 }: {
   onAbout: () => void;
   onNewAnalysis: () => void;
   onNewGame: () => void;
   onOpenFile: () => void;
+  onQuit: () => void;
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const [ribbonCollapsed, setRibbonCollapsed] = useAtom(ribbonCollapsedAtom);
   const [showStatusBar, setShowStatusBar] = useAtom(showStatusBarAtom);
+  const currentTab = useAtomValue(currentTabAtom);
+  const isBoardTab = hasBoardFeatures(currentTab?.type);
+  const printBoard = (kind: string) => () => {
+    if (!isBoardTab) {
+      notifyUnavailable(t("Workbench.Print"));
+      return;
+    }
+    window.dispatchEvent(new CustomEvent("ag-print", { detail: kind }));
+  };
 
   return (
     <header className={classes.titleBar} data-tauri-drag-region>
@@ -375,7 +436,13 @@ function TitleBar({
             </Menu.Item>
             <Menu.Item
               leftSection={<IconDeviceFloppy size={15} />}
-              onClick={() => window.dispatchEvent(new CustomEvent("ag-save-game"))}
+              onClick={() => {
+                if (!isBoardTab) {
+                  notifyUnavailable(t("Menu.File.SaveGame"));
+                  return;
+                }
+                window.dispatchEvent(new CustomEvent("ag-save-game"));
+              }}
             >
               {t("Menu.File.SaveGame")}
             </Menu.Item>
@@ -387,36 +454,19 @@ function TitleBar({
               </Menu.Sub.Target>
               <Menu.Sub.Dropdown>
                 <Menu.Label>{t("Workbench.Print")}</Menu.Label>
-                <Menu.Item
-                  leftSection={<IconFileText size={15} />}
-                  onClick={() =>
-                    window.dispatchEvent(new CustomEvent("ag-print", { detail: "game" }))
-                  }
-                >
+                <Menu.Item leftSection={<IconFileText size={15} />} onClick={printBoard("game")}>
                   {t("Menu.File.PrintGame")}
                 </Menu.Item>
-                <Menu.Item
-                  leftSection={<IconChess size={15} />}
-                  onClick={() =>
-                    window.dispatchEvent(new CustomEvent("ag-print", { detail: "diagram" }))
-                  }
-                >
+                <Menu.Item leftSection={<IconChess size={15} />} onClick={printBoard("diagram")}>
                   {t("Menu.File.PrintDiagram")}
                 </Menu.Item>
                 <Menu.Item
                   leftSection={<IconChartBar size={15} />}
-                  onClick={() =>
-                    window.dispatchEvent(new CustomEvent("ag-print", { detail: "evaluation" }))
-                  }
+                  onClick={printBoard("evaluation")}
                 >
                   {t("Menu.File.PrintEvaluation")}
                 </Menu.Item>
-                <Menu.Item
-                  leftSection={<IconNotes size={15} />}
-                  onClick={() =>
-                    window.dispatchEvent(new CustomEvent("ag-print", { detail: "scoresheet" }))
-                  }
-                >
+                <Menu.Item leftSection={<IconNotes size={15} />} onClick={printBoard("scoresheet")}>
                   {t("Menu.File.PrintScoresheet")}
                 </Menu.Item>
               </Menu.Sub.Dropdown>
@@ -432,13 +482,7 @@ function TitleBar({
               {t("Menu.Application.About")}
             </Menu.Item>
             <Menu.Divider />
-            <Menu.Item
-              leftSection={<IconX size={15} />}
-              disabled={!IS_TAURI}
-              onClick={() => {
-                if (IS_TAURI) void exit(0);
-              }}
-            >
+            <Menu.Item leftSection={<IconX size={15} />} disabled={!IS_TAURI} onClick={onQuit}>
               {t("Menu.File.Exit")}
             </Menu.Item>
           </Menu.Dropdown>
@@ -478,14 +522,15 @@ function TitleBar({
             </Menu.Target>
             <Menu.Dropdown>
               <Menu.Label>{t("Workbench.CustomizeToolbar")}</Menu.Label>
-              <Menu.Item onClick={() => setRibbonCollapsed((v) => !v)}>
-                {ribbonCollapsed ? "  " : "✓ "}
+              <MenuCheckItem
+                checked={!ribbonCollapsed}
+                onClick={() => setRibbonCollapsed((v) => !v)}
+              >
                 {t("Workbench.MinimizeRibbon")}
-              </Menu.Item>
-              <Menu.Item onClick={() => setShowStatusBar((v) => !v)}>
-                {showStatusBar ? "✓ " : "  "}
+              </MenuCheckItem>
+              <MenuCheckItem checked={showStatusBar} onClick={() => setShowStatusBar((v) => !v)}>
                 {t("Workbench.ShowStatusBar")}
-              </Menu.Item>
+              </MenuCheckItem>
             </Menu.Dropdown>
           </Menu>
         </div>
@@ -514,7 +559,7 @@ function RibbonTool({ item }: { item: RibbonItem }) {
           className={classes.ribbonSplitTop}
           disabled={item.disabled}
           onClick={item.onClick}
-          title={item.label}
+          title={item.disabledHint ?? item.label}
         >
           <span
             className={classes.ribbonBigIcon}
@@ -578,7 +623,7 @@ function RibbonTool({ item }: { item: RibbonItem }) {
       data-active={item.active || undefined}
       disabled={item.disabled}
       onClick={item.onClick}
-      title={item.label}
+      title={item.disabledHint ?? item.label}
     >
       <span
         className={classes.ribbonBigIcon}
@@ -622,12 +667,18 @@ function RibbonCheck({ item }: { item: RibbonCheckItem }) {
   return (
     <button
       type="button"
+      role="checkbox"
+      aria-checked={item.checked}
       className={classes.ribbonCheck}
       disabled={item.disabled}
       onClick={item.onToggle}
       title={item.label}
     >
-      <span className={classes.ribbonCheckBox} data-checked={item.checked || undefined}>
+      <span
+        aria-hidden="true"
+        className={classes.ribbonCheckBox}
+        data-checked={item.checked || undefined}
+      >
         {item.checked ? "✓" : ""}
       </span>
       <span>{item.label}</span>
@@ -675,6 +726,9 @@ function Ribbon({
   onOpenOpeningTraining,
   onOpenEndgameTraining,
   onOpenTacticalTraining,
+  onOpenSts,
+  onOpenEndgameLibrary,
+  onOpenMate15,
   onOpenThemeBlitz,
   onOpenTrainingLevels,
   onOpenCalculationTraining,
@@ -694,13 +748,16 @@ function Ribbon({
   onOpenOpeningTraining: () => void;
   onOpenEndgameTraining: () => void;
   onOpenTacticalTraining: (mode: TacticalDrillMode) => void;
+  onOpenSts: () => void;
+  onOpenEndgameLibrary: () => void;
+  onOpenMate15: () => void;
   onOpenThemeBlitz: () => void;
   onOpenTrainingLevels: (mode: TrainingLevelMode) => void;
   onOpenCalculationTraining: () => void;
-  onOpenRatedGame: () => void;
+  onOpenRatedGame: (flavour?: EloFlavour | "none") => void;
   onOpenEngineEvent: (mode: EngineEventMode) => void;
   onOpenTestSuite: () => void;
-  activeTimeMode: "analysis" | "blitz" | "long" | "custom";
+  activeTimeMode: "analysis" | "blitz" | "long" | "custom" | "position";
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -709,7 +766,6 @@ function Ribbon({
   const [collapsed, setCollapsed] = useAtom(ribbonCollapsedAtom);
   const [openTabs, setOpenTabs] = useAtom(tabsAtom);
   const [activeTabId, setActiveTabId] = useAtom(activeTabAtom);
-  const setPendingCloseTabs = useSetAtom(pendingCloseTabsAtom);
   const setGameCommand = useSetAtom(gameCommandAtom);
   const jotaiStore = useJotaiStore();
   const [showStatusBar, setShowStatusBar] = useAtom(showStatusBarAtom);
@@ -722,6 +778,9 @@ function Ribbon({
   const [evalOpen, setEvalOpen] = useAtom(currentEvalOpenAtom);
   const [threat, setThreat] = useAtom(currentThreatAtom);
   const [coachSettings, setCoachSettings] = useAtom(coachAtom);
+  const tutorGrade = useAtomValue(tutorGradeAtom);
+  const tutorProgress = useAtomValue(tutorProgressAtom);
+  const tutorSummary = useAtomValue(tutorSummaryAtom);
   const [explainMovesOpen, setExplainMovesOpen] = useAtom(explainMovesOpenAtom);
   const [assistedCalcOpen, setAssistedCalcOpen] = useAtom(assistedCalcOpenAtom);
   const [analysisBoardOpen, setAnalysisBoardOpen] = useAtom(analysisBoardOpenAtom);
@@ -736,6 +795,24 @@ function Ribbon({
   const setFontSize = useSetAtom(fontSizeAtom);
   const setLastAction = useSetAtom(lastActionAtom);
   const keyMap = useAtomValue(keyMapAtom);
+  const eloFlavour = useAtomValue(eloFlavourSelectedAtom);
+  const [newTraining, setNewTraining] = useState<{
+    type: "vision";
+    title: string;
+  } | null>(null);
+  const [trainingSetup, setTrainingSetup] = useState<"gm" | "path" | "campaign" | null>(null);
+
+  const openNewTrainingTab = useCallback(() => {
+    if (!newTraining) return;
+    const request = newTraining;
+    setNewTraining(null);
+    void createTab({
+      tab: { name: request.title, type: request.type },
+      setTabs: setOpenTabs,
+      setActiveTab: setActiveTabId,
+    });
+    navigate({ to: "/" });
+  }, [navigate, newTraining, setActiveTabId, setOpenTabs]);
 
   const report = useCallback(
     (label: string, fn: () => void) => () => {
@@ -758,6 +835,17 @@ function Ribbon({
   const setCurrentDbTab = useSetAtom(currentDbTabAtom);
   const [storedEngines, setEngines] = useAtom(enginesAtom);
   const engines = storedEngines ?? [];
+  const tutorGradeInfo = gradeById(tutorGrade);
+  const nextTutorRival = nextRecommendedRival(
+    engines
+      .filter((engine): engine is LocalEngine => engine.type === "local")
+      .map((engine) => ({
+        id: engine.id,
+        name: engine.name,
+        elo: engine.elo ?? DEFAULT_RIVAL_ELO,
+      })),
+    tutorProgress,
+  );
   const allEnabled = useAtomValue(allEnabledAtom);
   const enableAll = useSetAtom(enableAllAtom);
   const hasLoadedEngines = engines.some((e) => e.loaded);
@@ -888,26 +976,6 @@ function Ribbon({
     [activeTabId, openTabs, setActiveTabId, setOpenTabs],
   );
 
-  const openAnalysisPanel = useCallback(() => {
-    setShowMoveControlsDock(true);
-    openAnalysisTarget(
-      t("Workbench.AnalysisTab"),
-      t("Workbench.WhereToOpen", { target: t("Workbench.AnalysisTab") }),
-      () => {
-        setCurrentAnalysisTab("engines");
-        navigate({ to: "/" });
-        setLastAction("Done - Analysis Tab");
-      },
-    );
-  }, [
-    navigate,
-    openAnalysisTarget,
-    setCurrentAnalysisTab,
-    setLastAction,
-    setShowMoveControlsDock,
-    t,
-  ]);
-
   const openDockTab = useCallback(
     (tabValue: "database" | "info" | "annotate" | "notation", label: string) => () => {
       setShowGameSetupDock(true);
@@ -925,6 +993,11 @@ function Ribbon({
       title: t("Workbench.PositionSetup"),
       question: t("Workbench.WherePositionSetup"),
       onCurrentTab: async () => {
+        const current = openTabs.find((tab) => tab.value === activeTabId);
+        if (current && current.type !== "analysis") {
+          notifyUnavailable(t("Workbench.PositionSetup"));
+          return;
+        }
         setShowGameSetupDock(true);
         if (activeTabId) {
           jotaiStore.set(boardEditingFamily(activeTabId), true);
@@ -955,12 +1028,19 @@ function Ribbon({
     activeTabId,
     jotaiStore,
     navigate,
+    openTabs,
     setLastAction,
     setOpenTabs,
     setActiveTabId,
     setShowGameSetupDock,
     t,
   ]);
+
+  // Leaving Position Setup before starting any mode: the guard restores the
+  // windows it suspended and the engine listeners resume from the user's settings.
+  const exitPositionSetup = useCallback(() => {
+    if (activeTabId) jotaiStore.set(boardEditingFamily(activeTabId), false);
+  }, [activeTabId, jotaiStore]);
 
   const requestNewAnalysis = useCallback(() => {
     setTabTarget({
@@ -1013,55 +1093,46 @@ function Ribbon({
     setLastAction(evalOpen ? "Eval bar hidden" : "Eval bar shown");
   }, [evalOpen, setEvalOpen, setLastAction]);
 
+  // Docked panels only render on tabs with the dock layout (see BoardsPage.TabSwitch).
+  // Hide a panel freely, but say why showing it does nothing.
+  const currentTabType = openTabs.find((tab) => tab.value === activeTabId)?.type;
+  const hasDocks = hasDockLayout(currentTabType);
+  const isBoardTab = hasBoardFeatures(currentTabType);
+  const guardedToggle = useCallback(
+    (available: boolean, checked: boolean, feature: string, toggle: () => void) => () => {
+      if (!available && !checked) {
+        notifyUnavailable(feature);
+        return;
+      }
+      toggle();
+    },
+    [],
+  );
+  const boardAction = useCallback(
+    (feature: string, event: string, done?: string) => () => {
+      if (!isBoardTab) {
+        notifyUnavailable(feature);
+        return;
+      }
+      window.dispatchEvent(new CustomEvent(event));
+      if (done) setLastAction(done);
+    },
+    [isBoardTab, setLastAction],
+  );
+
+  const { closeTab, closeOtherTabs } = useTabClose();
+
   const handleCloseTab = useCallback(
     (value: string) => {
-      if (tabHasUnsavedChanges(openTabs.find((item) => item.value === value))) {
-        setPendingCloseTabs((prev) => (prev.includes(value) ? prev : [...prev, value]));
-        return;
-      }
-      const remaining = openTabs.filter((item) => item.value !== value);
-      releaseTab(value);
-      sessionStorage.removeItem(value);
-      if (remaining.length === 0) {
-        setOpenTabs([]);
-        setActiveTabId(null);
-        void createTab({
-          tab: { name: "Analysis", type: "analysis" },
-          setTabs: setOpenTabs,
-          setActiveTab: setActiveTabId,
-        });
-        setLastAction("Closed tab");
-        return;
-      }
-      setOpenTabs(remaining);
-      if (value === activeTabId) {
-        const idx = openTabs.findIndex((item) => item.value === value);
-        const fallback = remaining[Math.max(0, idx - 1)] ?? remaining[0];
-        setActiveTabId(fallback.value);
-      }
-      setLastAction("Closed tab");
+      if (closeTab(value)) setLastAction("Closed tab");
     },
-    [activeTabId, openTabs, setActiveTabId, setLastAction, setOpenTabs, setPendingCloseTabs],
+    [closeTab, setLastAction],
   );
 
   const handleCloseOtherTabs = useCallback(() => {
-    if (!activeTabId || openTabs.length <= 1) return;
-    const others = openTabs.filter((item) => item.value !== activeTabId);
-    const dirty = others.filter(tabHasUnsavedChanges);
-    if (dirty.length > 0) {
-      setPendingCloseTabs((prev) => [
-        ...prev,
-        ...dirty.map((item) => item.value).filter((value) => !prev.includes(value)),
-      ]);
-    }
-    for (const item of others) {
-      if (dirty.includes(item)) continue;
-      releaseTab(item.value);
-      sessionStorage.removeItem(item.value);
-    }
-    setOpenTabs((prev) => prev.filter((item) => item.value === activeTabId || dirty.includes(item)));
-    setLastAction(dirty.length > 0 ? "Some tabs have unsaved changes" : "Closed other tabs");
-  }, [activeTabId, openTabs, setLastAction, setOpenTabs, setPendingCloseTabs]);
+    const closed = closeOtherTabs();
+    if (closed > 0) setLastAction("Closed other tabs");
+  }, [closeOtherTabs, setLastAction]);
 
   // Ctrl+F1 toggles ribbon collapse
   useEffect(() => {
@@ -1089,10 +1160,7 @@ function Ribbon({
               label: t("Workbench.CopyPGN"),
               icon: IconClipboard,
               customIcon: FiClipboard,
-              onClick: () => {
-                window.dispatchEvent(new CustomEvent("ag-copy-pgn"));
-                setLastAction("Done - Copy PGN");
-              },
+              onClick: boardAction(t("Workbench.CopyPGN"), "ag-copy-pgn", "Done - Copy PGN"),
             },
           ],
           small: [
@@ -1100,19 +1168,17 @@ function Ribbon({
               label: t("Workbench.CopyGame"),
               icon: IconCopy,
               iconColor: "#336699",
-              onClick: () => {
-                window.dispatchEvent(new CustomEvent("ag-copy-game"));
-                setLastAction("Done - Copy Game (entire game to clipboard)");
-              },
+              onClick: boardAction(
+                t("Workbench.CopyGame"),
+                "ag-copy-game",
+                "Done - Copy Game (entire game to clipboard)",
+              ),
             },
             {
               label: t("Workbench.SaveGame"),
               icon: IconDeviceFloppy,
               iconColor: "#1d5d96",
-              onClick: () => {
-                window.dispatchEvent(new CustomEvent("ag-save-game"));
-                setLastAction("Done - Save Game");
-              },
+              onClick: boardAction(t("Workbench.SaveGame"), "ag-save-game", "Done - Save Game"),
             },
             {
               label: t("Workbench.OpenPGN"),
@@ -1152,7 +1218,15 @@ function Ribbon({
               label: t("Workbench.PositionSetup"),
               icon: IconTargetArrow,
               customIcon: FiGameSetup,
-              onClick: requestPositionSetup,
+              active: activeTimeMode === "position",
+              onClick: () => {
+                if (activeTimeMode === "position") {
+                  exitPositionSetup();
+                  setLastAction("Position Setup closed");
+                } else {
+                  requestPositionSetup();
+                }
+              },
             },
             {
               label: t("Workbench.CancelMove"),
@@ -1220,28 +1294,40 @@ function Ribbon({
               icon: IconZoomCheck,
               customIcon: FiInfiniteAnalysis,
               active: activeTimeMode === "analysis",
-              onClick: report("Infinite Analysis", onInfiniteAnalysis),
+              onClick: report("Infinite Analysis", () => {
+                exitPositionSetup();
+                onInfiniteAnalysis();
+              }),
             },
             {
               label: t("Workbench.BlitzGame"),
               icon: IconBolt,
               customIcon: FiBlitzGame,
               active: activeTimeMode === "blitz",
-              onClick: report("Blitz Setup", () => onOpenGameSetup("blitz")),
+              onClick: report("Blitz Setup", () => {
+                exitPositionSetup();
+                onOpenGameSetup("blitz");
+              }),
             },
             {
               label: t("Workbench.LongGame"),
               icon: IconClock,
               customIcon: FiLongGame,
               active: activeTimeMode === "long",
-              onClick: report("Long Game Setup", () => onOpenGameSetup("long")),
+              onClick: report("Long Game Setup", () => {
+                exitPositionSetup();
+                onOpenGameSetup("long");
+              }),
             },
             {
               label: t("Workbench.CustomTime"),
               icon: IconGauge,
               customIcon: FiLevels,
               active: activeTimeMode === "custom",
-              onClick: report("Custom Time Control", onOpenCustomTime),
+              onClick: report("Custom Time Control", () => {
+                exitPositionSetup();
+                onOpenCustomTime();
+              }),
             },
           ],
         },
@@ -1328,24 +1414,12 @@ function Ribbon({
               customIcon: FiInfiniteAnalysis,
               onClick: requestNewAnalysis,
             },
-            {
-              label: t("Workbench.OpenPGN"),
-              icon: IconFolderOpen,
-              customIcon: FiOpenFolder,
-              onClick: report("Open PGN", onOpenFile),
-            },
           ],
           small: [
             {
               label: t("Workbench.GameInfo"),
               icon: IconInfoCircle,
               onClick: openDockTab("info", t("Workbench.GameInfo")),
-            },
-            {
-              label: t("Workbench.PuzzleCollections"),
-              icon: IconPuzzle,
-              iconColor: "#6f3c96",
-              onClick: report("Files Browser", () => navigate({ to: "/files" })),
             },
           ],
         },
@@ -1441,13 +1515,6 @@ function Ribbon({
               },
             },
             {
-              label: showEvalBar ? t("Workbench.HideEvalBar") : t("Workbench.ShowEvalBar"),
-              icon: IconChartBar,
-              iconColor: "#1d68ad",
-              active: showEvalBar,
-              onClick: () => setShowEvalBar((v) => !v),
-            },
-            {
               label: t("Workbench.ClearMarks"),
               icon: IconEraser,
               iconColor: "#8c4610",
@@ -1496,6 +1563,42 @@ function Ribbon({
               iconColor: "#7e3c9c",
               onClick: report("Handicap Position", () => onOpenTrainingLevels("handicap")),
             },
+            {
+              label: t("Workbench.PlayElo", "Play vs Elo"),
+              icon: IconTargetArrow,
+              iconColor: "#1d5d96",
+              onClick: report("Rated Game (Elo)", () => onOpenRatedGame(eloFlavour)),
+            },
+            {
+              label: t("Gm.Open", "Play like a Grandmaster"),
+              icon: IconTrophy,
+              iconColor: "#205a8f",
+              onClick: () => setTrainingSetup("gm"),
+            },
+          ],
+        },
+        {
+          label: t("Workbench.NewTraining", "New training"),
+          items: [],
+          small: [
+            {
+              label: t("Training.BoardVision"),
+              icon: IconEye,
+              iconColor: "#1d5d96",
+              onClick: () => setNewTraining({ type: "vision", title: t("Training.BoardVision") }),
+            },
+            {
+              label: t("PathTo2000.Title", { defaultValue: "Path to 2000" }),
+              icon: IconRoute,
+              iconColor: "#b57c16",
+              onClick: () => setTrainingSetup("path"),
+            },
+            {
+              label: t("Campaign.Open", { defaultValue: "Campaigns" }),
+              icon: IconWorld,
+              iconColor: "#7e3c9c",
+              onClick: () => setTrainingSetup("campaign"),
+            },
           ],
         },
         {
@@ -1534,7 +1637,7 @@ function Ribbon({
           ],
         },
         {
-          label: t("Workbench.Positions"),
+          label: t("Workbench.Tactics", "Tactics"),
           items: [],
           small: [
             {
@@ -1555,67 +1658,17 @@ function Ribbon({
               iconColor: "#b87a00",
               onClick: report("Check Training", () => onOpenTacticalTraining("check")),
             },
-          ],
-        },
-        {
-          label: t("Workbench.Hints"),
-          items: [],
-          checks: [
             {
-              label: t("Workbench.DynamicHints"),
-              checked: coachSettings.dynamicHints,
-              onToggle: () => {
-                setCoachSettings((prev) => ({ ...prev, dynamicHints: !prev.dynamicHints }));
-                setLastAction(
-                  coachSettings.dynamicHints ? "Dynamic hints off" : "Dynamic hints on",
-                );
-              },
+              label: t("Workbench.StsTest", "STS Test"),
+              icon: IconChartBar,
+              iconColor: "#4a6178",
+              onClick: report("STS Test", onOpenSts),
             },
             {
-              label: t("Workbench.Spy"),
-              checked: coachSettings.showSpy,
-              onToggle: () => {
-                setCoachSettings((prev) => ({ ...prev, showSpy: !prev.showSpy }));
-                setLastAction(coachSettings.showSpy ? "Spy overlay off" : "Spy overlay on");
-              },
-            },
-            {
-              label: t("Workbench.OpeningHints"),
-              checked: coachSettings.openingHints,
-              onToggle: () => {
-                setCoachSettings((prev) => ({ ...prev, openingHints: !prev.openingHints }));
-                setLastAction(
-                  coachSettings.openingHints ? "Opening hints off" : "Opening hints on",
-                );
-              },
-            },
-            {
-              label: t("Workbench.ExplainAllMoves"),
-              checked: explainMovesOpen,
-              onToggle: () => setExplainMovesOpen((v) => !v),
-            },
-            {
-              label: t("Workbench.ThreatenedSquares"),
-              checked: coachSettings.showThreatenedSquares,
-              onToggle: () => {
-                setCoachSettings((prev) => ({
-                  ...prev,
-                  showThreatenedSquares: !prev.showThreatenedSquares,
-                }));
-                setLastAction(
-                  coachSettings.showThreatenedSquares
-                    ? "Threatened squares hidden"
-                    : "Threatened squares shown",
-                );
-              },
-            },
-            {
-              label: t("Workbench.ShowPlans"),
-              checked: coachSettings.showPlans,
-              onToggle: () => {
-                setCoachSettings((prev) => ({ ...prev, showPlans: !prev.showPlans }));
-                setLastAction(coachSettings.showPlans ? "Plans overlay off" : "Plans overlay on");
-              },
+              label: t("Training.Mate15Title", "Mate 15 training"),
+              icon: IconTrophy,
+              iconColor: "#b57c16",
+              onClick: report("Mate 15", onOpenMate15),
             },
           ],
         },
@@ -1645,7 +1698,12 @@ function Ribbon({
               icon: IconInfoCircle,
               iconColor: "#1d68b0",
               active: explainMovesOpen,
-              onClick: () => setExplainMovesOpen((v) => !v),
+              onClick: guardedToggle(
+                isBoardTab,
+                explainMovesOpen,
+                t("Workbench.ExplainMoves"),
+                () => setExplainMovesOpen((v) => !v),
+              ),
             },
             {
               label: t("Workbench.AssistedCalculation"),
@@ -1657,7 +1715,7 @@ function Ribbon({
           ],
         },
         {
-          label: t("Workbench.Awareness"),
+          label: t("Workbench.Overlays", "Overlays"),
           items: [
             {
               label: threat ? t("Workbench.HideThreat") : t("Workbench.Threat"),
@@ -1679,6 +1737,57 @@ function Ribbon({
                 setLastAction(
                   coachSettings.enabled ? "Coach Is Watching off" : "Coach Is Watching on",
                 );
+              },
+            },
+            {
+              label: t("Workbench.DynamicHints"),
+              checked: coachSettings.dynamicHints,
+              onToggle: () => {
+                setCoachSettings((prev) => ({ ...prev, dynamicHints: !prev.dynamicHints }));
+                setLastAction(
+                  coachSettings.dynamicHints ? "Dynamic hints off" : "Dynamic hints on",
+                );
+              },
+            },
+            {
+              label: t("Workbench.Spy"),
+              checked: coachSettings.showSpy,
+              onToggle: () => {
+                setCoachSettings((prev) => ({ ...prev, showSpy: !prev.showSpy }));
+                setLastAction(coachSettings.showSpy ? "Spy overlay off" : "Spy overlay on");
+              },
+            },
+            {
+              label: t("Workbench.OpeningHints"),
+              checked: coachSettings.openingHints,
+              onToggle: () => {
+                setCoachSettings((prev) => ({ ...prev, openingHints: !prev.openingHints }));
+                setLastAction(
+                  coachSettings.openingHints ? "Opening hints off" : "Opening hints on",
+                );
+              },
+            },
+            {
+              label: t("Workbench.ThreatenedSquares"),
+              checked: coachSettings.showThreatenedSquares,
+              onToggle: () => {
+                setCoachSettings((prev) => ({
+                  ...prev,
+                  showThreatenedSquares: !prev.showThreatenedSquares,
+                }));
+                setLastAction(
+                  coachSettings.showThreatenedSquares
+                    ? "Threatened squares hidden"
+                    : "Threatened squares shown",
+                );
+              },
+            },
+            {
+              label: t("Workbench.ShowPlans"),
+              checked: coachSettings.showPlans,
+              onToggle: () => {
+                setCoachSettings((prev) => ({ ...prev, showPlans: !prev.showPlans }));
+                setLastAction(coachSettings.showPlans ? "Plans overlay off" : "Plans overlay on");
               },
             },
           ],
@@ -1716,40 +1825,44 @@ function Ribbon({
             },
           ],
         },
+        {
+          label: t("Tutor.Title", "Tutor"),
+          custom: (
+            <Stack gap={2} px="xs" justify="center">
+              <Text size="xs" fw={700}>
+                {tutorGradeInfo.label} · {tutorSummary.points} {t("Tutor.PointsShort", "pts")}
+              </Text>
+              <Text size="xs" c="dimmed">
+                {t("Tutor.HintBudget", {
+                  count: tutorGradeInfo.hints,
+                  defaultValue: "{{count}} hints per game",
+                })}
+              </Text>
+              <Text size="xs" c="dimmed">
+                {nextTutorRival
+                  ? t("Tutor.NextOpponent", {
+                      opponent: nextTutorRival.name ?? nextTutorRival.id,
+                      defaultValue: "Next: {{opponent}}",
+                    })
+                  : t("Tutor.AllCleared", "All cleared")}
+              </Text>
+            </Stack>
+          ),
+          items: [
+            {
+              label: t("Workbench.PlayTutor", "Play Tutor"),
+              icon: IconTrophy,
+              customIcon: FiTrophy,
+              onClick: report("Tutor", () => onOpenRatedGame(eloFlavour)),
+            },
+          ],
+        },
       ],
     },
     {
       id: "analysis",
       label: t("Workbench.Analysis"),
       groups: [
-        {
-          label: t("Workbench.OpeningsBook"),
-          items: [
-            {
-              label: t("Workbench.OpeningsBook"),
-              icon: IconBook,
-              customIcon: FiOpeningsBook,
-              onClick: () => {
-                setCurrentDbTab("book");
-                openDockTab("database", t("Workbench.OpeningsBook"))();
-              },
-            },
-          ],
-          small: [
-            {
-              label: t("Workbench.DatabaseManager"),
-              icon: IconDatabase,
-              iconColor: "#8c2626",
-              onClick: report("Databases", () => navigate({ to: "/databases" })),
-            },
-            {
-              label: t("Workbench.OpeningTraining"),
-              icon: IconTargetArrow,
-              iconColor: "#1d5d96",
-              onClick: report("Opening Training", onOpenOpeningTraining),
-            },
-          ],
-        },
         {
           label: t("Workbench.Analysis"),
           items: [
@@ -1774,7 +1887,12 @@ function Ribbon({
               icon: IconBulb,
               customIcon: FiHintBulb,
               active: explainMovesOpen,
-              onClick: () => setExplainMovesOpen((v) => !v),
+              onClick: guardedToggle(
+                isBoardTab,
+                explainMovesOpen,
+                t("Workbench.ExplainMoves"),
+                () => setExplainMovesOpen((v) => !v),
+              ),
             },
           ],
           small: [
@@ -1805,24 +1923,46 @@ function Ribbon({
           ],
         },
         {
+          label: t("Workbench.OpeningsBook"),
+          items: [
+            {
+              label: t("Workbench.OpeningsBook"),
+              icon: IconBook,
+              customIcon: FiOpeningsBook,
+              onClick: () => {
+                setCurrentDbTab("book");
+                openDockTab("database", t("Workbench.OpeningsBook"))();
+              },
+            },
+          ],
+          small: [
+            {
+              label: t("Workbench.DatabaseManager"),
+              icon: IconDatabase,
+              iconColor: "#8c2626",
+              onClick: report("Databases", () => navigate({ to: "/databases" })),
+            },
+            {
+              label: t("Workbench.OpeningTraining"),
+              icon: IconTargetArrow,
+              iconColor: "#1d5d96",
+              onClick: report("Opening Training", onOpenOpeningTraining),
+            },
+          ],
+        },
+        {
           label: t("Workbench.Output"),
           items: [],
           small: [
             {
               label: t("Workbench.CopyPGN"),
               icon: IconCopy,
-              onClick: () => {
-                window.dispatchEvent(new CustomEvent("ag-copy-pgn"));
-                setLastAction("Done - Copy PGN");
-              },
+              onClick: boardAction(t("Workbench.CopyPGN"), "ag-copy-pgn", "Done - Copy PGN"),
             },
             {
               label: t("Workbench.SavePGN"),
               icon: IconDeviceFloppy,
-              onClick: () => {
-                window.dispatchEvent(new CustomEvent("ag-save-game"));
-                setLastAction("Done - Save PGN");
-              },
+              onClick: boardAction(t("Workbench.SavePGN"), "ag-save-game", "Done - Save PGN"),
             },
             {
               label: t("Workbench.ManageEngines"),
@@ -1883,16 +2023,17 @@ function Ribbon({
           items: [],
           small: [
             {
-              label: t("Workbench.AnalysisTab"),
-              icon: IconChartBar,
-              onClick: openAnalysisPanel,
-            },
-            {
               label: t("Workbench.ToggleEngineArrows"),
               icon: IconEye,
               active: evalOpen,
               onClick: toggleEval,
             },
+          ],
+        },
+        {
+          label: t("Workbench.ToolsGroup", "Tools"),
+          items: [],
+          small: [
             {
               label: t("Workbench.EPDTestSuite"),
               icon: IconGauge,
@@ -1916,18 +2057,13 @@ function Ribbon({
               onClick: report("Files Browser", () => navigate({ to: "/files" })),
             },
             {
-              label: t("Workbench.OpenPGN"),
-              icon: IconFolderOpen,
-              customIcon: FiClipboard,
-              onClick: report("Open PGN", onOpenFile),
+              label: t("Training.EndgameLibrary", "Endgame Library"),
+              icon: IconBook,
+              iconColor: "#7e3c9c",
+              onClick: report("Endgame Library", onOpenEndgameLibrary),
             },
           ],
           small: [
-            {
-              label: t("Workbench.NewAnalysis"),
-              icon: IconZoomCheck,
-              onClick: requestNewAnalysis,
-            },
             {
               label: t("Workbench.PuzzleCollections"),
               icon: IconPuzzle,
@@ -1944,6 +2080,15 @@ function Ribbon({
               customIcon: FiDatabase,
               onClick: report("Databases", () => navigate({ to: "/databases" })),
             },
+            {
+              label: t("Workbench.OpeningsBook"),
+              icon: IconBook,
+              customIcon: FiOpeningsBook,
+              onClick: () => {
+                setCurrentDbTab("book");
+                openDockTab("database", t("Workbench.OpeningsBook"))();
+              },
+            },
           ],
           small: [
             {
@@ -1955,14 +2100,6 @@ function Ribbon({
               label: t("Workbench.EditGameData"),
               icon: IconInfoCircle,
               onClick: openDockTab("info", t("Workbench.GameInfo")),
-            },
-            {
-              label: t("Workbench.SaveGame"),
-              icon: IconDeviceFloppy,
-              onClick: () => {
-                window.dispatchEvent(new CustomEvent("ag-save-game"));
-                setLastAction("Done - Save Game");
-              },
             },
           ],
         },
@@ -1982,23 +2119,6 @@ function Ribbon({
               onClick: report("User Accounts", () => navigate({ to: "/accounts" })),
             },
           ],
-          small: [
-            {
-              label: t("Workbench.BoardWorkspace"),
-              icon: IconChess,
-              onClick: () => navigate({ to: "/" }),
-            },
-            {
-              label: t("Workbench.FilesBrowser"),
-              icon: IconFiles,
-              onClick: report("Files Browser", () => navigate({ to: "/files" })),
-            },
-            {
-              label: t("Workbench.Databases"),
-              icon: IconDatabase,
-              onClick: report("Databases", () => navigate({ to: "/databases" })),
-            },
-          ],
         },
         {
           label: t("Workbench.Preferences"),
@@ -2016,27 +2136,6 @@ function Ribbon({
               onClick: onAbout,
             },
           ],
-          small: [
-            {
-              label: colorScheme === "dark" ? t("Workbench.SwitchToLightTheme") : t("Workbench.SwitchToDarkTheme"),
-              icon: IconEye,
-              onClick: () => {
-                const next = colorScheme === "dark" ? "light" : "dark";
-                setColorScheme(next);
-                setLastAction(`Theme: ${next === "dark" ? "Dark Theme" : "Light Theme"}`);
-              },
-            },
-            {
-              label: t("Workbench.EngineManager"),
-              icon: IconCpu,
-              onClick: report("Engines", () => navigate({ to: "/engines" })),
-            },
-            {
-              label: t("Workbench.FullScreen"),
-              icon: IconMaximize,
-              onClick: report("Full Screen", onToggleFullscreen),
-            },
-          ],
         },
       ],
     },
@@ -2051,32 +2150,56 @@ function Ribbon({
             {
               label: t("Workbench.Clocks"),
               checked: showClockDock,
-              onToggle: () => setShowClockDock((v) => !v),
+              onToggle: guardedToggle(hasDocks, showClockDock, t("Workbench.Clocks"), () =>
+                setShowClockDock((v) => !v),
+              ),
             },
             {
               label: t("Workbench.GameSetupNotation"),
               checked: showGameSetupDock,
-              onToggle: () => setShowGameSetupDock((v) => !v),
+              onToggle: guardedToggle(
+                hasDocks,
+                showGameSetupDock,
+                t("Workbench.GameSetupNotation"),
+                () => setShowGameSetupDock((v) => !v),
+              ),
             },
             {
               label: t("Workbench.MovesControls"),
               checked: showMoveControlsDock,
-              onToggle: () => setShowMoveControlsDock((v) => !v),
+              onToggle: guardedToggle(
+                hasDocks,
+                showMoveControlsDock,
+                t("Workbench.MovesControls"),
+                () => setShowMoveControlsDock((v) => !v),
+              ),
             },
             {
               label: t("Workbench.MaterialBalance"),
               checked: showMaterial,
-              onToggle: () => setShowMaterial((v) => !v),
+              onToggle: guardedToggle(hasDocks, showMaterial, t("Workbench.MaterialBalance"), () =>
+                setShowMaterial((v) => !v),
+              ),
             },
             {
               label: t("Workbench.EvaluationChart"),
               checked: showEvalPanel,
-              onToggle: () => setShowEvalPanel((v) => !v),
+              onToggle: guardedToggle(
+                hasDocks && currentTabType !== "new",
+                showEvalPanel,
+                t("Workbench.EvaluationChart"),
+                () => setShowEvalPanel((v) => !v),
+              ),
             },
             {
               label: showEvalBar ? t("Workbench.HideEvalBar") : t("Workbench.ShowEvalBar"),
               checked: showEvalBar,
-              onToggle: () => setShowEvalBar((v) => !v),
+              onToggle: guardedToggle(
+                hasDocks && currentTabType !== "new",
+                showEvalBar,
+                t("Workbench.ShowEvalBar"),
+                () => setShowEvalBar((v) => !v),
+              ),
             },
             {
               label: t("Workbench.AutoFlipBoard"),
@@ -2091,7 +2214,12 @@ function Ribbon({
             {
               label: t("Workbench.AnalysisBoard"),
               checked: analysisBoardOpen,
-              onToggle: () => setAnalysisBoardOpen((v) => !v),
+              onToggle: guardedToggle(
+                isBoardTab,
+                analysisBoardOpen,
+                t("Workbench.AnalysisBoard"),
+                () => setAnalysisBoardOpen((v) => !v),
+              ),
             },
           ],
         },
@@ -2103,10 +2231,14 @@ function Ribbon({
               icon: IconLayoutSidebar,
               iconColor: "#1b5e9c",
               onClick: () => {
+                setShowStatusBar(true);
+                if (!hasDocks) {
+                  notifyUnavailable(t("Workbench.StandardLayout"));
+                  return;
+                }
                 setShowClockDock(true);
                 setShowGameSetupDock(true);
                 setShowMoveControlsDock(true);
-                setShowStatusBar(true);
                 setLastAction("Restored standard layout");
               },
             },
@@ -2148,6 +2280,12 @@ function Ribbon({
                 labelClassName={classes.ribbonBigLabel}
                 onSelect={(msg) => setLastAction(`Done - ${msg}`)}
               />
+              <ThemePresetPickerButton
+                className={classes.ribbonBig}
+                iconClassName={classes.ribbonBigIcon}
+                labelClassName={classes.ribbonBigLabel}
+                onSelect={(msg) => setLastAction(`Done - ${msg}`)}
+              />
               <ClockStyleGalleryButton
                 className={classes.ribbonBig}
                 iconClassName={classes.ribbonBigIcon}
@@ -2166,12 +2304,23 @@ function Ribbon({
   return (
     <section className={classes.ribbon} aria-label={t("Workbench.Ribbon")}>
       <TabTargetPrompt request={tabTarget} onClose={() => setTabTarget(null)} />
+      <OpenInTabConfirm
+        opened={newTraining !== null}
+        target={newTraining?.title ?? ""}
+        onCancel={() => setNewTraining(null)}
+        onOpen={openNewTrainingTab}
+      />
+      <TrainingSetupModal kind={trainingSetup} onClose={() => setTrainingSetup(null)} />
       <AccentColorSync />
-      <div className={classes.ribbonTabs}>
+      <div className={classes.ribbonTabs} role="tablist" aria-label={t("Workbench.Ribbon")}>
         {tabs.map((tab) => (
           <button
             key={tab.id}
             type="button"
+            role="tab"
+            id={`ribbon-tab-${tab.id}`}
+            aria-selected={tab.id === selected.id}
+            aria-controls={`ribbon-panel-${tab.id}`}
             className={classes.ribbonTab}
             data-active={tab.id === selected.id || undefined}
             onClick={() => {
@@ -2187,8 +2336,7 @@ function Ribbon({
         <Menu position="bottom-end" width={250} offset={4} closeOnItemClick={false}>
           <Menu.Target>
             <button type="button" className={classes.ribbonStyleBtn} title={t("Common.OpenTabs")}>
-              {t("Workbench.TabsCount", { count: openTabs.length })}{" "}
-              <IconChevronDown size={11} />
+              {t("Workbench.TabsCount", { count: openTabs.length })} <IconChevronDown size={11} />
             </button>
           </Menu.Target>
           <Menu.Dropdown>
@@ -2196,7 +2344,19 @@ function Ribbon({
             {openTabs.map((tab) => {
               const isActive = tab.value === activeTabId;
               const TabIcon =
-                tab.type === "play" ? IconChess : tab.type === "puzzles" ? IconPuzzle : IconZoomCheck;
+                tab.type === "play"
+                  ? IconChess
+                  : tab.type === "puzzles"
+                    ? IconPuzzle
+                    : tab.type === "gm"
+                      ? IconTrophy
+                      : tab.type === "vision"
+                        ? IconEye
+                        : tab.type === "path"
+                          ? IconRoute
+                          : tab.type === "campaign"
+                            ? IconWorld
+                            : IconZoomCheck;
               return (
                 <div key={tab.value} className={classes.tabRow}>
                   <button
@@ -2267,23 +2427,22 @@ function Ribbon({
           </Menu.Target>
           <Menu.Dropdown>
             <Menu.Label>{t("Workbench.WorkbenchStyle")}</Menu.Label>
-            <Menu.Item onClick={() => setColorScheme("light")}>
-              {colorScheme === "light" ? "✓ " : "  "}
+            <MenuCheckItem
+              checked={colorScheme === "light"}
+              onClick={() => setColorScheme("light")}
+            >
               {t("Workbench.LightTheme")}
-            </Menu.Item>
-            <Menu.Item onClick={() => setColorScheme("dark")}>
-              {colorScheme === "dark" ? "✓ " : "  "}
+            </MenuCheckItem>
+            <MenuCheckItem checked={colorScheme === "dark"} onClick={() => setColorScheme("dark")}>
               {t("Workbench.DarkTheme")}
-            </Menu.Item>
+            </MenuCheckItem>
             <Menu.Divider />
-            <Menu.Item onClick={() => setCollapsed((v) => !v)}>
-              {collapsed ? "  " : "✓ "}
+            <MenuCheckItem checked={!collapsed} onClick={() => setCollapsed((v) => !v)}>
               {t("Workbench.ShowRibbon")}
-            </Menu.Item>
-            <Menu.Item onClick={() => setShowStatusBar((v) => !v)}>
-              {showStatusBar ? "✓ " : "  "}
+            </MenuCheckItem>
+            <MenuCheckItem checked={showStatusBar} onClick={() => setShowStatusBar((v) => !v)}>
               {t("Workbench.StatusBar")}
-            </Menu.Item>
+            </MenuCheckItem>
           </Menu.Dropdown>
         </Menu>
         <button
@@ -2310,7 +2469,12 @@ function Ribbon({
         </button>
       </div>
       {!collapsed && (
-        <div className={classes.ribbonPanel} role="tabpanel" aria-label={selected.label}>
+        <div
+          className={classes.ribbonPanel}
+          role="tabpanel"
+          id={`ribbon-panel-${selected.id}`}
+          aria-labelledby={`ribbon-tab-${selected.id}`}
+        >
           {selected.groups.map((group) => (
             <RibbonGroupView key={group.label} group={group} />
           ))}
@@ -2334,11 +2498,9 @@ function Ribbon({
 function StatusBar() {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const [tabs, setTabs] = useAtom(tabsAtom);
+  const [tabs] = useAtom(tabsAtom);
   const [activeId, setActiveTabId] = useAtom(activeTabAtom);
-  const [tournamentRun, setTournamentRun] = useAtom(engineTournamentRunAtom);
-  const setLastAction = useSetAtom(lastActionAtom);
-  const setPendingCloseTabs = useSetAtom(pendingCloseTabsAtom);
+  const { closeTab } = useTabClose();
   const engines = useAtomValue(enginesAtom);
   const lastAction = useAtomValue(lastActionAtom);
   const coachMessage = useAtomValue(coachMessageAtom);
@@ -2347,38 +2509,6 @@ function StatusBar() {
   const score = useAtomValue(workbenchScoreAtom);
   const loaded = engines?.filter((engine) => engine.loaded).length ?? 0;
 
-  function closeTab(value: string) {
-    if (tabHasUnsavedChanges(tabs.find((tab) => tab.value === value))) {
-      setPendingCloseTabs((prev) => (prev.includes(value) ? prev : [...prev, value]));
-      return;
-    }
-    const remaining = tabs.filter((tab) => tab.value !== value);
-    if (tournamentRun?.tabId === value) {
-      if (IS_TAURI) void commands.abortGame(tournamentRun.activeGameId);
-      setTournamentRun(null);
-    }
-    releaseTab(value);
-    sessionStorage.removeItem(value);
-
-    if (remaining.length === 0) {
-      setTabs([]);
-      setActiveTabId(null);
-      void createTab({
-        tab: { name: "Analysis", type: "analysis" },
-        setTabs,
-        setActiveTab: setActiveTabId,
-      });
-    } else {
-      setTabs(remaining);
-      if (value === activeId) {
-        const index = tabs.findIndex((tab) => tab.value === value);
-        const fallback = remaining[Math.max(0, index - 1)] ?? remaining[0];
-        setActiveTabId(fallback.value);
-      }
-    }
-    setLastAction("Closed tab");
-  }
-
   return (
     <footer className={classes.statusBar}>
       <div className={classes.statusMessages} role="status" aria-live="polite">
@@ -2386,7 +2516,7 @@ function StatusBar() {
         <div className={classes.statusItem}>{lastAction}</div>
         {coachMessage && <div className={classes.statusItem}>{coachMessage}</div>}
       </div>
-      <div className={classes.statusTabs} role="tablist" aria-label={t("Common.OpenTabs")}>
+      <div className={classes.statusTabs} role="group" aria-label={t("Common.OpenTabs")}>
         {tabs.map((tab) => {
           const isActive = tab.value === activeId;
           const dirty = tabHasUnsavedChanges(tab);
@@ -2397,8 +2527,8 @@ function StatusBar() {
             >
               <button
                 type="button"
-                role="tab"
-                aria-selected={isActive}
+                aria-current={isActive ? "page" : undefined}
+                aria-label={dirty ? `${tab.name} - ${t("Tab.UnsavedChanges")}` : undefined}
                 title={dirty ? `${tab.name} - ${t("Tab.UnsavedChanges")}` : tab.name}
                 className={classes.statusTabButton}
                 onClick={() => {
@@ -2548,6 +2678,13 @@ function Workbench({
   ]);
   const [tabs, setTabs] = useAtom(tabsAtom);
   const [activeTabId, setActiveTabId] = useAtom(activeTabAtom);
+  const [deepAnalysisOpen, setDeepAnalysisOpen] = useAtom(deepAnalysisOpenAtom);
+  const deepAnalysisTarget = useAtomValue(deepAnalysisTargetAtom);
+  const deepAnalysisRunning = useAtomValue(deepAnalysisRunningAtom);
+  const datasetAnalysisRunning = useAtomValue(datasetAnalysisRunningAtom);
+  const setDeepAnalysisQuitRequest = useSetAtom(deepAnalysisQuitRequestAtom);
+  const setDatasetAnalysisQuitRequest = useSetAtom(datasetAnalysisQuitRequestAtom);
+  const setDatasetAnalysisOpen = useSetAtom(datasetAnalysisOpenAtom);
   const setActiveTab = setActiveTabId;
   const setEnableAll = useSetAtom(enableAllAtom);
   const showStatusBar = useAtomValue(showStatusBarAtom);
@@ -2556,45 +2693,38 @@ function Workbench({
   const pagePaneRef = useRef<HTMLElement | null>(null);
   const isPopupMinimized = !isBoardRoute && minimizedPath === pathname;
 
-  // The page pane floats over the board, so it must behave as a modal for
-  // keyboard and assistive tech: own the focus, keep Tab inside, restore on close.
+  // The page pane floats over the board. The ribbon, title bar and status bar
+  // stay usable while it is open, so it is a dialog, not a modal: move focus in
+  // on open and restore it on close.
   useEffect(() => {
     if (isBoardRoute || isPopupMinimized) return;
     const pane = pagePaneRef.current;
     if (!pane) return;
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const focusables = () =>
-      Array.from(
-        pane.querySelectorAll<HTMLElement>(
-          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-        ),
-      ).filter((element) => element.offsetParent !== null);
-    focusables()[0]?.focus();
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Tab") return;
-      const items = focusables();
-      if (items.length === 0) return;
-      const first = items[0];
-      const last = items[items.length - 1];
-      const active = document.activeElement;
-      if (event.shiftKey && (active === first || !pane.contains(active))) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && (active === last || !pane.contains(active))) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-    pane.addEventListener("keydown", onKeyDown);
-    return () => {
-      pane.removeEventListener("keydown", onKeyDown);
-      previous?.focus();
-    };
+    pane
+      .querySelector<HTMLElement>(
+        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      )
+      ?.focus();
+    return () => previous?.focus();
   }, [isBoardRoute, isPopupMinimized]);
 
   const newTab = useCallback(
     async (type: "analysis" | "play", name: string) => {
       await createTab({ tab: { name, type }, setTabs, setActiveTab });
+      navigate({ to: "/" });
+    },
+    [navigate, setActiveTab, setTabs],
+  );
+
+  /** Training runs in its own tab; popups only explain it. */
+  const openTrainingTab = useCallback(
+    async (type: "sts" | "mate15" | "tactics", name: string, config?: Record<string, string>) => {
+      const id = genID();
+      if (config) {
+        sessionStorage.setItem(`training-tab-config:${id}`, JSON.stringify(config));
+      }
+      await createTab({ id, tab: { name, type }, setTabs, setActiveTab });
       navigate({ to: "/" });
     },
     [navigate, setActiveTab, setTabs],
@@ -2610,8 +2740,13 @@ function Workbench({
   const calculationContext = useAtomValue(calculationContextAtom);
   const competitionMode = useAtomValue(competitionModeAtom);
   const [ratedGameOpen, setRatedGameOpen] = useState(false);
+  const [eloPlayOpen, setEloPlayOpen] = useState(false);
+  const [ratedFlavour, setRatedFlavour] = useState<EloFlavour | "none">("none");
   const [endgameTrainingOpen, setEndgameTrainingOpen] = useState(false);
-  const [tacticalOpen, setTacticalOpen] = useState(false);
+  const [tacticsIntroOpen, setTacticsIntroOpen] = useState(false);
+  const [stsIntroOpen, setStsIntroOpen] = useState(false);
+  const [endgameLibraryOpen, setEndgameLibraryOpen] = useState(false);
+  const [mate15IntroOpen, setMate15IntroOpen] = useState(false);
   const [tacticalMode, setTacticalMode] = useState<TacticalDrillMode>("attack");
   const [themeBlitzOpen, setThemeBlitzOpen] = useState(false);
   const [levelsOpen, setLevelsOpen] = useState(false);
@@ -2622,6 +2757,7 @@ function Workbench({
   const [openingTrainingSession, setOpeningTrainingSession] = useAtom(openingTrainingSessionAtom);
   const setStatusAction = useSetAtom(lastActionAtom);
   const setTournamentRun = useSetAtom(engineTournamentRunAtom);
+  const tournamentRun = useAtomValue(engineTournamentRunAtom);
   const tournamentEngines = useAtomValue(enginesAtom);
   const [selectedTimeMode, setSelectedTimeMode] = useState<
     "analysis" | "blitz" | "long" | "custom"
@@ -2702,8 +2838,10 @@ function Workbench({
   );
 
   const currentTabType = tabs.find((t) => t.value === activeTabId)?.type;
-  const activeTimeMode: "analysis" | "blitz" | "long" | "custom" =
-    currentTabType === "play"
+  const positionSetupActive = useAtomValue(positionSetupActiveAtom);
+  const activeTimeMode: "analysis" | "blitz" | "long" | "custom" | "position" = positionSetupActive
+    ? "position"
+    : currentTabType === "play"
       ? selectedTimeMode === "analysis"
         ? "analysis"
         : selectedTimeMode
@@ -2721,7 +2859,13 @@ function Workbench({
       return;
     }
     if (current.type === "play" && IS_TAURI) {
-      void commands.abortGame(`${current.value}-game`);
+      // Leaving the game mode: abort its loop and release the tab's engine
+      // processes before Infinite Analysis starts a fresh search.
+      void commands
+        .abortGame(`${current.value}-game`)
+        .then(() => commands.killEngines(current.value))
+        .catch(() => {})
+        .finally(() => setEnableAll(true));
     }
     if (current.type !== "analysis") {
       setTabs((prev) =>
@@ -2824,6 +2968,78 @@ function Workbench({
   const activePageTitle =
     PAGE_TABS.find((p) => pathname.startsWith(p.path))?.label ?? t("Workbench.Panel");
 
+  const [quitOpen, setQuitOpen] = useState(false);
+  // Set while a quit waits on an analysis' own stop confirmation.
+  const [pendingQuit, setPendingQuit] = useState(false);
+  const dirtyTabCount = tabs.filter((tab) => tabHasUnsavedChanges(tab)).length;
+  const hasLiveGame = tournamentRun !== null || tabs.some((tab) => tab.type === "play");
+
+  // Returns true when something must be resolved before quitting. A running
+  // analysis gets its own cancel confirmation first; everything else shares
+  // the quit dialog.
+  const guardQuit = useCallback((): boolean => {
+    if (deepAnalysisRunning) {
+      setQuitOpen(false);
+      setPendingQuit(true);
+      setDeepAnalysisOpen(true);
+      setDeepAnalysisQuitRequest((n) => n + 1);
+      return true;
+    }
+    if (datasetAnalysisRunning) {
+      setQuitOpen(false);
+      setPendingQuit(true);
+      setDatasetAnalysisOpen(true);
+      setDatasetAnalysisQuitRequest((n) => n + 1);
+      return true;
+    }
+    if (dirtyTabCount > 0 || hasLiveGame) {
+      setQuitOpen(true);
+      return true;
+    }
+    return false;
+  }, [
+    datasetAnalysisRunning,
+    deepAnalysisRunning,
+    dirtyTabCount,
+    hasLiveGame,
+    setDatasetAnalysisOpen,
+    setDatasetAnalysisQuitRequest,
+    setDeepAnalysisOpen,
+    setDeepAnalysisQuitRequest,
+  ]);
+
+  const requestQuit = useCallback(() => {
+    if (!guardQuit() && IS_TAURI) void exit(0);
+  }, [guardQuit]);
+
+  // Continue a quit once the analysis it was waiting on has stopped.
+  useEffect(() => {
+    if (!pendingQuit || deepAnalysisRunning || datasetAnalysisRunning) return;
+    setPendingQuit(false);
+    requestQuit();
+  }, [pendingQuit, deepAnalysisRunning, datasetAnalysisRunning, requestQuit]);
+
+  // The window close button and the Exit menu both go through this guard, so
+  // quitting is as careful as closing a single dirty tab.
+  useEffect(() => {
+    if (!IS_TAURI) return;
+    let unlisten: (() => void) | undefined;
+    let disposed = false;
+    void getCurrentWindow()
+      .onCloseRequested((event) => {
+        if (!guardQuit()) return;
+        event.preventDefault();
+      })
+      .then((stop) => {
+        if (disposed) stop();
+        else unlisten = stop;
+      });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [guardQuit]);
+
   useEffect(() => {
     if (isBoardRoute) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -2850,6 +3066,7 @@ function Workbench({
           onNewAnalysis={onNewAnalysis}
           onNewGame={onNewGame}
           onOpenFile={onOpenFile}
+          onQuit={requestQuit}
         />
       )}
       {!fullscreenBoardMode &&
@@ -2869,15 +3086,25 @@ function Workbench({
             onOpenEndgameTraining={() => setEndgameTrainingOpen(true)}
             onOpenTacticalTraining={(mode) => {
               setTacticalMode(mode);
-              setTacticalOpen(true);
+              setTacticsIntroOpen(true);
             }}
+            onOpenSts={() => setStsIntroOpen(true)}
+            onOpenEndgameLibrary={() => setEndgameLibraryOpen(true)}
+            onOpenMate15={() => setMate15IntroOpen(true)}
             onOpenThemeBlitz={() => setThemeBlitzOpen(true)}
             onOpenTrainingLevels={(mode) => {
               setLevelsMode(mode);
               setLevelsOpen(true);
             }}
             onOpenCalculationTraining={() => setCalcTrainingOpen(true)}
-            onOpenRatedGame={() => setRatedGameOpen(true)}
+            onOpenRatedGame={(flavour) => {
+              if (flavour) {
+                setRatedFlavour(flavour);
+                setEloPlayOpen(true);
+              } else {
+                setRatedGameOpen(true);
+              }
+            }}
             onOpenEngineEvent={(mode) => {
               setEngineEventMode(mode);
               setEngineEventOpen(true);
@@ -2925,7 +3152,10 @@ function Workbench({
                 {openingTrainingSession.eco}
               </span>
               <span style={{ opacity: 0.85 }}>
-                ({openingTrainingSession.userSide === "black" ? t("Common.Black") : t("Common.White")}
+                (
+                {openingTrainingSession.userSide === "black"
+                  ? t("Common.Black")
+                  : t("Common.White")}
                 {openingTrainingSession.learnMoves
                   ? ` • ${Math.min(openingTrainingSession.step, openingTrainingSession.sans.length)}/${openingTrainingSession.sans.length}`
                   : ""}
@@ -3016,7 +3246,6 @@ function Workbench({
               ref={pagePaneRef}
               className={classes.pagePane}
               role="dialog"
-              aria-modal="true"
               aria-label={activePageTitle}
               data-minimized={isPopupMinimized || undefined}
               data-maximized={isPopupMaximized || undefined}
@@ -3049,8 +3278,12 @@ function Workbench({
                   <button
                     type="button"
                     className={classes.pageWinBtn}
-                    title={isPopupMaximized ? t("Workbench.RestoreSize") : t("Workbench.MaximizeWindow")}
-                    aria-label={isPopupMaximized ? t("Workbench.RestoreSize") : t("Workbench.MaximizeWindow")}
+                    title={
+                      isPopupMaximized ? t("Workbench.RestoreSize") : t("Workbench.MaximizeWindow")
+                    }
+                    aria-label={
+                      isPopupMaximized ? t("Workbench.RestoreSize") : t("Workbench.MaximizeWindow")
+                    }
                     onClick={() => setIsPopupMaximized((v) => !v)}
                   >
                     {isPopupMaximized ? <IconMinimize size={14} /> : <IconMaximize size={14} />}
@@ -3094,6 +3327,37 @@ function Workbench({
         )}
       </div>
       {showStatusBar && !fullscreenBoardMode && <StatusBar />}
+      <Modal
+        opened={quitOpen}
+        onClose={() => setQuitOpen(false)}
+        title={t("Menu.Application.Quit")}
+        withCloseButton={false}
+        centered
+      >
+        <Stack gap="md">
+          <Text>{t("Quit.ConfirmMessage")}</Text>
+          <Group justify="flex-end">
+            <Button variant="default" onClick={() => setQuitOpen(false)}>
+              {t("Common.Cancel")}
+            </Button>
+            <Button
+              color="red"
+              onClick={() => {
+                setQuitOpen(false);
+                if (IS_TAURI) void exit(0);
+              }}
+            >
+              {t("Quit.QuitWithoutSaving")}
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
+      <DeepAnalysisModal
+        opened={deepAnalysisOpen}
+        onClose={() => setDeepAnalysisOpen(false)}
+        target={deepAnalysisTarget}
+        onQuitCancel={() => setPendingQuit(false)}
+      />
       <GameSetupModal
         opened={setupOpen}
         preset={setupPreset}
@@ -3192,6 +3456,17 @@ function Workbench({
       <EndgameTrainingModal
         opened={endgameTrainingOpen}
         onClose={() => setEndgameTrainingOpen(false)}
+        onStartMate={async (kind, config) => {
+          const id = genID();
+          const name =
+            kind === "mateCourse"
+              ? `${t("Training.MateCourse", "Mate course")} ${config.levelId} · ${t("Training.BlockLabel", { index: (config.blockIndex ?? 0) + 1 })}`
+              : `${t("Training.MateIn1Half", "Mate in 1½")} · ${(config.levelIndex ?? 0) + 1}`;
+          sessionStorage.setItem(`training-tab-config:${id}`, JSON.stringify(config));
+          await createTab({ id, tab: { name, type: kind }, setTabs, setActiveTab });
+          setEndgameTrainingOpen(false);
+          navigate({ to: "/" });
+        }}
         onStart={async (entry, changeSides) => {
           const id = genID();
           const tree = defaultTree(entry.fen);
@@ -3211,10 +3486,61 @@ function Workbench({
           navigate({ to: "/" });
         }}
       />
-      <TacticalTrainingModal
-        opened={tacticalOpen}
-        initialMode={tacticalMode}
-        onClose={() => setTacticalOpen(false)}
+      <TrainingIntroModal
+        opened={tacticsIntroOpen}
+        title={t("Training.TacticalTraining")}
+        description={t(
+          "Training.TacticsIntro",
+          "Play real tactical positions from the bundled Lucas Chess collections. Choose a collection, find the winning line and the opponent answers automatically.",
+        )}
+        onStart={() =>
+          void openTrainingTab("tactics", t("Training.TacticalTraining"), { mode: tacticalMode })
+        }
+        onClose={() => setTacticsIntroOpen(false)}
+      />
+      <TrainingIntroModal
+        opened={stsIntroOpen}
+        title={t("Training.StsTraining", "STS Training")}
+        description={t(
+          "Training.StsIntro",
+          "The Strategic Test Suite: 15 themes with 100 positions each. Find the best move; the STS points of your move (0-10) are your score.",
+        )}
+        onStart={() => void openTrainingTab("sts", t("Training.StsTraining", "STS Training"))}
+        onClose={() => setStsIntroOpen(false)}
+      />
+      <TrainingIntroModal
+        opened={mate15IntroOpen}
+        title={t("Training.Mate15Title", "Mate 15 training")}
+        description={t(
+          "Training.Mate15Intro",
+          "Find the mating move within 15 seconds. The defence is played for you, then you deliver mate.",
+        )}
+        onStart={() =>
+          void openTrainingTab("mate15", t("Training.Mate15Title", "Mate 15 training"))
+        }
+        onClose={() => setMate15IntroOpen(false)}
+      />
+      <EndgameLibraryModal
+        opened={endgameLibraryOpen}
+        onClose={() => setEndgameLibraryOpen(false)}
+        onStart={async (entry, changeSides) => {
+          const id = genID();
+          const tree = defaultTree(entry.fen);
+          tree.headers = {
+            ...tree.headers,
+            event: `Endgame Library: ${entry.title}`,
+            orientation: changeSides ? "black" : "white",
+          };
+          sessionStorage.setItem(id, JSON.stringify({ version: 0, state: tree }));
+          await createTab({
+            id,
+            tab: { name: entry.title, type: "play" },
+            setTabs,
+            setActiveTab,
+          });
+          setStatusAction(`Endgame Library: ${entry.title}`);
+          navigate({ to: "/" });
+        }}
       />
       <ThemeBlitzModal
         opened={themeBlitzOpen}
@@ -3244,7 +3570,17 @@ function Workbench({
         opened={levelsOpen}
         initialMode={levelsMode}
         onClose={() => setLevelsOpen(false)}
-        onStart={async ({ label, oddsFen, side, opponentType, engine, depth, elo }) => {
+        onOpenRatedGame={() => setRatedGameOpen(true)}
+        onOpenTactics={() => {
+          setTacticalMode("attack");
+          setTacticsIntroOpen(true);
+        }}
+        onOpenEndgames={() => setEndgameTrainingOpen(true)}
+        onOpenOpenings={() => setOpeningTrainingOpen(true)}
+        onOpenThemeBlitz={() => setThemeBlitzOpen(true)}
+        onOpenTestSuite={() => setTestSuiteOpen(true)}
+        onOpenCalculation={() => setCalcTrainingOpen(true)}
+        onStart={async ({ label, oddsFen, side, opponentType, engine, elo }) => {
           const id = genID();
           const tree = defaultTree(oddsFen);
           const resolvedSide: "white" | "black" =
@@ -3290,19 +3626,9 @@ function Workbench({
             });
           } else if (engine) {
             const baseOptions = engine.settings ? [...engine.settings] : [];
-            const hasLimitStrength = baseOptions.some((o) => o.name === "UCI_LimitStrength");
-            const hasElo = baseOptions.some((o) => o.name === "UCI_Elo");
-            const engineSettings = baseOptions.map((o) => {
-              if (o.name === "UCI_LimitStrength") return { ...o, value: true };
-              if (o.name === "UCI_Elo") return { ...o, value: elo };
-              return o;
-            });
-            if (!hasLimitStrength) {
-              engineSettings.push({ name: "UCI_LimitStrength", value: true });
-            }
-            if (!hasElo) {
-              engineSettings.push({ name: "UCI_Elo", value: elo });
-            }
+            const supportsElo = baseOptions.some((o) => o.name === "UCI_Elo");
+            const level = strengthLevelFor(elo, { supportsElo });
+            const { options: engineSettings, go } = strengthSetupFor(level, baseOptions);
             const humanPlayer = {
               type: "human" as const,
               name: "You",
@@ -3310,7 +3636,7 @@ function Workbench({
             const enginePlayer = {
               type: "engine" as const,
               engine,
-              go: { t: "Depth" as const, c: depth },
+              go,
               engineSettings,
             };
             setPendingGameStart({
@@ -3357,7 +3683,7 @@ function Workbench({
         onStartTournament={startTournament}
       />
       <TestSuiteModal opened={testSuiteOpen} onClose={() => setTestSuiteOpen(false)} />
-      <DatasetAnalysisModal />
+      <DatasetAnalysisModal onQuitCancel={() => setPendingQuit(false)} />
       <CalculationTrainingWindow
         opened={calcTrainingOpen}
         initialFen={calculationContext.fen}
@@ -3371,6 +3697,11 @@ function Workbench({
         onClose={() => setAssistedCalcOpen(false)}
       />
       <RatedGameWindow opened={ratedGameOpen} onClose={() => setRatedGameOpen(false)} />
+      <EloPlayWindow
+        opened={eloPlayOpen}
+        initialFlavour={ratedFlavour}
+        onClose={() => setEloPlayOpen(false)}
+      />
     </div>
   );
 }

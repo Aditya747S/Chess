@@ -31,8 +31,10 @@ import type { LocalEngine } from "@/utils/engines";
 import { type VariantKey, VARIANTS, variantInfo } from "@/utils/variants";
 import {
   computeStandings,
+  defaultSwissRounds,
   generateKnockoutRound,
   generateRoundRobinSchedule,
+  generateSwissRound,
   type TournamentPairing,
   type TournamentPlan,
   type TournamentGameRule,
@@ -46,6 +48,29 @@ const defaultGameRule = (): TournamentGameRule => ({
   blackMinutes: 3,
   increment: 2,
 });
+
+const OPENING_POOL_URL = "/training/library/IntFiles/40H-Openings.epd";
+let openingPoolPromise: Promise<string[]> | null = null;
+
+/** Loads the bundled 40-move opening positions once per session. */
+function loadOpeningPool(): Promise<string[]> {
+  openingPoolPromise ??= fetch(OPENING_POOL_URL)
+    .then((response) => {
+      if (!response.ok) throw new Error(`${response.status} ${OPENING_POOL_URL}`);
+      return response.text();
+    })
+    .then((text) =>
+      text
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean),
+    )
+    .catch((error) => {
+      openingPoolPromise = null;
+      throw error;
+    });
+  return openingPoolPromise;
+}
 
 export function EngineEventModal({
   opened,
@@ -100,7 +125,11 @@ export function EngineEventModal({
   const [increment, setIncrement] = useState(2);
   const [customPairings, setCustomPairings] = useState<TournamentPairing[]>([]);
   const [format, setFormat] = useState<TournamentPlan["format"]>("roundRobin");
+  const [swissRounds, setSwissRounds] = useState(3);
+  const [winPoints, setWinPoints] = useState(1);
+  const [drawPoints, setDrawPoints] = useState(0.5);
   const [gameRules, setGameRules] = useState<TournamentGameRule[]>([defaultGameRule()]);
+  const [openingPoolError, setOpeningPoolError] = useState(false);
   const [drawPath, setDrawPath] = useState<"nextGame" | "armageddon" | "draw">("armageddon");
   const [pendingPlan, setPendingPlan] = useState<TournamentPlan | null>(null);
   const [saveStep, setSaveStep] = useState<"ask" | "path">("ask");
@@ -141,8 +170,14 @@ export function EngineEventModal({
         .map(({ pairing }, board) => ({ ...pairing, board: board + 1 }));
     }
     if (format === "knockout") return generateKnockoutRound(selectedNames, 1);
+    if (format === "swiss")
+      return generateSwissRound(selectedNames, [], 1, {
+        win: winPoints,
+        draw: drawPoints,
+        loss: 0,
+      }).pairings;
     return generateRoundRobinSchedule(selectedNames, doubleRound);
-  }, [customPairings, selectedNames, doubleRound, format]);
+  }, [customPairings, selectedNames, doubleRound, format, winPoints, drawPoints]);
   const schedule = useMemo(
     () =>
       baseSchedule.flatMap((pairing) =>
@@ -317,7 +352,11 @@ export function EngineEventModal({
         )}
 
         {localEngines.length === 0 && (
-          <Alert icon={<IconAlertCircle size={16} />} color="blue" title={t("EngineEvent.NoEngines")}>
+          <Alert
+            icon={<IconAlertCircle size={16} />}
+            color="blue"
+            title={t("EngineEvent.NoEngines")}
+          >
             {t("EngineEvent.NoEnginesDesc")}
           </Alert>
         )}
@@ -397,10 +436,14 @@ export function EngineEventModal({
                 if (nextFormat === "custom" && customPairings.length === 0) {
                   setCustomPairings(generateRoundRobinSchedule(selectedNames, false));
                 }
+                if (nextFormat === "swiss") {
+                  setSwissRounds(defaultSwissRounds(selectedNames.length));
+                }
               }}
               data={[
                 { value: "roundRobin", label: t("EngineEvent.RoundRobin") },
                 { value: "knockout", label: t("EngineEvent.Knockout") },
+                { value: "swiss", label: t("EngineEvent.Swiss") },
                 { value: "custom", label: t("EngineEvent.CustomPairings") },
               ]}
             />
@@ -411,6 +454,36 @@ export function EngineEventModal({
                 checked={doubleRound}
                 onChange={(e) => setDoubleRound(e.currentTarget.checked)}
               />
+            )}
+            {format === "swiss" && (
+              <Group grow align="flex-end">
+                <NumberInput
+                  size="sm"
+                  label={t("EngineEvent.SwissRounds")}
+                  min={1}
+                  max={30}
+                  value={swissRounds}
+                  onChange={(v) => setSwissRounds(typeof v === "number" ? v : 1)}
+                />
+                <NumberInput
+                  size="sm"
+                  label={t("EngineEvent.WinPoints")}
+                  min={0}
+                  max={3}
+                  step={0.5}
+                  value={winPoints}
+                  onChange={(v) => setWinPoints(typeof v === "number" ? v : 1)}
+                />
+                <NumberInput
+                  size="sm"
+                  label={t("EngineEvent.DrawPoints")}
+                  min={0}
+                  max={3}
+                  step={0.5}
+                  value={drawPoints}
+                  onChange={(v) => setDrawPoints(typeof v === "number" ? v : 0.5)}
+                />
+              </Group>
             )}
 
             {format === "custom" && (
@@ -549,6 +622,11 @@ export function EngineEventModal({
                     {t("EngineEvent.CustomDesc")}
                   </Text>
                 )}
+                {format === "swiss" && (
+                  <Text size="xs" c="dimmed">
+                    {t("EngineEvent.SwissDesc")}
+                  </Text>
+                )}
                 {gameRules.map((rule, index) => (
                   <Paper key={index} p="xs" radius="xs" bg="var(--mantine-color-default-hover)">
                     <Stack gap="xs">
@@ -586,6 +664,7 @@ export function EngineEventModal({
                                 return {
                                   ...x,
                                   variant: next,
+                                  openingFen: next === "standard" ? x.openingFen : undefined,
                                   ...(next === "standard" || next === "chess960"
                                     ? {}
                                     : { remove: "none" as const }),
@@ -665,6 +744,50 @@ export function EngineEventModal({
                           )
                         }
                       />
+                      <Checkbox
+                        size="xs"
+                        label={t("EngineEvent.RandomOpening", "Random opening")}
+                        checked={Boolean(rule.openingFen)}
+                        disabled={rule.variant !== "standard"}
+                        onChange={(event) => {
+                          if (!event.currentTarget.checked) {
+                            setGameRules((old) =>
+                              old.map((x, i) =>
+                                i === index ? { ...x, openingFen: undefined } : x,
+                              ),
+                            );
+                            return;
+                          }
+                          setOpeningPoolError(false);
+                          void loadOpeningPool()
+                            .then((fens) =>
+                              setGameRules((old) =>
+                                old.map((x, i) =>
+                                  i === index
+                                    ? {
+                                        ...x,
+                                        openingFen: fens[Math.floor(Math.random() * fens.length)],
+                                      }
+                                    : x,
+                                ),
+                              ),
+                            )
+                            .catch(() => setOpeningPoolError(true));
+                        }}
+                      />
+                      {rule.openingFen && (
+                        <Text size="xs" c="dimmed" lineClamp={1}>
+                          {rule.openingFen}
+                        </Text>
+                      )}
+                      {openingPoolError && (
+                        <Text size="xs" c="red">
+                          {t(
+                            "EngineEvent.RandomOpeningUnavailable",
+                            "The opening pool is not available in this build.",
+                          )}
+                        </Text>
+                      )}
                     </Stack>
                   </Paper>
                 ))}
@@ -738,7 +861,11 @@ export function EngineEventModal({
           <Paper withBorder p="sm" radius="sm">
             <Stack gap="xs">
               {startError && (
-                <Alert color="red" icon={<IconAlertCircle size={16} />} title={t("EngineEvent.CannotStart")}>
+                <Alert
+                  color="red"
+                  icon={<IconAlertCircle size={16} />}
+                  title={t("EngineEvent.CannotStart")}
+                >
                   {startError}
                 </Alert>
               )}
@@ -775,7 +902,9 @@ export function EngineEventModal({
                       style={{ flex: 1 }}
                       label={t("EngineEvent.Folder")}
                       placeholder={
-                        documentDir ? `${documentDir}/engine-tournament` : "/path/to/engine-tournament"
+                        documentDir
+                          ? `${documentDir}/engine-tournament`
+                          : "/path/to/engine-tournament"
                       }
                       value={savePath}
                       error={saveError || undefined}
@@ -844,6 +973,12 @@ export function EngineEventModal({
                   pairings: baseSchedule,
                   gameRules,
                   drawPath,
+                  ...(format === "swiss"
+                    ? {
+                        rounds: swissRounds,
+                        points: { win: winPoints, draw: drawPoints, loss: 0 },
+                      }
+                    : {}),
                 });
                 setSaveStep("ask");
                 setSaveError("");

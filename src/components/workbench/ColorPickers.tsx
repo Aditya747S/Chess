@@ -9,6 +9,7 @@ import {
   Text,
   TextInput,
   UnstyledButton,
+  useComputedColorScheme,
   useMantineColorScheme,
 } from "@mantine/core";
 import { IconChevronDown, IconRotateClockwise } from "@tabler/icons-react";
@@ -21,6 +22,7 @@ import {
   customBoardBgAtom,
   customBoardColorsAtom,
   customBoardTexturesAtom,
+  customSurfaceColorAtom,
 } from "@/state/atoms";
 import { getSquareSwatchStyle } from "@/utils/boardTextures";
 
@@ -98,23 +100,14 @@ function hexToRgb(hex: string): [number, number, number] {
 
 function rgbToHex(r: number, g: number, b: number): string {
   const clamp = (v: number) => Math.max(0, Math.min(255, Math.round(v)));
-  return (
-    "#" +
-    [clamp(r), clamp(g), clamp(b)]
-      .map((c) => c.toString(16).padStart(2, "0"))
-      .join("")
-  );
+  return "#" + [clamp(r), clamp(g), clamp(b)].map((c) => c.toString(16).padStart(2, "0")).join("");
 }
 
 function mixHex(a: string, b: string, weightB: number): string {
   const [r1, g1, b1] = hexToRgb(a);
   const [r2, g2, b2] = hexToRgb(b);
   const w = Math.max(0, Math.min(1, weightB));
-  return rgbToHex(
-    r1 * (1 - w) + r2 * w,
-    g1 * (1 - w) + g2 * w,
-    b1 * (1 - w) + b2 * w,
-  );
+  return rgbToHex(r1 * (1 - w) + r2 * w, g1 * (1 - w) + g2 * w, b1 * (1 - w) + b2 * w);
 }
 
 function hexToRgba(hex: string, alpha: number): string {
@@ -330,6 +323,29 @@ const ACCENT_CSS_VARS = [
   "--mantine-color-anchor",
 ] as const;
 
+const SURFACE_CSS_VARS = [
+  "--ui-canvas",
+  "--ui-chrome",
+  "--ui-surface",
+  "--ui-surface-subtle",
+  "--ui-input",
+  "--ui-border",
+  "--ui-border-subtle",
+  "--ui-ink",
+  "--ui-ink-muted",
+  "--ui-ink-subtle",
+  "--ui-hover",
+  "--ui-active",
+  "--mantine-color-body",
+  "--mantine-color-text",
+  "--mantine-color-dimmed",
+  "--mantine-color-placeholder",
+  "--mantine-color-default",
+  "--mantine-color-default-hover",
+  "--mantine-color-default-color",
+  "--mantine-color-default-border",
+] as const;
+
 const BOARD_BG_SWATCHES = [
   "#dce8f5",
   "#475a78",
@@ -345,8 +361,10 @@ const BOARD_BG_SWATCHES = [
 
 export function AccentColorSync() {
   const accent = useAtomValue(customAccentColorAtom);
+  const surface = useAtomValue(customSurfaceColorAtom);
   const boardBg = useAtomValue(customBoardBgAtom);
   const { colorScheme } = useMantineColorScheme();
+  const computedScheme = useComputedColorScheme("light");
 
   useEffect(() => {
     const root = document.documentElement;
@@ -386,6 +404,69 @@ export function AccentColorSync() {
       root.style.setProperty("--mantine-color-anchor", mixHex(accent, "#000000", 0.24));
     }
   }, [accent, colorScheme]);
+
+  // A custom app color tints the neutral surfaces while keeping readable ink.
+  // Accent stays independent so contrast is derived from the chosen base color.
+  useEffect(() => {
+    const root = document.documentElement;
+    if (!surface || !HEX_REGEX.test(surface)) {
+      for (const prop of SURFACE_CSS_VARS) {
+        root.style.removeProperty(prop);
+      }
+      return;
+    }
+
+    const isDark = computedScheme === "dark";
+    const toWhite = (weight: number) => mixHex(surface, "#ffffff", weight);
+    const toBlack = (weight: number) => mixHex(surface, "#000000", weight);
+    const set = (name: string, value: string) => root.style.setProperty(name, value);
+
+    if (isDark) {
+      const ink = toWhite(0.9);
+      set("--ui-canvas", toBlack(0.86));
+      set("--ui-chrome", toBlack(0.8));
+      set("--ui-surface", toBlack(0.72));
+      set("--ui-surface-subtle", toBlack(0.78));
+      set("--ui-input", toBlack(0.88));
+      set("--ui-border", toWhite(0.16));
+      set("--ui-border-subtle", toWhite(0.09));
+      set("--ui-ink", ink);
+      set("--ui-ink-muted", toWhite(0.62));
+      set("--ui-ink-subtle", toWhite(0.5));
+      set("--ui-hover", "rgba(255, 255, 255, 0.07)");
+      set("--ui-active", "rgba(255, 255, 255, 0.12)");
+      set("--mantine-color-body", toBlack(0.78));
+      set("--mantine-color-text", ink);
+      set("--mantine-color-dimmed", toWhite(0.62));
+      set("--mantine-color-placeholder", toWhite(0.5));
+      set("--mantine-color-default", toBlack(0.76));
+      set("--mantine-color-default-hover", toBlack(0.66));
+      set("--mantine-color-default-color", ink);
+      set("--mantine-color-default-border", toWhite(0.18));
+    } else {
+      const ink = toBlack(0.82);
+      set("--ui-canvas", toWhite(0.62));
+      set("--ui-chrome", toWhite(0.84));
+      set("--ui-surface", toWhite(0.93));
+      set("--ui-surface-subtle", toWhite(0.89));
+      set("--ui-input", toWhite(0.96));
+      set("--ui-border", toWhite(0.55));
+      set("--ui-border-subtle", toWhite(0.72));
+      set("--ui-ink", ink);
+      set("--ui-ink-muted", toBlack(0.62));
+      set("--ui-ink-subtle", toBlack(0.45));
+      set("--ui-hover", hexToRgba(ink, 0.055));
+      set("--ui-active", hexToRgba(ink, 0.1));
+      set("--mantine-color-body", toWhite(0.89));
+      set("--mantine-color-text", ink);
+      set("--mantine-color-dimmed", toBlack(0.62));
+      set("--mantine-color-placeholder", toBlack(0.45));
+      set("--mantine-color-default", toWhite(0.84));
+      set("--mantine-color-default-hover", toWhite(0.76));
+      set("--mantine-color-default-color", ink);
+      set("--mantine-color-default-border", toWhite(0.55));
+    }
+  }, [surface, computedScheme]);
 
   return null;
 }
@@ -499,7 +580,8 @@ export function BoardColorsPickerButton({
                 padding: 4,
                 background:
                   "conic-gradient(from 0deg, #ff4d4f, #ff9f1c, #ffd43b, #40c057, #15aabf, #3b5bdb, #9c36b5, #f06595, #ff4d4f)",
-                boxShadow: "0 1px 3px rgba(15, 23, 42, 0.32), inset 0 0 0 1px rgba(255,255,255,0.45)",
+                boxShadow:
+                  "0 1px 3px rgba(15, 23, 42, 0.32), inset 0 0 0 1px rgba(255,255,255,0.45)",
                 display: "inline-flex",
                 alignItems: "center",
                 justifyContent: "center",
@@ -546,7 +628,14 @@ export function BoardColorsPickerButton({
                 d="M8 3.1C6.6 5.5 4.8 7.8 4.8 10a3.2 3.2 0 0 0 6.4 0c0-2.2-1.8-4.5-3.2-6.9Z"
                 fill={activeHex}
               />
-              <ellipse cx="6.6" cy="9.2" rx="1" ry="1.8" fill="rgba(255,255,255,0.65)" transform="rotate(-18 6.6 9.2)" />
+              <ellipse
+                cx="6.6"
+                cy="9.2"
+                rx="1"
+                ry="1.8"
+                fill="rgba(255,255,255,0.65)"
+                transform="rotate(-18 6.6 9.2)"
+              />
             </svg>
           </span>
           <span
@@ -694,8 +783,7 @@ export function BoardTexturePickerButton({
                 height: 24,
                 borderRadius: 4,
                 transform: "rotate(-18deg)",
-                background:
-                  "linear-gradient(160deg, #f59e0b 0%, #b45309 48%, #78350f 100%)",
+                background: "linear-gradient(160deg, #f59e0b 0%, #b45309 48%, #78350f 100%)",
                 border: "1px solid rgba(255,255,255,0.7)",
                 boxShadow: "0 1px 2px rgba(15,23,42,0.3)",
               }}
@@ -709,8 +797,7 @@ export function BoardTexturePickerButton({
                 height: 24,
                 borderRadius: 4,
                 transform: "rotate(18deg)",
-                background:
-                  "linear-gradient(145deg, #38bdf8 0%, #0284c7 38%, #10b981 100%)",
+                background: "linear-gradient(145deg, #38bdf8 0%, #0284c7 38%, #10b981 100%)",
                 border: "1px solid rgba(255,255,255,0.7)",
                 boxShadow: "0 1px 2px rgba(15,23,42,0.3)",
               }}

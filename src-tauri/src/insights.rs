@@ -25,6 +25,21 @@ pub struct InsightScore {
     pub value: i32,
 }
 
+/// Lucas Chess' summary indices for one position, computed by the frontend.
+#[derive(Debug, Clone, Default, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct InsightIndices {
+    pub complexity: Option<f64>,
+    pub efficient_mobility: Option<f64>,
+    pub narrowness: Option<f64>,
+    pub pieces_activity: Option<f64>,
+    pub exchange_tendency: Option<f64>,
+    pub win_probability: Option<f64>,
+    pub positional_pressure: Option<f64>,
+    pub material_asymmetry: Option<f64>,
+    pub game_stage: Option<f64>,
+}
+
 #[derive(Debug, Clone, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct InsightPly {
@@ -40,6 +55,19 @@ pub struct InsightPly {
     pub cp_loss: Option<f64>,
     pub accuracy: Option<f64>,
     pub win_chance_after: Option<f64>,
+    pub depth: Option<u32>,
+    pub nodes: Option<u64>,
+    pub nps: Option<u64>,
+    pub multipv: Option<u32>,
+    pub engine: Option<String>,
+    pub best_move: Option<String>,
+    pub best_san: Option<String>,
+    pub wdl: Option<Vec<f64>>,
+    pub wdl_engine: Option<Vec<f64>>,
+    pub class: Option<String>,
+    pub elo_factor: Option<u32>,
+    pub move_elo: Option<u32>,
+    pub indices: InsightIndices,
 }
 
 #[derive(Debug, Clone, Serialize, Type)]
@@ -55,6 +83,19 @@ struct RawPly {
     quality: Option<String>,
     eval_after: Option<InsightScore>,
     clock_sec: Option<f64>,
+    depth: Option<u32>,
+    nodes: Option<u64>,
+    nps: Option<u64>,
+    multipv: Option<u32>,
+    engine: Option<String>,
+    best_move: Option<String>,
+    best_san: Option<String>,
+    wdl: Option<[f64; 3]>,
+    wdl_engine: Option<[f64; 3]>,
+    class: Option<String>,
+    elo_factor: Option<u32>,
+    move_elo: Option<u32>,
+    indices: InsightIndices,
 }
 
 fn is_result_token(token: &str) -> bool {
@@ -129,6 +170,46 @@ fn parse_clock_tag(comment: &str) -> Option<f64> {
     Some(hours * 3600.0 + minutes * 60.0 + seconds)
 }
 
+/// Value of a `[%wbKey ...]` tag, read up to `]` and trimmed. The key must match
+/// exactly, so `wbBest` does not match `wbBestSan`.
+fn parse_wb_tag(comment: &str, key: &str) -> Option<String> {
+    let marker = format!("[%{key}");
+    let mut from = 0;
+    while let Some(offset) = comment[from..].find(&marker) {
+        let start = from + offset + marker.len();
+        let rest = &comment[start..];
+        if rest.starts_with(|c: char| c.is_whitespace() || c == ']') {
+            let end = rest.find(']')?;
+            let value = rest[..end].trim();
+            return (!value.is_empty()).then(|| value.to_string());
+        }
+        from = start;
+    }
+    None
+}
+
+fn parse_wb_f64(comment: &str, key: &str) -> Option<f64> {
+    let value: f64 = parse_wb_tag(comment, key)?.parse().ok()?;
+    value.is_finite().then_some(value)
+}
+
+fn parse_wdl_tag(comment: &str, key: &str) -> Option<[f64; 3]> {
+    let raw = parse_wb_tag(comment, key)?;
+    let mut parts = raw.split(',');
+    let mut values = [0.0f64; 3];
+    for value in values.iter_mut() {
+        let parsed: f64 = parts.next()?.trim().parse().ok()?;
+        if !parsed.is_finite() {
+            return None;
+        }
+        *value = parsed;
+    }
+    if parts.next().is_some() {
+        return None;
+    }
+    Some(values)
+}
+
 fn parse_moves(moves: &str) -> Vec<RawPly> {
     let mut plies: Vec<RawPly> = Vec::new();
     let mut next_color = Color::White;
@@ -157,6 +238,53 @@ fn parse_moves(moves: &str) -> Vec<RawPly> {
                     if let Some(clock) = parse_clock_tag(comment) {
                         last.clock_sec = Some(clock);
                     }
+                    if let Some(value) = parse_wb_tag(comment, "wbDepth").and_then(|v| v.parse().ok())
+                    {
+                        last.depth = Some(value);
+                    }
+                    if let Some(value) = parse_wb_tag(comment, "wbNodes").and_then(|v| v.parse().ok())
+                    {
+                        last.nodes = Some(value);
+                    }
+                    if let Some(value) = parse_wb_tag(comment, "wbNps").and_then(|v| v.parse().ok()) {
+                        last.nps = Some(value);
+                    }
+                    if let Some(value) =
+                        parse_wb_tag(comment, "wbMultiPv").and_then(|v| v.parse().ok())
+                    {
+                        last.multipv = Some(value);
+                    }
+                    if let Some(value) = parse_wb_tag(comment, "wbEngine") {
+                        last.engine = Some(value);
+                    }
+                    if let Some(value) = parse_wb_tag(comment, "wbBest") {
+                        last.best_move = Some(value);
+                    }
+                    if let Some(value) = parse_wb_tag(comment, "wbBestSan") {
+                        last.best_san = Some(value);
+                    }
+                    if let Some(value) = parse_wdl_tag(comment, "wbWdl") {
+                        last.wdl = Some(value);
+                    }
+                    if let Some(value) = parse_wdl_tag(comment, "wbWdlEngine") {
+                        last.wdl_engine = Some(value);
+                    }
+                    last.class = parse_wb_tag(comment, "wbClass");
+                    last.elo_factor = parse_wb_tag(comment, "wbEloFactor")
+                        .and_then(|value| value.parse().ok());
+                    last.move_elo = parse_wb_tag(comment, "wbMoveElo")
+                        .and_then(|value| value.parse().ok());
+                    last.indices = InsightIndices {
+                        complexity: parse_wb_f64(comment, "wbComplexity"),
+                        efficient_mobility: parse_wb_f64(comment, "wbEfficientMobility"),
+                        narrowness: parse_wb_f64(comment, "wbNarrowness"),
+                        pieces_activity: parse_wb_f64(comment, "wbPiecesActivity"),
+                        exchange_tendency: parse_wb_f64(comment, "wbExchangeTendency"),
+                        win_probability: parse_wb_f64(comment, "wbWinProbability"),
+                        positional_pressure: parse_wb_f64(comment, "wbPositionalPressure"),
+                        material_asymmetry: parse_wb_f64(comment, "wbMaterialAsymmetry"),
+                        game_stage: parse_wb_f64(comment, "wbGameStage"),
+                    };
                 }
             }
             i = end.map(|end| end + 1).unwrap_or(len);
@@ -254,6 +382,19 @@ fn parse_moves(moves: &str) -> Vec<RawPly> {
             quality,
             eval_after: None,
             clock_sec: None,
+            depth: None,
+            nodes: None,
+            nps: None,
+            multipv: None,
+            engine: None,
+            best_move: None,
+            best_san: None,
+            wdl: None,
+            wdl_engine: None,
+            class: None,
+            elo_factor: None,
+            move_elo: None,
+            indices: InsightIndices::default(),
         });
         next_color = if next_color == Color::White {
             Color::Black
@@ -430,6 +571,19 @@ pub(crate) fn parse_insight_game(game: InsightGameInput) -> InsightGamePlies {
             cp_loss: loss,
             accuracy: acc,
             win_chance_after: chance,
+            depth: raw.depth,
+            nodes: raw.nodes,
+            nps: raw.nps,
+            multipv: raw.multipv,
+            engine: raw.engine,
+            best_move: raw.best_move,
+            best_san: raw.best_san,
+            wdl: raw.wdl.map(|values| values.to_vec()),
+            wdl_engine: raw.wdl_engine.map(|values| values.to_vec()),
+            class: raw.class,
+            elo_factor: raw.elo_factor,
+            move_elo: raw.move_elo,
+            indices: raw.indices,
         });
         prev_eval = plies.last().and_then(|row| row.eval_after.clone());
     }
@@ -658,6 +812,42 @@ mod tests {
         assert_eq!(plies[2].quality.as_deref(), Some("good"));
         assert_eq!(plies[3].quality.as_deref(), Some("inaccuracy"));
         assert_eq!(plies[4].quality.as_deref(), Some("blunder"));
+    }
+
+    #[test]
+    fn parses_engine_metadata_tags() {
+        let comment = "{[%eval 0.34] [%clk 0:03:00] [%wbEngine Stockfish 17] [%wbDepth 22] [%wbNodes 1234567] [%wbNps 250000] [%wbMultiPv 3] [%wbBest e2e4] [%wbBestSan e4] [%wbBestCp 40] [%wbPlayedCp 34] [%wbCpLoss 6] [%wbAccuracy 94.2] [%wbWinChance 52.3] [%wbWdl 450,400,150] [%wbWdlEngine 500,300,200] [%wbClass mistake] [%wbEloFactor 6] [%wbMoveElo 1800] [%wbComplexity 12.5] [%wbNarrowness 4.25]}";
+        let plies = parse_moves(&format!("1. e4 {comment}"));
+        let ply = &plies[0];
+        assert_eq!(ply.depth, Some(22));
+        assert_eq!(ply.nodes, Some(1_234_567));
+        assert_eq!(ply.nps, Some(250_000));
+        assert_eq!(ply.multipv, Some(3));
+        assert_eq!(ply.engine.as_deref(), Some("Stockfish 17"));
+        assert_eq!(ply.best_move.as_deref(), Some("e2e4"));
+        assert_eq!(ply.best_san.as_deref(), Some("e4"));
+        assert_eq!(ply.wdl, Some(vec![450.0, 400.0, 150.0]));
+        assert_eq!(ply.wdl_engine, Some(vec![500.0, 300.0, 200.0]));
+        assert_eq!(ply.class.as_deref(), Some("mistake"));
+        assert_eq!(ply.elo_factor, Some(6));
+        assert_eq!(ply.move_elo, Some(1800));
+        assert_eq!(ply.indices.complexity, Some(12.5));
+        assert_eq!(ply.indices.narrowness, Some(4.25));
+    }
+
+    #[test]
+    fn leaves_engine_metadata_empty_without_tags() {
+        let plies = parse_moves("1. e4 e5");
+        for ply in &plies {
+            assert_eq!(ply.depth, None);
+            assert_eq!(ply.nodes, None);
+            assert_eq!(ply.nps, None);
+            assert_eq!(ply.multipv, None);
+            assert_eq!(ply.engine, None);
+            assert_eq!(ply.best_move, None);
+            assert_eq!(ply.best_san, None);
+            assert_eq!(ply.wdl, None);
+        }
     }
 
     #[test]

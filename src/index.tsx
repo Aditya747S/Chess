@@ -9,6 +9,9 @@ import en_US from "./translation/en-US.json";
 import { setAutoFreeze } from "immer";
 import LanguageDetector from "i18next-browser-languagedetector";
 
+// Suppress the webview's native context menu (back, forward, reload, ...).
+document.addEventListener("contextmenu", (event) => event.preventDefault());
+
 // Each locale is a separate chunk: only the active language is loaded at startup.
 const locales = import.meta.glob<{ default: { translation: Record<string, string> } }>([
   "./translation/*.json",

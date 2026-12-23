@@ -809,6 +809,153 @@ fn rating_slot_resolver(samples: &[Sample]) -> Box<dyn Fn(Option<i32>) -> Option
     })
 }
 
+/// AnalysisIndexes.lb_levels: Lucas' label for a summary index value.
+fn lucas_level(value: f64) -> &'static str {
+    if value < 0.0 {
+        "Extremely low"
+    } else if value < 5.0 {
+        "Very low"
+    } else if value < 15.0 {
+        "Low"
+    } else if value < 35.0 {
+        "Moderate"
+    } else if value < 55.0 {
+        "High"
+    } else if value < 85.0 {
+        "Very high"
+    } else {
+        "Extreme"
+    }
+}
+
+fn profile_tone(score: f64) -> &'static str {
+    if score >= 75.0 {
+        "success"
+    } else if score >= 55.0 {
+        "accent"
+    } else if score >= 35.0 {
+        "neutral"
+    } else if score >= 18.0 {
+        "warn"
+    } else {
+        "danger"
+    }
+}
+
+fn mean_of(values: &[Option<f64>]) -> Option<f64> {
+    let present: Vec<f64> = values.iter().flatten().copied().collect();
+    if present.is_empty() {
+        None
+    } else {
+        Some(present.iter().sum::<f64>() / present.len() as f64)
+    }
+}
+
+#[derive(Default)]
+struct EngineProfileInput {
+    indices: [Option<f64>; 9],
+    move_elo: Option<f64>,
+    elo_factor: Option<f64>,
+    best_match_pct: Option<f64>,
+    classes: HashMap<String, u32>,
+}
+
+/// Combines the stored indices into signals and a style; the raw values stay
+/// out of the UI.
+fn engine_profile(input: &EngineProfileInput) -> Value {
+    let idx = |index: usize| input.indices.get(index).copied().flatten();
+    let sharpness = mean_of(&[idx(0), idx(2)]);
+    let activity = mean_of(&[idx(3), idx(1)]);
+    let trading = idx(4);
+    let imbalance = idx(7);
+    let initiative = idx(5);
+    let stage = idx(8);
+    let precision = input
+        .move_elo
+        .map(|elo| ((elo - 200.0) / 3100.0 * 100.0).clamp(0.0, 100.0));
+    let consistency = input
+        .elo_factor
+        .map(|factor| (100.0 - (factor - 1.0) / 11.0 * 100.0).clamp(0.0, 100.0));
+
+    let mut stats: Vec<Value> = Vec::new();
+    let mut style_candidates: Vec<(&str, f64)> = Vec::new();
+    let mut push = |key: &str, label: &str, score: Option<f64>, hint: &str| {
+        let Some(score) = score else { return };
+        let bounded = score.clamp(0.0, 100.0);
+        let tone = if matches!(key, "trading" | "imbalance") {
+            "neutral"
+        } else {
+            profile_tone(bounded)
+        };
+        stats.push(json!({
+            "key": key,
+            "label": label,
+            "level": lucas_level(bounded),
+            "score": round1(bounded),
+            "hint": hint,
+            "tone": tone,
+        }));
+        style_candidates.push((key, bounded));
+    };
+    push("sharpness", "Sharpness", sharpness, "How forcing and double-edged your positions get.");
+    push("activity", "Piece activity", activity, "How much your pieces were doing, and how many good moves existed.");
+    push("trading", "Trading tendency", trading, "How quickly you exchange material.");
+    push("imbalance", "Imbalance handling", imbalance, "How often you play with lopsided or unusual material.");
+    push("initiative", "Initiative", initiative, "The winning chances you kept building.");
+    push("stage", "Endgame depth", stage, "How far into the endgame your analysis went.");
+    push("precision", "Move precision", precision, "Average Elo of your moves, from the engine gap.");
+    push("consistency", "Consistency", consistency, "How rarely one move dragged the average down.");
+    push("agreement", "Engine agreement", input.best_match_pct, "Share of moves that matched the engine's first choice.");
+
+    let style_key = style_candidates
+        .iter()
+        .max_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
+        .map(|entry| entry.0);
+    let style = style_key.map(|key| {
+        let (label, hint) = match key {
+            "sharpness" => ("Tactical calculator", "You steer into forcing, double-edged positions and calculate your way through them."),
+            "activity" => ("Piece-play builder", "You get your pieces working: many options, high activity, clean coordination."),
+            "trading" => ("Simplifier", "You trade material early and head for clean, reduced positions."),
+            "imbalance" => ("Imbalance specialist", "You are comfortable in lopsided material positions with unusual piece mixes."),
+            _ => ("Precise technician", "Your moves stay close to the engine's first choice, even in sharp positions."),
+        };
+        json!({ "key": key, "label": label, "hint": hint })
+    });
+
+    let error = ["blunder", "mistake", "inaccuracy"]
+        .iter()
+        .map(|key| (*key, input.classes.get(*key).copied().unwrap_or(0)))
+        .max_by_key(|entry| entry.1)
+        .filter(|entry| entry.1 > 0)
+        .map(|(key, count)| {
+            let label = match key {
+                "blunder" => "Blunder-prone",
+                "mistake" => "Costly mistakes",
+                _ => "Small slips",
+            };
+            json!({ "key": key, "label": label, "count": count })
+        });
+
+    let error_hint = error.as_ref().and_then(|value| value["key"].as_str()).map(|key| match key {
+        "blunder" => "A few moves swing whole games; slow down before forcing lines.",
+        "mistake" => "Mistakes decide your games more than blunders do.",
+        _ => "Mostly inaccuracies: the plan is right, the details drift.",
+    });
+    let style_label = style.as_ref().and_then(|value| value["label"].as_str());
+    let headline = match (style_label, error_hint) {
+        (Some(label), Some(hint)) => Some(format!("{label}. {hint}")),
+        (Some(label), None) => Some(label.to_string()),
+        _ => None,
+    };
+
+    json!({
+        "stats": stats,
+        "style": style.unwrap_or(Value::Null),
+        "errorProfile": error.unwrap_or(Value::Null),
+        "headline": headline,
+    })
+}
+
 pub fn compute_player_insights(games: Vec<NormalizedGame>, player_name: String) -> String {
     let target = player_name.trim().to_lowercase();
 
@@ -878,6 +1025,26 @@ pub fn compute_player_insights(games: Vec<NormalizedGame>, player_name: String) 
     let mut black_opp_sum = 0i64;
     let mut black_opp_count = 0u32;
     let mut opening_map: HashMap<String, OpeningAcc> = HashMap::new();
+    let mut engine_analyzed = 0u32;
+    let mut engine_depth_sum = 0u64;
+    let mut engine_max_depth = 0u32;
+    let mut engine_nodes_sum = 0u64;
+    let mut engine_nodes_count = 0u32;
+    let mut engine_nps_sum = 0u64;
+    let mut engine_nps_count = 0u32;
+    let mut engine_multipv_sum = 0u64;
+    let mut engine_multipv_count = 0u32;
+    let mut engine_best_match = 0u32;
+    let mut engine_wdl_sum = [0.0f64; 3];
+    let mut engine_counts: HashMap<String, u32> = HashMap::new();
+    let mut engine_wdl_engine_sum = [0.0f64; 3];
+    let mut engine_move_elo_sum = 0f64;
+    let mut engine_move_elo_count = 0u32;
+    let mut engine_elo_factor_sum = 0f64;
+    let mut engine_elo_factor_count = 0u32;
+    let mut engine_class_counts: HashMap<String, u32> = HashMap::new();
+    let mut engine_index_sum = [0.0f64; 9];
+    let mut engine_index_count = [0u32; 9];
 
     for game in &games {
         let is_white = game.white.trim().to_lowercase() == target;
@@ -1045,6 +1212,75 @@ pub fn compute_player_insights(games: Vec<NormalizedGame>, player_name: String) 
             }
             if san.contains('=') {
                 move_patterns[4] += 1;
+            }
+            if let Some(depth) = ply.depth {
+                engine_analyzed += 1;
+                engine_depth_sum += depth as u64;
+                engine_max_depth = engine_max_depth.max(depth);
+            }
+            if let Some(nodes) = ply.nodes {
+                engine_nodes_sum += nodes;
+                engine_nodes_count += 1;
+            }
+            if let Some(nps) = ply.nps {
+                engine_nps_sum += nps;
+                engine_nps_count += 1;
+            }
+            if let Some(multipv) = ply.multipv {
+                engine_multipv_sum += multipv as u64;
+                engine_multipv_count += 1;
+            }
+            // Only count matches on analyzed plies, so the percentage cannot
+            // exceed 100 when a comment has a best move but no depth.
+            if ply.depth.is_some() {
+                if let Some(best) = &ply.best_san {
+                    if best.trim() == san.trim() {
+                        engine_best_match += 1;
+                    }
+                }
+            }
+            if let Some(wdl) = ply.wdl {
+                for (total, value) in engine_wdl_sum.iter_mut().zip(wdl) {
+                    *total += value;
+                }
+            }
+            if let Some(engine) = &ply.engine {
+                *engine_counts.entry(engine.clone()).or_default() += 1;
+            }
+            for (index, value) in [
+                ply.indices.complexity,
+                ply.indices.efficient_mobility,
+                ply.indices.narrowness,
+                ply.indices.pieces_activity,
+                ply.indices.exchange_tendency,
+                ply.indices.win_probability,
+                ply.indices.positional_pressure,
+                ply.indices.material_asymmetry,
+                ply.indices.game_stage,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                if let Some(value) = value {
+                    engine_index_sum[index] += value;
+                    engine_index_count[index] += 1;
+                }
+            }
+            if let Some(class) = &ply.class {
+                *engine_class_counts.entry(class.clone()).or_default() += 1;
+            }
+            if let Some(elo) = ply.move_elo {
+                engine_move_elo_sum += elo as f64;
+                engine_move_elo_count += 1;
+            }
+            if let Some(factor) = ply.elo_factor {
+                engine_elo_factor_sum += factor as f64;
+                engine_elo_factor_count += 1;
+            }
+            if let Some(wdl) = &ply.wdl_engine {
+                for (total, value) in engine_wdl_engine_sum.iter_mut().zip(wdl) {
+                    *total += *value;
+                }
             }
         }
 
@@ -2615,6 +2851,131 @@ pub fn compute_player_insights(games: Vec<NormalizedGame>, player_name: String) 
     let opening_colors = build_opening_colors(&game_samples);
     let phase_outcomes = build_phase_outcomes(&game_samples);
 
+    let mut engine_list: Vec<(String, u32)> = engine_counts.into_iter().collect();
+    engine_list.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let engine_names: Vec<Value> = engine_list
+        .into_iter()
+        .take(8)
+        .map(|(name, moves)| json!({ "name": name, "moves": moves }))
+        .collect();
+    let wdl_total: f64 = engine_wdl_sum.iter().sum();
+    let wdl_engine_total: f64 = engine_wdl_engine_sum.iter().sum();
+    let index_avg = |index: usize| -> Value {
+        if engine_index_count[index] > 0 {
+            json!(round1(
+                engine_index_sum[index] / engine_index_count[index] as f64
+            ))
+        } else {
+            Value::Null
+        }
+    };
+    let index_mean = |index: usize| -> Option<f64> {
+        if engine_index_count[index] > 0 {
+            Some(engine_index_sum[index] / engine_index_count[index] as f64)
+        } else {
+            None
+        }
+    };
+    let engine_profile_json = engine_profile(&EngineProfileInput {
+        indices: [
+            index_mean(0),
+            index_mean(1),
+            index_mean(2),
+            index_mean(3),
+            index_mean(4),
+            index_mean(5),
+            index_mean(6),
+            index_mean(7),
+            index_mean(8),
+        ],
+        move_elo: (engine_move_elo_count > 0)
+            .then(|| engine_move_elo_sum / engine_move_elo_count as f64),
+        elo_factor: (engine_elo_factor_count > 0)
+            .then(|| engine_elo_factor_sum / engine_elo_factor_count as f64),
+        best_match_pct: (engine_analyzed > 0)
+            .then(|| engine_best_match as f64 / engine_analyzed as f64 * 100.0),
+        classes: engine_class_counts.clone(),
+    });
+    let engine_analysis = json!({
+        "analyzedMoves": engine_analyzed,
+        "avgDepth": if engine_analyzed > 0 {
+            json!(round1(engine_depth_sum as f64 / engine_analyzed as f64))
+        } else {
+            Value::Null
+        },
+        "maxDepth": if engine_max_depth > 0 {
+            json!(engine_max_depth)
+        } else {
+            Value::Null
+        },
+        "avgNodes": if engine_nodes_count > 0 {
+            json!((engine_nodes_sum as f64 / engine_nodes_count as f64).round())
+        } else {
+            Value::Null
+        },
+        "avgNps": if engine_nps_count > 0 {
+            json!(round1(engine_nps_sum as f64 / engine_nps_count as f64))
+        } else {
+            Value::Null
+        },
+        "totalNodes": if engine_nodes_count > 0 {
+            json!(engine_nodes_sum)
+        } else {
+            Value::Null
+        },
+        "avgMultiPv": if engine_multipv_count > 0 {
+            json!(round1(engine_multipv_sum as f64 / engine_multipv_count as f64))
+        } else {
+            Value::Null
+        },
+        "bestMoveMatchPct": if engine_analyzed > 0 {
+            json!(round1(engine_best_match as f64 / engine_analyzed as f64 * 100.0))
+        } else {
+            Value::Null
+        },
+        "wdl": if wdl_total > 0.0 {
+            json!({
+                "win": round1(engine_wdl_sum[0] / wdl_total * 100.0),
+                "draw": round1(engine_wdl_sum[1] / wdl_total * 100.0),
+                "loss": round1(engine_wdl_sum[2] / wdl_total * 100.0),
+            })
+        } else {
+            Value::Null
+        },
+        "wdlEngine": if wdl_engine_total > 0.0 {
+            json!({
+                "win": round1(engine_wdl_engine_sum[0] / wdl_engine_total * 100.0),
+                "draw": round1(engine_wdl_engine_sum[1] / wdl_engine_total * 100.0),
+                "loss": round1(engine_wdl_engine_sum[2] / wdl_engine_total * 100.0),
+            })
+        } else {
+            Value::Null
+        },
+        "avgMoveElo": if engine_move_elo_count > 0 {
+            json!(round1(engine_move_elo_sum / engine_move_elo_count as f64))
+        } else {
+            Value::Null
+        },
+        "avgEloFactor": if engine_elo_factor_count > 0 {
+            json!(round1(engine_elo_factor_sum / engine_elo_factor_count as f64))
+        } else {
+            Value::Null
+        },
+        "classes": engine_class_counts,
+        "indices": {
+            "complexity": index_avg(0),
+            "efficientMobility": index_avg(1),
+            "narrowness": index_avg(2),
+            "piecesActivity": index_avg(3),
+            "exchangeTendency": index_avg(4),
+            "winProbability": index_avg(5),
+            "positionalPressure": index_avg(6),
+            "materialAsymmetry": index_avg(7),
+            "gameStage": index_avg(8),
+        },
+        "engines": engine_names,
+    });
+
     let output = json!({
         "player": player_name,
         "games": total_games,
@@ -2692,6 +3053,8 @@ pub fn compute_player_insights(games: Vec<NormalizedGame>, player_name: String) 
         "openingColors": opening_colors,
         "phaseOutcomes": phase_outcomes,
         "strengths": strengths,
+        "engineAnalysis": engine_analysis,
+        "engineProfile": engine_profile_json,
         "weaknesses": weaknesses,
     });
     output.to_string()
@@ -3568,6 +3931,72 @@ mod tests {
         assert!(value["eventAnalytics"]["events"].is_array());
         assert!(value["openingColors"].is_array());
         assert!(value["phaseOutcomes"].is_array());
+    }
+
+    #[test]
+    fn aggregates_engine_metadata_for_the_player() {
+        let game = NormalizedGame {
+            id: 1,
+            fen: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1".into(),
+            event: "Test event".into(),
+            site: String::new(),
+            date: Some("2024.01.01".into()),
+            time: None,
+            round: None,
+            white: "Alice".into(),
+            white_elo: Some(2000),
+            black: "Bob".into(),
+            black_elo: Some(1900),
+            result: Outcome::WhiteWin,
+            ply_count: Some(2),
+            moves: "1. e4 {[%eval 0.2] [%wbDepth 20] [%wbNodes 1000] [%wbNps 500] [%wbMultiPv 2] [%wbEngine Stockfish 17] [%wbBestSan e4] [%wbWdl 400,300,300] [%wbWdlEngine 500,300,200] [%wbClass mistake] [%wbEloFactor 6] [%wbMoveElo 1800] [%wbComplexity 12.5] [%wbNarrowness 4.25]} e5 {[%eval 0.1] [%wbDepth 18]} 1-0".into(),
+            time_control: Some("300+0".into()),
+            other: None,
+        };
+        let json = compute_player_insights(vec![game], "Alice".into());
+        let value: Value = serde_json::from_str(&json).unwrap();
+        let engine = &value["engineAnalysis"];
+        // Only Alice's (White's) plies count, so the depth 18 reply is ignored.
+        assert_eq!(engine["analyzedMoves"].as_u64(), Some(1));
+        assert_eq!(engine["avgDepth"].as_f64(), Some(20.0));
+        assert_eq!(engine["maxDepth"].as_u64(), Some(20));
+        assert_eq!(engine["totalNodes"].as_u64(), Some(1000));
+        assert_eq!(engine["avgNps"].as_f64(), Some(500.0));
+        assert_eq!(engine["avgMultiPv"].as_f64(), Some(2.0));
+        assert_eq!(engine["bestMoveMatchPct"].as_f64(), Some(100.0));
+        assert_eq!(engine["wdl"]["win"].as_f64(), Some(40.0));
+        assert_eq!(engine["wdl"]["draw"].as_f64(), Some(30.0));
+        assert_eq!(engine["wdlEngine"]["win"].as_f64(), Some(50.0));
+        assert_eq!(engine["avgMoveElo"].as_f64(), Some(1800.0));
+        assert_eq!(engine["avgEloFactor"].as_f64(), Some(6.0));
+        assert_eq!(engine["classes"]["mistake"].as_u64(), Some(1));
+        assert_eq!(engine["indices"]["complexity"].as_f64(), Some(12.5));
+        assert_eq!(engine["indices"]["narrowness"].as_f64(), Some(4.25));
+        assert!(engine["indices"]["gameStage"].is_null());
+        assert_eq!(engine["engines"][0]["name"].as_str(), Some("Stockfish 17"));
+    }
+
+    #[test]
+    fn derives_a_profile_from_engine_metadata() {
+        let input = EngineProfileInput {
+            indices: [Some(50.0); 9],
+            move_elo: Some(1800.0),
+            elo_factor: Some(6.0),
+            best_match_pct: Some(62.0),
+            classes: HashMap::from([
+                ("mistake".to_string(), 9u32),
+                ("blunder".to_string(), 2),
+            ]),
+        };
+        let value = engine_profile(&input);
+        assert_eq!(value["stats"][0]["level"].as_str(), Some("High"));
+        assert_eq!(value["errorProfile"]["key"].as_str(), Some("mistake"));
+        assert!(value["style"]["label"].is_string());
+        assert!(value["headline"].as_str().unwrap().contains('.'));
+
+        let empty = engine_profile(&EngineProfileInput::default());
+        assert!(empty["stats"].as_array().unwrap().is_empty());
+        assert!(empty["style"].is_null());
     }
 
     #[test]

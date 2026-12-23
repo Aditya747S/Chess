@@ -42,7 +42,7 @@ import {
 } from "@/state/atoms";
 import {
   calculationContextAtom,
-  deepAnalysisOpenAtom,
+  deepAnalysisTargetAtom,
   engineTournamentRunAtom,
   fullscreenBoardModeAtom,
   gameCommandAtom,
@@ -93,7 +93,6 @@ import PrintController from "../workbench/PrintController";
 import { DEFAULT_TIME_CONTROL, type OpponentSettings } from "./OpponentForm";
 import Board from "./Board";
 import BoardControls from "./BoardControls";
-import DeepAnalysisModal from "./DeepAnalysisModal";
 import EditingCard from "./EditingCard";
 import EvalListener from "./EvalListener";
 
@@ -139,7 +138,7 @@ function BoardGame() {
   const [tabs, setTabs] = useAtom(tabsAtom);
   const autoFlipBoard = useAtomValue(flipBoardAfterMoveAtom);
   const setCalculationContext = useSetAtom(calculationContextAtom);
-  const [deepAnalysisOpen, setDeepAnalysisOpen] = useAtom(deepAnalysisOpenAtom);
+  const setDeepAnalysisTarget = useSetAtom(deepAnalysisTargetAtom);
   const deepAnalysisMoves = useStore(
     store,
     useShallow((s) => getVariationLine(s.root, s.position, false, s.headers.variant)),
@@ -1115,16 +1114,17 @@ function BoardGame() {
   const canEditPosition = gameState !== "playing";
   const effectiveEditing = editingMode && canEditPosition;
 
+  useEffect(() => {
+    setDeepAnalysisTarget({
+      fen: root.fen,
+      moves: deepAnalysisMoves,
+      variant: headers.variant,
+    });
+  }, [root.fen, deepAnalysisMoves, headers.variant, setDeepAnalysisTarget]);
+
   return (
     <>
       <PrintController />
-      <DeepAnalysisModal
-        opened={deepAnalysisOpen}
-        onClose={() => setDeepAnalysisOpen(false)}
-        fen={root.fen}
-        moves={deepAnalysisMoves}
-        variant={headers.variant}
-      />
       <EvalListener />
       <LiveStateSync manageClocks={false} />
       <OpeningTrainingController />

@@ -1,0 +1,54 @@
+/* Setup popup: compact form on top, one footer with the start action. */
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: min(64vh, 620px);
+  padding-right: 2px;
+  overflow-y: auto;
+}
+
+.footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--ui-border-subtle);
+}
+
+.summary {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ui-ink-muted);
+  font-size: 13.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  max-height: 220px;
+  padding-right: 2px;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.select {
+  width: 100%;
+}
+
+.select :global(.mantine-Input-input) {
+  height: 36px;
+  min-height: 36px;
+  padding: 0 10px;
+  font-size: 14px;
+}
+
+.select :global(.mantine-Input-section) {
+  height: 36px;
+}

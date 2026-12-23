@@ -7,6 +7,8 @@
     "prepare:aix-extension": "node ./scripts/prepare-aix-extension.mjs",
     "prepare:engines": "node ./scripts/fetch-engines.mjs",
     "generate:opening-book": "node ./scripts/generate-opening-book.mjs",
+    "generate:elo-games": "node ./scripts/generate-elo-games.mjs",
+    "generate:training-manifest": "node ./scripts/generate-training-manifest.mjs",
     "start-vite": "vite",
     "build-vite": "tsc --noEmit && vite build",
     "build": "tauri build --no-bundle",

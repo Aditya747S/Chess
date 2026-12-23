@@ -1,153 +1,345 @@
-import { isNormal, makeSquare } from "chessops";
-import { positionFromFen } from "./chessops";
-import {
-  describeMove,
-  getThreatenedSquares,
-  listAllLegalMoves,
-} from "./coach";
-
 export type TacticalDrillMode = "attack" | "defence" | "check" | "mate";
 
-export interface TacticalPuzzlePosition {
-  id: string;
-  label: string;
-  fen: string;
-  modes: TacticalDrillMode[];
+export const TACTICAL_JUMP_SCHEDULE = [3, 5, 9, 17] as const;
+export const TACTICAL_REINFORCEMENT_THRESHOLD = 10;
+export const TACTICAL_REPETITION_STORAGE_KEY = "tactical-repetition-v1";
+
+export type TacticalRepetitionPhase =
+  | "main"
+  | "repeat-original"
+  | "repeat-random"
+  | "reinforcement";
+
+export interface TacticalReinforcement {
+  ids: string[];
+  cursor: number;
+  /** 1-based clean cycle being attempted. */
+  cycle: number;
+  /** Clean solves completed in the current cycle. */
+  clean: number;
 }
 
-export const TACTICAL_CATALOG: TacticalPuzzlePosition[] = [
-  // === ATTACK TRAINING (exclusive — capture & tactical attack targets) ===
-  {
-    id: "atk-1",
-    label: "Crossfire Captures",
-    fen: "4k3/2p2r2/8/3N4/1b6/4P3/3R4/4K3 w - - 0 1",
-    modes: ["attack"],
-  },
-  {
-    id: "atk-2",
-    label: "Open File Strike",
-    fen: "r2q1rk1/pp2bppp/2n1pn2/3p4/3P1B2/2PB1N2/PP3PPP/R2Q1RK1 w - - 0 10",
-    modes: ["attack"],
-  },
-  {
-    id: "atk-3",
-    label: "Central Piece Raid",
-    fen: "r1bqkb1r/pppp1ppp/2n5/4p3/2BnP3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4",
-    modes: ["attack"],
-  },
-  {
-    id: "atk-4",
-    label: "Skewer & Loose Pieces",
-    fen: "4k3/8/8/8/4r3/8/1B3PPP/6K1 w - - 0 1",
-    modes: ["attack"],
-  },
+/**
+ * Jump-drill state: the cursor hops through the catalog by 3, 5, 9 and 17,
+ * then the catalog is repeated in original order followed by a shuffled pass.
+ * Errors rewind the cursor and enough errored positions start a reinforcement
+ * cycle that must be solved clean twice.
+ */
+export interface TacticalRepetitionState {
+  version: 1;
+  order: string[];
+  cursor: number;
+  jumpStep: number;
+  visited: number[];
+  errors: Record<string, number>;
+  errored: string[];
+  phase: TacticalRepetitionPhase;
+  repeatQueue: string[];
+  repeatCursor: number;
+  reinforcement: TacticalReinforcement | null;
+  /** Errored-position count at which the last reinforcement cycle started. */
+  reinforcedAt: number;
+  seed: number;
+}
 
-  // === DEFENCE TRAINING (exclusive — identify attacked / hanging own pieces) ===
-  {
-    id: "def-1",
-    label: "Hanging Pieces Under Fire",
-    fen: "r2qk2r/ppp2ppp/2n5/3np1N1/2B5/8/PPPP1PPP/RNBQK2R b KQkq - 1 7",
-    modes: ["defence"],
-  },
-  {
-    id: "def-2",
-    label: "Overloaded Defenders",
-    fen: "r4rk1/1pp1qppp/p1np1n2/4p3/2B1P1b1/2NP1N2/PPP1QPPP/R4RK1 b - - 2 9",
-    modes: ["defence"],
-  },
-  {
-    id: "def-3",
-    label: "Pinned & Exposed Pieces",
-    fen: "r1b1kb1r/pppp1ppp/2n2q2/4N3/2B1P3/8/PPPP1PPP/RNBQK2R b KQkq - 0 5",
-    modes: ["defence"],
-  },
-  {
-    id: "def-4",
-    label: "Defending the Back Rank",
-    fen: "r2r2k1/pp3ppp/2p5/8/2B5/2N2Q2/PPP2PPP/4R1K1 b - - 0 1",
-    modes: ["defence"],
-  },
+export interface StorageLike {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+}
 
-  // === CHECK TRAINING (exclusive — spot all checking moves) ===
-  {
-    id: "chk-1",
-    label: "Queen & Bishop Checks",
-    fen: "r1bq1rk1/ppp2ppp/2np4/4p3/2B1P3/5Q2/PPPP1PPP/RNB2RK1 w - - 0 7",
-    modes: ["check"],
-  },
-  {
-    id: "chk-2",
-    label: "Knight & Rook Checks",
-    fen: "5r1k/4N1pp/8/8/8/8/5PPP/4R1K1 w - - 0 1",
-    modes: ["check"],
-  },
-  {
-    id: "chk-3",
-    label: "Long Diagonal Check",
-    fen: "6k1/5ppp/8/8/2B5/8/5PPP/6K1 w - - 0 1",
-    modes: ["check"],
-  },
-  {
-    id: "chk-4",
-    label: "Double Attack Checks",
-    fen: "3r2k1/pp3ppp/2p5/8/2B5/2N2Q2/PPP2PPP/4R1K1 w - - 0 1",
-    modes: ["check"],
-  },
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
 
-  // === MATE TRAINING (exclusive — crisp mate-in-one patterns) ===
-  {
-    id: "mat-1",
-    label: "Back-Rank Mate in 1",
-    fen: "6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1",
-    modes: ["mate"],
-  },
-  {
-    id: "mat-2",
-    label: "Smothered Mate in 1",
-    fen: "6rk/6pp/3N4/8/8/8/6PP/6K1 w - - 0 1",
-    modes: ["mate"],
-  },
-  {
-    id: "mat-3",
-    label: "Arabian Mate in 1",
-    fen: "7k/5R2/5N2/8/8/8/6PP/6K1 w - - 0 1",
-    modes: ["mate"],
-  },
-  {
-    id: "mat-4",
-    label: "Scholar's Mate in 1",
-    fen: "r1bqk2r/pppp1ppp/2n2n2/2b1p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4",
-    modes: ["mate"],
-  },
-];
+function clampIndex(value: unknown, length: number): number {
+  if (typeof value !== "number" || !Number.isFinite(value) || length <= 0) return 0;
+  return Math.min(length - 1, Math.max(0, Math.floor(value)));
+}
 
-export function computeTacticalTargets(
-  fen: string,
-  mode: TacticalDrillMode,
-): string[] {
-  const [pos] = positionFromFen(fen);
-  if (!pos) return [];
+function nextSeed(seed: number): number {
+  return (seed * 1664525 + 1013904223) >>> 0;
+}
 
-  if (mode === "defence") {
-    return getThreatenedSquares(fen)
-      .filter(
-        (t) =>
-          t.color === pos.turn && (t.status === "hanging" || t.status === "attacked"),
+export function shuffleTacticalIds(ids: string[], seed: number): string[] {
+  const result = ids.slice();
+  let state = seed >>> 0;
+  for (let i = result.length - 1; i > 0; i--) {
+    state = nextSeed(state);
+    const j = state % (i + 1);
+    [result[i], result[j]] = [result[j], result[i]];
+  }
+  return result;
+}
+
+export function createTacticalRepetition(order: string[], seed = 1): TacticalRepetitionState {
+  return {
+    version: 1,
+    order: order.slice(),
+    cursor: 0,
+    jumpStep: 0,
+    visited: [],
+    errors: {},
+    errored: [],
+    phase: "main",
+    repeatQueue: [],
+    repeatCursor: 0,
+    reinforcement: null,
+    reinforcedAt: 0,
+    seed,
+  };
+}
+
+export function currentTacticalId(state: TacticalRepetitionState): string | null {
+  if (state.reinforcement) {
+    return state.reinforcement.ids[state.reinforcement.cursor] ?? null;
+  }
+  if (state.phase === "main") return state.order[state.cursor] ?? null;
+  return state.repeatQueue[state.repeatCursor] ?? null;
+}
+
+export function errorTotal(state: TacticalRepetitionState): number {
+  return Object.values(state.errors).reduce((sum, count) => sum + count, 0);
+}
+
+/** 1..4 positions, based on which error quartile the running total is in. */
+export function rewindForError(totalErrors: number, positionCount: number): number {
+  if (positionCount <= 0) return 1;
+  return Math.min(4, Math.max(1, Math.ceil((totalErrors * 4) / positionCount)));
+}
+
+function withError(state: TacticalRepetitionState, id: string): TacticalRepetitionState {
+  return {
+    ...state,
+    errors: { ...state.errors, [id]: (state.errors[id] ?? 0) + 1 },
+    errored: state.errored.includes(id) ? state.errored : [...state.errored, id],
+  };
+}
+
+export function advanceTactical(
+  state: TacticalRepetitionState,
+  correct: boolean,
+): TacticalRepetitionState {
+  const id = currentTacticalId(state);
+  let next = state;
+  if (!correct && id) next = withError(next, id);
+
+  if (next.phase === "reinforcement" && next.reinforcement) {
+    const reinforcement = next.reinforcement;
+    if (correct) {
+      let cursor = reinforcement.cursor + 1;
+      let clean = reinforcement.clean + 1;
+      let cycle = reinforcement.cycle;
+      if (cursor >= reinforcement.ids.length) {
+        cursor = 0;
+        if (clean >= reinforcement.ids.length) {
+          cycle += 1;
+          clean = 0;
+        } else {
+          clean = 0;
+        }
+      }
+      if (cycle > 2) {
+        next = {
+          ...next,
+          reinforcement: null,
+          phase: "main",
+          cursor: 0,
+          jumpStep: 0,
+          repeatQueue: [],
+          repeatCursor: 0,
+        };
+      } else {
+        next = {
+          ...next,
+          reinforcement: { ...reinforcement, cursor, clean, cycle },
+        };
+      }
+    } else {
+      // A cycle is only clean when it has no errors; restart the first cycle.
+      next = {
+        ...next,
+        reinforcement: { ...reinforcement, cursor: 0, cycle: 1, clean: 0 },
+      };
+    }
+  } else if (next.phase === "repeat-original" || next.phase === "repeat-random") {
+    if (correct) {
+      const cursor = next.repeatCursor + 1;
+      if (cursor < next.repeatQueue.length) {
+        next = { ...next, repeatCursor: cursor };
+      } else if (next.phase === "repeat-original") {
+        next = {
+          ...next,
+          phase: "repeat-random",
+          repeatQueue: shuffleTacticalIds(next.order, next.seed),
+          repeatCursor: 0,
+          seed: nextSeed(next.seed),
+        };
+      } else {
+        next = {
+          ...next,
+          phase: "main",
+          cursor: 0,
+          jumpStep: 0,
+          visited: [],
+          repeatQueue: [],
+          repeatCursor: 0,
+        };
+      }
+    } else {
+      const rewind = rewindForError(errorTotal(next), next.order.length);
+      next = { ...next, repeatCursor: Math.max(0, next.repeatCursor - rewind) };
+    }
+  } else if (correct) {
+    const visited = next.visited.includes(next.cursor)
+      ? next.visited
+      : [...next.visited, next.cursor];
+    const jump = TACTICAL_JUMP_SCHEDULE[next.jumpStep % TACTICAL_JUMP_SCHEDULE.length];
+    const cursor = (next.cursor + jump) % Math.max(1, next.order.length);
+    const allSeen = next.order.length > 0 && visited.length >= next.order.length;
+    next = allSeen
+      ? {
+          ...next,
+          visited,
+          jumpStep: next.jumpStep + 1,
+          cursor,
+          phase: "repeat-original",
+          repeatQueue: next.order.slice(),
+          repeatCursor: 0,
+        }
+      : { ...next, visited, jumpStep: next.jumpStep + 1, cursor };
+  } else {
+    const rewind = rewindForError(errorTotal(next), next.order.length);
+    next = { ...next, cursor: Math.max(0, next.cursor - rewind) };
+  }
+
+  if (
+    next.errored.length >= TACTICAL_REINFORCEMENT_THRESHOLD &&
+    next.errored.length > next.reinforcedAt &&
+    !next.reinforcement
+  ) {
+    next = {
+      ...next,
+      phase: "reinforcement",
+      reinforcement: {
+        ids: next.errored.slice(),
+        cursor: 0,
+        cycle: 1,
+        clean: 0,
+      },
+      reinforcedAt: next.errored.length,
+    };
+  }
+
+  return next;
+}
+
+export function normalizeTacticalRepetition(
+  order: string[],
+  saved: unknown,
+): TacticalRepetitionState {
+  const base = createTacticalRepetition(order);
+  if (!isRecord(saved)) return base;
+  if (
+    !Array.isArray(saved.order) ||
+    saved.order.length !== order.length ||
+    saved.order.some((id, index) => id !== order[index])
+  ) {
+    return base;
+  }
+
+  const errors: Record<string, number> = {};
+  if (isRecord(saved.errors)) {
+    for (const id of order) {
+      const count = saved.errors[id];
+      if (typeof count === "number" && Number.isFinite(count) && count > 0) {
+        errors[id] = Math.floor(count);
+      }
+    }
+  }
+
+  const errored = Array.isArray(saved.errored)
+    ? saved.errored.filter((id): id is string => typeof id === "string" && order.includes(id))
+    : [];
+  const visited = Array.isArray(saved.visited)
+    ? saved.visited.filter(
+        (index): index is number => typeof index === "number" && index >= 0 && index < order.length,
       )
-      .map((t) => t.square)
-      .sort();
+    : [];
+
+  let phase: TacticalRepetitionPhase =
+    saved.phase === "repeat-original" ||
+    saved.phase === "repeat-random" ||
+    saved.phase === "reinforcement"
+      ? saved.phase
+      : "main";
+
+  const repeatQueue = Array.isArray(saved.repeatQueue)
+    ? saved.repeatQueue.filter((id): id is string => typeof id === "string" && order.includes(id))
+    : [];
+
+  let reinforcement: TacticalReinforcement | null = null;
+  const rawReinforcement = saved.reinforcement;
+  if (isRecord(rawReinforcement) && Array.isArray(rawReinforcement.ids)) {
+    const ids = rawReinforcement.ids.filter(
+      (id): id is string => typeof id === "string" && order.includes(id),
+    );
+    if (ids.length > 0) {
+      reinforcement = {
+        ids,
+        cursor: clampIndex(rawReinforcement.cursor, ids.length),
+        cycle:
+          typeof rawReinforcement.cycle === "number" && rawReinforcement.cycle > 0
+            ? Math.min(2, Math.floor(rawReinforcement.cycle))
+            : 1,
+        clean:
+          typeof rawReinforcement.clean === "number" && rawReinforcement.clean >= 0
+            ? Math.min(ids.length, Math.floor(rawReinforcement.clean))
+            : 0,
+      };
+      phase = "reinforcement";
+    }
+  }
+  if (phase === "reinforcement" && !reinforcement) phase = "main";
+  if ((phase === "repeat-original" || phase === "repeat-random") && repeatQueue.length === 0) {
+    phase = "main";
   }
 
-  const legal = listAllLegalMoves(pos);
-  const squares = new Set<string>();
+  return {
+    ...base,
+    cursor: clampIndex(saved.cursor, order.length),
+    jumpStep:
+      typeof saved.jumpStep === "number" && saved.jumpStep >= 0 ? Math.floor(saved.jumpStep) : 0,
+    visited,
+    errors,
+    errored,
+    phase,
+    repeatQueue,
+    repeatCursor: clampIndex(saved.repeatCursor, Math.max(1, repeatQueue.length)),
+    reinforcement,
+    reinforcedAt:
+      typeof saved.reinforcedAt === "number" && saved.reinforcedAt >= 0
+        ? Math.floor(saved.reinforcedAt)
+        : 0,
+    seed: typeof saved.seed === "number" && Number.isFinite(saved.seed) ? saved.seed >>> 0 : 1,
+  };
+}
 
-  for (const mv of legal) {
-    if (!isNormal(mv)) continue;
-    const desc = describeMove(pos, mv);
-    if (mode === "attack" && desc.isCapture) squares.add(makeSquare(mv.from));
-    if (mode === "check" && desc.isCheck) squares.add(makeSquare(mv.from));
-    if (mode === "mate" && desc.isCheckmate) squares.add(makeSquare(mv.from));
+export function loadTacticalRepetition(
+  storage: StorageLike,
+  order: string[],
+): TacticalRepetitionState {
+  try {
+    const raw = storage.getItem(TACTICAL_REPETITION_STORAGE_KEY);
+    return normalizeTacticalRepetition(order, raw ? JSON.parse(raw) : null);
+  } catch {
+    return createTacticalRepetition(order);
   }
+}
 
-  return Array.from(squares).sort();
+export function saveTacticalRepetition(storage: StorageLike, state: TacticalRepetitionState): void {
+  try {
+    storage.setItem(TACTICAL_REPETITION_STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    // Storage can be full or unavailable; the in-memory queue still works.
+  }
 }

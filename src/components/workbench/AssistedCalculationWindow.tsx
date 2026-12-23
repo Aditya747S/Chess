@@ -44,12 +44,17 @@ import { type BestMoves, events } from "@/bindings";
 import { Chessground } from "@/chessground/Chessground";
 import {
   activeTabAtom,
+  currentGameStateAtom,
   engineMovesFamily,
   enginesAtom,
+  playingEngineIdsAtom,
   primaryKibitzerFamily,
+  tabEngineSettingsFamily,
 } from "@/state/atoms";
+import { explainEngineOwnerAtom, kibitzerNeededAtom } from "@/state/workbench";
 import { positionFromFen, squareFromBoardPoint } from "@/utils/chessops";
-import { getBestMoves } from "@/utils/engines";
+import { getBestMoves, killEngine } from "@/utils/engines";
+import { isKibitzerInstance } from "@/utils/kibitzers";
 import { rulesFromVariant, variantInfo } from "@/utils/variants";
 import PromotionModal from "../boards/PromotionModal";
 import { ResizableSplit } from "../common/ResizableSplit";
@@ -150,6 +155,8 @@ export function AssistedCalculationWindow({
   const [pendingPromotion, setPendingPromotion] = useState<NormalMove | null>(null);
   const [engineError, setEngineError] = useState<string | null>(null);
   const nextId = useRef(1);
+  // Invalidates queued engine requests when this window closes or changes scope.
+  const searchGeneration = useRef(0);
   const boardAreaRef = useRef<HTMLDivElement | null>(null);
   const boardSlotRef = useRef<HTMLDivElement | null>(null);
 
@@ -163,6 +170,26 @@ export function AssistedCalculationWindow({
   const kibitzerEngine = useAtomValue(primaryKibitzerFamily(variant));
   // The Analysis panel reorders loaded engines; that array order is the priority order.
   const variantEngine = kibitzerEngine?.type === "local" ? kibitzerEngine : null;
+  const kibitzerProcess = isKibitzerInstance(variantEngine?.id ?? "");
+  const [engineSettings] = useAtom(
+    tabEngineSettingsFamily({
+      engineId: variantEngine?.id ?? "",
+      tab: engineTab,
+      defaultSettings: variantEngine?.settings ?? undefined,
+      defaultGo: variantEngine?.go ?? undefined,
+      defaultEnabled: kibitzerProcess,
+    }),
+  );
+  const enabled = engineSettings.enabled && !kibitzerProcess;
+  const kibitzerNeeded = useAtomValue(kibitzerNeededAtom);
+  const gameState = useAtomValue(currentGameStateAtom);
+  const playingIds = useAtomValue(playingEngineIdsAtom);
+  const explainEngineOwner = useAtomValue(explainEngineOwnerAtom);
+  const isExplainOwned =
+    Boolean(variantEngine) &&
+    explainEngineOwner?.tab === engineTab &&
+    explainEngineOwner.engines.includes(variantEngine!.id);
+  const isPlayingEngine = Boolean(variantEngine) && playingIds.has(variantEngine!.id);
   const engineMissingReason = useMemo(() => {
     if (variantEngine) return null;
     if (localEngines.length === 0) {
@@ -230,6 +257,7 @@ export function AssistedCalculationWindow({
 
   useEffect(() => {
     if (!opened || !variantEngine) return;
+    const generation = ++searchGeneration.current;
     let cancelled = false;
     setEngineError(null);
     void getBestMoves(
@@ -243,7 +271,7 @@ export function AssistedCalculationWindow({
       },
     )
       .then((result) => {
-        if (cancelled || !result) return;
+        if (cancelled || generation !== searchGeneration.current || !result) return;
         const [, lines] = result;
         setEngineMoves((prev) => {
           const next = new Map(prev);
@@ -252,29 +280,80 @@ export function AssistedCalculationWindow({
         });
       })
       .catch((err) => {
-        if (!cancelled) setEngineError(err instanceof Error ? err.message : String(err));
+        if (!cancelled && generation === searchGeneration.current) {
+          setEngineError(err instanceof Error ? err.message : String(err));
+        }
       });
     return () => {
       cancelled = true;
+      searchGeneration.current++;
     };
   }, [engineTab, current.fen, engineOptions, opened, setEngineMoves, variantEngine]);
 
+  // Cleanup reads the latest committed values so a stale closure never kills an
+  // engine another feature still owns.
+  const live = useRef({
+    variantEngine,
+    engineTab,
+    kibitzerNeeded,
+    gameState,
+    enabled,
+    isExplainOwned,
+    isPlayingEngine,
+    fen,
+    engineOptions,
+  });
+  live.current = {
+    variantEngine,
+    engineTab,
+    kibitzerNeeded,
+    gameState,
+    enabled,
+    isExplainOwned,
+    isPlayingEngine,
+    fen,
+    engineOptions,
+  };
+
   useEffect(() => {
-    if (!opened || !variantEngine) return;
+    if (!opened) return;
+    // Capture the scope this session started on: a tab switch must release the
+    // old tab, not the one the live refs already point at.
+    const startedEngine = variantEngine;
+    const startedTab = engineTab;
+    const startedFen = fen;
+    const startedOptions = engineOptions;
     return () => {
-      // Hand the shared engine session back to the game position.
-      void getBestMoves(
-        variantEngine,
-        engineTab,
-        { t: "Time", c: 800 },
-        {
-          fen,
-          moves: [],
-          extraOptions: engineOptions,
-        },
-      ).catch(() => {});
+      // Invalidate queued requests so a restart cannot complete after close.
+      searchGeneration.current++;
+      const state = live.current;
+      if (!startedEngine) return;
+      if (state.gameState === "playing") {
+        // Hand the shared engine session back to the game position.
+        const generation = ++searchGeneration.current;
+        void getBestMoves(
+          startedEngine,
+          startedTab,
+          { t: "Time", c: 800 },
+          {
+            fen: startedFen,
+            moves: [],
+            extraOptions: startedOptions,
+          },
+        )
+          .then(() => {
+            // A newer session owns the engine now; nothing to hand back.
+            if (generation !== searchGeneration.current) return;
+          })
+          .catch(() => {});
+        return;
+      }
+      // Another coach feature, an analysis engine or Explain Moves still needs it.
+      if (state.kibitzerNeeded || state.enabled || state.isExplainOwned) return;
+      if (state.isPlayingEngine) return;
+      void killEngine(startedEngine, startedTab).catch(() => {});
     };
-  }, [engineOptions, engineTab, fen, opened, variantEngine]);
+  }, [opened, engineTab, variantEngine]);
 
   useEffect(() => {
     if (!opened) return;
@@ -796,7 +875,9 @@ export function AssistedCalculationWindow({
                   <span className={wbClasses.ribbonBigIcon} data-flat="true">
                     <IconRefresh size={26} stroke={1.8} />
                   </span>
-                  <span className={wbClasses.ribbonBigLabel}>{t("Calculation.NewCalculation")}</span>
+                  <span className={wbClasses.ribbonBigLabel}>
+                    {t("Calculation.NewCalculation")}
+                  </span>
                 </button>
                 <button type="button" className={wbClasses.ribbonBig} onClick={onClose}>
                   <span
@@ -1094,9 +1175,7 @@ export function AssistedCalculationWindow({
       </div>
 
       <footer className={wbClasses.statusBar}>
-        <span className={wbClasses.statusItem}>
-          {t("Calculation.Status.PeekHint")}
-        </span>
+        <span className={wbClasses.statusItem}>{t("Calculation.Status.PeekHint")}</span>
         <span className={wbClasses.statusSpacer} />
         <span className={wbClasses.statusItem}>
           {currentTurn === "white" ? t("Fen.WhiteToMove") : t("Fen.BlackToMove")}

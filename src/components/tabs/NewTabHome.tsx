@@ -30,11 +30,14 @@ import ImportModal from "./ImportModal";
 import classes from "./NewTabHome.module.css";
 import {
   IconChess,
+  IconChevronRight,
   IconClock,
   IconFileImport,
   IconPuzzle,
+  IconRoute,
   IconTarget,
   IconTargetArrow,
+  IconSearch,
 } from "@tabler/icons-react";
 import { useNavigate } from "@tanstack/react-router";
 import dayjs from "dayjs";
@@ -44,6 +47,7 @@ import { commands } from "@/bindings";
 import { getStats } from "@/components/files/opening";
 import Chessboard from "../icons/Chessboard";
 import { FileIcon } from "@/components/files/FileIcon";
+import { PathTo2000Window } from "@/components/workbench/PathTo2000Window";
 
 dayjs.extend(relativeTime);
 
@@ -109,6 +113,7 @@ export default function NewTabHome({ id }: { id: string }) {
 
   const [openModal, setOpenModal] = useState(false);
   const [openRepertoireModal, setOpenRepertoireModal] = useState(false);
+  const [pathOpen, setPathOpen] = useState(false);
   const [, setTabs] = useAtom(tabsAtom);
   const setActiveTab = useSetAtom(activeTabAtom);
 
@@ -236,8 +241,9 @@ export default function NewTabHome({ id }: { id: string }) {
         setActiveTab={setActiveTab}
       />
       <CreateRepertoireModal opened={openRepertoireModal} setOpened={setOpenRepertoireModal} />
+      <PathTo2000Window opened={pathOpen} onClose={() => setPathOpen(false)} />
       <Stack gap="lg" pt="sm">
-        <SimpleGrid cols={{ base: 1, sm: 2, lg: 5 }}>
+        <SimpleGrid cols={{ base: 1, sm: 2, lg: 6 }}>
           {cards.map((card) => (
             <Card
               className={classes.actionCard}
@@ -274,6 +280,32 @@ export default function NewTabHome({ id }: { id: string }) {
             </Card>
           ))}
         </SimpleGrid>
+
+        <Card
+          className={classes.recentCard}
+          shadow="sm"
+          p="md"
+          radius="md"
+          withBorder
+          onClick={() => setPathOpen(true)}
+          style={{ cursor: "pointer" }}
+        >
+          <Group justify="space-between" wrap="nowrap">
+            <Group gap="sm" wrap="nowrap">
+              <IconRoute size={26} style={{ color: "var(--mantine-color-dimmed)", flex: "none" }} />
+              <div>
+                <Text fw={600}>{t("PathTo2000.Title", { defaultValue: "Path to 2000" })}</Text>
+                <Text size="xs" c="dimmed">
+                  {t(
+                    "Home.PathTo2000.Desc",
+                    "A guided climb to 2000 with puzzles, endings and sparring.",
+                  )}
+                </Text>
+              </div>
+            </Group>
+            <IconChevronRight size={18} style={{ color: "var(--mantine-color-dimmed)" }} />
+          </Group>
+        </Card>
 
         <Card className={classes.recentCard} shadow="sm" p="md" radius="md" withBorder>
           <Text fw={600} size="lg" mb="xs">

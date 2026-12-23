@@ -20,13 +20,16 @@ import {
   visibleEngineIdsAtom,
 } from "@/state/atoms";
 import { explainEngineOwnerAtom, kibitzerNeededAtom } from "@/state/workbench";
+import { positionSetupActiveAtom } from "@/state/positionSetup";
 import { getVariationLine } from "@/utils/chess";
 import { getBestMoves as chessdbGetBestMoves } from "@/utils/chessdb/api";
-import { positionFromFen, swapMove } from "@/utils/chessops";import {
+import { positionFromFen, swapMove } from "@/utils/chessops";
+import {
   type Engine,
   type LocalEngine,
   engineSupportsVariant,
   getBestMoves as localGetBestMoves,
+  killEngine,
   stopEngine,
 } from "@/utils/engines";
 import { getBestMoves as lichessGetBestMoves } from "@/utils/lichess/api";
@@ -122,23 +125,23 @@ function EvalListener() {
   );
 
   return analysisEngines.map((e) => (
-      <EngineListener
-        key={e.id}
-        engine={e}
-        isKibitzer={kibitzerIds.has(e.id)}
-        firstEngineWithLines={firstEngineWithLines}
-        isGameOver={isGameOver}
-        finalFen={finalFen || ""}
-        searchingFen={searchingFen}
-        searchingMoves={searchingMoves}
-        fen={fen}
-        moves={moves}
-        threat={effectiveThreat}
-        isCheck={isCheck}
-        isAntichess={isVariantPosition}
-        variant={variant}
-      />
-    ));
+    <EngineListener
+      key={e.id}
+      engine={e}
+      isKibitzer={kibitzerIds.has(e.id)}
+      firstEngineWithLines={firstEngineWithLines}
+      isGameOver={isGameOver}
+      finalFen={finalFen || ""}
+      searchingFen={searchingFen}
+      searchingMoves={searchingMoves}
+      fen={fen}
+      moves={moves}
+      threat={effectiveThreat}
+      isCheck={isCheck}
+      isAntichess={isVariantPosition}
+      variant={variant}
+    />
+  ));
 }
 
 function EngineListener({
@@ -193,32 +196,81 @@ function EngineListener({
     }),
   );
   const enabled = settings.enabled;
+  const kibitzersNeeded = useAtomValue(kibitzerNeededAtom);
+  const positionSetupActive = useAtomValue(positionSetupActiveAtom);
   const playingIds = useAtomValue(playingEngineIdsAtom);
   const isPlayingEngine = playingIds.has(engine.id);
-  const isActive = enabled || isPlayingEngine || isExplainOwned || isKibitzer;
+  const isActive =
+    !positionSetupActive && (enabled || isPlayingEngine || isExplainOwned || isKibitzer);
 
-  useEffect(() => {
-    if (!kibitzerProcess || engine.type !== "local" || !activeTab) return;
-    return () => {
-      void stopEngine(engine as LocalEngine, activeTab);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [kibitzerProcess, engine.id, engine.type, activeTab]);
+  // Cleanup effects read the latest committed values: a stale closure must not
+  // kill an engine another feature still needs.
+  const live = useRef({
+    enabled,
+    isExplainOwned,
+    isKibitzerNeeded: kibitzersNeeded,
+    isPlayingEngine,
+    isKibitzerProcess: kibitzerProcess,
+    isKibitzerBorrowed: isKibitzer && !kibitzerProcess,
+    activeTab,
+  });
+  live.current = {
+    enabled,
+    isExplainOwned,
+    isKibitzerNeeded: kibitzersNeeded,
+    isPlayingEngine,
+    isKibitzerProcess: kibitzerProcess,
+    isKibitzerBorrowed: isKibitzer && !kibitzerProcess,
+    activeTab,
+  };
 
-  // A loaded engine used as a kibitzer is started for the coach even when it is
-  // paused in the analysis panel; stop it again when that use ends or unmounts.
-  const stopKibitzerOnUnmount = useRef(false);
-  useEffect(() => {
-    stopKibitzerOnUnmount.current =
-      isKibitzer && !kibitzerProcess && !enabled && !isPlayingEngine && !isExplainOwned;
-  }, [isKibitzer, kibitzerProcess, enabled, isPlayingEngine, isExplainOwned]);
+  // Leaving the board (tab switch, route change, unmount) releases only the
+  // kibitzer-related processes. Infinite analysis keeps running in the
+  // background for a hidden tab; the disable path stops it when the user
+  // actually turns analysis off.
   useEffect(() => {
     if (engine.type !== "local" || !activeTab) return;
+    const localEngine = engine as LocalEngine;
+    const tab = activeTab;
+    const startedAsKibitzer = isKibitzer;
+    const startedAsKibitzerProcess = kibitzerProcess;
+    const startedEnabled = enabled;
     return () => {
-      if (stopKibitzerOnUnmount.current) {
-        void stopEngine(engine as LocalEngine, activeTab);
+      const state = live.current;
+      const tabChanged = state.activeTab !== tab;
+      // On a tab switch judge the hidden tab by what it was doing when it
+      // started, not by the new tab's settings.
+      const wasKibitzerProcess = tabChanged ? startedAsKibitzerProcess : state.isKibitzerProcess;
+      const wasKibitzer = tabChanged
+        ? startedAsKibitzer
+        : state.isKibitzerProcess || state.isKibitzerBorrowed;
+      const wasEnabled = tabChanged ? startedEnabled : state.enabled;
+      if (!wasKibitzerProcess && !wasKibitzer) return;
+      // Explain Moves restarts and restores the process itself.
+      if (state.isExplainOwned) return;
+      // A playing game may still need its bestmove: stop, never kill.
+      if (state.isPlayingEngine) {
+        void stopEngine(localEngine, tab).catch(() => {});
+        return;
       }
+      // A kibitzer instance belongs to this tab; the next tab starts its own.
+      if (wasKibitzerProcess) {
+        void stopEngine(localEngine, tab)
+          .catch(() => {})
+          .then(() => killEngine(localEngine, tab))
+          .catch(() => {});
+        return;
+      }
+      // A borrowed kibitzer that is also an enabled analysis engine keeps
+      // running in the background.
+      if (wasEnabled) return;
+      if (state.isKibitzerNeeded && !tabChanged) return;
+      void stopEngine(localEngine, tab)
+        .catch(() => {})
+        .then(() => killEngine(localEngine, tab))
+        .catch(() => {});
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [engine.id, engine.type, activeTab]);
 
   useEffect(() => {
@@ -294,6 +346,19 @@ function EngineListener({
 
   useThrottledEffect(
     () => {
+      // Position Setup is a scratchboard: the setup guard already aborted the
+      // game and killed this tab's engines, and nothing may restart them until
+      // the user leaves setup and picks a mode again.
+      if (positionSetupActive) {
+        if (engine.type === "local") {
+          if (isPlayingEngine) {
+            stopEngine(engine, activeTab!);
+          } else {
+            killEngine(engine, activeTab!);
+          }
+        }
+        return;
+      }
       // The Explain Moves panel owns this process while open: it restarts the
       // search with its own MultiPV settings and restores them on close, so two
       // drivers would keep cancelling each other.
@@ -342,7 +407,12 @@ function EngineListener({
         }
       } else {
         if (engine.type === "local") {
-          stopEngine(engine, activeTab!);
+          // A playing game may still need its bestmove; anything else is idle.
+          if (isPlayingEngine) {
+            stopEngine(engine, activeTab!);
+          } else {
+            killEngine(engine, activeTab!);
+          }
         }
       }
     },
@@ -363,6 +433,7 @@ function EngineListener({
       setEngineVariation,
       engine,
       isExplainOwned,
+      positionSetupActive,
     ],
   );
   return null;

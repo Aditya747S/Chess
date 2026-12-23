@@ -2,13 +2,21 @@ import { Badge, Button, Group, Modal, Stack, Text } from "@mantine/core";
 import { Chess } from "chessops";
 import { parseSan } from "chessops/san";
 import { useAtom, useAtomValue } from "jotai";
-import { useContext, useEffect, useMemo, useRef } from "react";
+import { useContext, useEffect, useMemo, useRef, useCallback } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { useStore, type StoreApi } from "zustand";
 import { commands } from "@/bindings";
-import { activeTabAtom, currentGameIdAtom } from "@/state/atoms";
+import { activeTabAtom, currentGameIdAtom, currentPlayersAtom } from "@/state/atoms";
 import type { TreeStoreState } from "@/state/store/tree";
 import { openingTrainingSessionAtom } from "@/state/workbench";
+import {
+  bookCandidates,
+  chooseBookMove,
+  isStrictMoveAcceptable,
+  OPENING_TRAINING_BOOK,
+  openingTrainingOptionsAtom,
+  topBookMove,
+} from "@/utils/openingTraining";
 import { TreeStateContext } from "../common/TreeStateContext";
 
 const IS_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -48,13 +56,54 @@ function OpeningTrainingInner({ store }: { store: StoreApi<TreeStoreState> }) {
   const [gameId, setGameId] = useAtom(currentGameIdAtom);
   const [session, setSession] = useAtom(openingTrainingSessionAtom);
   const autoMoveTimerRef = useRef<number | null>(null);
+  const players = useAtomValue(currentPlayersAtom);
+  const gameEngineIds = useMemo(() => {
+    const ids: string[] = [];
+    for (const player of [players.white, players.black]) {
+      if (player.type === "engine" && player.engine) ids.push(player.engine.id);
+    }
+    return ids;
+  }, [players]);
+
+  // Release only the engines the game in this tab started; analysis engines the
+  // user still has enabled are left alone.
+  const releaseTrainingGame = useCallback(async () => {
+    if (!IS_TAURI || !gameId) return;
+    const tab = activeTab;
+    await commands.abortGame(gameId).catch(() => {});
+    setGameId(null);
+    if (!tab) return;
+    await Promise.all(gameEngineIds.map((id) => commands.killEngine(id, tab).catch(() => {})));
+  }, [activeTab, gameEngineIds, gameId, setGameId]);
 
   const abortBackendIfRunning = () => {
-    if (IS_TAURI && gameId) {
-      void commands.abortGame(gameId).catch(() => {});
-      setGameId(null);
-    }
+    void releaseTrainingGame();
   };
+
+  // The session was switched off (or replaced) in this tab: stop its game too.
+  const previousSession = useRef(session);
+  useEffect(() => {
+    const previous = previousSession.current;
+    previousSession.current = session;
+    if (!previous || session || previous.tabId !== activeTab) return;
+    void releaseTrainingGame();
+  }, [session, activeTab, releaseTrainingGame]);
+
+  // Leaving the tab (or unmounting) must not leave the training game running
+  // when this session no longer owns the game in the visible tab.
+  const sessionRef = useRef(session);
+  sessionRef.current = session;
+  const activeTabRef = useRef(activeTab);
+  activeTabRef.current = activeTab;
+  useEffect(() => {
+    return () => {
+      if (sessionRef.current?.tabId === activeTabRef.current) return;
+      void releaseTrainingGame();
+    };
+    // releaseTrainingGame's cleanup runs for the game/tab that effect started
+    // with, while the refs say whether that session still owns the tab now.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [releaseTrainingGame]);
 
   const root = useStore(store, (s) => s.root);
   const headers = useStore(store, (s) => s.headers);
@@ -65,12 +114,30 @@ function OpeningTrainingInner({ store }: { store: StoreApi<TreeStoreState> }) {
   const playedSans = useMemo(() => getMainLineSans(root), [root]);
 
   const isLearnActive =
-    Boolean(session) &&
-    session?.tabId === activeTab &&
-    session.learnMoves &&
-    !session.ignored;
+    Boolean(session) && session?.tabId === activeTab && session.learnMoves && !session.ignored;
 
   const isTrainingTab = Boolean(session) && session?.tabId === activeTab;
+
+  // The start dialog writes its choices to an options atom because the tab is
+  // created by Workbench; copy them into the session once per tab.
+  const trainingOptions = useAtomValue(openingTrainingOptionsAtom);
+  const optionsAppliedToTab = useRef<string | null>(null);
+  useEffect(() => {
+    if (!session || session.tabId !== activeTab) return;
+    if (optionsAppliedToTab.current === session.tabId) return;
+    optionsAppliedToTab.current = session.tabId;
+    setSession((prev) =>
+      prev
+        ? {
+            ...prev,
+            bookId: prev.bookId ?? trainingOptions.bookId,
+            opponentMode: prev.opponentMode ?? trainingOptions.opponentMode,
+            strictTopMove: prev.strictTopMove ?? trainingOptions.strictTopMove,
+            mandatoryPlies: prev.mandatoryPlies ?? trainingOptions.mandatoryPlies,
+          }
+        : null,
+    );
+  }, [session, activeTab, trainingOptions, setSession]);
 
   // Match prefix against target opening line
   const matchInfo = useMemo(() => {
@@ -80,14 +147,154 @@ function OpeningTrainingInner({ store }: { store: StoreApi<TreeStoreState> }) {
     while (i < playedSans.length && i < target.length && playedSans[i] === target[i]) {
       i++;
     }
-    const firstMismatchIdx =
-      i < playedSans.length && i < target.length ? i : -1;
+    const firstMismatchIdx = i < playedSans.length && i < target.length ? i : -1;
     return { matched: i, firstMismatchIdx };
   }, [playedSans, session]);
 
   // Keep session progress and coach state synced with played moves
   useEffect(() => {
     if (!isLearnActive || !session) return;
+
+    const clearAutoMove = () => {
+      if (autoMoveTimerRef.current) {
+        window.clearTimeout(autoMoveTimerRef.current);
+        autoMoveTimerRef.current = null;
+      }
+    };
+    const scheduleMove = (mv: NonNullable<ReturnType<typeof parseSan>>) => {
+      clearAutoMove();
+      autoMoveTimerRef.current = window.setTimeout(() => {
+        appendMove({ payload: mv });
+        autoMoveTimerRef.current = null;
+      }, 380);
+    };
+
+    // Forced opening plies: replay the line for both sides before training starts.
+    const mandatory = Math.min(session.mandatoryPlies ?? 0, session.sans.length);
+    if (mandatory > 0 && playedSans.length < mandatory) {
+      const mismatchIdx = playedSans.findIndex((san, i) => session.sans[i] !== san);
+      if (mismatchIdx !== -1) {
+        const wrong = playedSans[mismatchIdx];
+        if (session.wrongMove !== wrong || session.step !== mismatchIdx) {
+          setSession((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  step: mismatchIdx,
+                  wrongMove: wrong,
+                  revealedMove: null,
+                  completed: false,
+                }
+              : null,
+          );
+        }
+        return;
+      }
+      const nextSan = session.sans[playedSans.length];
+      const mv = nextSan ? parseSan(positionAfterSans(playedSans), nextSan) : null;
+      if (mv) scheduleMove(mv);
+      return clearAutoMove;
+    }
+
+    const opponentMode = session.opponentMode ?? "line";
+    const bookDriven = opponentMode !== "line" || Boolean(session.strictTopMove);
+
+    if (bookDriven) {
+      // Coach is open: wait for the user to take back, show the move or ignore.
+      if (session.wrongMove) return clearAutoMove;
+
+      // Check the player's last move against the selected book policy.
+      const lastIndex = playedSans.length - 1;
+      if (lastIndex >= mandatory) {
+        const positionBefore = positionAfterSans(playedSans.slice(0, lastIndex));
+        if (positionBefore.turn === session.userSide) {
+          const candidates = bookCandidates(
+            OPENING_TRAINING_BOOK,
+            playedSans.slice(0, lastIndex),
+            session.bookId ?? null,
+          );
+          const lineSan = session.sans[lastIndex] ?? null;
+          const played = playedSans[lastIndex];
+          const acceptable = session.strictTopMove
+            ? isStrictMoveAcceptable(played, candidates, lineSan)
+            : played === lineSan || candidates.some((candidate) => candidate.san === played);
+          if (!acceptable) {
+            setSession((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    step: lastIndex,
+                    wrongMove: played,
+                    revealedMove: null,
+                    completed: false,
+                  }
+                : null,
+            );
+            return clearAutoMove;
+          }
+        }
+      }
+
+      // The drill reached the length of the selected line.
+      if (playedSans.length >= session.sans.length) {
+        if (
+          !session.completed ||
+          session.step !== session.sans.length ||
+          session.revealedMove !== null
+        ) {
+          setSession((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  step: session.sans.length,
+                  completed: true,
+                  wrongMove: null,
+                  revealedMove: null,
+                }
+              : null,
+          );
+        }
+        return clearAutoMove;
+      }
+
+      if (session.step !== playedSans.length || session.completed) {
+        setSession((prev) =>
+          prev
+            ? {
+                ...prev,
+                step: playedSans.length,
+                wrongMove: null,
+                completed: false,
+                revealedMove: null,
+              }
+            : null,
+        );
+        return clearAutoMove;
+      }
+
+      // Opponent's turn: draw a reply from the book according to the policy.
+      const pos = positionAfterSans(playedSans);
+      if (pos.turn !== session.userSide) {
+        const candidates = bookCandidates(
+          OPENING_TRAINING_BOOK,
+          playedSans,
+          session.bookId ?? null,
+        );
+        const lineSan = session.sans[playedSans.length] ?? null;
+        const nextSan =
+          opponentMode === "line"
+            ? lineSan
+            : (chooseBookMove(candidates, opponentMode, Math.random) ?? lineSan);
+        let mv = nextSan ? parseSan(pos, nextSan) : null;
+        // A line SAN can be illegal once a book mode took the game elsewhere.
+        if (!mv) {
+          const fallback = chooseBookMove(candidates, "top", Math.random);
+          mv = fallback ? parseSan(pos, fallback) : null;
+        }
+        if (mv) scheduleMove(mv);
+      }
+      return clearAutoMove;
+    }
 
     // 1. Any deviation from the opening line -> cancel auto-reply & trigger Coach
     if (matchInfo.firstMismatchIdx !== -1) {
@@ -115,7 +322,11 @@ function OpeningTrainingInner({ store }: { store: StoreApi<TreeStoreState> }) {
 
     // 2. All moves of the opening line matched!
     if (playedSans.length >= session.sans.length && session.sans.length > 0) {
-      if (!session.completed || session.step !== session.sans.length || session.revealedMove !== null) {
+      if (
+        !session.completed ||
+        session.step !== session.sans.length ||
+        session.revealedMove !== null
+      ) {
         setSession((prev) =>
           prev
             ? {
@@ -162,12 +373,7 @@ function OpeningTrainingInner({ store }: { store: StoreApi<TreeStoreState> }) {
       }
     }
 
-    return () => {
-      if (autoMoveTimerRef.current) {
-        window.clearTimeout(autoMoveTimerRef.current);
-        autoMoveTimerRef.current = null;
-      }
-    };
+    return clearAutoMove;
   }, [isLearnActive, session, playedSans, matchInfo, appendMove, setSession]);
 
   // Ctrl+N reloads the same training opening
@@ -218,10 +424,11 @@ function OpeningTrainingInner({ store }: { store: StoreApi<TreeStoreState> }) {
   }
 
   const takeBackToMatched = () => {
-    const validPrefix = session.sans.slice(
-      0,
-      matchInfo.firstMismatchIdx === -1 ? playedSans.length : matchInfo.firstMismatchIdx,
-    );
+    // `step` is the wrong-move index when the coach is open; in book mode the
+    // played line can legitimately differ from `session.sans`, so slice the
+    // moves actually on the board.
+    const cut = session.wrongMove ? session.step : playedSans.length;
+    const validPrefix = playedSans.slice(0, cut);
     setFen(root.fen);
     const replay = Chess.default();
     for (const san of validPrefix) {
@@ -232,17 +439,33 @@ function OpeningTrainingInner({ store }: { store: StoreApi<TreeStoreState> }) {
     }
   };
 
+  const expectedMoveAt = (idx: number): string | null => {
+    const lineSan = session.sans[idx] ?? null;
+    if (!session.strictTopMove && (session.opponentMode ?? "line") === "line") return lineSan;
+    const candidates = bookCandidates(
+      OPENING_TRAINING_BOOK,
+      playedSans.slice(0, idx),
+      session.bookId ?? null,
+    );
+    const top = topBookMove(candidates);
+    if (session.strictTopMove) return top ?? lineSan;
+    return candidates.some((candidate) => candidate.san === lineSan) ? lineSan : (top ?? lineSan);
+  };
+
   const handleTakeBack = () => {
     takeBackToMatched();
-    setSession((prev) =>
-      prev ? { ...prev, wrongMove: null, revealedMove: null } : null,
-    );
+    setSession((prev) => (prev ? { ...prev, wrongMove: null, revealedMove: null } : null));
   };
 
   const handleShowMove = () => {
-    const idx = matchInfo.firstMismatchIdx >= 0 ? matchInfo.firstMismatchIdx : session.step;
-    const expected = session.sans[idx] ?? null;
-    if (matchInfo.firstMismatchIdx >= 0) {
+    const idx =
+      session.wrongMove !== null
+        ? session.step
+        : matchInfo.firstMismatchIdx >= 0
+          ? matchInfo.firstMismatchIdx
+          : session.step;
+    const expected = expectedMoveAt(idx);
+    if (matchInfo.firstMismatchIdx >= 0 || session.wrongMove !== null) {
       takeBackToMatched();
     }
     setSession((prev) =>

@@ -2,7 +2,17 @@ import { isNormal, makeUci, parseUci } from "chessops";
 import { makeSan } from "chessops/san";
 import { makeFen } from "chessops/fen";
 import { commands, type EngineOption, type GoMode, type MoveAnalysis, type NormalizedGame } from "@/bindings";
-import { getAnnotation } from "@/utils/score";
+import {
+  analysisIndices,
+  classifyGap,
+  cpToWdl,
+  eloFactor as eloWeight,
+  evalInfo,
+  evaluateDif,
+  moveElo,
+  type AnalysisIndices,
+} from "@/utils/lucasAnalysis";
+import { getAnnotation, getWinChance, moveAccuracy } from "@/utils/score";
 import { getPGN, parsePGN } from "@/utils/chess";
 import { positionFromFen } from "@/utils/chessops";
 import { query_games } from "@/utils/db";
@@ -462,19 +472,114 @@ export function buildGameHeaders(game: NormalizedGame): GameHeaders {
   };
 }
 
+/** Everything the engine reported for one played move, as PGN comment tags. */
+export interface MoveAnalysisMeta {
+  engine?: string | null;
+  depth?: number | null;
+  nodes?: number | null;
+  nps?: number | null;
+  multipv?: number | null;
+  bestMove?: string | null;
+  bestSan?: string | null;
+  bestCp?: number | null;
+  playedCp?: number | null;
+  cpLoss?: number | null;
+  accuracy?: number | null;
+  winChance?: number | null;
+  moveElo?: number | null;
+  classification?: string | null;
+  eloFactor?: number | null;
+  wdl?: [number, number, number] | null;
+  wdlEngine?: [number, number, number] | null;
+  indices?: AnalysisIndices | null;
+}
+
+const ANALYSIS_META_TAG = /\[%wb[A-Za-z]+\s[^\]]*\]/g;
+
+function metaText(value: string): string {
+  return value.replace(/[\]{}]/g, "").replace(/\s+/g, " ").trim();
+}
+
 /**
- * Injects engine evaluations, NAG annotations, and optional best-move variations
- * into a game's move tree so it can be persisted permanently into the DB.
+ * Serializes the analysis metadata as `[%wbKey value]` PGN tags. The `%wb`
+ * prefix keeps them out of the way of standard tags, and every value is a
+ * single token or a plain phrase so any PGN reader can ignore them safely.
  */
+export function formatAnalysisMeta(meta: MoveAnalysisMeta): string {
+  const tags: string[] = [];
+  const push = (key: string, value: string | number | null | undefined, decimals = 0) => {
+    if (value === null || value === undefined || value === "") return;
+    const text =
+      typeof value === "number"
+        ? Number.isFinite(value)
+          ? String(Math.round(value * 10 ** decimals) / 10 ** decimals)
+          : ""
+        : metaText(value);
+    if (text) tags.push(`[%wb${key} ${text}]`);
+  };
+  push("Engine", meta.engine);
+  push("Depth", meta.depth);
+  push("Nodes", meta.nodes);
+  push("Nps", meta.nps);
+  push("MultiPv", meta.multipv);
+  push("Best", meta.bestMove);
+  push("BestSan", meta.bestSan);
+  push("BestCp", meta.bestCp);
+  push("PlayedCp", meta.playedCp);
+  push("CpLoss", meta.cpLoss);
+  push("Accuracy", meta.accuracy, 1);
+  push("WinChance", meta.winChance, 1);
+  push("MoveElo", meta.moveElo);
+  push("Class", meta.classification);
+  push("EloFactor", meta.eloFactor);
+  if (meta.wdl) push("Wdl", meta.wdl.join(","));
+  if (meta.wdlEngine) push("WdlEngine", meta.wdlEngine.join(","));
+  for (const [key, value] of Object.entries(meta.indices ?? {})) {
+    push(key, value, 1);
+  }
+  return tags.join(" ");
+}
+
+/** Removes a previous run's metadata so re-analysis updates instead of duplicates. */
+export function stripAnalysisMeta(comment: string): string {
+  return comment.replace(ANALYSIS_META_TAG, " ").replace(/\s+/g, " ").trim();
+}
+
+export function mergeAnalysisMeta(comment: string, meta: string): string {
+  return [stripAnalysisMeta(comment), meta].filter(Boolean).join(" ");
+}
+
+/**
+ * Injects engine evaluations, NAG annotations, the full per-move engine
+ * metadata and optional best-move variations into a game's move tree so it can
+ * be persisted permanently into the DB.
+ */
+export interface AnalysisSummary {
+  accuracyTotal: number;
+  accuracyWhite: number;
+  accuracyBlack: number;
+  moves: number;
+  themes: string[];
+}
+
 export function injectAnalysisIntoTree(
   root: TreeNode,
   analysis: MoveAnalysis[],
-  options: { showVariations: boolean },
+  options: { showVariations: boolean; engineName?: string | null },
   variant?: string | null,
-): void {
+): AnalysisSummary {
   let cur: TreeNode | undefined = root;
   let parent: TreeNode | undefined;
   let i = 0;
+  const summary = {
+    total: 0,
+    white: 0,
+    black: 0,
+    moves: 0,
+    whiteMoves: 0,
+    blackMoves: 0,
+    themes: new Set<string>(),
+  };
 
   while (cur !== undefined && i < analysis.length) {
     const [pos] = positionFromFen(cur.fen, variant);
@@ -500,6 +605,85 @@ export function injectAnalysisIntoTree(
 
       if (annotation && !cur.annotations.includes(annotation)) {
         cur.annotations = [...cur.annotations, annotation];
+      }
+
+      // i is the position after the move; i - 1 is the position it was played from.
+      if (i > 0) {
+        const before = analysis[i - 1]?.best ?? [];
+        const after = analysis[i]?.best ?? [];
+        const bestLine = before[0] ?? null;
+        const afterLine = after[0] ?? null;
+        const playedUci = cur.move ? makeUci(cur.move) : null;
+        const playedLine = playedUci
+          ? before.find((line) => line.uciMoves[0] === playedUci)
+          : undefined;
+        const bestInfo = bestLine ? evalInfo(bestLine.score.value) : null;
+        // The reply's score is from the opponent's side, so negate it.
+        const playedInfo = playedLine
+          ? evalInfo(playedLine.score.value)
+          : afterLine
+            ? evalInfo({
+                type: afterLine.score.value.type,
+                value: -afterLine.score.value.value,
+              })
+            : null;
+        const bestCp = bestInfo?.cp ?? null;
+        const playedCp = playedInfo?.cp ?? null;
+        const dif = bestInfo && playedInfo ? evaluateDif(bestInfo, playedInfo) : null;
+        const classification = dif !== null ? classifyGap(dif) : null;
+        const cpLoss =
+          bestCp !== null && playedCp !== null ? Math.max(0, bestCp - playedCp) : null;
+        const accuracyValue =
+          bestCp !== null && playedCp !== null ? moveAccuracy(bestCp, playedCp) : null;
+        if (accuracyValue !== null) {
+          summary.total += accuracyValue;
+          summary.moves += 1;
+          if (color === "white") {
+            summary.white += accuracyValue;
+            summary.whiteMoves += 1;
+          } else {
+            summary.black += accuracyValue;
+            summary.blackMoves += 1;
+          }
+        }
+        if (cur.san) {
+          if (cur.san.includes("#")) summary.themes.add("mate");
+          else if (cur.san.includes("+")) summary.themes.add("check");
+          if (cur.san.includes("=")) summary.themes.add("promotion");
+          if (cur.san.startsWith("O-O")) summary.themes.add("castle");
+          if (cur.san.includes("x")) summary.themes.add("capture");
+        }
+        if (analysis[i].is_sacrifice) summary.themes.add("sacrifice");
+        cur.comment = mergeAnalysisMeta(
+          cur.comment,
+          formatAnalysisMeta({
+            engine: options.engineName,
+            depth: bestLine?.depth,
+            nodes: bestLine?.nodes,
+            nps: bestLine?.nps,
+            multipv: before.length || null,
+            bestMove: bestLine?.uciMoves[0],
+            bestSan: bestLine?.sanMoves?.[0],
+            bestCp,
+            playedCp,
+            cpLoss,
+            accuracy: accuracyValue,
+            winChance: playedCp !== null ? getWinChance(playedCp) : null,
+            moveElo: dif !== null ? moveElo(dif) : null,
+            classification,
+            eloFactor: eloWeight(classification),
+            wdl: parent && playedInfo ? cpToWdl(playedInfo.cp, playedInfo.mate, parent.fen) : null,
+            wdlEngine: bestLine?.score.wdl ?? null,
+            indices:
+              parent && bestLine
+                ? analysisIndices(
+                    parent.fen,
+                    color === "white",
+                    before.map((line) => line.score.value),
+                  )
+                : null,
+          }),
+        );
       }
 
       if (
@@ -560,16 +744,32 @@ export function injectAnalysisIntoTree(
     cur = cur.children[0];
     i += 1;
   }
+
+  return {
+    accuracyTotal: summary.moves > 0 ? summary.total / summary.moves : 0,
+    accuracyWhite: summary.whiteMoves > 0 ? summary.white / summary.whiteMoves : 0,
+    accuracyBlack: summary.blackMoves > 0 ? summary.black / summary.blackMoves : 0,
+    moves: summary.moves,
+    themes: [...summary.themes],
+  };
 }
 
 export async function injectAnalysisIntoGamePgn(
   game: NormalizedGame,
   analysis: MoveAnalysis[],
-  options: { showVariations: boolean },
+  options: { showVariations: boolean; engineName?: string | null },
 ): Promise<string> {
   const tree = await parsePGN(game.moves, game.fen, gameVariantName(game));
-  injectAnalysisIntoTree(tree.root, analysis, options, gameVariantName(game));
+  const summary = injectAnalysisIntoTree(tree.root, analysis, options, gameVariantName(game));
   const headers = buildGameHeaders(game);
+  const extra: Record<string, string> = {};
+  if (summary.moves > 0) {
+    extra.WhiteAccuracy = summary.accuracyWhite.toFixed(2);
+    extra.BlackAccuracy = summary.accuracyBlack.toFixed(2);
+    extra.TotalAccuracy = summary.accuracyTotal.toFixed(2);
+  }
+  if (summary.themes.length > 0) extra.TacticThemes = summary.themes.join(",");
+  headers.other = { ...(headers.other ?? {}), ...extra };
   return getPGN(tree.root, {
     headers,
     glyphs: true,

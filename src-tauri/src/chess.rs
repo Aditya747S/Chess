@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, HashSet, VecDeque},
     fmt::Display,
     path::PathBuf,
     sync::{
@@ -16,7 +16,8 @@ use log::{info, warn};
 use nonzero_ext::*;
 use serde::{Deserialize, Serialize};
 use shakmaty::{
-    fen::Fen, uci::UciMove, variant::Variant, ByColor, CastlingMode, Chess, Color, Position, Role,
+    fen::Fen, uci::UciMove, variant::Variant, ByColor, CastlingMode, Chess, Color, EnPassantMode,
+    Position, Role,
 };
 use specta::Type;
 use tauri_specta::Event;
@@ -215,10 +216,6 @@ impl EngineProcess {
         self.base.quit().await?;
         self.running = false;
         Ok(())
-    }
-
-    pub fn kill_sync(&mut self) {
-        self.base.kill_sync();
     }
 
     pub(crate) fn get_logs(&self) -> Vec<EngineLog> {
@@ -949,6 +946,12 @@ pub struct DeepAnalysisOptions {
     pub depth_moves: u32,
     pub root_extra_time_seconds: u32,
     pub root_extra_depth_moves: u32,
+    /// Analysis paths (SAN moves joined by spaces) to skip entirely.
+    #[serde(default)]
+    pub ignore_paths: Vec<String>,
+    /// Analysis paths whose children bypass the evaluation-window cut.
+    #[serde(default)]
+    pub force_expand_paths: Vec<String>,
 }
 
 #[derive(Serialize, Debug, Clone, Type)]
@@ -965,6 +968,15 @@ pub struct DeepAnalysisNode {
 pub struct DeepAnalysisResult {
     pub nodes: Vec<DeepAnalysisNode>,
     pub truncated: bool,
+}
+
+/// One completed node, streamed while a Deep Analysis run is still going.
+/// `id` is the command id, `${runId}-${engineId}`.
+#[derive(Clone, Debug, Serialize, Type, Event)]
+#[serde(rename_all = "camelCase")]
+pub struct DeepAnalysisNodeEvent {
+    pub id: String,
+    pub node: DeepAnalysisNode,
 }
 
 #[derive(Clone)]
@@ -1150,6 +1162,8 @@ pub async fn deep_analyze(
         Ok((proc, reader)) => (proc, reader),
         Err(error) => {
             state.analysis_cancel_flags.remove(&id);
+            state.deep_ignored.remove(&id);
+            state.deep_forced.remove(&id);
             return Err(error);
         }
     };
@@ -1163,6 +1177,9 @@ pub async fn deep_analyze(
     let mut result = Vec::new();
     let mut visited = 0usize;
     let mut truncated = false;
+    // Transpositions: the same position reached by another move order is
+    // analyzed once, like ECA's unique nodes.
+    let mut seen_positions = HashSet::new();
 
     let analysis_result: Result<(), Error> = async {
         while let Some(node) = queue.pop_front() {
@@ -1173,8 +1190,37 @@ pub async fn deep_analyze(
                 truncated = true;
                 break;
             }
+            let path_key = node.path.join(" ");
+            let ignored = state
+                .deep_ignored
+                .get(&id)
+                .map(|paths| paths.value().clone())
+                .unwrap_or_default();
+            let forced = state
+                .deep_forced
+                .get(&id)
+                .map(|paths| paths.value().clone())
+                .unwrap_or_default();
+            if options
+                .ignore_paths
+                .iter()
+                .chain(ignored.iter())
+                .any(|path| path == &path_key)
+            {
+                continue;
+            }
+            let force_expand = options
+                .force_expand_paths
+                .iter()
+                .chain(forced.iter())
+                .any(|path| path == &path_key);
             let variant = variant_from_options(&uci_options);
             let position = parse_game_position_and_apply_moves(&fen, &node.moves, variant)?;
+            if !seen_positions.insert(
+                Fen::from_position(&position, EnPassantMode::Legal).to_string(),
+            ) {
+                continue;
+            }
             let multipv = deep_branch_factor(&options, usize::from(node.ply), position.turn());
             let best = deep_search_position(
                 &mut proc.0,
@@ -1205,41 +1251,46 @@ pub async fn deep_analyze(
                 cut_lines: 0,
             });
 
-            if node.ply >= options.variation_length.min(12) || position.is_game_over() {
-                continue;
-            }
-            for candidate in best.iter().take(multipv) {
-                let Some(uci) = candidate.uci_moves.first() else {
-                    continue;
-                };
-                if options.cut_bad_lines {
-                    if let (Some(best_score), Some(score)) = (best_score, best_score_cp(candidate))
-                    {
-                        let loss = match position.turn() {
-                            Color::White => best_score - score,
-                            Color::Black => score - best_score,
-                        };
-                        if loss > options.eval_window_cp as i32 {
-                            cut_lines = cut_lines.saturating_add(1);
-                            continue;
+            if node.ply < options.variation_length.min(12) && !position.is_game_over() {
+                for candidate in best.iter().take(multipv) {
+                    let Some(uci) = candidate.uci_moves.first() else {
+                        continue;
+                    };
+                    if options.cut_bad_lines && !force_expand {
+                        if let (Some(best_score), Some(score)) = (best_score, best_score_cp(candidate))
+                        {
+                            let loss = match position.turn() {
+                                Color::White => best_score - score,
+                                Color::Black => score - best_score,
+                            };
+                            if loss > options.eval_window_cp as i32 {
+                                cut_lines = cut_lines.saturating_add(1);
+                                continue;
+                            }
                         }
                     }
+                    let uci_move = UciMove::from_ascii(uci.as_bytes())?;
+                    let mut child_position = position.clone();
+                    let san = child_position.uci_to_san_and_play(&uci_move)?.to_string();
+                    let mut child_moves = node.moves.clone();
+                    child_moves.push(uci.clone());
+                    let mut child_path = node.path.clone();
+                    child_path.push(san);
+                    queue.push_back(PendingDeepNode {
+                        moves: child_moves,
+                        path: child_path,
+                        ply: node.ply.saturating_add(1),
+                    });
                 }
-                let uci_move = UciMove::from_ascii(uci.as_bytes())?;
-                let mut child_position = position.clone();
-                let san = child_position.uci_to_san_and_play(&uci_move)?.to_string();
-                let mut child_moves = node.moves.clone();
-                child_moves.push(uci.clone());
-                let mut child_path = node.path.clone();
-                child_path.push(san);
-                queue.push_back(PendingDeepNode {
-                    moves: child_moves,
-                    path: child_path,
-                    ply: node.ply.saturating_add(1),
-                });
             }
             if let Some(last) = result.last_mut() {
                 last.cut_lines = cut_lines;
+                // Stream the finished node; a failed emit costs live updates, not the run.
+                let _ = DeepAnalysisNodeEvent {
+                    id: id.clone(),
+                    node: last.clone(),
+                }
+                .emit(&app);
             }
         }
         Ok(())
@@ -1251,6 +1302,8 @@ pub async fn deep_analyze(
             let _ = proc.0.kill().await;
             update_progress(&state.progress_state, &app, id.clone(), 100.0, true)?;
             state.analysis_cancel_flags.remove(&id);
+            state.deep_ignored.remove(&id);
+            state.deep_forced.remove(&id);
             Ok(DeepAnalysisResult {
                 nodes: result,
                 truncated,
@@ -1259,6 +1312,8 @@ pub async fn deep_analyze(
         Err(error) => {
             let _ = proc.0.kill().await;
             state.analysis_cancel_flags.remove(&id);
+            state.deep_ignored.remove(&id);
+            state.deep_forced.remove(&id);
             if matches!(&error, Error::AnalysisCancelled) {
                 let _ = update_progress(&state.progress_state, &app, id.clone(), 0.0, true);
             }
@@ -1281,6 +1336,20 @@ pub async fn cancel_analysis(id: String, state: tauri::State<'_, AppState>) -> R
         flag.store(true, Ordering::SeqCst);
     }
     Ok(())
+}
+
+/// Steering for a running Deep Analysis: paths to skip and paths to keep
+/// expanding past the evaluation window. Replaces the previous sets.
+#[tauri::command]
+#[specta::specta]
+pub fn set_deep_steering(
+    id: String,
+    ignore: Vec<String>,
+    force: Vec<String>,
+    state: tauri::State<'_, AppState>,
+) {
+    state.deep_ignored.insert(id.clone(), ignore);
+    state.deep_forced.insert(id, force);
 }
 
 /// Floor for one position in a batch analysis: slow machines and long fixed-depth

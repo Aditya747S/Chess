@@ -4,7 +4,9 @@ import {
   Checkbox,
   Group,
   Modal,
+  NumberInput,
   ScrollArea,
+  Select,
   Stack,
   Text,
   TextInput,
@@ -15,10 +17,13 @@ import { IconSearch } from "@tabler/icons-react";
 import { Chess } from "chessops";
 import { makeFen } from "chessops/fen";
 import { parseSan } from "chessops/san";
+import { useSetAtom } from "jotai";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Chessground } from "@/chessground/Chessground";
 import openingTrainingData from "@/data/openingTraining.json";
+import { decodeHtmlEntities } from "@/utils/htmlEntities";
+import { openingTrainingOptionsAtom, type OpponentMode } from "@/utils/openingTraining";
 
 export type OpeningTrainingEntry = {
   id: number;
@@ -58,6 +63,10 @@ export function OpeningTrainingModal({
     changeSides: boolean;
     detailed: boolean;
     sans: string[];
+    bookId: string | null;
+    opponentMode: OpponentMode;
+    strictTopMove: boolean;
+    mandatoryPlies: number;
   }) => void;
 }) {
   const { t } = useTranslation();
@@ -66,6 +75,11 @@ export function OpeningTrainingModal({
   const [detailed, setDetailed] = useState(false);
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<number>(ALL_ENTRIES[0]?.id ?? 1);
+  const [opponentMode, setOpponentMode] = useState<OpponentMode>("line");
+  const [bookScope, setBookScope] = useState<"all" | "family">("all");
+  const [strictTopMove, setStrictTopMove] = useState(false);
+  const [mandatoryPlies, setMandatoryPlies] = useState(0);
+  const setTrainingOptions = useSetAtom(openingTrainingOptionsAtom);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -83,18 +97,29 @@ export function OpeningTrainingModal({
   const selected = filtered.find((item) => item.id === selectedId) ?? filtered[0];
 
   const { fen, sans } = useMemo(
-    () => (selected ? computePosition(selected.pgn) : { fen: makeFen(Chess.default().toSetup()), sans: [] as string[] }),
+    () =>
+      selected
+        ? computePosition(selected.pgn)
+        : { fen: makeFen(Chess.default().toSetup()), sans: [] as string[] },
     [selected],
   );
 
   const handleConfirm = () => {
     if (!selected) return;
+    const options = {
+      bookId: bookScope === "family" ? selected.family : null,
+      opponentMode,
+      strictTopMove,
+      mandatoryPlies,
+    };
+    setTrainingOptions(options);
     onStart({
       entry: selected,
       learnMoves,
       changeSides,
       detailed,
       sans,
+      ...options,
     });
     onClose();
   };
@@ -124,11 +149,7 @@ export function OpeningTrainingModal({
             background: "var(--ui-surface-subtle)",
           }}
         >
-          <Tooltip
-            label={t("OpeningTraining.LearnMovesHint")}
-            openDelay={250}
-            position="bottom"
-          >
+          <Tooltip label={t("OpeningTraining.LearnMovesHint")} openDelay={250} position="bottom">
             <div>
               <Checkbox
                 size="sm"
@@ -138,11 +159,7 @@ export function OpeningTrainingModal({
               />
             </div>
           </Tooltip>
-          <Tooltip
-            label={t("OpeningTraining.ChangeSidesHint")}
-            openDelay={250}
-            position="bottom"
-          >
+          <Tooltip label={t("OpeningTraining.ChangeSidesHint")} openDelay={250} position="bottom">
             <div>
               <Checkbox
                 size="sm"
@@ -152,17 +169,79 @@ export function OpeningTrainingModal({
               />
             </div>
           </Tooltip>
-          <Tooltip
-            label={t("OpeningTraining.DetailedHint")}
-            openDelay={250}
-            position="bottom"
-          >
+          <Tooltip label={t("OpeningTraining.DetailedHint")} openDelay={250} position="bottom">
             <div>
               <Checkbox
                 size="sm"
                 label={t("OpeningTraining.Detailed")}
                 checked={detailed}
                 onChange={(e) => setDetailed(e.currentTarget.checked)}
+              />
+            </div>
+          </Tooltip>
+        </Group>
+
+        {/* Book-driven training options; defaults keep the main-line behavior */}
+        <Group
+          gap="md"
+          px="md"
+          py={10}
+          align="flex-end"
+          style={{
+            border: "1px solid var(--ui-border)",
+            borderRadius: 8,
+            background: "var(--ui-surface-subtle)",
+          }}
+        >
+          <Select
+            size="xs"
+            w={176}
+            label={t("OpeningTraining.OpponentMode")}
+            value={opponentMode}
+            onChange={(value) => value && setOpponentMode(value as OpponentMode)}
+            allowDeselect={false}
+            data={[
+              { value: "line", label: t("OpeningTraining.OpponentModeLine") },
+              { value: "uniform", label: t("OpeningTraining.OpponentModeUniform") },
+              { value: "proportional", label: t("OpeningTraining.OpponentModeProportional") },
+              { value: "top", label: t("OpeningTraining.OpponentModeTop") },
+            ]}
+          />
+          <Select
+            size="xs"
+            w={190}
+            label={t("OpeningTraining.BookSource")}
+            value={bookScope}
+            onChange={(value) => value && setBookScope(value as "all" | "family")}
+            allowDeselect={false}
+            data={[
+              { value: "all", label: t("OpeningTraining.BookAllLines") },
+              {
+                value: "family",
+                label: t("OpeningTraining.BookSelectedFamily", {
+                  family: decodeHtmlEntities(selected?.family ?? ""),
+                }),
+                disabled: !selected,
+              },
+            ]}
+          />
+          <NumberInput
+            size="xs"
+            w={124}
+            label={t("OpeningTraining.MandatoryPlies")}
+            min={0}
+            max={sans.length}
+            clampBehavior="strict"
+            value={mandatoryPlies}
+            onChange={(value) => setMandatoryPlies(typeof value === "number" ? value : 0)}
+          />
+          <Tooltip label={t("OpeningTraining.StrictTopMoveHint")} openDelay={250} position="bottom">
+            <div style={{ paddingBottom: 6 }}>
+              <Checkbox
+                size="sm"
+                label={t("OpeningTraining.StrictTopMove")}
+                checked={strictTopMove}
+                onChange={(e) => setStrictTopMove(e.currentTarget.checked)}
               />
             </div>
           </Tooltip>
@@ -219,7 +298,7 @@ export function OpeningTrainingModal({
                             whiteSpace: "nowrap",
                           }}
                         >
-                          {detailed ? item.displayName : item.family}
+                          {decodeHtmlEntities(detailed ? item.displayName : item.family)}
                         </span>
                         <span
                           style={{
@@ -280,7 +359,7 @@ export function OpeningTrainingModal({
                 >
                   <Group justify="space-between" mb={6} wrap="nowrap" gap="xs">
                     <Text size="sm" fw={700} truncate>
-                      {selected.family}
+                      {decodeHtmlEntities(selected.family)}
                     </Text>
                     <Badge size="sm" variant="light" style={{ flex: "none" }}>
                       {selected.eco}
@@ -288,7 +367,7 @@ export function OpeningTrainingModal({
                   </Group>
                   {selected.variation && (
                     <Text size="xs" c="dimmed" mb={4} truncate>
-                      {selected.variation}
+                      {decodeHtmlEntities(selected.variation)}
                     </Text>
                   )}
                   <Text

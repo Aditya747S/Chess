@@ -1,0 +1,22 @@
+[
+  {
+    "name": "White 1.e4 repertoire",
+    "file": "white-e4.pgn",
+    "description": "Italian, Alapin Sicilian, French, Caro-Kann, Scandinavian and Alekhine lines for White."
+  },
+  {
+    "name": "Black vs 1.e4 repertoire",
+    "file": "black-vs-e4.pgn",
+    "description": "A 1...e5 repertoire against the Italian, Ruy Lopez, Scotch and Four Knights."
+  },
+  {
+    "name": "Black vs 1.d4 repertoire",
+    "file": "black-vs-d4.pgn",
+    "description": "Queen's Gambit Declined and Nimzo-Indian lines for Black."
+  },
+  {
+    "name": "White 1.d4 repertoire",
+    "file": "white-d4.pgn",
+    "description": "Queen's Gambit, Slav, QGA, King's Indian and Nimzo-Indian lines for White."
+  }
+]

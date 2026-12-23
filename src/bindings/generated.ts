@@ -53,6 +53,49 @@ async cancelAnalysis(id: string) : Promise<Result<null, string>> {
     else return { status: "error", error: e  as any };
 }
 },
+async setDeepSteering(id: string, ignore: string[], force: string[]) : Promise<null> {
+    return await TAURI_INVOKE("set_deep_steering", { id, ignore, force });
+},
+async listProjects() : Promise<Result<ProjectSummary[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("list_projects") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async createProject(name: string) : Promise<Result<ProjectSummary, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("create_project", { name }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async deleteProject(id: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("delete_project", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async queryPosition(projectId: string, positionKey: string) : Promise<Result<StoredEvaluation[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("query_position", { projectId, positionKey }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async appendEvaluations(projectId: string, evaluations: StoredEvaluation[]) : Promise<Result<ProjectSummary | null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("append_evaluations", { projectId, evaluations }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async stopEngine(engine: string, tab: string) : Promise<Result<null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("stop_engine", { engine, tab }) };
@@ -179,6 +222,14 @@ async convertPgn(files: string[], dbPath: string, timestamp: number | null, titl
 async convertLegacyDatabase(file: string, destFile: string) : Promise<Result<null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("convert_legacy_database", { file, destFile }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async importLucasDatabases(files: string[], dbPath: string) : Promise<Result<LucasImportResult, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("import_lucas_databases", { files, dbPath }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -497,6 +548,9 @@ async parseInsightGames(games: InsightGameInput[]) : Promise<InsightGamePlies[]>
 async computeInsights(games: NormalizedGame[], playerName: string) : Promise<string> {
     return await TAURI_INVOKE("compute_insights", { games, playerName });
 },
+async computeLucasMetrics(games: LucasGameInput[], formulas: { [key in string]: string }) : Promise<LucasMetric[]> {
+    return await TAURI_INVOKE("compute_lucas_metrics", { games, formulas });
+},
 async getGameEngineLogs(gameId: string, color: string) : Promise<Result<EngineLog[], string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_game_engine_logs", { gameId, color }) };
@@ -535,6 +589,14 @@ async cancelSimulation(id: string) : Promise<Result<null, string>> {
     else return { status: "error", error: e  as any };
 }
 },
+async probeGaviota(fen: string) : Promise<Result<GaviotaProbe | null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("probe_gaviota", { fen }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async updateChannel() : Promise<UpdateChannel> {
     return await TAURI_INVOKE("update_channel");
 }
@@ -547,6 +609,7 @@ export const events = __makeEvents__<{
 bestMovesPayload: BestMovesPayload,
 clockUpdateEvent: ClockUpdateEvent,
 databaseProgress: DatabaseProgress,
+deepAnalysisNodeEvent: DeepAnalysisNodeEvent,
 gameMoveEvent: GameMoveEvent,
 gameOverEvent: GameOverEvent,
 progressEvent: ProgressEvent,
@@ -555,6 +618,7 @@ simulationUpdateEvent: SimulationUpdateEvent
 bestMovesPayload: "best-moves-payload",
 clockUpdateEvent: "clock-update-event",
 databaseProgress: "database-progress",
+deepAnalysisNodeEvent: "deep-analysis-node-event",
 gameMoveEvent: "game-move-event",
 gameOverEvent: "game-over-event",
 progressEvent: "progress-event",
@@ -573,8 +637,9 @@ export type BestMovesPayload = { bestLines: BestMoves[]; engine: string; tab: st
 export type ClockUpdateEvent = { gameId: string; whiteTime: bigint | null; blackTime: bigint | null }
 export type DatabaseInfo = { needs_conversion: boolean; title: string; description: string; player_count: number; event_count: number; game_count: number; storage_size: bigint; filename: string }
 export type DatabaseProgress = { id: string; progress: number }
-export type DeepAnalysisOptions = { branchFactors: number[]; branchSide: string; variationLength: number; evalWindowCp: number; cutBadLines: boolean; searchMode: string; totalTimeMinutes: number; timeSeconds: number; depthMoves: number; rootExtraTimeSeconds: number; rootExtraDepthMoves: number }
+export type DeepAnalysisOptions = { branchFactors: number[]; branchSide: string; variationLength: number; evalWindowCp: number; cutBadLines: boolean; searchMode: string; totalTimeMinutes: number; timeSeconds: number; depthMoves: number; rootExtraTimeSeconds: number; rootExtraDepthMoves: number; ignorePaths?: string[]; forceExpandPaths?: string[] }
 export type DeepAnalysisNode = { path: string[]; ply: number; best: BestMoves[]; cutLines: number }
+export type DeepAnalysisNodeEvent = { id: string; node: DeepAnalysisNode }
 export type DeepAnalysisResult = { nodes: DeepAnalysisNode[]; truncated: boolean }
 export type DrawReason = "stalemate" | "insufficientMaterial" | "threefoldRepetition" | "fiftyMoveRule" | "agreement"
 export type EngineConfig = { name: string; options: UciOptionConfig[] }
@@ -594,11 +659,17 @@ export type GameResult = { type: "whiteWins"; reason: GameEndReason } | { type: 
 export type GameSort = "id" | "date" | "whiteElo" | "blackElo" | "averageElo" | "ply_count"
 export type GameState = { gameId: string; status: GameStatus; initialFen: string; moves: GameMove[]; currentFen: string; ply: number; turn: string; whiteTime: bigint | null; blackTime: bigint | null; whitePlayer: string; blackPlayer: string }
 export type GameStatus = "playing" | { finished: { result: GameResult } }
+export type GaviotaProbe = { outcome: string; dtm: number | null; best_move: string | null }
 export type GoMode = { t: "PlayersTime"; c: PlayersTime } | { t: "Depth"; c: number } | { t: "Time"; c: number } | { t: "Nodes"; c: number } | { t: "Infinite" }
 export type InsightGameInput = { id: number; moves: string; fen: string; variant: string | null }
 export type InsightScore = { type: string; value: number }
-export type InsightPly = { ply: number; color: string; san: string; evalAfter: InsightScore | null; quality: string | null; clockSec: number | null; piece: string; toSquare: string | null; phase: string; cpLoss: number | null; accuracy: number | null; winChanceAfter: number | null }
+export type InsightIndices = { complexity: number | null; efficientMobility: number | null; narrowness: number | null; piecesActivity: number | null; exchangeTendency: number | null; winProbability: number | null; positionalPressure: number | null; materialAsymmetry: number | null; gameStage: number | null }
+export type InsightPly = { ply: number; color: string; san: string; evalAfter: InsightScore | null; quality: string | null; clockSec: number | null; piece: string; toSquare: string | null; phase: string; cpLoss: number | null; accuracy: number | null; winChanceAfter: number | null; depth: number | null; nodes: bigint | null; nps: bigint | null; multipv: number | null; engine: string | null; bestMove: string | null; bestSan: string | null; wdl: number[] | null; wdlEngine: number[] | null; class: string | null; eloFactor: number | null; moveElo: number | null; indices: InsightIndices }
 export type InsightGamePlies = { id: number; plies: InsightPly[] }
+export type LucasGameInput = { fen: string; moves: string }
+export type LucasImportResult = { imported: number; skipped: number; sources: LucasImportSource[] }
+export type LucasImportSource = { file: string; imported: number; skipped: number; message: string | null; settings: string[] }
+export type LucasMetric = { name: string; label: string; value: number; level: string; samples: number }
 export type MoveAnalysis = { best: BestMoves[]; novelty: boolean; is_sacrifice: boolean }
 export type NormalizedGame = { id: number; fen: string; event: string; site: string; date?: string | null; time?: string | null; round?: string | null; white: string; white_elo?: number | null; black: string; black_elo?: number | null; result: Outcome; ply_count?: number | null; moves: string; time_control?: string | null; other?: Partial<{ [key in string]: string }> | null }
 export type OpeningBookConfig = { path: string; maxPly?: bigint }
@@ -615,6 +686,7 @@ export type PositionQueryJs = { fen: string; type_: string }
 export type PositionStats = { move: string; total: number; white: number; draw: number; black: number }
 export type ProgressEvent = { id: string; progress: number; finished: boolean }
 export type ProgressItem = { id: string; progress: number; finished: boolean }
+export type ProjectSummary = { id: string; name: string; updatedAt: number; evaluations: number }
 export type Puzzle = { id: number; fen: string; moves: string; rating: number; rating_deviation: number; popularity: number; nb_plays: number }
 export type PuzzleDatabaseInfo = { title: string; description: string; puzzleCount: number; storageSize: bigint; path: string }
 export type QueryOptions<SortT> = { skipCount: boolean; page?: number | null; pageSize?: number | null; sort: SortT; direction: SortDirection }
@@ -641,6 +713,7 @@ export type SimulationUpdateEvent = { id: string; games_done: number; white: num
 export type SiteStatsData = { site: string; player: string; data: StatsData[] }
 export type SortDirection = "asc" | "desc"
 export type StatsData = { date: string; is_player_white: boolean; player_elo: number; result: GameOutcome; time_control: string }
+export type StoredEvaluation = { positionKey: string; fen: string; path: string[]; ply: number; engine: string; sanMoves: string[]; score: number | null; depth: number; createdAt: number; scoreType: string | null; mate: number | null; wdl: number[] | null; uciMoves: string[]; nodes: number | null; nps: number | null; seldepth: number | null; multipv: number | null }
 export type TimeControl = { initialTime: bigint; increment: bigint }
 export type Token = { type: "ParenOpen" } | { type: "ParenClose" } | { type: "Comment"; value: string } | { type: "San"; value: string } | { type: "Header"; value: { tag: string; value: string } } | { type: "Nag"; value: string } | { type: "Outcome"; value: string }
 export type TournamentQuery = { options: QueryOptions<TournamentSort>; name: string | null }

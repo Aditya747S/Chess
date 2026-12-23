@@ -2,6 +2,7 @@ mod annotations;
 pub mod collection;
 mod legacy;
 mod legacy_encoding;
+mod lucas;
 mod models;
 mod pgn;
 mod search;
@@ -30,6 +31,7 @@ use tauri_specta::Event as TauriSpectaEvent;
 use log::info;
 
 pub use self::legacy::convert_legacy_database;
+pub use self::lucas::import_lucas_databases;
 pub use self::models::NormalizedGame;
 pub use self::models::Outcome;
 pub use self::models::Puzzle;

@@ -4,6 +4,7 @@ import {
   Box,
   Divider,
   Group,
+  Select,
   Stack,
   Text,
   Tooltip,
@@ -25,6 +26,7 @@ import { parsePGN } from "@/utils/chess";
 import { formatNumber } from "@/utils/format";
 import { deleteGameFromFile, getTabFile, getTabGameNumber } from "@/utils/tabs";
 import { unwrap } from "@/utils/unwrap";
+import { headerName, variantInfo, variantKey, VARIANTS } from "@/utils/variants";
 import FenSearch from "./FenSearch";
 import FileInfo from "./FileInfo";
 import GameSelector from "./GameSelector";
@@ -40,6 +42,7 @@ function InfoPanel({ addGame }: { addGame?: () => void }) {
   const store = use(TreeStateContext)!;
   const stats = useStore(store, getStats);
   const headers = useStore(store, (s) => s.headers);
+  const setVariant = useStore(store, (s) => s.setVariant);
   const [games, setGames] = useState<Map<number, string>>(new Map());
   const currentTab = useAtomValue(currentTabAtom);
   const tabFile = getTabFile(currentTab);
@@ -54,6 +57,19 @@ function InfoPanel({ addGame }: { addGame?: () => void }) {
         <DatabaseInfo path={currentTab.gameOrigin.database} id={currentTab.gameOrigin.gameId} />
       )}
       <GameSelectorAccordion games={games} setGames={setGames} addGame={addGame} />
+      {currentTab?.type === "analysis" && (
+        <Box px="sm" pt="xs">
+          <Select
+            label={t("Board.Variant")}
+            size="xs"
+            data={VARIANTS.map((variant) => ({ value: variant.key, label: variant.label }))}
+            value={variantKey(headers.variant)}
+            onChange={(value) => {
+              if (value) setVariant(headerName(variantInfo(value)));
+            }}
+          />
+        </Box>
+      )}
       <div style={{ flex: 1, minHeight: 0, minWidth: 0, overflowY: "auto", overscrollBehavior: "contain", scrollbarGutter: "stable", paddingBottom: "var(--mantine-spacing-sm)" }}>
         <FileInfo setGames={setGames} />
         <Stack px="sm" gap="xs">
@@ -215,6 +231,7 @@ function GameSelectorAccordion({
         onClose={() => toggleConfirmChanges(false)}
         onConfirm={() => {
           void setPage(tempPage, true);
+          toggleConfirmChanges(false);
         }}
       />
       <Accordion

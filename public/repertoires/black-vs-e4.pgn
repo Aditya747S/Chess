@@ -1,0 +1,51 @@
+[Event "Black vs 1.e4 Repertoire"]
+[Site "Bundled"]
+[Date "2026.01.01"]
+[Round "-"]
+[White "Opponent"]
+[Black "You"]
+[Result "*"]
+[ECO "C50"]
+[Opening "Italian Game"]
+[Orientation "black"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. c3 Nf6 5. d3 d6 6. O-O O-O {1...e5: mirror White's development, castle quickly, and fight for the d4 square with ...d6 and ...Be6.} *
+
+[Event "Black vs 1.e4 Repertoire"]
+[Site "Bundled"]
+[Date "2026.01.01"]
+[Round "-"]
+[White "Opponent"]
+[Black "You"]
+[Result "*"]
+[ECO "C60"]
+[Opening "Ruy Lopez"]
+[Orientation "black"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. O-O Be7 {Ruy Lopez: ask the bishop with ...a6, then develop with ...Nf6 and ...Be7. Keep the e5 pawn protected.} *
+
+[Event "Black vs 1.e4 Repertoire"]
+[Site "Bundled"]
+[Date "2026.01.01"]
+[Round "-"]
+[White "Opponent"]
+[Black "You"]
+[Result "*"]
+[ECO "C45"]
+[Opening "Scotch Game"]
+[Orientation "black"]
+
+1. e4 e5 2. Nf3 Nc6 3. d4 exd4 4. Nxd4 Nf6 {Scotch: trade in the centre and develop with tempo against the knight on d4.} *
+
+[Event "Black vs 1.e4 Repertoire"]
+[Site "Bundled"]
+[Date "2026.01.01"]
+[Round "-"]
+[White "Opponent"]
+[Black "You"]
+[Result "*"]
+[ECO "C47"]
+[Opening "Four Knights Game"]
+[Orientation "black"]
+
+1. e4 e5 2. Nf3 Nc6 3. Nc3 Nf6 4. Bb5 Bb4 {Four Knights: meet the pin with a counter-pin, keep it simple and castle next.} *

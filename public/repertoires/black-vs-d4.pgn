@@ -1,0 +1,51 @@
+[Event "Black vs 1.d4 Repertoire"]
+[Site "Bundled"]
+[Date "2026.01.01"]
+[Round "-"]
+[White "Opponent"]
+[Black "You"]
+[Result "*"]
+[ECO "D53"]
+[Opening "Queen's Gambit Declined"]
+[Orientation "black"]
+
+1. d4 d5 2. c4 e6 3. Nc3 Nf6 4. Bg5 Be7 5. e3 O-O 6. Nf3 {QGD: keep a pawn on d5, develop the kingside, and castle before breaking the centre.} *
+
+[Event "Black vs 1.d4 Repertoire"]
+[Site "Bundled"]
+[Date "2026.01.01"]
+[Round "-"]
+[White "Opponent"]
+[Black "You"]
+[Result "*"]
+[ECO "D35"]
+[Opening "Queen's Gambit Declined: Exchange Variation"]
+[Orientation "black"]
+
+1. d4 d5 2. c4 e6 3. cxd5 exd5 4. Nc3 Nf6 {Exchange QGD: develop naturally; the symmetric structure gives the c8-bishop a clear route.} *
+
+[Event "Black vs 1.d4 Repertoire"]
+[Site "Bundled"]
+[Date "2026.01.01"]
+[Round "-"]
+[White "Opponent"]
+[Black "You"]
+[Result "*"]
+[ECO "E40"]
+[Opening "Nimzo-Indian Defence"]
+[Orientation "black"]
+
+1. d4 Nf6 2. c4 e6 3. Nc3 Bb4 4. e3 O-O 5. Bd3 d5 {Nimzo-Indian: pin the knight, castle quickly, then take the centre with ...d5. Give the bishop back for the knight when it helps.} *
+
+[Event "Black vs 1.d4 Repertoire"]
+[Site "Bundled"]
+[Date "2026.01.01"]
+[Round "-"]
+[White "Opponent"]
+[Black "You"]
+[Result "*"]
+[ECO "D30"]
+[Opening "Queen's Gambit Declined"]
+[Orientation "black"]
+
+1. d4 d5 2. Nf3 Nf6 3. e3 e6 4. Bd3 c5 {If White avoids c4, stay flexible: ...Nf6, ...e6 and ...c5 hit the centre.} *

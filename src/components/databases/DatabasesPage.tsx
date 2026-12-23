@@ -9,6 +9,7 @@ import {
   Divider,
   Group,
   Loader,
+  Modal,
   Paper,
   Rating,
   ScrollArea,
@@ -23,6 +24,7 @@ import {
   Tooltip,
 } from "@mantine/core";
 import { useDebouncedValue, useToggle } from "@mantine/hooks";
+import { notifications } from "@mantine/notifications";
 import { IconArrowRight, IconDatabase, IconPlus } from "@tabler/icons-react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { basename } from "@tauri-apps/api/path";
@@ -101,6 +103,9 @@ export default function DatabasesPage() {
 
   const [deleteModal, toggleDeleteModal] = useToggle();
   const [exportLoading, setExportLoading] = useState(false);
+  const [lucasLoading, setLucasLoading] = useState(false);
+  const [lucasSettings, setLucasSettings] = useState<string[]>([]);
+  const [settingsOpened, setSettingsOpened] = useState(false);
 
   function changeReferenceDatabase(database: DatabaseInfo) {
     if (database.type !== "success") return;
@@ -126,6 +131,23 @@ export default function DatabasesPage() {
           toggleDeleteModal();
         }}
       />
+
+      <Modal
+        opened={settingsOpened}
+        onClose={() => setSettingsOpened(false)}
+        title={t("Databases.Lucas.Settings", { defaultValue: "Round-robin settings" })}
+        size="lg"
+      >
+        <ScrollArea h={400}>
+          <Stack gap={4}>
+            {lucasSettings.map((setting) => (
+              <Text key={setting} size="sm" style={{ fontFamily: "monospace" }}>
+                {setting}
+              </Text>
+            ))}
+          </Stack>
+        </ScrollArea>
+      </Modal>
 
       <AddDatabase
         databases={databases ?? []}
@@ -486,6 +508,98 @@ export default function DatabasesPage() {
                           }}
                         >
                           {t("Databases.Settings.AddGames")}
+                        </Button>
+                        <Button
+                          variant="default"
+                          loading={lucasLoading}
+                          disabled={conversionState.inProgress}
+                          onClick={async () => {
+                            const selected = await openDialog({
+                              multiple: true,
+                              filters: [
+                                {
+                                  name: t("Databases.Lucas.Filter", {
+                                    defaultValue: "Lucas database",
+                                  }),
+                                  extensions: ["lcdb", "gm", "xgm", "sqlite", "sqlite3", "db"],
+                                },
+                              ],
+                            });
+                            if (!selected) return;
+                            const files = Array.isArray(selected) ? selected : [selected];
+                            if (files.length === 0) return;
+
+                            const firstFileName = await basename(files[0]);
+                            const sourceFileName =
+                              files.length > 1
+                                ? `${firstFileName} (+${files.length - 1})`
+                                : firstFileName;
+                            setConversionState((prev) => ({
+                              ...prev,
+                              inProgress: true,
+                              totalGames: 0,
+                              elapsedSeconds: 0,
+                              targetDatabasePath: selectedDatabase.file,
+                              targetDatabaseTitle: selectedDatabase.title,
+                              sourceFileName,
+                            }));
+                            setLucasLoading(true);
+                            try {
+                              const result = unwrap(
+                                await commands.importLucasDatabases(files, selectedDatabase.file),
+                              );
+                              const details = result.sources
+                                .map(
+                                  (source) =>
+                                    `${source.file}: ${source.imported}${
+                                      source.message ? ` (${source.message})` : ""
+                                    }`,
+                                )
+                                .join("\n");
+                              const settings = result.sources.flatMap((source) =>
+                                source.settings.map((setting) => `${source.file}: ${setting}`),
+                              );
+                              if (settings.length > 0) {
+                                setLucasSettings(settings);
+                                setSettingsOpened(true);
+                              }
+                              notifications.show({
+                                title: t("Databases.Lucas.Import", {
+                                  defaultValue: "Import Lucas databases",
+                                }),
+                                message: `${t("Databases.Lucas.Imported", {
+                                  defaultValue: "{{imported}} games imported, {{skipped}} skipped",
+                                  imported: result.imported,
+                                  skipped: result.skipped,
+                                })}${details ? `\n${details}` : ""}`,
+                                color: result.imported > 0 ? "green" : "yellow",
+                              });
+                              mutate();
+                            } catch (error) {
+                              notifications.show({
+                                title: t("Databases.Lucas.Import", {
+                                  defaultValue: "Import Lucas databases",
+                                }),
+                                message: String(error),
+                                color: "red",
+                              });
+                            } finally {
+                              setLucasLoading(false);
+                              setConversionState((prev) => ({
+                                ...prev,
+                                inProgress: false,
+                                totalGames: 0,
+                                elapsedSeconds: 0,
+                                targetDatabasePath: null,
+                                targetDatabaseTitle: null,
+                                sourceFileName: null,
+                              }));
+                            }
+                          }}
+                        >
+                          {t("Databases.Lucas.Import", {
+                            defaultValue: "Import Lucas databases",
+                          })}
                         </Button>
                         <Button
                           rightSection={<IconArrowRight size="1rem" />}

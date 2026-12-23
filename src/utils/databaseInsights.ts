@@ -197,6 +197,10 @@ export interface PlayerInsights {
   archetypes: InsightArchetype[];
   /** Games per month. */
   activity: ActivityMonth[];
+  /** Per-move engine metadata persisted with analyzed games. */
+  engineAnalysis?: EngineAnalysisStats;
+  /** Readable profile derived from the engine metadata. */
+  engineProfile?: EngineProfile;
   /** Optional advanced summaries: filled by the Rust fast path only. */
   opponentAnalysis?: OpponentAnalysis;
   ratingAnalytics?: RatingAnalytics;
@@ -207,6 +211,52 @@ export interface PlayerInsights {
   phaseOutcomes?: PhaseOutcomeStat[];
   strengths: string[];
   weaknesses: string[];
+}
+
+export interface EngineProfileStat {
+  key: string;
+  label: string;
+  level: string;
+  score: number;
+  hint: string;
+  tone: string;
+}
+
+export interface EngineProfileStyle {
+  key: string;
+  label: string;
+  hint: string;
+}
+
+export interface EngineProfileError {
+  key: string;
+  label: string;
+  count: number;
+}
+
+export interface EngineProfile {
+  stats: EngineProfileStat[];
+  style: EngineProfileStyle | null;
+  errorProfile: EngineProfileError | null;
+  headline: string | null;
+}
+
+export interface EngineAnalysisStats {
+  analyzedMoves: number;
+  avgDepth: number | null;
+  maxDepth: number | null;
+  avgNodes: number | null;
+  avgNps: number | null;
+  totalNodes: number | null;
+  avgMultiPv: number | null;
+  bestMoveMatchPct: number | null;
+  wdl: { win: number; draw: number; loss: number } | null;
+  wdlEngine: { win: number; draw: number; loss: number } | null;
+  avgMoveElo: number | null;
+  avgEloFactor: number | null;
+  classes: Record<string, number>;
+  indices: Record<string, number | null>;
+  engines: { name: string; moves: number }[];
 }
 
 export interface OpponentAnalysis {
@@ -2673,7 +2723,7 @@ export function computePlayerInsights(
     },
     {
       group: (s) =>
-        gameSamples.length < 6 ? null : s.index < midpoint ? "Earlier games" : "Recent games",
+        gameSamples.length < 6 ? null : s.index < midpoint ? "Recent games" : "Earlier games",
     },
   ];
 
@@ -3178,7 +3228,7 @@ export function buildInsightChart(
           break;
         case "form":
           add(
-            samples.length < 6 ? null : sample.index < half ? "Earlier games" : "Recent games",
+            samples.length < 6 ? null : sample.index < half ? "Recent games" : "Earlier games",
             value,
           );
           break;

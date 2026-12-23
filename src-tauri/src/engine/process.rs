@@ -1,8 +1,17 @@
-use std::{collections::VecDeque, fmt::Display, path::PathBuf, process::Stdio, time::Duration};
+use std::{
+    collections::{HashSet, VecDeque},
+    fmt::Display,
+    path::PathBuf,
+    process::Stdio,
+    sync::Mutex as StdMutex,
+    time::Duration,
+};
 
 use log::error;
+use once_cell::sync::Lazy;
 use serde::Serialize;
 use specta::Type;
+use sysinfo::{Pid, ProcessExt, System, SystemExt};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines},
     process::{Child, ChildStdin, ChildStdout, Command},
@@ -27,11 +36,51 @@ pub type EngineReader = Lines<BufReader<ChildStdout>>;
 // Engine output is unbounded during long analyses, so logs keep only the tail.
 const MAX_LOG_LINES: usize = 5_000;
 
+/// Pids of every live engine, so app exit can kill them even while another task
+/// holds their `EngineProcess` lock and `try_lock` would skip them.
+// shortcut: keyed by pid; reuse can only happen after a child is reaped, and the
+// OS would have to recycle the id before this app exits to hit another process.
+static ENGINE_PIDS: Lazy<StdMutex<HashSet<u32>>> = Lazy::new(Default::default);
+
+fn register_engine(pid: u32) {
+    ENGINE_PIDS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(pid);
+}
+
+fn unregister_engine(pid: u32) {
+    ENGINE_PIDS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .remove(&pid);
+}
+
+/// Kills every engine this app spawned, including ones busy in a search.
+pub fn kill_all_engines() {
+    let pids: Vec<u32> = ENGINE_PIDS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .drain()
+        .collect();
+    if pids.is_empty() {
+        return;
+    }
+    let mut system = System::new();
+    system.refresh_processes();
+    for pid in pids {
+        if let Some(process) = system.process(Pid::from_u32(pid)) {
+            process.kill();
+        }
+    }
+}
+
 pub struct BaseEngine {
     pub stdin: ChildStdin,
     pub reader: Option<EngineReader>,
     #[allow(dead_code)]
     child: Child,
+    pid: Option<u32>,
     logs: VecDeque<EngineLog>,
 }
 
@@ -60,9 +109,13 @@ impl BaseEngine {
             .spawn()
             .map_err(|err| Error::EngineNotFound(format!("{}: {err}", path.display())))?;
 
+        let pid = child.id();
         let stdin = child.stdin.take().ok_or(Error::NoStdin)?;
         let stdout = child.stdout.take().ok_or(Error::NoStdout)?;
         let reader = BufReader::new(stdout).lines();
+        if let Some(pid) = pid {
+            register_engine(pid);
+        }
 
         if let Some(stderr) = child.stderr.take() {
             tokio::spawn(async move {
@@ -77,6 +130,7 @@ impl BaseEngine {
             stdin,
             reader: Some(reader),
             child,
+            pid,
             logs: VecDeque::new(),
         })
     }
@@ -178,14 +232,28 @@ impl BaseEngine {
     pub async fn quit(&mut self) -> Result<(), Error> {
         self.send("quit").await
     }
-
-    pub fn kill_sync(&mut self) {
-        let _ = self.child.start_kill();
-    }
 }
 
 impl Drop for BaseEngine {
     fn drop(&mut self) {
+        if let Some(pid) = self.pid {
+            unregister_engine(pid);
+        }
         let _ = self.child.start_kill();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registry_drops_a_pid_once_its_engine_is_gone() {
+        register_engine(4242);
+        unregister_engine(4242);
+        assert!(!ENGINE_PIDS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .contains(&4242));
     }
 }

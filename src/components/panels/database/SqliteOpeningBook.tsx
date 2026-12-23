@@ -1,12 +1,32 @@
-import { Badge, Group, ScrollArea, Stack, Text, TextInput, UnstyledButton } from "@mantine/core";
-import { IconBook, IconSearch } from "@tabler/icons-react";
+import {
+  ActionIcon,
+  Badge,
+  Group,
+  Loader,
+  ScrollArea,
+  Select,
+  Stack,
+  Text,
+  TextInput,
+  UnstyledButton,
+} from "@mantine/core";
+import { IconBinary, IconBook, IconSearch } from "@tabler/icons-react";
 import { Chess } from "chessops";
 import { parseSan } from "chessops/san";
-import { useContext, useMemo, useState } from "react";
+import { useContext, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
 import { TreeStateContext } from "@/components/common/TreeStateContext";
+import { PolyglotFactoryModal } from "@/components/workbench/PolyglotFactoryModal";
 import openingTrainingData from "@/data/openingTraining.json";
+import { positionFromFen } from "@/utils/chessops";
+import {
+  BUNDLED_BOOKS,
+  bookMovesForPosition,
+  DEFAULT_BUNDLED_BOOK_ID,
+  loadBundledBook,
+} from "@/utils/polyglotBook";
+import type { PolyglotEntry } from "@/utils/polyglot";
 
 type BookEntry = {
   id: number;
@@ -19,12 +39,16 @@ type BookEntry = {
 };
 
 const ALL_ENTRIES = openingTrainingData as BookEntry[];
+const BOOK_OPTIONS = BUNDLED_BOOKS.map((book) => ({ value: book.id, label: book.label }));
 
 function tokenizePgn(pgn: string): string[] {
   return pgn.split(/\s+/).filter((t) => t && !/^\d+\.+$/.test(t));
 }
 
-function getPlayedSans(root: { san: string | null; children: Array<{ san: string | null; children: any[] }> }, position: number[]): string[] {
+function getPlayedSans(
+  root: { san: string | null; children: Array<{ san: string | null; children: any[] }> },
+  position: number[],
+): string[] {
   const out: string[] = [];
   let node: any = root;
   for (const idx of position) {
@@ -53,14 +77,45 @@ function SqliteOpeningBookInner({
   setQuery: (q: string) => void;
 }) {
   const { t } = useTranslation();
+  const [factoryOpen, setFactoryOpen] = useState(false);
   const root = useStore(store, (s: any) => s.root);
   const position = useStore(store, (s: any) => s.position);
   const makeMove = useStore(store, (s: any) => s.makeMove);
+  const fen = useStore(store, (s: any) => s.currentNode().fen);
+
+  const [bookId, setBookId] = useState(DEFAULT_BUNDLED_BOOK_ID);
+  const [bookEntries, setBookEntries] = useState<PolyglotEntry[] | null>(null);
+  const [bookError, setBookError] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    setBookEntries(null);
+    setBookError(false);
+    loadBundledBook(bookId)
+      .then((entries) => {
+        if (!cancelled) setBookEntries(entries);
+      })
+      .catch(() => {
+        if (!cancelled) setBookError(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [bookId]);
+
+  const pos = useMemo(() => positionFromFen(fen)[0], [fen]);
+  const bookMoves = useMemo(
+    () => (pos && bookEntries ? bookMovesForPosition(pos, bookEntries) : []),
+    [pos, bookEntries],
+  );
 
   const playedSans = useMemo(() => getPlayedSans(root, position), [root, position]);
 
   const { nextMoves, matchingLines } = useMemo(() => {
-    const moveCounts = new Map<string, { san: string; count: number; eco: string; sampleName: string }>();
+    const moveCounts = new Map<
+      string,
+      { san: string; count: number; eco: string; sampleName: string }
+    >();
     const q = query.trim().toLowerCase();
     const lines: BookEntry[] = [];
 
@@ -92,11 +147,11 @@ function SqliteOpeningBookInner({
       }
 
       if (
-        (q
+        q
           ? entry.displayName.toLowerCase().includes(q) ||
             entry.eco.toLowerCase().includes(q) ||
             entry.pgn.toLowerCase().includes(q)
-          : prefixMatch)
+          : prefixMatch
       ) {
         lines.push(entry);
       }
@@ -120,7 +175,10 @@ function SqliteOpeningBookInner({
       const mv = parseSan(pos, tok);
       if (!mv) break;
       pos.play(mv);
-      if (idx >= playedSans.length && tokens.slice(0, playedSans.length).join(" ") === playedSans.join(" ")) {
+      if (
+        idx >= playedSans.length &&
+        tokens.slice(0, playedSans.length).join(" ") === playedSans.join(" ")
+      ) {
         makeMove({ payload: tok, changePosition: true });
         break;
       }
@@ -140,6 +198,15 @@ function SqliteOpeningBookInner({
         <Badge size="xs" variant="light">
           150 lines • 3,641 ECO
         </Badge>
+        <ActionIcon
+          size="sm"
+          variant="light"
+          title={t("PolyglotFactory.Open")}
+          aria-label={t("PolyglotFactory.Open")}
+          onClick={() => setFactoryOpen(true)}
+        >
+          <IconBinary size={14} />
+        </ActionIcon>
       </Group>
 
       <TextInput
@@ -149,6 +216,66 @@ function SqliteOpeningBookInner({
         value={query}
         onChange={(e) => setQuery(e.currentTarget.value)}
       />
+
+      <Group gap={6} wrap="nowrap">
+        <Text size="11px" fw={600} c="dimmed" style={{ flex: "none" }}>
+          {t("Openings.PolyglotBook", { defaultValue: "Polyglot book" })}
+        </Text>
+        <Select
+          size="xs"
+          style={{ flex: 1 }}
+          data={BOOK_OPTIONS}
+          value={bookId}
+          onChange={(value) => value && setBookId(value)}
+          allowDeselect={false}
+          searchable
+        />
+      </Group>
+
+      <Stack gap={4}>
+        {bookError ? (
+          <Text size="xs" c="red">
+            {t("Openings.BookLoadError", { defaultValue: "Could not load this book." })}
+          </Text>
+        ) : !bookEntries ? (
+          <Group gap={6}>
+            <Loader size="xs" />
+            <Text size="xs" c="dimmed">
+              {t("Openings.BookLoading", { defaultValue: "Loading book…" })}
+            </Text>
+          </Group>
+        ) : bookMoves.length === 0 ? (
+          <Text size="xs" c="dimmed">
+            {t("Openings.NoBookMove", { defaultValue: "No book move for this position." })}
+          </Text>
+        ) : (
+          <Group gap={6} wrap="wrap">
+            {bookMoves.map((m) => (
+              <UnstyledButton
+                key={`${m.move.from}-${m.move.to}-${m.move.promotion ?? ""}`}
+                onClick={() => makeMove({ payload: m.san, changePosition: true })}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 6,
+                  padding: "4px 8px",
+                  borderRadius: 5,
+                  border: "1px solid var(--ui-border)",
+                  background: "var(--ui-surface)",
+                  fontSize: 12,
+                }}
+              >
+                <Text span fw={700} ff="monospace" size="xs">
+                  {m.san}
+                </Text>
+                <Badge size="xs" variant="light">
+                  {m.percent.toFixed(1)}%
+                </Badge>
+              </UnstyledButton>
+            ))}
+          </Group>
+        )}
+      </Stack>
 
       {nextMoves.length > 0 && !query.trim() && (
         <Stack gap={4}>
@@ -218,6 +345,7 @@ function SqliteOpeningBookInner({
           )}
         </Stack>
       </ScrollArea>
+      <PolyglotFactoryModal opened={factoryOpen} onClose={() => setFactoryOpen(false)} />
     </Stack>
   );
 }

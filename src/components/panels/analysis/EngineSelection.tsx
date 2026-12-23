@@ -28,7 +28,7 @@ import {
   pinnedEngineIdsAtom,
   tabEngineSettingsFamily,
 } from "@/state/atoms";
-import { type Engine, engineSupportsVariant, stopEngine } from "@/utils/engines";
+import { type Engine, engineSupportsVariant, killEngine, stopEngine } from "@/utils/engines";
 import { rulesFromVariant, variantInfo } from "@/utils/variants";
 
 function EngineBox({
@@ -46,7 +46,6 @@ function EngineBox({
   pinned: boolean;
   togglePinned: () => void;
 }) {
-  const activeTab = useAtomValue(activeTabAtom);
   const { t } = useTranslation();
 
   return (
@@ -56,18 +55,15 @@ function EngineBox({
       w="100%"
       h="3rem"
       title={
-        gameColor
-          ? `Engine is playing ${gameColor} in this game. Click to stop it.`
-          : undefined
+        gameColor ? `Engine is playing ${gameColor} in this game. Click to stop it.` : undefined
       }
       onClick={() => {
         if (gameColor) {
           onStopGame();
           return;
         }
-        if (engine.loaded && engine.type === "local") {
-          stopEngine(engine, activeTab!);
-        }
+        // The parent disables the engine before releasing its process, so
+        // EvalListener cannot restart the search in between.
         toggleEnabled();
       }}
       style={{ cursor: "pointer" }}
@@ -145,21 +141,23 @@ function EngineSelection() {
   }, [players, gameState]);
 
   function stopGameEngine(engine: Engine, color: "white" | "black") {
-    if (engine.type === "local") {
-      void stopEngine(engine, activeTab!);
-    }
-    setEngines(async (prev) =>
-      (await prev).map((e) => (e.id === engine.id ? { ...e, loaded: false } : e)),
-    );
+    // Disable first: EvalListener must not restart the search while the
+    // playing engine is being stopped.
     jotaiStore.set(
       tabEngineSettingsFamily({
         tab: activeTab!,
         engineId: engine.id,
-        defaultSettings: engine.type === "local" ? engine.settings ?? [] : undefined,
+        defaultSettings: engine.type === "local" ? (engine.settings ?? []) : undefined,
         defaultGo: engine.go ?? undefined,
       }),
       (prev) => ({ ...prev, enabled: false }),
     );
+    setEngines(async (prev) =>
+      (await prev).map((e) => (e.id === engine.id ? { ...e, loaded: false } : e)),
+    );
+    if (engine.type === "local") {
+      void stopEngine(engine, activeTab!).catch(() => {});
+    }
     if (gameId) {
       void commands.resignGame(gameId, color);
     }
@@ -221,11 +219,25 @@ function EngineSelection() {
                     setRejectedEngine(engine);
                     return;
                   }
+                  const wasLoaded = Boolean(engine.loaded);
+                  if (wasLoaded) {
+                    jotaiStore.set(
+                      tabEngineSettingsFamily({
+                        tab: activeTab!,
+                        engineId: engine.id,
+                        defaultSettings:
+                          engine.type === "local" ? (engine.settings ?? []) : undefined,
+                        defaultGo: engine.go ?? undefined,
+                      }),
+                      (prev) => ({ ...prev, enabled: false }),
+                    );
+                  }
                   setEngines(async (prev) =>
-                    (await prev).map((e) =>
-                      e.id === engine.id ? { ...e, loaded: !e.loaded } : e,
-                    ),
+                    (await prev).map((e) => (e.id === engine.id ? { ...e, loaded: !e.loaded } : e)),
                   );
+                  if (wasLoaded && engine.type === "local") {
+                    void killEngine(engine, activeTab!).catch(() => {});
+                  }
                 }}
               />
             );

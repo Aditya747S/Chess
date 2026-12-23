@@ -23,6 +23,7 @@ zip = "9.5.0"
 tokio = { version = "1.33", features = ["full"] }
 futures-util = "0.3.24"
 flate2 = "1"
+gaviota-sys = "0.1.28"
 reqwest = { version = "0.13.5", features = ["stream", "blocking", "json"] }
 shakmaty = { version = "0.30.0", features = ["variant"] }
 pgn-reader = "0.29.0"

@@ -1,15 +1,16 @@
 import { Button, Checkbox, Group, Modal, NumberInput, Select, Stack } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { useForm } from "@mantine/form";
-import { useAtom, useAtomValue } from "jotai";
+import { getDefaultStore, useAtom, useAtomValue } from "jotai";
 import { atomWithStorage } from "jotai/utils";
-import { memo, useContext, useEffect, useMemo } from "react";
+import { memo, useContext, useEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
 import { commands, type GoMode } from "@/bindings";
 import { TreeStateContext } from "@/components/common/TreeStateContext";
-import { enginesAtom, referenceDbAtom } from "@/state/atoms";
+import { enginesAtom, referenceDbAtom, tabsAtom } from "@/state/atoms";
 import { engineCanPlayVariant } from "@/utils/engineCapabilities";
+import type { AnnotatedLine } from "@/utils/annotatedPgn";
 import type { LocalEngine } from "@/utils/engines";
 import { rulesFromVariant, variantInfo } from "@/utils/variants";
 
@@ -28,6 +29,7 @@ function ReportModal({
   reportingMode,
   closeReportingMode,
   setInProgress,
+  onAnalyzed,
 }: {
   tab: string;
   initialFen: string;
@@ -35,6 +37,7 @@ function ReportModal({
   reportingMode: boolean;
   closeReportingMode: () => void;
   setInProgress: (value: boolean) => void;
+  onAnalyzed?: (lines: AnnotatedLine[][]) => void;
 }) {
   const { t } = useTranslation();
 
@@ -49,6 +52,24 @@ function ReportModal({
   const variant = useStore(store, (s) => s.headers.variant);
 
   const [reportSettings, setReportSettings] = useAtom(reportSettingsAtom);
+  const reportIdRef = useRef<string | null>(null);
+
+  // Switching tabs also unmounts this panel, so only cancel when the tab was
+  // actually released: otherwise a long report would die on every tab switch.
+  useEffect(
+    () => () => {
+      const id = reportIdRef.current;
+      if (!id) return;
+      if (
+        getDefaultStore()
+          .get(tabsAtom)
+          .some((item) => item.value === tab)
+      )
+        return;
+      void commands.cancelAnalysis(id).catch(() => {});
+    },
+    [tab],
+  );
 
   const form = useForm({
     initialValues: reportSettings,
@@ -98,9 +119,11 @@ function ReportModal({
       ...(rules === "chess" ? [] : [{ name: "UCI_Variant", value: rules }]),
     ];
 
+    const reportId = `report_${tab}`;
+    reportIdRef.current = reportId;
     commands
       .analyzeGame(
-        `report_${tab}`,
+        reportId,
         engine?.path ?? "",
         form.values.goMode,
         {
@@ -117,9 +140,21 @@ function ReportModal({
           addAnalysis(analysis.data, {
             showVariations: form.values.variations,
           });
+          onAnalyzed?.(
+            analysis.data.map((item) =>
+              item.best.map((line) => ({
+                score: line.score.value,
+                uciMoves: line.uciMoves,
+                sanMoves: line.sanMoves,
+              })),
+            ),
+          );
         }
       })
-      .finally(() => setInProgress(false));
+      .finally(() => {
+        reportIdRef.current = null;
+        setInProgress(false);
+      });
   }
 
   return (

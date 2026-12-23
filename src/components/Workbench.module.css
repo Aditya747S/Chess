@@ -481,12 +481,15 @@
   text-wrap: balance;
 }
 
+/* Three rows per column; extra items flow into a new column instead of clipping. */
 .ribbonSmallList {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(3, 26px);
+  grid-auto-columns: max-content;
+  align-content: start;
   justify-content: flex-start;
-  gap: 2px;
-  height: 82px;
+  gap: 2px 6px;
 }
 
 .ribbonSmall {

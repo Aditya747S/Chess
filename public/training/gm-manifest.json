@@ -1,0 +1,301 @@
+{
+  "version": 1,
+  "gms": [
+    {
+      "gm": "Alekhine",
+      "name": "Alekhine, Alexander",
+      "fileSize": 298330,
+      "games": 1463,
+      "sex": "m",
+      "birthYear": 1892
+    },
+    {
+      "gm": "Anand",
+      "name": "Anand, Viswanathan",
+      "fileSize": 795155,
+      "games": 3682,
+      "sex": "m",
+      "birthYear": 1969
+    },
+    {
+      "gm": "Botvinnik",
+      "name": "Botvinnik, Mikhail",
+      "fileSize": 178628,
+      "games": 816,
+      "sex": "m",
+      "birthYear": 1911
+    },
+    {
+      "gm": "Capablanca",
+      "name": "Capablanca, José Raúl",
+      "fileSize": 117498,
+      "games": 576,
+      "sex": "m",
+      "birthYear": 1888
+    },
+    {
+      "gm": "Carlsen",
+      "name": "Carlsen, Magnus",
+      "fileSize": 1659533,
+      "games": 6766,
+      "sex": "m",
+      "birthYear": 1990
+    },
+    {
+      "gm": "Chiburdanidze",
+      "name": "Chiburdanidze, Maia",
+      "fileSize": 232171,
+      "games": 1166,
+      "sex": "m",
+      "birthYear": 1961
+    },
+    {
+      "gm": "Ding",
+      "name": "Ding, Liren",
+      "fileSize": 454444,
+      "games": 1914,
+      "sex": "m",
+      "birthYear": 1992
+    },
+    {
+      "gm": "Euwe",
+      "name": "Euwe, Max",
+      "fileSize": 209467,
+      "games": 1045,
+      "sex": "m",
+      "birthYear": 1901
+    },
+    {
+      "gm": "Fischer",
+      "name": "Fischer, Robert James",
+      "fileSize": 160721,
+      "games": 747,
+      "sex": "m",
+      "birthYear": 1943
+    },
+    {
+      "gm": "Gaprindashvili",
+      "name": "Gaprindashvili, Nona",
+      "fileSize": 225229,
+      "games": 1009,
+      "sex": "m",
+      "birthYear": 1941
+    },
+    {
+      "gm": "Gukesh",
+      "name": "Gukesh",
+      "fileSize": 415830,
+      "games": 1720,
+      "sex": "m",
+      "birthYear": 2006
+    },
+    {
+      "gm": "Hou",
+      "name": "Hou, Yifan",
+      "fileSize": 509471,
+      "games": 2110,
+      "sex": "m",
+      "birthYear": 1994
+    },
+    {
+      "gm": "Ju",
+      "name": "Ju, Wenjun",
+      "fileSize": 464096,
+      "games": 1878,
+      "sex": "m",
+      "birthYear": 1991
+    },
+    {
+      "gm": "Karpov",
+      "name": "Karpov, Anatoly",
+      "fileSize": 678754,
+      "games": 3106,
+      "sex": "m",
+      "birthYear": 1951
+    },
+    {
+      "gm": "Kasimdzhanov",
+      "name": "Kasimdzhanov, Rustam",
+      "fileSize": 347644,
+      "games": 1558,
+      "sex": "m",
+      "birthYear": 1979
+    },
+    {
+      "gm": "Kasparov",
+      "name": "Kasparov, Garry",
+      "fileSize": 415407,
+      "games": 2016,
+      "sex": "m",
+      "birthYear": 1963
+    },
+    {
+      "gm": "Khalifman",
+      "name": "Khalifman, Alexander",
+      "fileSize": 389348,
+      "games": 2103,
+      "sex": "m",
+      "birthYear": 1966
+    },
+    {
+      "gm": "Kosteniuk",
+      "name": "Kosteniuk, Alexandra",
+      "fileSize": 1172692,
+      "games": 4631,
+      "sex": "w",
+      "birthYear": 1984
+    },
+    {
+      "gm": "Kramnik",
+      "name": "Kramnik, Vladimir",
+      "fileSize": 802662,
+      "games": 3564,
+      "sex": "m",
+      "birthYear": 1975
+    },
+    {
+      "gm": "Lasker",
+      "name": "Lasker, Emanuel",
+      "fileSize": 152809,
+      "games": 734,
+      "sex": "m",
+      "birthYear": 1868
+    },
+    {
+      "gm": "Muzychukmariya",
+      "name": "Muzychuk, Mariya",
+      "fileSize": 345288,
+      "games": 1420,
+      "sex": "w",
+      "birthYear": 1992
+    },
+    {
+      "gm": "Petrosian",
+      "name": "Petrosian, Tigran Vartanovich",
+      "fileSize": 346522,
+      "games": 1830,
+      "sex": "m",
+      "birthYear": 1929
+    },
+    {
+      "gm": "Polgarj",
+      "name": "Polgar, Judit",
+      "fileSize": 259607,
+      "games": 1149,
+      "sex": "w",
+      "birthYear": 1976
+    },
+    {
+      "gm": "Polgars",
+      "name": "Polgar, Sofia",
+      "fileSize": 100498,
+      "games": 485,
+      "sex": "w",
+      "birthYear": 1969
+    },
+    {
+      "gm": "Polgarz",
+      "name": "Polgar, Zsuzsa",
+      "fileSize": 140099,
+      "games": 705,
+      "sex": "w",
+      "birthYear": 1969
+    },
+    {
+      "gm": "Ponomariov",
+      "name": "Ponomariov, Ruslan",
+      "fileSize": 519161,
+      "games": 2255,
+      "sex": "m",
+      "birthYear": 1983
+    },
+    {
+      "gm": "Sindarov",
+      "name": "Sindarov, Javokhir",
+      "fileSize": 428405,
+      "games": 1768,
+      "sex": "m",
+      "birthYear": 2005
+    },
+    {
+      "gm": "Smyslov",
+      "name": "Smyslov, Vasily",
+      "fileSize": 476378,
+      "games": 2376,
+      "sex": "m",
+      "birthYear": 1922
+    },
+    {
+      "gm": "Spassky",
+      "name": "Spassky, Boris",
+      "fileSize": 389181,
+      "games": 2103,
+      "sex": "m",
+      "birthYear": 1937
+    },
+    {
+      "gm": "Stefanova",
+      "name": "Stefanova, Antoaneta",
+      "fileSize": 666453,
+      "games": 2822,
+      "sex": "w",
+      "birthYear": 1979
+    },
+    {
+      "gm": "Steinitz",
+      "name": "Steinitz, William",
+      "fileSize": 100228,
+      "games": 484,
+      "sex": "m",
+      "birthYear": 1836
+    },
+    {
+      "gm": "Tal",
+      "name": "Tal, Mikhail",
+      "fileSize": 415983,
+      "games": 2212,
+      "sex": "m",
+      "birthYear": 1936
+    },
+    {
+      "gm": "Tan",
+      "name": "Tan, Zhongyi",
+      "fileSize": 449357,
+      "games": 1843,
+      "sex": "w",
+      "birthYear": 1991
+    },
+    {
+      "gm": "Topalov",
+      "name": "Topalov, Veselin",
+      "fileSize": 474479,
+      "games": 2065,
+      "sex": "m",
+      "birthYear": 1975
+    },
+    {
+      "gm": "Ushenina",
+      "name": "Ushenina, Anna",
+      "fileSize": 417657,
+      "games": 1719,
+      "sex": "w",
+      "birthYear": 1985
+    },
+    {
+      "gm": "Xie",
+      "name": "Xie Jun",
+      "fileSize": 117992,
+      "games": 551,
+      "sex": "m",
+      "birthYear": 1970
+    },
+    {
+      "gm": "Zhu",
+      "name": "Zhu, Chen",
+      "fileSize": 232781,
+      "games": 949,
+      "sex": "w",
+      "birthYear": 1976
+    }
+  ]
+}

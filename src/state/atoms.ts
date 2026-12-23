@@ -24,6 +24,7 @@ import { z } from "zod";
 import { commands, type BestMoves, type GoMode } from "@/bindings";
 import { DEFAULT_TIME_CONTROL, type OpponentSettings } from "@/components/boards/OpponentForm";
 import { type Position, positionSchema } from "@/components/files/opening";
+import type { ThemePreset } from "@/components/settings/themePresets";
 import type { LocalOptions } from "@/components/panels/database/DatabasePanel";
 import { positionFromFen, swapMove } from "@/utils/chessops";
 import type { CustomPieceSet } from "@/utils/customPieceSets";
@@ -356,6 +357,19 @@ export const customAccentColorAtom = atomWithStorage<string | null>(
   undefined,
   INIT_STORAGE_OPTS,
 );
+/** Base color for the app chrome and surfaces (null keeps the light/dark defaults). */
+export const customSurfaceColorAtom = atomWithStorage<string | null>(
+  "custom-surface-color",
+  null,
+  undefined,
+  INIT_STORAGE_OPTS,
+);
+export const themePresetsAtom = atomWithStorage<ThemePreset[]>(
+  "theme-presets-v1",
+  [],
+  undefined,
+  INIT_STORAGE_OPTS,
+);
 export const is3dAtom = atomWithStorage<boolean>("is-3d", false, undefined, INIT_STORAGE_OPTS);
 export const primaryColorAtom = atomWithStorage<MantineColor>(
   "mantine-primary-color",
@@ -508,9 +522,7 @@ export const kibitzerSameAsEnginesAtom = atomWithStorage<boolean>(
 
 /** The matrix the kibitzer pickers use. */
 export const resolvedKibitzerMatrixAtom = atom((get) =>
-  get(kibitzerSameAsEnginesAtom)
-    ? get(defaultEngineMatrixAtom)
-    : get(defaultKibitzerMatrixAtom),
+  get(kibitzerSameAsEnginesAtom) ? get(defaultEngineMatrixAtom) : get(defaultKibitzerMatrixAtom),
 );
 
 export const gameOpeningBookPathAtom = atomWithStorage<string | null>(

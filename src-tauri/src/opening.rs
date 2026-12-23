@@ -1,6 +1,10 @@
+use std::collections::HashMap;
+
 use log::info;
 use serde::{Deserialize, Serialize};
-use shakmaty::{fen::Fen, san::San, Chess, EnPassantMode, Position, Setup};
+use shakmaty::{
+    fen::Fen, san::San, CastlingMode, Chess, EnPassantMode, FromSetup, Position, Setup,
+};
 
 use lazy_static::lazy_static;
 use specta::Type;
@@ -85,6 +89,13 @@ pub fn get_opening_from_setup(setup: Setup) -> Result<String, Error> {
         .find(|o| o.setup == setup)
         .map(|o| o.name.clone())
         .ok_or_else(|| Error::NoOpeningFound)
+}
+
+/// Opening name for a position key (FEN without the clock fields).
+/// Database games do not keep their PGN opening headers, so insights identify
+/// the opening from the moves instead.
+pub fn get_opening_from_position_key(key: &str) -> Option<String> {
+    OPENINGS_BY_KEY.get(key).cloned()
 }
 
 #[tauri::command]
@@ -174,6 +185,33 @@ lazy_static! {
     };
 }
 
+lazy_static! {
+    /// The same table indexed by position, for per-move lookups while replaying
+    /// a game. A linear scan per move would be far too slow on large databases.
+    static ref OPENINGS_BY_KEY: HashMap<String, String> = {
+        let mut map = HashMap::new();
+        for opening in OPENINGS.iter() {
+            let Ok(position) =
+                Chess::from_setup(opening.setup.clone(), CastlingMode::detect(&opening.setup))
+            else {
+                continue;
+            };
+            map.entry(position_key(&position))
+                .or_insert_with(|| opening.name.clone());
+        }
+        map
+    };
+}
+
+fn position_key(position: &Chess) -> String {
+    Fen::from_position(position, EnPassantMode::Legal)
+        .to_string()
+        .split_whitespace()
+        .take(4)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -184,5 +222,18 @@ mod tests {
             get_opening_from_fen("rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPPKPPP/RNBQ1BNR b kq - 1 2")
                 .unwrap();
         assert_eq!(opening, "Bongcloud Attack");
+    }
+
+    #[test]
+    fn test_get_opening_from_position_key() {
+        let mut position = Chess::default();
+        for san in ["e4", "e5", "Ke2"] {
+            let san: San = san.parse().unwrap();
+            position.play_unchecked(san.to_move(&position).unwrap());
+        }
+        assert_eq!(
+            get_opening_from_position_key(&position_key(&position)).as_deref(),
+            Some("Bongcloud Attack")
+        );
     }
 }

@@ -1,6 +1,24 @@
-import { Badge, Button, Divider, Group, Modal, Paper, SimpleGrid, Stack, Text } from "@mantine/core";
+import {
+  ActionIcon,
+  Badge,
+  Button,
+  Divider,
+  Group,
+  Modal,
+  Paper,
+  SimpleGrid,
+  Stack,
+  Text,
+} from "@mantine/core";
 import { notifications } from "@mantine/notifications";
-import { IconAlertTriangle, IconArrowBackUp, IconBulb, IconEye, IconX } from "@tabler/icons-react";
+import {
+  IconAlertTriangle,
+  IconArrowBackUp,
+  IconBulb,
+  IconEye,
+  IconSchool,
+  IconX,
+} from "@tabler/icons-react";
 import { isNormal } from "chessops";
 import { makeSan } from "chessops/san";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
@@ -9,12 +27,7 @@ import { useTranslation } from "react-i18next";
 import { useStore, type StoreApi } from "zustand";
 import useSWRImmutable from "swr/immutable";
 import type { BestMoves } from "@/bindings";
-import {
-  activeTabAtom,
-  coachAtom,
-  engineMovesFamily,
-  primaryKibitzerFamily,
-} from "@/state/atoms";
+import { activeTabAtom, coachAtom, engineMovesFamily, primaryKibitzerFamily } from "@/state/atoms";
 import type { TreeStoreState } from "@/state/store/tree";
 import {
   analysisBoardOpenAtom,
@@ -22,10 +35,12 @@ import {
   coachMessageAtom,
   coachShapeOverrideAtom,
   explainMovesOpenAtom,
+  fullscreenBoardModeAtom,
   lastActionAtom,
 } from "@/state/workbench";
 import { getOpening, getVariationLine } from "@/utils/chess";
 import { positionFromFen } from "@/utils/chessops";
+import { gameDerivedTrainingOpenAtom } from "@/state/gameDerivedTraining";
 import {
   buildCoachHint,
   buildPlansOverlay,
@@ -35,10 +50,12 @@ import {
   listAllLegalMoves,
   uciToShape,
 } from "@/utils/coach";
+import { notifyUnavailable } from "@/utils/notifyUnavailable";
 import { playSound } from "@/utils/sound";
 import { rulesFromVariant } from "@/utils/variants";
 import { TreeStateContext } from "../common/TreeStateContext";
 import { ExplainMovesModal } from "../panels/analysis/ExplainMovesModal";
+import { GameDerivedTrainingModal } from "../workbench/GameDerivedTrainingModal";
 import type { CoachAction } from "./coachActions";
 
 export function CoachController() {
@@ -55,7 +72,9 @@ function CoachControllerInner({ store }: { store: StoreApi<TreeStoreState> }) {
   const setLastAction = useSetAtom(lastActionAtom);
   const [coachAlert, setCoachAlert] = useAtom(coachAlertAtom);
   const explainOpen = useAtomValue(explainMovesOpenAtom);
-  const [, setAnalysisBoardOpen] = useAtom(analysisBoardOpenAtom);
+  const [analysisBoardOpen, setAnalysisBoardOpen] = useAtom(analysisBoardOpenAtom);
+  const fullscreenBoardMode = useAtomValue(fullscreenBoardModeAtom);
+  const [gameTrainingOpen, setGameTrainingOpen] = useAtom(gameDerivedTrainingOpenAtom);
 
   const root = useStore(store, (s) => s.root);
   const position = useStore(store, (s) => s.position);
@@ -79,9 +98,7 @@ function CoachControllerInner({ store }: { store: StoreApi<TreeStoreState> }) {
   );
   const parentMoves = useMemo(
     () =>
-      position.length > 0
-        ? getVariationLine(root, position.slice(0, -1), false, variant)
-        : [],
+      position.length > 0 ? getVariationLine(root, position.slice(0, -1), false, variant) : [],
     [root, position, variant],
   );
   const currentEngineKey = `${root.fen}:${variationMoves.join(",")}`;
@@ -290,12 +307,7 @@ function CoachControllerInner({ store }: { store: StoreApi<TreeStoreState> }) {
         severity,
         playedSan: currentNode.san,
         bestSan: bestSanFromParent,
-        cpLoss:
-          majorHanging.role === "queen"
-            ? 900
-            : majorHanging.role === "rook"
-              ? 500
-              : 300,
+        cpLoss: majorHanging.role === "queen" ? 900 : majorHanging.role === "rook" ? 500 : 300,
         message: t("Coach.LeavesPieceHanging", {
           move: currentNode.san,
           piece: majorHanging.role,
@@ -339,6 +351,10 @@ function CoachControllerInner({ store }: { store: StoreApi<TreeStoreState> }) {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.altKey && e.key.toLowerCase() === "a") {
         e.preventDefault();
+        if (fullscreenBoardMode && !analysisBoardOpen) {
+          notifyUnavailable(t("Workbench.AnalysisBoard"));
+          return;
+        }
         setAnalysisBoardOpen((v) => !v);
       }
     };
@@ -348,7 +364,16 @@ function CoachControllerInner({ store }: { store: StoreApi<TreeStoreState> }) {
       window.removeEventListener("ag-insert-null-move", onNullMove);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [fen, variant, insertNullMove, setLastAction, setAnalysisBoardOpen]);
+  }, [
+    fen,
+    variant,
+    insertNullMove,
+    setLastAction,
+    setAnalysisBoardOpen,
+    fullscreenBoardMode,
+    analysisBoardOpen,
+    t,
+  ]);
 
   return (
     <>
@@ -398,12 +423,7 @@ function CoachControllerInner({ store }: { store: StoreApi<TreeStoreState> }) {
       >
         {coachAlert && (
           <Stack gap="sm">
-            <Paper
-              withBorder
-              p="xs"
-              radius="sm"
-              style={{ background: "var(--ui-surface-subtle)" }}
-            >
+            <Paper withBorder p="xs" radius="sm" style={{ background: "var(--ui-surface-subtle)" }}>
               <SimpleGrid cols={coachAlert.bestSan ? 3 : 2} spacing="xs">
                 <div>
                   <Text size="10px" c="dimmed" tt="uppercase" fw={600}>
@@ -502,6 +522,21 @@ function CoachControllerInner({ store }: { store: StoreApi<TreeStoreState> }) {
           </Stack>
         )}
       </Modal>
+      <GameDerivedTrainingModal
+        opened={gameTrainingOpen}
+        onClose={() => setGameTrainingOpen(false)}
+      />
+      <ActionIcon
+        variant="light"
+        size="md"
+        radius="xs"
+        title={t("Training.GameDerivedTraining")}
+        aria-label={t("Training.GameDerivedTraining")}
+        onClick={() => setGameTrainingOpen(true)}
+        style={{ position: "fixed", right: 12, bottom: 12, zIndex: 300 }}
+      >
+        <IconSchool size={16} />
+      </ActionIcon>
     </>
   );
 }

@@ -5,12 +5,14 @@
 // The big json! outputs in the insights aggregations expand deeply.
 #![recursion_limit = "256"]
 
+mod analysis_projects;
 mod chess;
 mod coach;
 mod db;
 mod engine;
 mod error;
 mod game;
+mod gaviota;
 mod insights;
 mod insights_dataset;
 mod simulation;
@@ -20,6 +22,7 @@ mod fs;
 #[cfg(target_os = "linux")]
 mod linux_app;
 mod lexer;
+mod lucas_formulas;
 mod oauth;
 mod opening;
 mod pgn;
@@ -31,9 +34,11 @@ mod updater;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use chess::{deep_analyze, BestMovesPayload, EngineProcess};
+use chess::{
+    deep_analyze, set_deep_steering, BestMovesPayload, DeepAnalysisNodeEvent, EngineProcess,
+};
 use dashmap::DashMap;
-use db::{convert_legacy_database, convert_pgn, DatabaseProgress};
+use db::{convert_legacy_database, convert_pgn, import_lucas_databases, DatabaseProgress};
 use derivative::Derivative;
 use game::GameManager;
 use progress::{clear_progress, get_progress, ProgressEvent, ProgressStore};
@@ -59,6 +64,9 @@ use crate::game::{
     take_back_game_move, offer_draw, pause_game, ClockUpdateEvent, GameMoveEvent, GameOverEvent,
 };
 
+use crate::analysis_projects::{
+    append_evaluations, create_project, delete_project, list_projects, query_position,
+};
 use crate::fs::set_file_as_executable;
 use crate::lexer::lex_pgn;
 use crate::oauth::authenticate;
@@ -81,7 +89,7 @@ use crate::{
         get_opening_from_fen, get_opening_from_fens, get_opening_from_name, search_opening_name,
     },
 };
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Derivative)]
 #[derivative(Default)]
@@ -96,6 +104,9 @@ pub struct AppState {
     engine_processes:
         Arc<DashMap<(String, String), Arc<tokio::sync::Mutex<EngineProcess>>>>,
     analysis_cancel_flags: DashMap<String, Arc<AtomicBool>>,
+    /// Mid-run steering for Deep Analysis, keyed by run id.
+    deep_ignored: DashMap<String, Vec<String>>,
+    deep_forced: DashMap<String, Vec<String>>,
     auth: AuthState,
     game_manager: GameManager,
     progress_state: ProgressStore,
@@ -147,6 +158,12 @@ fn main() {
             analyze_game,
             deep_analyze,
             cancel_analysis,
+            set_deep_steering,
+            list_projects,
+            create_project,
+            delete_project,
+            query_position,
+            append_evaluations,
             stop_engine,
             kill_engine,
             kill_engines,
@@ -165,6 +182,7 @@ fn main() {
             merge_players,
             convert_pgn,
             convert_legacy_database,
+            import_lucas_databases,
             get_player,
             count_pgn_games,
             read_games,
@@ -211,13 +229,16 @@ fn main() {
             run_simulation,
             insights::parse_insight_games,
             insights_dataset::compute_insights,
+            lucas_formulas::compute_lucas_metrics,
             cancel_simulation,
+            gaviota::probe_gaviota,
             updater::update_channel
         ))
         .events(tauri_specta::collect_events!(
             BestMovesPayload,
             DatabaseProgress,
             ProgressEvent,
+            DeepAnalysisNodeEvent,
             GameMoveEvent,
             ClockUpdateEvent,
             GameOverEvent,
@@ -373,13 +394,18 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {
-            if let tauri::RunEvent::ExitRequested { .. } = event {
+            if matches!(
+                event,
+                tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
+            ) {
+                // Stop analyses first, then kill every engine by pid: an engine
+                // busy in a search holds its process lock, so locking it here
+                // would let it outlive the app.
                 let state = app.state::<AppState>();
-                for entry in state.engine_processes.iter() {
-                    if let Ok(mut process) = entry.value().try_lock() {
-                        process.kill_sync();
-                    }
+                for flag in state.analysis_cancel_flags.iter() {
+                    flag.value().store(true, Ordering::SeqCst);
                 }
+                engine::kill_all_engines();
             }
         });
 }
@@ -403,40 +429,73 @@ fn memory_size() -> u32 {
 
 /// Copies the engines shipped as app resources into the user's engines directory
 /// and seeds the engine list, so a fresh install can analyse and play right away.
+fn copy_engine_dir(
+    source: &std::path::Path,
+    target: &std::path::Path,
+) -> std::io::Result<()> {
+    std::fs::create_dir_all(target)?;
+    for entry in std::fs::read_dir(source)? {
+        let entry = entry?;
+        let destination = target.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_engine_dir(&entry.path(), &destination)?;
+        } else {
+            std::fs::copy(entry.path(), &destination)?;
+        }
+    }
+    Ok(())
+}
+
 fn install_bundled_engines(data_dir: &std::path::Path, resource_dir: &std::path::Path) {
+    // No engine binaries are shipped for macOS; the app uses downloadable or user engines.
+    if cfg!(target_os = "macos") {
+        return;
+    }
+    let os = if cfg!(windows) { "windows" } else { "linux" };
     let engines_dir = data_dir.join("engines");
     let bundled_dir = resource_dir.join("engines");
-    let extension = if cfg!(windows) { ".exe" } else { "" };
+    let manifest: serde_json::Value = match std::fs::read_to_string(bundled_dir.join("catalog.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+    {
+        Some(manifest) => manifest,
+        None => {
+            log::warn!("Bundled engine catalog is missing or unreadable");
+            return;
+        }
+    };
 
     let mut installed = Vec::new();
-    for (file_name, label, version, elo, supports_variants) in [
-        ("stockfish", "Stockfish 19", "19", 3635, false),
-        ("fairy-stockfish", "Fairy-Stockfish", "14.0.1", 3300, true),
-    ] {
-        let file = format!("{file_name}{extension}");
-        let source = bundled_dir.join(&file);
-        if !source.is_file() {
+    for engine in manifest["engines"].as_array().into_iter().flatten() {
+        let platform = &engine["platforms"][os];
+        let (Some(dir), Some(binary)) = (platform["dir"].as_str(), platform["binary"].as_str())
+        else {
             continue;
-        }
-        let target = engines_dir.join(&file);
+        };
+        let target_dir = engines_dir.join(dir);
+        let target = target_dir.join(binary);
         if !target.is_file() {
-            if let Err(err) =
-                std::fs::create_dir_all(&engines_dir).and_then(|_| std::fs::copy(&source, &target))
-            {
-                log::warn!("Failed to install bundled engine {file}: {err}");
+            if !bundled_dir.join(dir).is_dir() {
                 continue;
             }
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                if let Err(err) =
-                    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755))
-                {
-                    log::warn!("Failed to make bundled engine {file} executable: {err}");
-                }
+            if let Err(err) = copy_engine_dir(&bundled_dir.join(dir), &target_dir) {
+                log::warn!("Failed to install bundled engine {dir}: {err}");
+                continue;
             }
         }
-        installed.push((file_name, label, version, elo, supports_variants, target));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if let Err(err) =
+                std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755))
+            {
+                log::warn!("Failed to make bundled engine {dir} executable: {err}");
+            }
+        }
+        let id = engine["id"].as_str().unwrap_or(dir);
+        let name = engine["name"].as_str().unwrap_or(dir);
+        let elo = engine["rating"].as_u64().unwrap_or(0);
+        installed.push((id, name, elo, target));
     }
 
     // shortcut: an existing engine list is kept, so the user's removals stay removed;
@@ -452,20 +511,17 @@ fn install_bundled_engines(data_dir: &std::path::Path, resource_dir: &std::path:
     }
 
     let mut entries = Vec::new();
-    for (file_name, label, version, elo, supports_variants, path) in &installed {
-        let mut settings = vec![
+    for (id, name, elo, path) in &installed {
+        let settings = vec![
             serde_json::json!({ "name": "Threads", "value": 1 }),
             serde_json::json!({ "name": "Hash", "value": 16 }),
             serde_json::json!({ "name": "MultiPV", "value": 1 }),
         ];
-        if *supports_variants {
-            settings.push(serde_json::json!({ "name": "UCI_Variant", "value": "chess" }));
-        }
         entries.push(serde_json::json!({
             "type": "local",
-            "id": format!("bundled-{file_name}"),
-            "name": label,
-            "version": version,
+            "id": format!("bundled-{id}"),
+            "name": name,
+            "version": "",
             "path": path.to_string_lossy(),
             "elo": elo,
             "loaded": true,

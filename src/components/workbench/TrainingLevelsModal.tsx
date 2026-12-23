@@ -15,6 +15,7 @@ import {
 import { useAtom, useAtomValue } from "jotai";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import {} from "@tabler/icons-react";
 import { enginesAtom, flipBoardAfterMoveAtom } from "@/state/atoms";
 import { engineCanPlayVariant } from "@/utils/engineCapabilities";
 import type { LocalEngine } from "@/utils/engines";
@@ -268,8 +269,16 @@ export function TrainingLevelsModal({
     engine: LocalEngine | null;
     variant: VariantKey;
   }) => void;
+  onOpenRatedGame?: () => void;
+  onOpenTactics?: () => void;
+  onOpenEndgames?: () => void;
+  onOpenOpenings?: () => void;
+  onOpenThemeBlitz?: () => void;
+  onOpenTestSuite?: () => void;
+  onOpenCalculation?: () => void;
 }) {
   const { t } = useTranslation();
+  const dialogOpen = opened;
   const engines = useAtomValue(enginesAtom);
   const [flipBoardAfterMove, setFlipBoardAfterMove] = useAtom(flipBoardAfterMoveAtom);
   const localEngines = useMemo(
@@ -287,16 +296,20 @@ export function TrainingLevelsModal({
   const [variant, setVariant] = useState<VariantKey>("standard");
   const [variantSupport, setVariantSupport] = useState<boolean | null>(null);
 
-  useEffect(() => {
-    setMode(initialMode);
-  }, [initialMode, opened]);
+  const closeDialog = () => {
+    onClose();
+  };
 
   useEffect(() => {
-    if (!opened) return;
+    setMode(initialMode);
+  }, [initialMode, dialogOpen]);
+
+  useEffect(() => {
+    if (!dialogOpen) return;
     if (engineId && localEngines.some((e) => e.id === engineId)) return;
     const preferred = localEngines.find((e) => e.loaded) ?? localEngines[0] ?? null;
     setEngineId(preferred?.id ?? null);
-  }, [opened, engineId, localEngines]);
+  }, [dialogOpen, engineId, localEngines]);
 
   const selectedEngine = localEngines.find((e) => e.id === engineId) ?? null;
 
@@ -305,7 +318,7 @@ export function TrainingLevelsModal({
   // through the GUI work without any hardcoded per-engine table.
   useEffect(() => {
     const engine = localEngines.find((e) => e.id === engineId) ?? null;
-    if (!opened || opponentType !== "engine" || !engine || !variantNeedsEngine) {
+    if (!dialogOpen || opponentType !== "engine" || !engine || !variantNeedsEngine) {
       setVariantSupport(null);
       return;
     }
@@ -317,7 +330,7 @@ export function TrainingLevelsModal({
     return () => {
       cancelled = true;
     };
-  }, [opened, opponentType, engineId, variant, variantNeedsEngine, localEngines]);
+  }, [dialogOpen, opponentType, engineId, variant, variantNeedsEngine, localEngines]);
 
   const variantChecking =
     variantNeedsEngine && opponentType === "engine" && !!selectedEngine && variantSupport === null;
@@ -342,6 +355,49 @@ export function TrainingLevelsModal({
   );
 
   const info = MODE_LABELS[mode];
+  const engineSupportsElo = (selectedEngine?.settings ?? []).some((s) => s.name === "UCI_Elo");
+
+  const eloControl = (
+    <Stack gap={6}>
+      <Group justify="space-between" align="baseline">
+        <Text size="xs" fw={600}>
+          {t("Training.TargetStrength")}
+        </Text>
+        <Text size="xs" fw={700} ff="monospace">
+          {t("Training.EloValue", { elo })}
+        </Text>
+      </Group>
+      <Slider
+        size="sm"
+        min={800}
+        max={2600}
+        step={50}
+        value={elo}
+        onChange={setElo}
+        marks={[
+          { value: 800, label: "800" },
+          { value: 1400, label: "1400" },
+          { value: 2000, label: "2000" },
+          { value: 2600, label: "2600" },
+        ]}
+        styles={{ markLabel: { fontSize: 10, fontFamily: "var(--ui-mono)" } }}
+      />
+    </Stack>
+  );
+
+  const depthControl = (
+    <Stack gap={6}>
+      <Group justify="space-between" align="baseline">
+        <Text size="xs" fw={600}>
+          {t("Training.SearchDepthCap")}
+        </Text>
+        <Text size="xs" fw={700} ff="monospace">
+          {t("Training.DepthValue", { depth })}
+        </Text>
+      </Group>
+      <Slider size="sm" min={1} max={14} step={1} value={depth} onChange={setDepth} />
+    </Stack>
+  );
 
   const resolvedOddsFen =
     mode === "handicap" && variant === "standard"
@@ -368,263 +424,242 @@ export function TrainingLevelsModal({
           .join(" · ");
 
   return (
-    <Modal
-      opened={opened}
-      onClose={onClose}
-      title={
-        <Text fw={600} size="sm" lts={0.2}>
-          {t("Training.LevelsTitle")}
-        </Text>
-      }
-      size={500}
-      radius="xs"
-      centered
-      padding="md"
-    >
-      <Stack gap="sm">
-        <SegmentedControl
-          fullWidth
-          size="xs"
-          radius="xs"
-          value={mode}
-          onChange={(v) => setMode(v as TrainingLevelMode)}
-          data={[
-            { label: t("Training.Sparring"), value: "sparring" },
-            { label: t("Training.FriendMode"), value: "friend" },
-            { label: t("Training.HandicapFun"), value: "fun" },
-            { label: t("Training.HandicapPosition"), value: "handicap" },
-          ]}
-        />
+    <>
+      <Modal
+        opened={dialogOpen}
+        onClose={closeDialog}
+        title={
+          <Text fw={600} size="sm" lts={0.2}>
+            {t("Training.LevelsTitle")}
+          </Text>
+        }
+        size={500}
+        radius="xs"
+        centered
+        padding="md"
+      >
+        <Stack gap="sm">
+          <SegmentedControl
+            fullWidth
+            size="xs"
+            radius="xs"
+            value={mode}
+            onChange={(v) => setMode(v as TrainingLevelMode)}
+            data={[
+              { label: t("Training.Sparring"), value: "sparring" },
+              { label: t("Training.FriendMode"), value: "friend" },
+              { label: t("Training.HandicapFun"), value: "fun" },
+              { label: t("Training.HandicapPosition"), value: "handicap" },
+            ]}
+          />
 
-        <Text size="xs" c="dimmed" lh={1.45}>
-          {t(MODE_KEYS[mode].desc)}
-        </Text>
+          <Text size="xs" c="dimmed" lh={1.45}>
+            {t(MODE_KEYS[mode].desc)}
+          </Text>
 
-        <Paper
-          withBorder
-          radius="xs"
-          p="sm"
-          style={{ background: "var(--ui-surface-subtle)" }}
-        >
-          <Stack gap="md">
-            <Stack gap={4}>
-              <Select
-                label={t("Training.Variant")}
-                size="xs"
-                radius="xs"
-                data={VARIANTS.map((v) => ({ value: v.key, label: v.label }))}
-                value={variant}
-                onChange={(value) => setVariant((value as VariantKey | null) ?? "standard")}
-                allowDeselect={false}
-              />
-              <Text size="11px" c="dimmed">
-                {t(VARIANT_SUMMARY_KEYS[variant])}
-              </Text>
-            </Stack>
-            <Group grow align="flex-end" gap="sm">
+          <Paper withBorder radius="xs" p="sm" style={{ background: "var(--ui-surface-subtle)" }}>
+            <Stack gap="md">
               <Stack gap={4}>
-                <Text size="xs" fw={600}>
-                  {t("Training.PlayAs")}
-                </Text>
-                <SegmentedControl
-                  fullWidth
-                  size="xs"
-                  radius="xs"
-                  value={side}
-                  onChange={(v) => setSide(v as TrainingSide)}
-                  data={[
-                    { label: t("Fen.White"), value: "white" },
-                    { label: t("Fen.Black"), value: "black" },
-                    { label: t("Training.Random"), value: "random" },
-                  ]}
-                />
-              </Stack>
-              <Stack gap={4}>
-                <Text size="xs" fw={600}>
-                  {t("Training.Opponent")}
-                </Text>
-                <SegmentedControl
-                  fullWidth
-                  size="xs"
-                  radius="xs"
-                  value={opponentType}
-                  onChange={(v) => setOpponentType(v as TrainingOpponentType)}
-                  data={[
-                    { label: t("Training.Engine"), value: "engine" },
-                    { label: t("Training.Human"), value: "human" },
-                  ]}
-                />
-              </Stack>
-            </Group>
-
-            {opponentType === "engine" ? (
-              <>
                 <Select
-                  label={t("Training.OpponentEngine")}
-                  placeholder={
-                    localEngines.length > 0 ? t("Training.SelectEngine") : t("Training.NoLocalEngine")
-                  }
+                  label={t("Training.Variant")}
                   size="xs"
                   radius="xs"
-                  disabled={localEngines.length === 0}
-                  data={localEngines.map((e) => ({ value: e.id, label: e.name }))}
-                  value={engineId}
-                  onChange={setEngineId}
-                  nothingFoundMessage={t("Training.NoEnginesFound")}
+                  data={VARIANTS.map((v) => ({ value: v.key, label: v.label }))}
+                  value={variant}
+                  onChange={(value) => setVariant((value as VariantKey | null) ?? "standard")}
+                  allowDeselect={false}
                 />
-
-                {localEngines.length === 0 && (
-                  <Text size="11px" c="dimmed" mt={-6}>
-                    {t("Training.NoEngineHint")}
+                <Text size="11px" c="dimmed">
+                  {t(VARIANT_SUMMARY_KEYS[variant])}
+                </Text>
+              </Stack>
+              <Group grow align="flex-end" gap="sm">
+                <Stack gap={4}>
+                  <Text size="xs" fw={600}>
+                    {t("Training.PlayAs")}
                   </Text>
-                )}
-
-                {variantChecking && (
-                  <Text size="11px" c="dimmed" mt={-6}>
-                    {t("Training.CheckingVariantSupport", {
-                      engine: selectedEngine?.name,
-                      variant: variantInfo(variant).label,
-                    })}
+                  <SegmentedControl
+                    fullWidth
+                    size="xs"
+                    radius="xs"
+                    value={side}
+                    onChange={(v) => setSide(v as TrainingSide)}
+                    data={[
+                      { label: t("Fen.White"), value: "white" },
+                      { label: t("Fen.Black"), value: "black" },
+                      { label: t("Training.Random"), value: "random" },
+                    ]}
+                  />
+                </Stack>
+                <Stack gap={4}>
+                  <Text size="xs" fw={600}>
+                    {t("Training.Opponent")}
                   </Text>
-                )}
+                  <SegmentedControl
+                    fullWidth
+                    size="xs"
+                    radius="xs"
+                    value={opponentType}
+                    onChange={(v) => setOpponentType(v as TrainingOpponentType)}
+                    data={[
+                      { label: t("Training.Engine"), value: "engine" },
+                      { label: t("Training.Human"), value: "human" },
+                    ]}
+                  />
+                </Stack>
+              </Group>
 
-                {variantUnsupported && (
-                  <Alert
-                    color="red"
-                    variant="light"
-                    title={t("Training.VariantUnsupported")}
-                    p="xs"
-                  >
-                    <Text size="xs">
-                      {t("Training.VariantUnsupportedPick", {
-                        engine: selectedEngine?.name ?? t("Training.SelectedEngine"),
+              {opponentType === "engine" ? (
+                <>
+                  <Select
+                    label={t("Training.OpponentEngine")}
+                    placeholder={
+                      localEngines.length > 0
+                        ? t("Training.SelectEngine")
+                        : t("Training.NoLocalEngine")
+                    }
+                    size="xs"
+                    radius="xs"
+                    disabled={localEngines.length === 0}
+                    data={localEngines.map((e) => ({ value: e.id, label: e.name }))}
+                    value={engineId}
+                    onChange={setEngineId}
+                    nothingFoundMessage={t("Training.NoEnginesFound")}
+                  />
+
+                  {localEngines.length === 0 && (
+                    <Text size="11px" c="dimmed" mt={-6}>
+                      {t("Training.NoEngineHint")}
+                    </Text>
+                  )}
+
+                  {variantChecking && (
+                    <Text size="11px" c="dimmed" mt={-6}>
+                      {t("Training.CheckingVariantSupport", {
+                        engine: selectedEngine?.name,
                         variant: variantInfo(variant).label,
                       })}
                     </Text>
-                  </Alert>
-                )}
+                  )}
 
-                <Divider color="var(--ui-border-subtle)" />
+                  {variantUnsupported && (
+                    <Alert
+                      color="red"
+                      variant="light"
+                      title={t("Training.VariantUnsupported")}
+                      p="xs"
+                    >
+                      <Text size="xs">
+                        {t("Training.VariantUnsupportedPick", {
+                          engine: selectedEngine?.name ?? t("Training.SelectedEngine"),
+                          variant: variantInfo(variant).label,
+                        })}
+                      </Text>
+                    </Alert>
+                  )}
 
-                <Stack gap={6}>
-                  <Group justify="space-between" align="baseline">
-                    <Text size="xs" fw={600}>
-                      {t("Training.TargetStrength")}
+                  <Divider color="var(--ui-border-subtle)" />
+
+                  {!engineSupportsElo && selectedEngine && (
+                    <Text size="11px" c="dimmed">
+                      {t("Training.NoEloDepthPrimary")}
                     </Text>
-                    <Text size="xs" fw={700} ff="monospace">
-                      {t("Training.EloValue", { elo })}
+                  )}
+
+                  {engineSupportsElo ? (
+                    <>
+                      {eloControl}
+                      <Divider color="var(--ui-border-subtle)" mt={4} />
+                      {depthControl}
+                    </>
+                  ) : (
+                    <>
+                      {depthControl}
+                      <Divider color="var(--ui-border-subtle)" mt={4} />
+                      {eloControl}
+                    </>
+                  )}
+                </>
+              ) : (
+                <Checkbox
+                  size="xs"
+                  label={t("Training.FlipAfterEachTurn")}
+                  checked={flipBoardAfterMove}
+                  onChange={(event) => setFlipBoardAfterMove(event.currentTarget.checked)}
+                />
+              )}
+
+              {mode === "handicap" && variant !== "standard" && (
+                <Text size="11px" c="dimmed">
+                  {t("Training.MaterialStandardOnly")}
+                </Text>
+              )}
+
+              {mode === "handicap" && variant === "standard" && (
+                <>
+                  <Divider color="var(--ui-border-subtle)" />
+                  <Stack gap={6}>
+                    <Group grow align="flex-start" gap="sm">
+                      <Select
+                        label={t("Training.MaterialHandicapWhite")}
+                        size="xs"
+                        radius="xs"
+                        searchable
+                        data={groupedSelectData}
+                        value={whiteHandicap}
+                        onChange={(v) => setWhiteHandicap(v ?? "none")}
+                      />
+                      <Select
+                        label={t("Training.MaterialHandicapBlack")}
+                        size="xs"
+                        radius="xs"
+                        searchable
+                        data={groupedSelectData}
+                        value={blackHandicap}
+                        onChange={(v) => setBlackHandicap(v ?? "none")}
+                      />
+                    </Group>
+                    <Text size="11px" c="dimmed">
+                      {handicapSummary}
                     </Text>
-                  </Group>
-                  <Slider
-                    size="sm"
-                    min={800}
-                    max={2600}
-                    step={50}
-                    value={elo}
-                    onChange={setElo}
-                    marks={[
-                      { value: 800, label: "800" },
-                      { value: 1400, label: "1400" },
-                      { value: 2000, label: "2000" },
-                      { value: 2600, label: "2600" },
-                    ]}
-                    styles={{ markLabel: { fontSize: 10, fontFamily: "var(--ui-mono)" } }}
-                  />
-                </Stack>
+                  </Stack>
+                </>
+              )}
+            </Stack>
+          </Paper>
 
-                <Divider color="var(--ui-border-subtle)" mt={4} />
-
-                <Stack gap={6}>
-                  <Group justify="space-between" align="baseline">
-                    <Text size="xs" fw={600}>
-                      {t("Training.SearchDepthCap")}
-                    </Text>
-                    <Text size="xs" fw={700} ff="monospace">
-                      {t("Training.DepthValue", { depth })}
-                    </Text>
-                  </Group>
-                  <Slider size="sm" min={1} max={14} step={1} value={depth} onChange={setDepth} />
-                </Stack>
-              </>
-            ) : (
-              <Checkbox
-                size="xs"
-                label={t("Training.FlipAfterEachTurn")}
-                checked={flipBoardAfterMove}
-                onChange={(event) => setFlipBoardAfterMove(event.currentTarget.checked)}
-              />
-            )}
-
-            {mode === "handicap" && variant !== "standard" && (
-              <Text size="11px" c="dimmed">
-                {t("Training.MaterialStandardOnly")}
-              </Text>
-            )}
-
-            {mode === "handicap" && variant === "standard" && (
-              <>
-                <Divider color="var(--ui-border-subtle)" />
-                <Stack gap={6}>
-                  <Group grow align="flex-start" gap="sm">
-                    <Select
-                      label={t("Training.MaterialHandicapWhite")}
-                      size="xs"
-                      radius="xs"
-                      searchable
-                      data={groupedSelectData}
-                      value={whiteHandicap}
-                      onChange={(v) => setWhiteHandicap(v ?? "none")}
-                    />
-                    <Select
-                      label={t("Training.MaterialHandicapBlack")}
-                      size="xs"
-                      radius="xs"
-                      searchable
-                      data={groupedSelectData}
-                      value={blackHandicap}
-                      onChange={(v) => setBlackHandicap(v ?? "none")}
-                    />
-                  </Group>
-                  <Text size="11px" c="dimmed">
-                    {handicapSummary}
-                  </Text>
-                </Stack>
-              </>
-            )}
-          </Stack>
-        </Paper>
-
-        <Group justify="flex-end" gap="xs" pt={4}>
-          <Button variant="default" size="xs" radius="xs" onClick={onClose}>
-            {t("Common.Cancel")}
-          </Button>
-          <Button
-            size="xs"
-            radius="xs"
-            disabled={variantChecking || variantUnsupported}
-            onClick={() => {
-              const strengthSuffix = opponentType === "engine" ? ` (${elo})` : " (Human)";
-              onStart({
-                mode,
-                elo,
-                depth,
-                oddsFen: resolvedOddsFen,
-                side,
-                opponentType,
-                engine: opponentType === "engine" ? selectedEngine : null,
-                variant,
-                label:
-                  mode === "handicap" && variant === "standard" && hasAnyHandicap
-                    ? `${info.title}: W(${whiteHandicapOption.label}) / B(${blackHandicapOption.label})${strengthSuffix}`
-                    : `${info.title}${variant === "standard" ? "" : ` (${variantInfo(variant).shortLabel})`}${strengthSuffix}`,
-              });
-              onClose();
-            }}
-          >
-            {t("Training.StartGame")}
-          </Button>
-        </Group>
-      </Stack>
-    </Modal>
+          <Group justify="flex-end" gap="xs" pt={4}>
+            <Button variant="default" size="xs" radius="xs" onClick={closeDialog}>
+              {t("Common.Cancel")}
+            </Button>
+            <Button
+              size="xs"
+              radius="xs"
+              disabled={variantChecking || variantUnsupported}
+              onClick={() => {
+                const strengthSuffix = opponentType === "engine" ? ` (${elo})` : " (Human)";
+                onStart({
+                  mode,
+                  elo,
+                  depth,
+                  oddsFen: resolvedOddsFen,
+                  side,
+                  opponentType,
+                  engine: opponentType === "engine" ? selectedEngine : null,
+                  variant,
+                  label:
+                    mode === "handicap" && variant === "standard" && hasAnyHandicap
+                      ? `${info.title}: W(${whiteHandicapOption.label}) / B(${blackHandicapOption.label})${strengthSuffix}`
+                      : `${info.title}${variant === "standard" ? "" : ` (${variantInfo(variant).shortLabel})`}${strengthSuffix}`,
+                });
+                closeDialog();
+              }}
+            >
+              {t("Training.StartGame")}
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
+    </>
   );
 }

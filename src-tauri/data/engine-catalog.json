@@ -1,0 +1,1306 @@
+{
+  "engines": [
+    {
+      "id": "alaric",
+      "name": "Alaric",
+      "rating": 2662,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "windows": {
+          "dir": "alaric",
+          "binary": "Alaric707.exe"
+        }
+      }
+    },
+    {
+      "id": "amoeba",
+      "name": "Amoeba",
+      "rating": 2911,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "amoeba",
+          "binary": "Amoeba-2.6"
+        }
+      }
+    },
+    {
+      "id": "amyan",
+      "name": "Amyan",
+      "rating": 2575,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "windows": {
+          "dir": "amyan",
+          "binary": "amyan.exe"
+        }
+      }
+    },
+    {
+      "id": "andscacs",
+      "name": "Andscacs",
+      "rating": 3264,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "windows": {
+          "dir": "andscacs",
+          "binary": "andscacs_32_no_popcnt.exe"
+        }
+      }
+    },
+    {
+      "id": "arhanpassant",
+      "name": "ArhanPassant",
+      "rating": 3500,
+      "variants": [
+        "standard",
+        "chess960"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "arhanpassant",
+          "binary": "arhanpassant-linux-x86_64-avx2"
+        },
+        "windows": {
+          "dir": "arhanpassant",
+          "binary": "arhanpassant-windows-x86_64-avx2.exe"
+        }
+      }
+    },
+    {
+      "id": "arminius",
+      "name": "Arminius",
+      "rating": 2662,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "windows": {
+          "dir": "arminius",
+          "binary": "Arminius2017-01-01-32Bit.exe"
+        }
+      }
+    },
+    {
+      "id": "asymptote",
+      "name": "Asymptote",
+      "rating": 2909,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "asymptote",
+          "binary": "Asymptote-0.8"
+        }
+      }
+    },
+    {
+      "id": "beef",
+      "name": "Beef",
+      "rating": 3097,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "beef",
+          "binary": "Beef-0.36"
+        }
+      }
+    },
+    {
+      "id": "bikjump",
+      "name": "Bikjump",
+      "rating": 2061,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "windows": {
+          "dir": "bikjump",
+          "binary": "bikjump.exe"
+        }
+      }
+    },
+    {
+      "id": "cassandre",
+      "name": "Cassandre",
+      "rating": 1140,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "cassandre",
+          "binary": "Cassandre-0.24"
+        }
+      }
+    },
+    {
+      "id": "cdrill",
+      "name": "CDrill 1800",
+      "rating": 1800,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "windows": {
+          "dir": "cdrill",
+          "binary": "CDrill_1800_Build_4.exe"
+        }
+      }
+    },
+    {
+      "id": "cdrill2000",
+      "name": "CDrill 2000",
+      "rating": 2000,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "windows": {
+          "dir": "cdrill2000",
+          "binary": "cdrill_2000.exe"
+        }
+      }
+    },
+    {
+      "id": "cheng",
+      "name": "Cheng",
+      "rating": 2750,
+      "variants": [
+        "standard",
+        "chess960"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "cheng",
+          "binary": "Cheng-4.40"
+        },
+        "windows": {
+          "dir": "cheng",
+          "binary": "cheng4_x64.exe"
+        }
+      }
+    },
+    {
+      "id": "chispa",
+      "name": "Chispa",
+      "rating": 2227,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "windows": {
+          "dir": "chispa",
+          "binary": "chispa403-blend.exe"
+        }
+      }
+    },
+    {
+      "id": "cinnamon",
+      "name": "Cinnamon",
+      "rating": 1930,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "cinnamon",
+          "binary": "Cinnamon-1.2b"
+        },
+        "windows": {
+          "dir": "cinnamon",
+          "binary": "cinnamon_1.2c-generic.exe"
+        }
+      }
+    },
+    {
+      "id": "clarabit",
+      "name": "Clarabit",
+      "rating": 2058,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "windows": {
+          "dir": "clarabit",
+          "binary": "clarabit_100_x32_win.exe"
+        }
+      }
+    },
+    {
+      "id": "counter",
+      "name": "Counter",
+      "rating": 2963,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "counter",
+          "binary": "Counter-3.7"
+        }
+      }
+    },
+    {
+      "id": "critter",
+      "name": "Critter",
+      "rating": 3091,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "windows": {
+          "dir": "critter",
+          "binary": "Critter_1.6a_32bit.exe"
+        }
+      }
+    },
+    {
+      "id": "ct800",
+      "name": "CT800",
+      "rating": 2600,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "ct800",
+          "binary": "CT800_V1.46"
+        },
+        "windows": {
+          "dir": "ct800",
+          "binary": "CT800_V1.46_x64.exe"
+        }
+      }
+    },
+    {
+      "id": "cyrano",
+      "name": "Cyrano",
+      "rating": 2647,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "windows": {
+          "dir": "cyrano",
+          "binary": "Cyrano.exe"
+        }
+      }
+    },
+    {
+      "id": "daydreamer",
+      "name": "Daydreamer",
+      "rating": 2670,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "windows": {
+          "dir": "daydreamer",
+          "binary": "Windows/32 bit/daydreamer-175-32-ja.exe"
+        }
+      }
+    },
+    {
+      "id": "delfi",
+      "name": "Delfi",
+      "rating": 2695,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "windows": {
+          "dir": "delfi",
+          "binary": "Delfi.exe"
+        }
+      }
+    },
+    {
+      "id": "delocto",
+      "name": "Delocto",
+      "rating": 2625,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "delocto",
+          "binary": "Delocto-0.61n"
+        }
+      }
+    },
+    {
+      "id": "demolito",
+      "name": "Demolito",
+      "rating": 2627,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "windows": {
+          "dir": "demolito",
+          "binary": "demolito_32bit_old.exe"
+        }
+      }
+    },
+    {
+      "id": "discocheck",
+      "name": "DiscoCheck",
+      "rating": 2700,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "discocheck",
+          "binary": "Discocheck-5.2.1"
+        },
+        "windows": {
+          "dir": "discocheck",
+          "binary": "DiscoCheck.exe"
+        }
+      }
+    },
+    {
+      "id": "dragontooth",
+      "name": "Dragontooth",
+      "rating": 1225,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "dragontooth",
+          "binary": "Dragontooth-0.2"
+        }
+      }
+    },
+    {
+      "id": "drofa",
+      "name": "Drofa",
+      "rating": 2642,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "drofa",
+          "binary": "Drofa-3.3.0"
+        }
+      }
+    },
+    {
+      "id": "eguzki",
+      "name": "Eguzki",
+      "rating": 1500,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "eguzki",
+          "binary": "eguzki"
+        },
+        "windows": {
+          "dir": "eguzki",
+          "binary": "eguzki.exe"
+        }
+      }
+    },
+    {
+      "id": "eguzkilore",
+      "name": "Eguzkilore",
+      "rating": 1000,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "eguzkilore",
+          "binary": "eguzkilore"
+        },
+        "windows": {
+          "dir": "eguzkilore",
+          "binary": "eguzkilore.exe"
+        }
+      }
+    },
+    {
+      "id": "ethereal",
+      "name": "Ethereal",
+      "rating": 3392,
+      "variants": [
+        "standard",
+        "chess960"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "ethereal",
+          "binary": "Ethereal-12.75"
+        }
+      }
+    },
+    {
+      "id": "fruit",
+      "name": "Fruit",
+      "rating": 2784,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "fruit",
+          "binary": "Fruit-2.1"
+        },
+        "windows": {
+          "dir": "fruit",
+          "binary": "Fruit-2-3-1.exe"
+        }
+      }
+    },
+    {
+      "id": "gaia",
+      "name": "Gaïa",
+      "rating": 2378,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "windows": {
+          "dir": "gaia",
+          "binary": "gaia32.exe"
+        }
+      }
+    },
+    {
+      "id": "gambitfruit",
+      "name": "Gambit Fruit",
+      "rating": 2750,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "gambitfruit",
+          "binary": "gfruit"
+        },
+        "windows": {
+          "dir": "gambitfruit",
+          "binary": "gfruit.exe"
+        }
+      }
+    },
+    {
+      "id": "garbochess",
+      "name": "GarboChess",
+      "rating": 2526,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "windows": {
+          "dir": "garbochess",
+          "binary": "GarboChess2-32.exe"
+        }
+      }
+    },
+    {
+      "id": "gaviota",
+      "name": "Gaviota",
+      "rating": 2950,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "windows": {
+          "dir": "gaviota",
+          "binary": "gaviota-1.0-win32.exe"
+        }
+      }
+    },
+    {
+      "id": "glaurung",
+      "name": "Glaurung",
+      "rating": 2765,
+      "variants": [
+        "standard",
+        "chess960"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "glaurung",
+          "binary": "Glaurung-2.2"
+        },
+        "windows": {
+          "dir": "glaurung",
+          "binary": "Windows/glaurung-w64.exe"
+        }
+      }
+    },
+    {
+      "id": "goldfish",
+      "name": "Goldfish",
+      "rating": 2050,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "goldfish",
+          "binary": "Goldfish-1.13.0"
+        }
+      }
+    },
+    {
+      "id": "greko",
+      "name": "Greko",
+      "rating": 2508,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "windows": {
+          "dir": "greko",
+          "binary": "GreKo.exe"
+        }
+      }
+    },
+    {
+      "id": "greko98",
+      "name": "Greko 98",
+      "rating": 2500,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "windows": {
+          "dir": "greko98",
+          "binary": "Greko98a.exe"
+        }
+      }
+    },
+    {
+      "id": "gull",
+      "name": "Gull",
+      "rating": 3125,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "windows": {
+          "dir": "gull",
+          "binary": "Gull 3 w32 XP.exe"
+        }
+      }
+    },
+    {
+      "id": "gunborg",
+      "name": "Gunborg",
+      "rating": 2086,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "gunborg",
+          "binary": "Gunborg-1.35"
+        }
+      }
+    },
+    {
+      "id": "hactar",
+      "name": "Hactar",
+      "rating": 1421,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "hactar",
+          "binary": "Hactar-0.9.0"
+        }
+      }
+    },
+    {
+      "id": "hamsters",
+      "name": "Hamsters",
+      "rating": 2487,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "windows": {
+          "dir": "hamsters",
+          "binary": "Hamsters.exe"
+        }
+      }
+    },
+    {
+      "id": "hannibal",
+      "name": "Hannibal",
+      "rating": 3000,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "windows": {
+          "dir": "hannibal",
+          "binary": "Hannibal1.4bx32.exe"
+        }
+      }
+    },
+    {
+      "id": "igel",
+      "name": "Igel",
+      "rating": 3402,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "igel",
+          "binary": "Igel-3.0.10"
+        }
+      }
+    },
+    {
+      "id": "irina",
+      "name": "Irina",
+      "rating": 1600,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "irina",
+          "binary": "irina"
+        },
+        "windows": {
+          "dir": "irina",
+          "binary": "irina.exe"
+        }
+      }
+    },
+    {
+      "id": "k2",
+      "name": "K2",
+      "rating": 2704,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "k2",
+          "binary": "K2-0.99"
+        }
+      }
+    },
+    {
+      "id": "k30",
+      "name": "K30",
+      "rating": 2400,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "k30",
+          "binary": "k30"
+        },
+        "windows": {
+          "dir": "k30",
+          "binary": "k30.exe"
+        }
+      }
+    },
+    {
+      "id": "laser",
+      "name": "Laser",
+      "rating": 3227,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "laser",
+          "binary": "Laser-1.17"
+        }
+      }
+    },
+    {
+      "id": "lc0",
+      "name": "Leela Chess Zero",
+      "rating": 3332,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "lc0",
+          "binary": "Lc0-0.32.0"
+        },
+        "windows": {
+          "dir": "lc0",
+          "binary": "lc0.exe"
+        }
+      }
+    },
+    {
+      "id": "lime",
+      "name": "Lime",
+      "rating": 2131,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "windows": {
+          "dir": "lime",
+          "binary": "Lime_v66.exe"
+        }
+      }
+    },
+    {
+      "id": "maia",
+      "name": "Maia",
+      "rating": 1800,
+      "variants": [
+        "standard",
+        "chess960"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "maia",
+          "binary": "Lc0-0.27.0"
+        },
+        "windows": {
+          "dir": "maia",
+          "binary": "lc0.exe"
+        }
+      }
+    },
+    {
+      "id": "marvin",
+      "name": "Marvin",
+      "rating": 3112,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "marvin",
+          "binary": "Marvin-5.0.0"
+        }
+      }
+    },
+    {
+      "id": "monarch",
+      "name": "Monarch",
+      "rating": 1985,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "windows": {
+          "dir": "monarch",
+          "binary": "Monarch(v1.7).exe"
+        }
+      }
+    },
+    {
+      "id": "monochrome",
+      "name": "Monochrome",
+      "rating": 1601,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "monochrome",
+          "binary": "Monochrome"
+        }
+      }
+    },
+    {
+      "id": "monolith",
+      "name": "Monolith",
+      "rating": 3003,
+      "variants": [
+        "standard",
+        "chess960"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "monolith",
+          "binary": "Monolith-2.01"
+        }
+      }
+    },
+    {
+      "id": "paladin",
+      "name": "Paladin",
+      "rating": 2254,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "windows": {
+          "dir": "paladin",
+          "binary": "Paladin_32bits_old.exe"
+        }
+      }
+    },
+    {
+      "id": "patricia",
+      "name": "Patricia",
+      "rating": 3500,
+      "variants": [
+        "standard",
+        "chess960"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "patricia",
+          "binary": "patricia_4_v2"
+        },
+        "windows": {
+          "dir": "patricia",
+          "binary": "patricia_4_v2.exe"
+        }
+      }
+    },
+    {
+      "id": "pawny",
+      "name": "Pawny",
+      "rating": 2786,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "pawny",
+          "binary": "Pawny-1.2"
+        },
+        "windows": {
+          "dir": "pawny",
+          "binary": "windows/pawny_0.3.1_x86.exe"
+        }
+      }
+    },
+    {
+      "id": "pigeon",
+      "name": "Pigeon",
+      "rating": 1836,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "pigeon",
+          "binary": "Pigeon-1.5.1"
+        }
+      }
+    },
+    {
+      "id": "pulse",
+      "name": "Pulse",
+      "rating": 1615,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "pulse",
+          "binary": "Pulse-1.6.1"
+        }
+      }
+    },
+    {
+      "id": "quokka",
+      "name": "Quokka",
+      "rating": 1448,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "quokka",
+          "binary": "Quokka-2.1"
+        }
+      }
+    },
+    {
+      "id": "rhetoric",
+      "name": "Rhetoric",
+      "rating": 2810,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "windows": {
+          "dir": "rhetoric",
+          "binary": "Rhetoric_x32.exe"
+        }
+      }
+    },
+    {
+      "id": "roce",
+      "name": "Roce",
+      "rating": 1854,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "windows": {
+          "dir": "roce",
+          "binary": "roce39.exe"
+        }
+      }
+    },
+    {
+      "id": "rocinante",
+      "name": "Rocinante",
+      "rating": 1800,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "rocinante",
+          "binary": "Rocinante-2.0"
+        },
+        "windows": {
+          "dir": "rocinante",
+          "binary": "Windows/Intel/rocinante-20-32-ja.exe"
+        }
+      }
+    },
+    {
+      "id": "rodentii",
+      "name": "Rodent II",
+      "rating": 2912,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "rodentii",
+          "binary": "RodentII-0.9.64"
+        },
+        "windows": {
+          "dir": "rodentII",
+          "binary": "rodentII_x32.exe"
+        }
+      }
+    },
+    {
+      "id": "shallow-blue",
+      "name": "Shallow Blue",
+      "rating": 1712,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "shallow-blue",
+          "binary": "Shallow-blue-2.0.0"
+        }
+      }
+    },
+    {
+      "id": "simplex",
+      "name": "Simplex",
+      "rating": 2396,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "simplex",
+          "binary": "Simplex-0.9.8"
+        },
+        "windows": {
+          "dir": "simplex",
+          "binary": "Windows/simplex-098-32-ja.exe"
+        }
+      }
+    },
+    {
+      "id": "spacedog",
+      "name": "SpaceDog",
+      "rating": 2231,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "spacedog",
+          "binary": "SpaceDog-0.97.7"
+        }
+      }
+    },
+    {
+      "id": "stash",
+      "name": "Stash",
+      "rating": 3065,
+      "variants": [
+        "standard",
+        "chess960"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "stash",
+          "binary": "Stash-29.0"
+        }
+      }
+    },
+    {
+      "id": "stockfish",
+      "name": "Stockfish",
+      "rating": 3700,
+      "variants": [
+        "standard",
+        "chess960"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "stockfish",
+          "binary": "stockfish-linux-x86-64-universal"
+        },
+        "windows": {
+          "dir": "stockfish",
+          "binary": "stockfish-windows-x86-64-universal.exe"
+        }
+      }
+    },
+    {
+      "id": "supernova",
+      "name": "Supernova",
+      "rating": 2646,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "supernova",
+          "binary": "Supernova-2.3"
+        }
+      }
+    },
+    {
+      "id": "tarrasch",
+      "name": "Tarrasch",
+      "rating": 1481,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "windows": {
+          "dir": "tarrasch",
+          "binary": "TarraschToyEngineV0.906.exe"
+        }
+      }
+    },
+    {
+      "id": "teki",
+      "name": "Teki",
+      "rating": 2439,
+      "variants": [
+        "standard",
+        "chess960"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "teki",
+          "binary": "Teki-2"
+        }
+      }
+    },
+    {
+      "id": "texel",
+      "name": "Texel",
+      "rating": 3100,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "texel",
+          "binary": "texel64"
+        },
+        "windows": {
+          "dir": "texel",
+          "binary": "texel64old.exe"
+        }
+      }
+    },
+    {
+      "id": "toga",
+      "name": "DeepToga",
+      "rating": 2843,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "toga",
+          "binary": "DeepToga1.9.6nps"
+        },
+        "windows": {
+          "dir": "toga",
+          "binary": "DeepToga1.9.6nps.exe"
+        }
+      }
+    },
+    {
+      "id": "tucano",
+      "name": "Tucano",
+      "rating": 2940,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "tucano",
+          "binary": "Tucano-9.00"
+        }
+      }
+    },
+    {
+      "id": "ufim",
+      "name": "Ufim",
+      "rating": 2532,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "windows": {
+          "dir": "ufim",
+          "binary": "ufim802.exe"
+        }
+      }
+    },
+    {
+      "id": "umko",
+      "name": "Umko",
+      "rating": 2488,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "windows": {
+          "dir": "umko",
+          "binary": "w32/umko_x32.exe"
+        }
+      }
+    },
+    {
+      "id": "velvet",
+      "name": "Velvet",
+      "rating": 2764,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "velvet",
+          "binary": "Velvet-1.2.0"
+        }
+      }
+    },
+    {
+      "id": "weiss",
+      "name": "Weiss",
+      "rating": 2982,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "weiss",
+          "binary": "Weiss-1.2"
+        }
+      }
+    },
+    {
+      "id": "wildcat",
+      "name": "WildCat",
+      "rating": 2627,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "windows": {
+          "dir": "wildcat",
+          "binary": "WildCat_8.exe"
+        }
+      }
+    },
+    {
+      "id": "wowl",
+      "name": "Wowl",
+      "rating": 1925,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "wowl",
+          "binary": "Wowl-1.3.7"
+        }
+      }
+    },
+    {
+      "id": "wyldchess",
+      "name": "WyldChess",
+      "rating": 2682,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "wyldchess",
+          "binary": "WyldChess-1.51"
+        }
+      }
+    },
+    {
+      "id": "zappa",
+      "name": "Zappa",
+      "rating": 2581,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "windows": {
+          "dir": "zappa",
+          "binary": "zappa.exe"
+        }
+      }
+    },
+    {
+      "id": "zurichess",
+      "name": "Zurichess",
+      "rating": 2830,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "zurichess",
+          "binary": "Zurichess-1.7.4"
+        }
+      }
+    }
+  ]
+}

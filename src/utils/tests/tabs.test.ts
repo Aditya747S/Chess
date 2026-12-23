@@ -2,12 +2,14 @@ import { beforeEach, expect, test, vi } from "vitest";
 import { createTreeStore } from "@/state/store/tree";
 import { defaultTree } from "@/utils/treeReducer";
 
-const { mockWriteDbGame, mockMutate, mockSaveDialog } = vi.hoisted(() => {
+const { mockWriteDbGame, mockMutate, mockSaveDialog, mockAbortGame, mockKillEngines } = vi.hoisted(() => {
     (globalThis as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {};
     return {
         mockWriteDbGame: vi.fn(),
         mockMutate: vi.fn(),
         mockSaveDialog: vi.fn(),
+        mockAbortGame: vi.fn(),
+        mockKillEngines: vi.fn(),
     };
 });
 
@@ -31,6 +33,8 @@ vi.mock("@tauri-apps/plugin-fs", async (importOriginal) => {
 vi.mock("@/bindings", () => ({
     commands: {
         writeDbGame: mockWriteDbGame,
+        abortGame: mockAbortGame,
+        killEngines: mockKillEngines,
     },
 }));
 
@@ -38,12 +42,14 @@ vi.mock("swr", () => ({
     mutate: mockMutate,
 }));
 
-import { saveToFile, type Tab } from "@/utils/tabs";
+import { releaseTab, saveToFile, type Tab } from "@/utils/tabs";
 
 beforeEach(() => {
     vi.clearAllMocks();
     mockWriteDbGame.mockResolvedValue({ status: "ok", data: null });
     mockMutate.mockResolvedValue([]);
+    mockAbortGame.mockResolvedValue({ status: "ok", data: null });
+    mockKillEngines.mockResolvedValue({ status: "ok", data: null });
 });
 
 test("saveToFile writes database game and invalidates SWR database caches", async () => {
@@ -93,4 +99,31 @@ test("saveToFile writes database game and invalidates SWR database caches", asyn
 
     expect(matcher("engines")).toBe(false);
     expect(matcher(["file-directory", "/tmp"])).toBe(false);
+});
+
+test("releaseTab aborts the game before killing the tab's engines", async () => {
+    const order: string[] = [];
+    let finishAbort: (() => void) | undefined;
+    mockAbortGame.mockImplementation(
+        () =>
+            new Promise((resolve) => {
+                finishAbort = () => {
+                    order.push("abort");
+                    resolve({ status: "ok", data: null });
+                };
+            }),
+    );
+    mockKillEngines.mockImplementation(async () => {
+        order.push("kill");
+        return { status: "ok", data: null };
+    });
+
+    releaseTab("tab-1");
+    await Promise.resolve();
+    expect(mockAbortGame).toHaveBeenCalledWith("tab-1-game");
+    expect(mockKillEngines).not.toHaveBeenCalled();
+
+    finishAbort!();
+    await vi.waitFor(() => expect(mockKillEngines).toHaveBeenCalledWith("tab-1"));
+    expect(order).toEqual(["abort", "kill"]);
 });

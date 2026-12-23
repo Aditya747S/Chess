@@ -145,7 +145,7 @@ export function RatedGameWindow({
     const update = () => {
       const rect = el.getBoundingClientRect();
       const railSpace = variantKey === "crazyhouse" ? 102 : 0;
-      const next = Math.max(200, Math.floor(Math.min(rect.width - railSpace, rect.height)));
+      const next = Math.max(240, Math.floor(Math.min(rect.width - railSpace, rect.height)));
       setBoardSize(next);
     };
     update();

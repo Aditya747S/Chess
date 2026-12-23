@@ -15,7 +15,7 @@ import {
 import { IconAlertCircle, IconPlayerPlay } from "@tabler/icons-react";
 import { invoke } from "@tauri-apps/api/core";
 import { useAtomValue } from "jotai";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { EngineOption } from "@/bindings";
 import { enginesAtom } from "@/state/atoms";
@@ -36,13 +36,7 @@ interface TestResultRow {
   hit: boolean;
 }
 
-export function TestSuiteModal({
-  opened,
-  onClose,
-}: {
-  opened: boolean;
-  onClose: () => void;
-}) {
+export function TestSuiteModal({ opened, onClose }: { opened: boolean; onClose: () => void }) {
   const { t } = useTranslation();
   const engines = useAtomValue(enginesAtom);
   const localEngine = useMemo(
@@ -62,6 +56,18 @@ export function TestSuiteModal({
 
   const entries = useMemo(() => parseEpd(epdText), [epdText]);
 
+  // Set on close or unmount so a running EPD loop stops after the current entry.
+  const runCancelled = useRef(false);
+  useEffect(() => {
+    if (!opened) runCancelled.current = true;
+  }, [opened]);
+  useEffect(
+    () => () => {
+      runCancelled.current = true;
+    },
+    [],
+  );
+
   const handleRun = async () => {
     if (!IS_TAURI || !localEngine) return;
     if (!(await engineCanPlayVariant(localEngine, variant))) {
@@ -75,6 +81,7 @@ export function TestSuiteModal({
     }
     setRunning(true);
     setError(null);
+    runCancelled.current = false;
     const out: TestResultRow[] = [];
     try {
       const rules = rulesFromVariant(variant);
@@ -89,6 +96,7 @@ export function TestSuiteModal({
       ];
 
       for (const entry of entries) {
+        if (runCancelled.current) break;
         const res = await invoke<{ moves: { san: string }[] }>("analyze_all_moves", {
           fen: entry.fen,
           enginePath: localEngine.path,
@@ -140,7 +148,11 @@ export function TestSuiteModal({
     >
       <Stack gap="sm">
         {(!IS_TAURI || !localEngine) && (
-          <Alert icon={<IconAlertCircle size={16} />} color="blue" title={t("Training.DesktopEngineRequired")}>
+          <Alert
+            icon={<IconAlertCircle size={16} />}
+            color="blue"
+            title={t("Training.DesktopEngineRequired")}
+          >
             {t("Training.DesktopEngineRequiredDesc")}
           </Alert>
         )}
