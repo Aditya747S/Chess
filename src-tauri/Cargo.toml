@@ -1,6 +1,6 @@
 [package]
 name = "chess"
-version = "0.2.5"
+version = "0.3.3"
 description = "Chess - a desktop chess workbench for analysis, play, databases, and training"
 authors = ["Aditya Sharma"]
 license = "GPL-3.0-only"
