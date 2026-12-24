@@ -402,6 +402,12 @@ jobs:
           # lc0's bundled zlib wrap points at a dead URL; take the current one from WrapDB
           Remove-Item subprojects/zlib.wrap
           meson wrap install zlib
+          # lc0 uses x86-only inline asm for non-x64 MSVC; use the ARM64 intrinsic instead
+          $mutex = "src/utils/mutex.h"
+          $code = Get-Content $mutex -Raw
+          if (-not $code.Contains('__asm {}')) { throw "mutex.h changed; review the ARM64 patch" }
+          $code = $code.Replace('__asm {}', '__yield();').Replace('#include <atomic>', "#include <atomic>`n#if defined(_M_ARM64)`n#include <intrin.h>`n#endif")
+          Set-Content $mutex $code -NoNewline
           @(
             "[binaries]", "c = 'cl'", "cpp = 'cl'", "ar = 'lib'",
             "[host_machine]", "system = 'windows'", "cpu_family = 'aarch64'", "cpu = 'aarch64'", "endian = 'little'"

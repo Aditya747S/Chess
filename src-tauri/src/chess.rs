@@ -16,8 +16,7 @@ use log::{info, warn};
 use nonzero_ext::*;
 use serde::{Deserialize, Serialize};
 use shakmaty::{
-    fen::Fen, uci::UciMove, variant::Variant, ByColor, CastlingMode, Chess, Color, EnPassantMode,
-    Position, Role,
+    fen::Fen, uci::UciMove, variant::Variant, ByColor, CastlingMode, Chess, Color, Position, Role,
 };
 use specta::Type;
 use tauri_specta::Event;
@@ -505,7 +504,7 @@ pub async fn kill_all_engine_processes(state: tauri::State<'_, AppState>) -> Res
             if let Err(error) = guard.kill().await {
                 first_error.get_or_insert(error);
             }
-        }
+        };
         // Locked by a busy task: drop our Arc; PID backstop below still kills it.
     }
     crate::engine::kill_all_engines();
@@ -1698,7 +1697,7 @@ fn naive_eval(pos: &Chess) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use shakmaty::FromSetup;
+    use shakmaty::{EnPassantMode, FromSetup};
 
     use super::*;
 
