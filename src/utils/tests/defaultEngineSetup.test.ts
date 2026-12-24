@@ -36,7 +36,7 @@ describe("default engine setup", () => {
 
     const variantOnly = defaultEngineMatrixFor([fairy]);
     expect(variantOnly.crazyhouse.blitz).toBe("fairy");
-    expect(variantOnly.standard).toBeUndefined();
+    expect(variantOnly.standard.blitz).toBe("fairy");
   });
 
   test("ignores engines that are not the ones included with the app", () => {

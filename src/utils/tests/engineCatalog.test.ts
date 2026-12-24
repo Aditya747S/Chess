@@ -77,8 +77,9 @@ describe("engine catalog", () => {
     expect(chess960.length).toBeGreaterThan(0);
     expect(chess960.every((entry) => entry.variants.includes("chess960"))).toBe(true);
     expect(enginesForVariant("standard")).toHaveLength(ENGINE_CATALOG.length);
-    // No shipped engine exposes UCI_Variant, so fairy variants have no opponent.
-    expect(enginesForVariant("crazyhouse")).toEqual([]);
+    for (const variant of ["chess960", "antichess", "atomic", "crazyhouse", "horde", "kingOfTheHill", "racingKings", "threeCheck"] as const) {
+      expect(enginesForVariant(variant).map((entry) => entry.id)).toContain("fairy-stockfish");
+    }
   });
 
   test("the ladder is monotonic across 0-3600", () => {
@@ -102,8 +103,8 @@ describe("engine catalog", () => {
       "stockfish",
     );
     expect(
-      catalogEntryForEngine({ id: "x", name: "Fairy-Stockfish", path: "/engines/fairy" }),
-    ).toBeUndefined();
+      catalogEntryForEngine({ id: "x", name: "Fairy-Stockfish", path: "/engines/fairy" })?.id,
+    ).toBe("fairy-stockfish");
   });
 
   test("detects usable engines for gating", () => {
@@ -118,7 +119,7 @@ describe("engine catalog", () => {
     expect(hasEngineForVariant([stockfish], "crazyhouse")).toBe(false);
     expect(hasEngineForVariant([fairy], "crazyhouse")).toBe(true);
     expect(strengthLimitedEngines([stockfish]).map((engine) => engine.id)).toEqual(["stockfish"]);
-    expect(strengthLimitedEngines([fairy])).toEqual([]);
+    expect(strengthLimitedEngines([fairy]).map((engine) => engine.id)).toEqual(["fairy"]);
   });
 
   test("the Rust manifest mirrors the catalog", () => {

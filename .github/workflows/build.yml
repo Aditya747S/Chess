@@ -15,6 +15,7 @@ env:
   LC0_NETWORK_URL: https://storage.lczero.org/files/networks-contrib/t1-256x10-distilled-swa-2432500.pb.gz
   LC0_NETWORK_SHA256: bc27a6cae8ad36f2b9a80a6ad9dabb0d6fda25b1e7f481a79bc359e14f563406
   STOCKFISH_BASE: https://github.com/official-stockfish/Stockfish/releases/download/sf_19
+  FAIRY_BASE: https://github.com/fairy-stockfish/Fairy-Stockfish/releases/download/fairy_sf_14_0_1_xq
   FAIRY_SHA: 4779441312a5ddfbee5e340ce46a6b95d23cd421
   RECKLESS_REF: v0.9.0
   RELEASE_BODY: "Desktop builds for Chess (Linux .deb/.rpm/.AppImage/.flatpak, Windows, macOS) plus source archives (.zip & .tar.gz)."
@@ -181,9 +182,6 @@ jobs:
           DEST="$GITHUB_WORKSPACE/src-tauri/resources/engines/linux/lc0-gpu"
           install -Dm755 build-cuda/lc0 "$DEST/lc0"
           install -Dm644 "$GITHUB_WORKSPACE/src-tauri/resources/engines/linux/lc0-cpu/$LC0_NETWORK_NAME" "$DEST/$LC0_NETWORK_NAME"
-          CUDA_LIB_DIR=/usr/local/cuda-12.6/lib64
-          cp -aL "$CUDA_LIB_DIR"/libcublas.so.12* "$CUDA_LIB_DIR"/libcublasLt.so.12* \
-            "$CUDA_LIB_DIR"/libcudart.so.12* "$DEST/"
 
       - name: Download and stage Stockfish (Linux arm64)
         if: matrix.arch == 'arm64'
@@ -196,16 +194,22 @@ jobs:
           install -Dm755 "$RUNNER_TEMP/stockfish/stockfish/stockfish-linux-arm64-universal" \
             "$GITHUB_WORKSPACE/src-tauri/resources/engines/linux/stockfish/stockfish-linux-x86-64-universal"
 
-      - name: Build and stage Fairy-Stockfish (Linux arm64)
-        if: matrix.arch == 'arm64'
+      - name: Stage Fairy-Stockfish (Linux)
         run: |
           set -euxo pipefail
-          git init -q /tmp/fairy-stockfish
-          cd /tmp/fairy-stockfish
-          git fetch --depth 1 https://github.com/fairy-stockfish/Fairy-Stockfish.git "$FAIRY_SHA"
-          git checkout -q FETCH_HEAD
-          make -C src -j"$(nproc)" build ARCH=armv8 largeboard=yes
-          install -Dm755 src/stockfish "$GITHUB_WORKSPACE/src-tauri/resources/engines/linux/fairy-stockfish"
+          DEST="$GITHUB_WORKSPACE/src-tauri/resources/engines/linux/fairy-stockfish"
+          mkdir -p "$DEST"
+          if [ "${{ matrix.arch }}" = "arm64" ]; then
+            git init -q /tmp/fairy-stockfish
+            cd /tmp/fairy-stockfish
+            git fetch --depth 1 https://github.com/fairy-stockfish/Fairy-Stockfish.git "$FAIRY_SHA"
+            git checkout -q FETCH_HEAD
+            make -C src -j"$(nproc)" build ARCH=armv8 largeboard=yes
+            install -Dm755 src/stockfish "$DEST/fairy-stockfish"
+          else
+            curl -fL "$FAIRY_BASE/fairy-stockfish-largeboard_x86-64" -o "$DEST/fairy-stockfish"
+            chmod +x "$DEST/fairy-stockfish"
+          fi
 
       - name: Stage Reckless (Linux)
         run: |
@@ -388,7 +392,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $base = "https://github.com/LeelaChessZero/lc0/releases/download/$env:LC0_REF"
           $cpu = "lc0-$env:LC0_REF-windows-cpu-dnnl.zip"
-          $gpu = if ("${{ matrix.msix_arch }}" -eq "x64") { "lc0-$env:LC0_REF-windows-gpu-nvidia-cuda12.zip" } else { $cpu }
+          $gpu = if ("${{ matrix.msix_arch }}" -eq "x64") { "lc0-$env:LC0_REF-windows-gpu-nvidia-cuda12-nodll.zip" } else { $cpu }
           $network = Join-Path $env:RUNNER_TEMP $env:LC0_NETWORK_NAME
           Invoke-WebRequest -Uri $env:LC0_NETWORK_URL -OutFile $network
           $hash = (Get-FileHash -Algorithm SHA256 -Path $network).Hash.ToLower()
@@ -405,6 +409,15 @@ jobs:
             Copy-Item "$out/lc0.exe", "$out/*.dll" $dest -Force
             Copy-Item $network (Join-Path $dest $env:LC0_NETWORK_NAME) -Force
           }
+
+      - name: Download and stage Fairy-Stockfish (Windows)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dest = Join-Path $env:GITHUB_WORKSPACE "src-tauri/resources/engines/windows/fairy-stockfish"
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          # No native Windows ARM64 release exists; Windows 11 on Arm runs the x64 build.
+          Invoke-WebRequest -Uri "$env:FAIRY_BASE/fairy-stockfish-largeboard_x86-64.exe" -OutFile (Join-Path $dest "fairy-stockfish.exe")
 
       - name: Download and stage Stockfish (Windows arm64)
         if: matrix.msix_arch == 'arm64'
@@ -653,7 +666,7 @@ jobs:
           git fetch --depth 1 https://github.com/fairy-stockfish/Fairy-Stockfish.git "$FAIRY_SHA"
           git checkout -q FETCH_HEAD
           make -C src -j"$(sysctl -n hw.ncpu)" build ARCH=${{ matrix.fairy_arch }} largeboard=yes
-          DEST="$GITHUB_WORKSPACE/src-tauri/resources/engines/darwin"
+          DEST="$GITHUB_WORKSPACE/src-tauri/resources/engines/darwin/fairy-stockfish"
           mkdir -p "$DEST"
           cp src/stockfish "$DEST/fairy-stockfish"
           chmod +x "$DEST/fairy-stockfish"

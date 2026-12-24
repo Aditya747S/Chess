@@ -1,6 +1,7 @@
 {
   "bundle": {
     "resources": {
+      "resources/engines/": null,
       "../aixchess.duckdb_extension": null,
       "resources/engines/linux/": "engines/"
     },

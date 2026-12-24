@@ -73,6 +73,7 @@ export const ENGINE_CATALOG: readonly EngineCatalogEntry[] = [
     eloBand: { min: 3164, max: 3364 },
     variants: ["standard"],
     platforms: {
+      linux: { dir: "andscacs", binary: "Andscacs-0.95" },
       windows: { dir: "andscacs", binary: "andscacs_32_no_popcnt.exe" },
     },
   },
@@ -191,6 +192,7 @@ export const ENGINE_CATALOG: readonly EngineCatalogEntry[] = [
     eloBand: { min: 1958, max: 2158 },
     variants: ["standard"],
     platforms: {
+      linux: { dir: "clarabit", binary: "Clarabit-1.00" },
       windows: { dir: "clarabit", binary: "clarabit_100_x32_win.exe" },
     },
   },
@@ -209,6 +211,7 @@ export const ENGINE_CATALOG: readonly EngineCatalogEntry[] = [
     eloBand: { min: 2991, max: 3191 },
     variants: ["standard"],
     platforms: {
+      linux: { dir: "critter", binary: "Critter-1.6a" },
       windows: { dir: "critter", binary: "Critter_1.6a_32bit.exe" },
     },
   },
@@ -239,6 +242,7 @@ export const ENGINE_CATALOG: readonly EngineCatalogEntry[] = [
     eloBand: { min: 2570, max: 2770 },
     variants: ["standard"],
     platforms: {
+      linux: { dir: "daydreamer", binary: "Daydreamer-1.75" },
       windows: { dir: "daydreamer", binary: "Windows/32 bit/daydreamer-175-32-ja.exe" },
     },
   },
@@ -377,6 +381,7 @@ export const ENGINE_CATALOG: readonly EngineCatalogEntry[] = [
     eloBand: { min: 2850, max: 3050 },
     variants: ["standard"],
     platforms: {
+      linux: { dir: "gaviota", binary: "Gaviota-0.84" },
       windows: { dir: "gaviota", binary: "gaviota-1.0-win32.exe" },
     },
   },
@@ -406,6 +411,7 @@ export const ENGINE_CATALOG: readonly EngineCatalogEntry[] = [
     eloBand: { min: 2408, max: 2608 },
     variants: ["standard"],
     platforms: {
+      linux: { dir: "greko", binary: "GreKo-2020.03" },
       windows: { dir: "greko", binary: "GreKo.exe" },
     },
   },
@@ -416,6 +422,7 @@ export const ENGINE_CATALOG: readonly EngineCatalogEntry[] = [
     eloBand: { min: 2400, max: 2600 },
     variants: ["standard"],
     platforms: {
+      linux: { dir: "greko98", binary: "GreKo98a" },
       windows: { dir: "greko98", binary: "Greko98a.exe" },
     },
   },
@@ -872,6 +879,7 @@ export const ENGINE_CATALOG: readonly EngineCatalogEntry[] = [
     eloBand: { min: 2481, max: 2681 },
     variants: ["standard"],
     platforms: {
+      linux: { dir: "zappa", binary: "Zappa-1.1" },
       windows: { dir: "zappa", binary: "zappa.exe" },
     },
   },
@@ -882,6 +890,119 @@ export const ENGINE_CATALOG: readonly EngineCatalogEntry[] = [
     eloBand: { min: 2730, max: 2930 },
     variants: ["standard"],
     platforms: { linux: { dir: "zurichess", binary: "Zurichess-1.7.4" } },
+  },
+  {
+    id: "alouette",
+    name: "Alouette",
+    rating: 800,
+    eloBand: { min: 700, max: 900 },
+    variants: ["standard"],
+    platforms: {
+      linux: { dir: "alouette", binary: "alouette64" },
+    },
+  },
+  {
+    id: "arasan",
+    name: "Arasan",
+    rating: 3259,
+    eloBand: { min: 3159, max: 3359 },
+    variants: ["standard"],
+    platforms: {
+      linux: { dir: "arasan", binary: "Arasan-22.2" },
+    },
+  },
+  {
+    id: "ceechess",
+    name: "CeeChess",
+    rating: 2268,
+    eloBand: { min: 2168, max: 2368 },
+    variants: ["standard"],
+    platforms: {
+      linux: { dir: "ceechess", binary: "CeeChess-1.3.2" },
+    },
+  },
+  {
+    id: "chessika",
+    name: "Chessika",
+    rating: 1441,
+    eloBand: { min: 1341, max: 1541 },
+    variants: ["standard"],
+    platforms: {
+      linux: { dir: "chessika", binary: "Chessika-2.21" },
+    },
+  },
+  {
+    id: "fractal",
+    name: "FracTal",
+    rating: 2010,
+    eloBand: { min: 1910, max: 2110 },
+    variants: ["standard"],
+    platforms: {
+      linux: { dir: "fractal", binary: "FracTal-1.0" },
+    },
+  },
+  {
+    id: "godel",
+    name: "Godel",
+    rating: 2979,
+    eloBand: { min: 2879, max: 3079 },
+    variants: ["standard"],
+    platforms: {
+      linux: { dir: "godel", binary: "Godel-7.0" },
+    },
+  },
+  {
+    id: "jabba",
+    name: "Jabba",
+    rating: 2078,
+    eloBand: { min: 1978, max: 2178 },
+    variants: ["standard"],
+    platforms: {
+      linux: { dir: "jabba", binary: "Jabba-1.0" },
+    },
+  },
+  {
+    id: "octochess",
+    name: "Octochess",
+    rating: 2771,
+    eloBand: { min: 2671, max: 2871 },
+    variants: ["standard"],
+    platforms: {
+      linux: { dir: "octochess", binary: "Octochess-r5190" },
+    },
+  },
+  {
+    id: "sissa",
+    name: "Sissa",
+    rating: 1957,
+    eloBand: { min: 1857, max: 2057 },
+    variants: ["standard"],
+    platforms: {
+      linux: { dir: "sissa", binary: "Sissa-2.0" },
+    },
+  },
+  {
+    id: "tunguska",
+    name: "Tunguska",
+    rating: 2439,
+    eloBand: { min: 2339, max: 2539 },
+    variants: ["standard"],
+    platforms: {
+      linux: { dir: "tunguska", binary: "Tunguska-1.1" },
+    },
+  },
+  {
+    id: "fairy-stockfish",
+    name: "Fairy-Stockfish",
+    rating: 3300,
+    eloBand: { min: 3200, max: 3400 },
+    uciElo: { option: "UCI_Elo", min: 500, max: 2850 },
+    variants: ["standard", "chess960", "antichess", "atomic", "crazyhouse", "horde", "kingOfTheHill", "racingKings", "threeCheck"],
+    platforms: {
+      linux: { dir: "fairy-stockfish", binary: "fairy-stockfish" },
+      windows: { dir: "fairy-stockfish", binary: "fairy-stockfish.exe" },
+      darwin: { dir: "fairy-stockfish", binary: "fairy-stockfish" },
+    },
   },
 ];
 

@@ -593,11 +593,18 @@ fn install_bundled_engines(data_dir: &std::path::Path, resource_dir: &std::path:
 
     let mut entries = Vec::new();
     for (id, name, elo, path) in &installed {
-        let settings = vec![
-            serde_json::json!({ "name": "Threads", "value": 1 }),
-            serde_json::json!({ "name": "Hash", "value": 16 }),
-            serde_json::json!({ "name": "MultiPV", "value": 1 }),
-        ];
+        let mut settings = vec![serde_json::json!({ "name": "Threads", "value": 1 })];
+        // lc0 (including Maia) has no Hash option; sending it logs an unknown-option error.
+        if id != "lc0-cpu" && id != "lc0-gpu" && id != "maia" {
+            settings.push(serde_json::json!({ "name": "Hash", "value": 16 }));
+        }
+        settings.push(serde_json::json!({ "name": "MultiPV", "value": 1 }));
+        if id == "fairy-stockfish" {
+            settings.push(serde_json::json!({ "name": "UCI_Variant", "value": "chess" }));
+        }
+        if id == "maia" {
+            settings.push(serde_json::json!({ "name": "WeightsFile", "value": "maia-1800.pb.gz" }));
+        }
         entries.push(serde_json::json!({
             "type": "local",
             "id": format!("bundled-{id}"),

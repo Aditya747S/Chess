@@ -50,6 +50,10 @@
         "standard"
       ],
       "platforms": {
+        "linux": {
+          "dir": "andscacs",
+          "binary": "Andscacs-0.95"
+        },
         "windows": {
           "dir": "andscacs",
           "binary": "andscacs_32_no_popcnt.exe"
@@ -232,6 +236,10 @@
         "standard"
       ],
       "platforms": {
+        "linux": {
+          "dir": "clarabit",
+          "binary": "Clarabit-1.00"
+        },
         "windows": {
           "dir": "clarabit",
           "binary": "clarabit_100_x32_win.exe"
@@ -260,6 +268,10 @@
         "standard"
       ],
       "platforms": {
+        "linux": {
+          "dir": "critter",
+          "binary": "Critter-1.6a"
+        },
         "windows": {
           "dir": "critter",
           "binary": "Critter_1.6a_32bit.exe"
@@ -306,6 +318,10 @@
         "standard"
       ],
       "platforms": {
+        "linux": {
+          "dir": "daydreamer",
+          "binary": "Daydreamer-1.75"
+        },
         "windows": {
           "dir": "daydreamer",
           "binary": "Windows/32 bit/daydreamer-175-32-ja.exe"
@@ -471,7 +487,7 @@
     },
     {
       "id": "gaia",
-      "name": "Gaïa",
+      "name": "Ga\u00efa",
       "rating": 2378,
       "variants": [
         "standard"
@@ -523,6 +539,10 @@
         "standard"
       ],
       "platforms": {
+        "linux": {
+          "dir": "gaviota",
+          "binary": "Gaviota-0.84"
+        },
         "windows": {
           "dir": "gaviota",
           "binary": "gaviota-1.0-win32.exe"
@@ -570,6 +590,10 @@
         "standard"
       ],
       "platforms": {
+        "linux": {
+          "dir": "greko",
+          "binary": "GreKo-2020.03"
+        },
         "windows": {
           "dir": "greko",
           "binary": "GreKo.exe"
@@ -584,6 +608,10 @@
         "standard"
       ],
       "platforms": {
+        "linux": {
+          "dir": "greko98",
+          "binary": "GreKo98a"
+        },
         "windows": {
           "dir": "greko98",
           "binary": "Greko98a.exe"
@@ -1335,6 +1363,10 @@
         "standard"
       ],
       "platforms": {
+        "linux": {
+          "dir": "zappa",
+          "binary": "Zappa-1.1"
+        },
         "windows": {
           "dir": "zappa",
           "binary": "zappa.exe"
@@ -1352,6 +1384,176 @@
         "linux": {
           "dir": "zurichess",
           "binary": "Zurichess-1.7.4"
+        }
+      }
+    },
+    {
+      "id": "alouette",
+      "name": "Alouette",
+      "rating": 800,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "alouette",
+          "binary": "alouette64"
+        }
+      }
+    },
+    {
+      "id": "arasan",
+      "name": "Arasan",
+      "rating": 3259,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "arasan",
+          "binary": "Arasan-22.2"
+        }
+      }
+    },
+    {
+      "id": "ceechess",
+      "name": "CeeChess",
+      "rating": 2268,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "ceechess",
+          "binary": "CeeChess-1.3.2"
+        }
+      }
+    },
+    {
+      "id": "chessika",
+      "name": "Chessika",
+      "rating": 1441,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "chessika",
+          "binary": "Chessika-2.21"
+        }
+      }
+    },
+    {
+      "id": "fractal",
+      "name": "FracTal",
+      "rating": 2010,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "fractal",
+          "binary": "FracTal-1.0"
+        }
+      }
+    },
+    {
+      "id": "godel",
+      "name": "Godel",
+      "rating": 2979,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "godel",
+          "binary": "Godel-7.0"
+        }
+      }
+    },
+    {
+      "id": "jabba",
+      "name": "Jabba",
+      "rating": 2078,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "jabba",
+          "binary": "Jabba-1.0"
+        }
+      }
+    },
+    {
+      "id": "octochess",
+      "name": "Octochess",
+      "rating": 2771,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "octochess",
+          "binary": "Octochess-r5190"
+        }
+      }
+    },
+    {
+      "id": "sissa",
+      "name": "Sissa",
+      "rating": 1957,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "sissa",
+          "binary": "Sissa-2.0"
+        }
+      }
+    },
+    {
+      "id": "tunguska",
+      "name": "Tunguska",
+      "rating": 2439,
+      "variants": [
+        "standard"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "tunguska",
+          "binary": "Tunguska-1.1"
+        }
+      }
+    },
+    {
+      "id": "fairy-stockfish",
+      "name": "Fairy-Stockfish",
+      "rating": 3300,
+      "variants": [
+        "standard",
+        "chess960",
+        "antichess",
+        "atomic",
+        "crazyhouse",
+        "horde",
+        "kingOfTheHill",
+        "racingKings",
+        "threeCheck"
+      ],
+      "platforms": {
+        "linux": {
+          "dir": "fairy-stockfish",
+          "binary": "fairy-stockfish"
+        },
+        "windows": {
+          "dir": "fairy-stockfish",
+          "binary": "fairy-stockfish.exe"
+        },
+        "darwin": {
+          "dir": "fairy-stockfish",
+          "binary": "fairy-stockfish"
         }
       }
     }

@@ -1,6 +1,7 @@
 {
   "bundle": {
     "resources": {
+      "resources/engines/": null,
       "resources/engines/windows/": "engines/"
     }
   }

@@ -101,7 +101,7 @@ impl BaseEngine {
         // A bare command name has an empty parent; current_dir("") fails with ENOENT.
         if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
             command.current_dir(parent);
-            // Bundled engines keep their shared libraries (e.g. CUDA runtime) next to the binary.
+            // Engines may keep shared libraries next to the binary.
             #[cfg(target_os = "linux")]
             {
                 let lib_dir = std::fs::canonicalize(parent).unwrap_or_else(|_| {
