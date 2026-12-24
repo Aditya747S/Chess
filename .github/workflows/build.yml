@@ -9,12 +9,44 @@ on:
 permissions:
   contents: write
 
+env:
+  LC0_REF: v0.32.1
+  STOCKFISH_BASE: https://github.com/official-stockfish/Stockfish/releases/download/sf_19
+  FAIRY_SHA: 4779441312a5ddfbee5e340ce46a6b95d23cd421
+  RECKLESS_REF: v0.9.0
+  RELEASE_BODY: "Desktop builds for Chess (Linux .deb/.rpm/.AppImage/.flatpak, Windows, macOS) plus source archives (.zip & .tar.gz)."
+
 jobs:
+  # Creates the GitHub Release once, so parallel jobs do not race to create it.
+  release:
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Resolve tag and create release
+        id: tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            TAG="$GITHUB_REF_NAME"
+          else
+            TAG="v$(node -p "require('./package.json').version")"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          gh release view "$TAG" >/dev/null 2>&1 || \
+            gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --notes "$RELEASE_BODY"
+
   source-archives:
+    needs: release
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Package source code (.zip and .tar.gz)
         run: |
@@ -23,23 +55,21 @@ jobs:
           git archive --format=tar.gz --prefix=Chess/ -o out/Chess-source.tar.gz HEAD
 
       - name: Upload source archives to workflow artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: Chess-source
           path: out/*
 
       - name: Attach source archives to GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
-          name: ${{ github.ref_name }}
-          tag_name: ${{ github.ref_name }}
-          draft: false
+          tag_name: ${{ needs.release.outputs.tag }}
           files: |
             out/Chess-source.zip
             out/Chess-source.tar.gz
 
   build-linux:
+    needs: release
     strategy:
       fail-fast: false
       matrix:
@@ -55,32 +85,22 @@ jobs:
     runs-on: ${{ matrix.platform }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Install Linux system dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            libwebkit2gtk-4.1-dev \
-            libayatana-appindicator3-dev \
-            librsvg2-dev \
-            patchelf \
-            p7zip-full \
-            libssl-dev \
-            build-essential \
-            curl \
-            wget \
-            file \
-            rpm \
-            libxdo-dev \
-            flatpak \
-            flatpak-builder
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+            libssl-dev libxdo-dev patchelf p7zip-full build-essential curl wget file rpm \
+            flatpak flatpak-builder \
+            meson ninja-build pkg-config zlib1g-dev clang libclang-dev
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v5
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: 22
           cache: "pnpm"
@@ -105,10 +125,10 @@ jobs:
         run: pnpm prepare:aix-extension
 
       - name: Cache engine archives
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: ${{ runner.temp }}/engine-cache
-          key: engine-archives-${{ runner.os }}-R6.3.3a
+          key: engine-archives-${{ runner.os }}-${{ runner.arch }}-R6.3.3a
 
       - name: Stage bundled engines
         env:
@@ -117,94 +137,78 @@ jobs:
         run: node scripts/stage-engines.mjs
 
       - name: Build and stage lc0 CPU (Linux)
-        if: matrix.arch == 'amd64' || matrix.arch == 'arm64'
-        env:
-          LC0_REF: v0.32.1
         run: |
           set -euxo pipefail
-          sudo apt-get install -y meson ninja-build libopenblas-dev pkg-config
           git clone --depth 1 --branch "$LC0_REF" https://github.com/LeelaChessZero/lc0.git /tmp/lc0
-          # CPU (OpenBLAS) - official lc0 build instructions
           cd /tmp/lc0
-          CC=gcc CXX=g++ meson setup build-cpu --buildtype=release -Dgtest=false -Dopenblas=true -Dnative_arch=false
+          # Eigen backend: no libopenblas needed on the user's machine
+          CC=gcc CXX=g++ meson setup build-cpu --buildtype=release \
+            -Dgtest=false -Dopenblas=false -Dplain_cuda=false -Dnative_arch=false
           ninja -C build-cpu
-          mkdir -p "$GITHUB_WORKSPACE/src-tauri/resources/engines/linux/lc0-cpu"
-          cp build-cpu/lc0 "$GITHUB_WORKSPACE/src-tauri/resources/engines/linux/lc0-cpu/lc0"
-          chmod +x "$GITHUB_WORKSPACE/src-tauri/resources/engines/linux/lc0-cpu/lc0"
+          install -Dm755 build-cpu/lc0 "$GITHUB_WORKSPACE/src-tauri/resources/engines/linux/lc0-cpu/lc0"
 
       - name: Install CUDA toolkit (Linux)
-        if: matrix.arch == 'amd64' || matrix.arch == 'arm64'
         run: |
           set -euxo pipefail
-          if [ "${{ matrix.arch }}" = "arm64" ]; then
-            ARCH_PATH=sbsa
-          else
-            ARCH_PATH=x86_64
-          fi
+          if [ "${{ matrix.arch }}" = "arm64" ]; then ARCH_PATH=sbsa; else ARCH_PATH=x86_64; fi
           wget -q "https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/${ARCH_PATH}/cuda-keyring_1.1-1_all.deb" -O /tmp/cuda-keyring.deb
           sudo dpkg -i /tmp/cuda-keyring.deb
           sudo apt-get update
-          sudo apt-get -y install cuda-nvcc-12-6 cuda-cudart-dev-12-6 libcublas-dev-12-6
+          sudo apt-get install -y cuda-nvcc-12-6 cuda-cudart-dev-12-6 libcublas-dev-12-6
           echo "/usr/local/cuda-12.6/bin" >> "$GITHUB_PATH"
-          echo "CUDA_PATH=/usr/local/cuda-12.6" >> "$GITHUB_ENV"
-          echo "LD_LIBRARY_PATH=/usr/local/cuda-12.6/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
-          sub-packages: '["nvcc", "cudart", "cublas", "cublas_dev"]'
+          echo "LD_LIBRARY_PATH=/usr/local/cuda-12.6/lib64" >> "$GITHUB_ENV"
 
       - name: Build and stage lc0 GPU/CUDA (Linux)
-        if: matrix.arch == 'amd64' || matrix.arch == 'arm64'
-        env:
-          LC0_REF: v0.32.1
         run: |
           set -euxo pipefail
           cd /tmp/lc0
-          command -v nvcc
           nvcc --version
-          rm -rf build-cuda
-          CC=gcc CXX=g++ meson setup build-cuda --buildtype=release -Dgtest=false -Dnative_arch=false
+          # native_cuda=false: the runner has no GPU to detect
+          CC=gcc CXX=g++ meson setup build-cuda --buildtype=release \
+            -Dgtest=false -Dopenblas=false -Dnative_arch=false -Dnative_cuda=false \
+            -Dcudnn_libdirs=/usr/local/cuda-12.6/lib64 \
+            -Dcudnn_include=/usr/local/cuda-12.6/include
           ninja -C build-cuda
-          test -f build-cuda/lc0
-          mkdir -p "$GITHUB_WORKSPACE/src-tauri/resources/engines/linux/lc0-gpu"
-          cp build-cuda/lc0 "$GITHUB_WORKSPACE/src-tauri/resources/engines/linux/lc0-gpu/lc0"
-          chmod +x "$GITHUB_WORKSPACE/src-tauri/resources/engines/linux/lc0-gpu/lc0"
+          # fail if CUDA was silently left out
+          ldd build-cuda/lc0 | grep -q libcublas
+          install -Dm755 build-cuda/lc0 "$GITHUB_WORKSPACE/src-tauri/resources/engines/linux/lc0-gpu/lc0"
 
       - name: Download and stage Stockfish (Linux arm64)
         if: matrix.arch == 'arm64'
         run: |
           set -euxo pipefail
           mkdir -p "$RUNNER_TEMP/stockfish"
-          curl -L "https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-linux-arm64-universal.tar.gz" -o "$RUNNER_TEMP/stockfish/sf.tar.gz"
-          mkdir -p "$RUNNER_TEMP/stockfish/extract"
-          tar -xf "$RUNNER_TEMP/stockfish/sf.tar.gz" -C "$RUNNER_TEMP/stockfish/extract"
-          BIN=$(find "$RUNNER_TEMP/stockfish/extract" -type f -name 'stockfish*' ! -name '*.nnue' | head -1)
-          test -n "$BIN"
-          mkdir -p "$GITHUB_WORKSPACE/src-tauri/resources/engines/linux/stockfish"
-          cp "$BIN" "$GITHUB_WORKSPACE/src-tauri/resources/engines/linux/stockfish/stockfish-linux-x86-64-universal"
-          chmod +x "$GITHUB_WORKSPACE/src-tauri/resources/engines/linux/stockfish/stockfish-linux-x86-64-universal"
+          curl -fL "$STOCKFISH_BASE/stockfish-linux-arm64-universal.tar.gz" -o "$RUNNER_TEMP/stockfish/sf.tar.gz"
+          tar -xf "$RUNNER_TEMP/stockfish/sf.tar.gz" -C "$RUNNER_TEMP/stockfish"
+          # the x86-64 file name is kept on purpose for the engine catalog
+          install -Dm755 "$RUNNER_TEMP/stockfish/stockfish/stockfish-linux-arm64-universal" \
+            "$GITHUB_WORKSPACE/src-tauri/resources/engines/linux/stockfish/stockfish-linux-x86-64-universal"
 
       - name: Build and stage Fairy-Stockfish (Linux arm64)
         if: matrix.arch == 'arm64'
         run: |
           set -euxo pipefail
-          git clone --depth 1 https://github.com/fairy-stockfish/Fairy-Stockfish.git /tmp/fairy-stockfish
-          cd /tmp/fairy-stockfish/src
-          make -j"$(nproc)" build ARCH=armv8 largeboard=yes
-          mkdir -p "$GITHUB_WORKSPACE/src-tauri/resources/engines/linux"
-          cp stockfish "$GITHUB_WORKSPACE/src-tauri/resources/engines/linux/fairy-stockfish"
-          chmod +x "$GITHUB_WORKSPACE/src-tauri/resources/engines/linux/fairy-stockfish"
+          git init -q /tmp/fairy-stockfish
+          cd /tmp/fairy-stockfish
+          git fetch --depth 1 https://github.com/fairy-stockfish/Fairy-Stockfish.git "$FAIRY_SHA"
+          git checkout -q FETCH_HEAD
+          make -C src -j"$(nproc)" build ARCH=armv8 largeboard=yes
+          install -Dm755 src/stockfish "$GITHUB_WORKSPACE/src-tauri/resources/engines/linux/fairy-stockfish"
 
       - name: Stage Reckless (Linux)
         run: |
           set -euxo pipefail
-          mkdir -p "$GITHUB_WORKSPACE/src-tauri/resources/engines/linux/reckless"
+          DEST="$GITHUB_WORKSPACE/src-tauri/resources/engines/linux/reckless"
+          mkdir -p "$DEST"
           if [ "${{ matrix.arch }}" = "arm64" ]; then
-            git clone --depth 1 --branch v0.9.0 https://github.com/codedeliveryservice/Reckless.git /tmp/reckless
+            git clone --depth 1 --branch "$RECKLESS_REF" https://github.com/codedeliveryservice/Reckless.git /tmp/reckless
             cd /tmp/reckless
             cargo build --release
-            cp target/release/reckless "$GITHUB_WORKSPACE/src-tauri/resources/engines/linux/reckless/reckless"
+            cp target/release/reckless "$DEST/reckless"
           else
-            curl -L "https://github.com/codedeliveryservice/Reckless/releases/download/v0.9.0/reckless-linux-generic" -o "$GITHUB_WORKSPACE/src-tauri/resources/engines/linux/reckless/reckless"
+            curl -fL "https://github.com/codedeliveryservice/Reckless/releases/download/$RECKLESS_REF/reckless-linux-generic" -o "$DEST/reckless"
           fi
-          chmod +x "$GITHUB_WORKSPACE/src-tauri/resources/engines/linux/reckless/reckless"
+          chmod +x "$DEST/reckless"
 
       - name: Build Chess (.deb, .rpm, .AppImage)
         uses: tauri-apps/tauri-action@v1
@@ -216,17 +220,18 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           args: --bundles deb,rpm,appimage
-          tagName: v__VERSION__
-          releaseName: "v__VERSION__"
-          releaseBody: "Desktop builds for Chess (Linux .deb/.rpm/.AppImage/.flatpak, Windows, macOS) plus source archives (.zip & .tar.gz)."
-          releaseDraft: false
-          prerelease: false
+          tagName: ${{ needs.release.outputs.tag }}
+          releaseName: ${{ needs.release.outputs.tag }}
+          releaseBody: ${{ env.RELEASE_BODY }}
 
       - name: Build Linux Flatpak bundle
         run: |
+          set -euxo pipefail
+          # Ubuntu 24.04 blocks the user namespaces that flatpak-builder needs
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-          flatpak install --user -y flathub org.gnome.Platform//47 org.gnome.Sdk//47
-          mkdir -p flatpak-build/bin flatpak-build/share/icons/hicolor/128x128/apps flatpak-build/share/applications flatpak-build/lib/chess flatpak-build/lib/chess/engines
+          flatpak install --user -y flathub org.gnome.Platform//50 org.gnome.Sdk//50
+          mkdir -p flatpak-build/bin flatpak-build/share/icons/hicolor/128x128/apps flatpak-build/share/applications flatpak-build/lib/chess/engines
           cp src-tauri/target/release/chess flatpak-build/bin/chess
           cp aixchess.duckdb_extension flatpak-build/lib/chess/aixchess.duckdb_extension
           cp -r sound flatpak-build/lib/chess/sound
@@ -250,7 +255,7 @@ jobs:
           {
             "app-id": "app.chess.desktop",
             "runtime": "org.gnome.Platform",
-            "runtime-version": "47",
+            "runtime-version": "50",
             "sdk": "org.gnome.Sdk",
             "command": "chess",
             "finish-args": [
@@ -287,51 +292,45 @@ jobs:
           flatpak build-bundle flatpak-repo out/Chess_${{ matrix.arch }}.flatpak app.chess.desktop
 
       - name: Upload Flatpak artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: Chess-flatpak-${{ matrix.arch }}
           path: out/Chess_${{ matrix.arch }}.flatpak
 
       - name: Attach Flatpak to GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
-          name: ${{ github.ref_name }}
-          tag_name: ${{ github.ref_name }}
-          draft: false
+          tag_name: ${{ needs.release.outputs.tag }}
           files: out/Chess_${{ matrix.arch }}.flatpak
 
   build-windows:
+    needs: release
     strategy:
       fail-fast: false
       matrix:
         include:
-          - platform: windows-latest
-            args: --config src-tauri/target/windows-runtime-x64.json
+          - args: --config src-tauri/target/windows-runtime-x64.json
             aix_target: windows_amd64
             rust_targets: ""
             msix_arch: x64
             msix_target: ""
             engine_target: x86_64-pc-windows-msvc
-          - platform: windows-latest
-            args: --target aarch64-pc-windows-msvc --config src-tauri/target/windows-runtime-arm64.json
+          - args: --target aarch64-pc-windows-msvc --config src-tauri/target/windows-runtime-arm64.json
             aix_target: windows_arm64
             rust_targets: aarch64-pc-windows-msvc
             msix_arch: arm64
             msix_target: aarch64-pc-windows-msvc
             engine_target: aarch64-pc-windows-msvc
-
-    runs-on: ${{ matrix.platform }}
-
+    runs-on: windows-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v5
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: 22
           cache: "pnpm"
@@ -358,10 +357,10 @@ jobs:
         run: pnpm prepare:aix-extension
 
       - name: Cache engine archives
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: ${{ runner.temp }}/engine-cache
-          key: engine-archives-${{ runner.os }}-R6.3.3a
+          key: engine-archives-${{ runner.os }}-${{ matrix.msix_arch }}-R6.3.3a
 
       - name: Stage bundled engines
         env:
@@ -372,59 +371,62 @@ jobs:
       - name: Download and stage lc0 CPU/GPU (Windows x64)
         if: matrix.msix_arch == 'x64'
         shell: pwsh
-        env:
-          LC0_TAG: v0.32.1
         run: |
           $ErrorActionPreference = 'Stop'
-          $base = "https://github.com/LeelaChessZero/lc0/releases/download/$env:LC0_TAG"
-          $tmp = Join-Path $env:RUNNER_TEMP "lc0"
-          New-Item -ItemType Directory -Force -Path $tmp | Out-Null
-          $cpuZip = Join-Path $tmp "lc0-cpu.zip"
-          $gpuZip = Join-Path $tmp "lc0-gpu.zip"
-          Invoke-WebRequest -Uri "$base/lc0-v0.32.1-windows-cpu-dnnl.zip" -OutFile $cpuZip
-          Invoke-WebRequest -Uri "$base/lc0-v0.32.1-windows-onnx-dml.zip" -OutFile $gpuZip
-          $cpuOut = Join-Path $tmp "cpu"
-          $gpuOut = Join-Path $tmp "gpu"
-          Expand-Archive -Path $cpuZip -DestinationPath $cpuOut -Force
-          Expand-Archive -Path $gpuZip -DestinationPath $gpuOut -Force
-          $cpuExe = Get-ChildItem -Path $cpuOut -Recurse -Filter "lc0.exe" | Select-Object -First 1
-          $gpuExe = Get-ChildItem -Path $gpuOut -Recurse -Filter "lc0.exe" | Select-Object -First 1
-          if (-not $cpuExe -or -not $gpuExe) { throw "lc0.exe not found in downloaded archives" }
-          $cpuDest = Join-Path $env:GITHUB_WORKSPACE "src-tauri/resources/engines/windows/lc0-cpu"
-          $gpuDest = Join-Path $env:GITHUB_WORKSPACE "src-tauri/resources/engines/windows/lc0-gpu"
-          New-Item -ItemType Directory -Force -Path $cpuDest,$gpuDest | Out-Null
-          Copy-Item $cpuExe.FullName (Join-Path $cpuDest "lc0.exe") -Force
-          Copy-Item $gpuExe.FullName (Join-Path $gpuDest "lc0.exe") -Force
-          # also copy any DLLs shipped alongside
-          Get-ChildItem -Path $cpuExe.DirectoryName -File | Where-Object { $_.Name -ne 'lc0.exe' } | ForEach-Object { Copy-Item $_.FullName (Join-Path $cpuDest $_.Name) -Force }
-          Get-ChildItem -Path $gpuExe.DirectoryName -File | Where-Object { $_.Name -ne 'lc0.exe' } | ForEach-Object { Copy-Item $_.FullName (Join-Path $gpuDest $_.Name) -Force }
+          $base = "https://github.com/LeelaChessZero/lc0/releases/download/$env:LC0_REF"
+          $packages = @{
+            'lc0-cpu' = "lc0-$env:LC0_REF-windows-cpu-dnnl.zip"
+            'lc0-gpu' = "lc0-$env:LC0_REF-windows-gpu-nvidia-cuda12-nodll.zip"
+          }
+          foreach ($slot in $packages.Keys) {
+            $zip = Join-Path $env:RUNNER_TEMP "$slot.zip"
+            $out = Join-Path $env:RUNNER_TEMP $slot
+            Invoke-WebRequest -Uri "$base/$($packages[$slot])" -OutFile $zip
+            Expand-Archive -Path $zip -DestinationPath $out -Force
+            if (-not (Test-Path "$out/lc0.exe")) { throw "lc0.exe missing for $slot" }
+            $dest = Join-Path $env:GITHUB_WORKSPACE "src-tauri/resources/engines/windows/$slot"
+            New-Item -ItemType Directory -Force -Path $dest | Out-Null
+            Copy-Item "$out/lc0.exe", "$out/*.dll" $dest -Force
+          }
 
-      - name: Build and stage lc0 CPU (Windows arm64)
+      - name: Build and stage lc0 CPU (Windows arm64, cross-compiled)
         if: matrix.msix_arch == 'arm64'
         shell: pwsh
-        env:
-          LC0_REF: v0.32.1
         run: |
           $ErrorActionPreference = 'Stop'
-          git clone --depth 1 --branch $env:LC0_REF https://github.com/LeelaChessZero/lc0.git $env:RUNNER_TEMP/lc0-src
-          cd $env:RUNNER_TEMP/lc0-src
-          # lc0 v0.32.1's zlib wrap points at zlib.net which serves a changed/broken tarball.
-          $cache = Join-Path $env:RUNNER_TEMP "lc0-src/subprojects/packagecache"
-          New-Item -ItemType Directory -Force -Path $cache | Out-Null
-          Invoke-WebRequest -Uri "https://github.com/madler/zlib/releases/download/v1.2.11/zlib-1.2.11.tar.gz" -OutFile (Join-Path $cache "zlib-1.2.11.tar.gz")
+          $PSNativeCommandUseErrorActionPreference = $true
           pip install meson ninja
+          $src = Join-Path $env:RUNNER_TEMP "lc0-src"
+          git clone --depth 1 --branch $env:LC0_REF https://github.com/LeelaChessZero/lc0.git $src
+          Set-Location $src
+          # lc0's bundled zlib wrap points at a dead URL; take the current one from WrapDB
+          Remove-Item subprojects/zlib.wrap
+          meson wrap install zlib
+          @(
+            "[binaries]", "c = 'cl'", "cpp = 'cl'", "ar = 'lib'",
+            "[host_machine]", "system = 'windows'", "cpu_family = 'aarch64'", "cpu = 'aarch64'", "endian = 'little'"
+          ) | Set-Content arm64.ini
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
-          $vcvars = Join-Path $vs "VC\Auxiliary\Build\vcvarsarm64.bat"
-          if (-not (Test-Path $vcvars)) { throw "vcvarsarm64.bat not found" }
-          cmd /c "`"$vcvars`" && set "PATH=%PATH:C:\Strawberry\c\bin;=%" && set "PATH=%PATH:C:\Strawberry\perl\bin;=%" && meson setup build-cpu --buildtype=release -Dgtest=false -Dopenblas=false -Dnative_arch=false && ninja -C build-cpu"
-          $exe = Join-Path $env:RUNNER_TEMP "lc0-src/build-cpu/lc0.exe"
+          $vcvars = Join-Path $vs "VC\Auxiliary\Build\vcvarsamd64_arm64.bat"
+          if (-not (Test-Path $vcvars)) { throw "$vcvars not found" }
+          # Strawberry Perl ships a GCC that meson would otherwise pick up
+          $env:PATH = ($env:PATH -split ';' | Where-Object { $_ -notlike '*Strawberry*' }) -join ';'
+          @(
+            "@echo off",
+            "call `"$vcvars`" || exit /b 1",
+            "meson setup build-cpu --cross-file arm64.ini --buildtype=release -Dgtest=false -Dopenblas=false -Dplain_cuda=false -Dnative_arch=false -Dpopcnt=false -Df16c=false || exit /b 1",
+            "ninja -C build-cpu || exit /b 1"
+          ) | Set-Content build-ci.cmd
+          cmd /c build-ci.cmd
+          $exe = Join-Path $src "build-cpu/lc0.exe"
           if (-not (Test-Path $exe)) { throw "lc0.exe not built" }
-          $cpuDest = Join-Path $env:GITHUB_WORKSPACE "src-tauri/resources/engines/windows/lc0-cpu"
-          $gpuDest = Join-Path $env:GITHUB_WORKSPACE "src-tauri/resources/engines/windows/lc0-gpu"
-          New-Item -ItemType Directory -Force -Path $cpuDest,$gpuDest | Out-Null
-          Copy-Item $exe (Join-Path $cpuDest "lc0.exe") -Force
-          # No official/standard Windows ARM64 NVIDIA CUDA lc0 build; stage CPU build as GPU-slot fallback only if no GPU binary exists.
-          Copy-Item $exe (Join-Path $gpuDest "lc0.exe") -Force
+          # There is no CUDA build for Windows ARM64, so the GPU slot gets the CPU build
+          foreach ($slot in 'lc0-cpu', 'lc0-gpu') {
+            $dest = Join-Path $env:GITHUB_WORKSPACE "src-tauri/resources/engines/windows/$slot"
+            New-Item -ItemType Directory -Force -Path $dest | Out-Null
+            Copy-Item $exe (Join-Path $dest "lc0.exe") -Force
+            Get-ChildItem "$src/build-cpu" -Recurse -Filter *.dll | Copy-Item -Destination $dest -Force
+          }
 
       - name: Download and stage Stockfish (Windows arm64)
         if: matrix.msix_arch == 'arm64'
@@ -433,63 +435,29 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $tmp = Join-Path $env:RUNNER_TEMP "stockfish"
           New-Item -ItemType Directory -Force -Path $tmp | Out-Null
-          $zip = Join-Path $tmp "sf.zip"
-          Invoke-WebRequest -Uri "https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-windows-arm64-universal.zip" -OutFile $zip
-          $out = Join-Path $tmp "extract"
-          Expand-Archive -Path $zip -DestinationPath $out -Force
-          $bin = Get-ChildItem -Path $out -Recurse -File | Where-Object { $_.Name -like 'stockfish*.exe' } | Select-Object -First 1
-          if (-not $bin) { throw "Stockfish binary not found" }
+          Invoke-WebRequest -Uri "$env:STOCKFISH_BASE/stockfish-windows-arm64-universal.zip" -OutFile "$tmp/sf.zip"
+          Expand-Archive -Path "$tmp/sf.zip" -DestinationPath "$tmp/extract" -Force
           $dest = Join-Path $env:GITHUB_WORKSPACE "src-tauri/resources/engines/windows/stockfish"
           New-Item -ItemType Directory -Force -Path $dest | Out-Null
           # Keep catalog filename for compatibility; binary is ARM64 native.
-          Copy-Item $bin.FullName (Join-Path $dest "stockfish-windows-x86-64-universal.exe") -Force
+          Copy-Item "$tmp/extract/stockfish/stockfish-windows-arm64-universal.exe" (Join-Path $dest "stockfish-windows-x86-64-universal.exe") -Force
 
       - name: Stage Reckless (Windows)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
           $dest = Join-Path $env:GITHUB_WORKSPACE "src-tauri/resources/engines/windows/reckless"
           New-Item -ItemType Directory -Force -Path $dest | Out-Null
           if ("${{ matrix.msix_arch }}" -eq "arm64") {
-            git clone --depth 1 --branch v0.9.0 https://github.com/codedeliveryservice/Reckless.git $env:RUNNER_TEMP/reckless
-            cd $env:RUNNER_TEMP/reckless
+            $src = Join-Path $env:RUNNER_TEMP "reckless"
+            git clone --depth 1 --branch $env:RECKLESS_REF https://github.com/codedeliveryservice/Reckless.git $src
+            Set-Location $src
             cargo build --release --target aarch64-pc-windows-msvc
             Copy-Item "target/aarch64-pc-windows-msvc/release/reckless.exe" (Join-Path $dest "reckless.exe") -Force
           } else {
-            Invoke-WebRequest -Uri "https://github.com/codedeliveryservice/Reckless/releases/download/v0.9.0/reckless-windows-generic.exe" -OutFile (Join-Path $dest "reckless.exe")
+            Invoke-WebRequest -Uri "https://github.com/codedeliveryservice/Reckless/releases/download/$env:RECKLESS_REF/reckless-windows-generic.exe" -OutFile (Join-Path $dest "reckless.exe")
           }
-
-      - name: Install CUDA toolkit (Windows x64)
-        if: matrix.msix_arch == 'x64'
-        uses: Jimver/cuda-toolkit@v0.2.24
-        with:
-          cuda: '12.4.1'
-          method: 'network'
-
-      - name: Build and stage lc0 CUDA from source (Windows x64)
-        if: matrix.msix_arch == 'x64'
-        shell: pwsh
-        env:
-          LC0_REF: v0.32.1
-        run: |
-          $ErrorActionPreference = 'Stop'
-          git clone --depth 1 --branch $env:LC0_REF https://github.com/LeelaChessZero/lc0.git $env:RUNNER_TEMP/lc0-src
-          cd $env:RUNNER_TEMP/lc0-src
-          # lc0 v0.32.1's zlib wrap points at zlib.net which serves a changed/broken tarball.
-          $cache = Join-Path $env:RUNNER_TEMP "lc0-src/subprojects/packagecache"
-          New-Item -ItemType Directory -Force -Path $cache | Out-Null
-          Invoke-WebRequest -Uri "https://github.com/madler/zlib/releases/download/v1.2.11/zlib-1.2.11.tar.gz" -OutFile (Join-Path $cache "zlib-1.2.11.tar.gz")
-          pip install meson ninja
-          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
-          $vcvars = Join-Path $vs "VC\Auxiliary\Build\vcvars64.bat"
-          if (-not (Test-Path $vcvars)) { throw "vcvars64.bat not found" }
-          cmd /c "`"$vcvars`" && set "PATH=%PATH:C:\Strawberry\c\bin;=%" && set "PATH=%PATH:C:\Strawberry\perl\bin;=%" && meson setup build-cuda --buildtype=release -Dgtest=false -Dnative_arch=false && ninja -C build-cuda"
-          $exe = Join-Path $env:RUNNER_TEMP "lc0-src/build-cuda/lc0.exe"
-          if (-not (Test-Path $exe)) { throw "lc0.exe not built" }
-          $gpuDest = Join-Path $env:GITHUB_WORKSPACE "src-tauri/resources/engines/windows/lc0-gpu"
-          New-Item -ItemType Directory -Force -Path $gpuDest | Out-Null
-          Copy-Item $exe (Join-Path $gpuDest "lc0.exe") -Force
-          Get-ChildItem -Path (Split-Path $exe) -File -Filter *.dll -ErrorAction SilentlyContinue | ForEach-Object { Copy-Item $_.FullName (Join-Path $gpuDest $_.Name) -Force }
 
       - name: Prepare Windows runtime
         shell: pwsh
@@ -506,11 +474,9 @@ jobs:
         with:
           args: ${{ matrix.args }}
           updaterJsonPreferNsis: true
-          tagName: v__VERSION__
-          releaseName: "v__VERSION__"
-          releaseBody: "Desktop builds for Chess (Linux .deb/.rpm/.AppImage/.flatpak, Windows, macOS) plus source archives (.zip & .tar.gz)."
-          releaseDraft: false
-          prerelease: false
+          tagName: ${{ needs.release.outputs.tag }}
+          releaseName: ${{ needs.release.outputs.tag }}
+          releaseBody: ${{ env.RELEASE_BODY }}
 
       - name: Package portable ZIP
         shell: pwsh
@@ -520,18 +486,15 @@ jobs:
           Compress-Archive -Path $items -DestinationPath "Chess_${{ matrix.msix_arch }}_portable.zip"
 
       - name: Upload portable ZIP artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: Chess-portable-${{ matrix.msix_arch }}
           path: Chess_${{ matrix.msix_arch }}_portable.zip
 
       - name: Attach portable ZIP to GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
-          name: ${{ github.ref_name }}
-          tag_name: ${{ github.ref_name }}
-          draft: false
+          tag_name: ${{ needs.release.outputs.tag }}
           files: Chess_${{ matrix.msix_arch }}_portable.zip
 
       - name: Package Windows MSIX (Store)
@@ -543,43 +506,34 @@ jobs:
         run: ./scripts/build-msix.ps1 -Architecture ${{ matrix.msix_arch }} -Target "${{ matrix.msix_target }}"
 
       - name: Upload MSIX artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: Chess-msix-${{ matrix.msix_arch }}
           path: src-tauri/target/msix/*.msix
 
       - name: Attach MSIX to GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
-          name: ${{ github.ref_name }}
-          tag_name: ${{ github.ref_name }}
-          draft: false
+          tag_name: ${{ needs.release.outputs.tag }}
           files: src-tauri/target/msix/*.msix
 
-      - name: Upload NSIS updater bundle
-        uses: actions/upload-artifact@v4
+      # tauri-action already attaches the installers and signatures to the release.
+      - name: Upload NSIS installer artifact
+        uses: actions/upload-artifact@v6
         with:
           name: Chess-nsis-${{ matrix.msix_arch }}
-          path: src-tauri/target/**/release/bundle/nsis/*.nsis.zip
+          path: |
+            src-tauri/target/**/release/bundle/nsis/*-setup.exe*
+            src-tauri/target/**/release/bundle/nsis/*.nsis.zip*
           if-no-files-found: error
-
-      - name: Attach NSIS updater bundle to GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          name: ${{ github.ref_name }}
-          tag_name: ${{ github.ref_name }}
-          draft: false
-          files: src-tauri/target/**/release/bundle/nsis/*.nsis.zip
 
   # Combines the x64 and arm64 packages into one Store upload.
   bundle-msix:
-    needs: build-windows
+    needs: [release, build-windows]
     runs-on: windows-latest
     steps:
       - name: Download MSIX packages
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           pattern: Chess-msix-*
           path: msix
@@ -598,10 +552,11 @@ jobs:
           if (-not $makeAppx) { throw 'MakeAppx.exe not found.' }
           & $makeAppx bundle /d msix /p Chess.msixbundle
           if ($LASTEXITCODE -ne 0) { throw "makeappx failed with exit code $LASTEXITCODE" }
-          Compress-Archive -Path Chess.msixbundle -DestinationPath Chess.msixupload
+          Compress-Archive -Path Chess.msixbundle -DestinationPath Chess.zip
+          Move-Item Chess.zip Chess.msixupload
 
       - name: Upload MSIX bundle artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: Chess-msixbundle
           path: |
@@ -609,45 +564,41 @@ jobs:
             Chess.msixupload
 
       - name: Attach MSIX bundle to GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
-          name: ${{ github.ref_name }}
-          tag_name: ${{ github.ref_name }}
-          draft: false
+          tag_name: ${{ needs.release.outputs.tag }}
           files: |
             Chess.msixbundle
             Chess.msixupload
 
   build-macos:
+    needs: release
     strategy:
       fail-fast: false
       matrix:
         include:
-          - platform: macos-latest
-            arch: arm64
+          - arch: arm64
             args: --target aarch64-apple-darwin
             aix_target: osx_arm64
             rust_targets: aarch64-apple-darwin
             engine_target: aarch64-apple-darwin
-          - platform: macos-latest
-            arch: x64
+            fairy_arch: apple-silicon
+          - arch: x64
             args: --target x86_64-apple-darwin
             aix_target: osx_amd64
             rust_targets: x86_64-apple-darwin
             engine_target: x86_64-apple-darwin
-
-    runs-on: ${{ matrix.platform }}
-
+            fairy_arch: x86-64-modern
+    runs-on: macos-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v5
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: 22
           cache: "pnpm"
@@ -674,10 +625,10 @@ jobs:
         run: pnpm prepare:aix-extension
 
       - name: Cache engine archives
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: ${{ runner.temp }}/engine-cache
-          key: engine-archives-${{ runner.os }}-R6.3.3a
+          key: engine-archives-${{ runner.os }}-${{ matrix.arch }}-R6.3.3a
 
       - name: Stage bundled engines
         env:
@@ -685,52 +636,51 @@ jobs:
           ENGINE_CACHE_DIR: ${{ runner.temp }}/engine-cache
         run: node scripts/stage-engines.mjs
 
+      # v0.32.0 is the newest release with a macOS binary (universal x86_64 + arm64).
       - name: Download and stage lc0 CPU/GPU (macOS)
         run: |
           set -euxo pipefail
-          mkdir -p "$RUNNER_TEMP/lc0"
-          curl -L "https://github.com/LeelaChessZero/lc0/releases/download/v0.32.0/lc0-v0.32.0-macos_12.6.1" -o "$RUNNER_TEMP/lc0/lc0"
-          chmod +x "$RUNNER_TEMP/lc0/lc0"
-          mkdir -p src-tauri/resources/engines/darwin/lc0-cpu src-tauri/resources/engines/darwin/lc0-gpu
-          cp "$RUNNER_TEMP/lc0/lc0" src-tauri/resources/engines/darwin/lc0-cpu/lc0
-          cp "$RUNNER_TEMP/lc0/lc0" src-tauri/resources/engines/darwin/lc0-gpu/lc0
+          curl -fL "https://github.com/LeelaChessZero/lc0/releases/download/v0.32.0/lc0-v0.32.0-macos_12.6.1" -o "$RUNNER_TEMP/lc0"
+          for slot in lc0-cpu lc0-gpu; do
+            mkdir -p "src-tauri/resources/engines/darwin/$slot"
+            cp "$RUNNER_TEMP/lc0" "src-tauri/resources/engines/darwin/$slot/lc0"
+            chmod +x "src-tauri/resources/engines/darwin/$slot/lc0"
+          done
 
       - name: Download and stage Stockfish (macOS)
         run: |
           set -euxo pipefail
-          mkdir -p "$RUNNER_TEMP/stockfish/extract"
-          curl -fL "https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-macos-universal.tar.gz" -o "$RUNNER_TEMP/stockfish/sf.tar.gz"
-          tar -xf "$RUNNER_TEMP/stockfish/sf.tar.gz" -C "$RUNNER_TEMP/stockfish/extract"
-          BIN=$(find "$RUNNER_TEMP/stockfish/extract" -type f -name 'stockfish*' ! -name '*.nnue' | head -1)
-          test -n "$BIN"
-          mkdir -p "$GITHUB_WORKSPACE/src-tauri/resources/engines/darwin/stockfish"
-          cp "$BIN" "$GITHUB_WORKSPACE/src-tauri/resources/engines/darwin/stockfish/stockfish"
-          chmod +x "$GITHUB_WORKSPACE/src-tauri/resources/engines/darwin/stockfish/stockfish"
+          mkdir -p "$RUNNER_TEMP/sf" src-tauri/resources/engines/darwin/stockfish
+          curl -fL "$STOCKFISH_BASE/stockfish-macos-universal.tar.gz" -o "$RUNNER_TEMP/sf/sf.tar.gz"
+          tar -xf "$RUNNER_TEMP/sf/sf.tar.gz" -C "$RUNNER_TEMP/sf"
+          cp "$RUNNER_TEMP/sf/stockfish/stockfish-macos-universal" src-tauri/resources/engines/darwin/stockfish/stockfish
+          chmod +x src-tauri/resources/engines/darwin/stockfish/stockfish
 
-      - name: Download and stage Fairy-Stockfish (macOS)
+      - name: Build and stage Fairy-Stockfish (macOS)
         run: |
           set -euxo pipefail
-          if [ "${{ matrix.arch }}" = "arm64" ]; then
-            ASSET="fairy-stockfish-largeboard_apple-silicon"
-          else
-            ASSET="fairy-stockfish-largeboard_x86-64"
-          fi
-          mkdir -p "$GITHUB_WORKSPACE/src-tauri/resources/engines/darwin"
-          curl -fL "https://github.com/fairy-stockfish/Fairy-Stockfish/releases/download/fairy_sf_14_0_1_xq/$ASSET" -o "$GITHUB_WORKSPACE/src-tauri/resources/engines/darwin/fairy-stockfish"
-          chmod +x "$GITHUB_WORKSPACE/src-tauri/resources/engines/darwin/fairy-stockfish"
+          git init -q /tmp/fairy-stockfish
+          cd /tmp/fairy-stockfish
+          git fetch --depth 1 https://github.com/fairy-stockfish/Fairy-Stockfish.git "$FAIRY_SHA"
+          git checkout -q FETCH_HEAD
+          make -C src -j"$(sysctl -n hw.ncpu)" build ARCH=${{ matrix.fairy_arch }} largeboard=yes
+          DEST="$GITHUB_WORKSPACE/src-tauri/resources/engines/darwin"
+          mkdir -p "$DEST"
+          cp src/stockfish "$DEST/fairy-stockfish"
+          chmod +x "$DEST/fairy-stockfish"
 
       - name: Build and stage Reckless (macOS)
         run: |
           set -euxo pipefail
-          git clone --depth 1 --branch v0.9.0 https://github.com/codedeliveryservice/Reckless.git /tmp/reckless
+          git clone --depth 1 --branch "$RECKLESS_REF" https://github.com/codedeliveryservice/Reckless.git /tmp/reckless
           cd /tmp/reckless
           cargo build --release --target ${{ matrix.rust_targets }}
-          mkdir -p "$GITHUB_WORKSPACE/src-tauri/resources/engines/darwin/reckless"
-          cp "target/${{ matrix.rust_targets }}/release/reckless" "$GITHUB_WORKSPACE/src-tauri/resources/engines/darwin/reckless/reckless"
-          chmod +x "$GITHUB_WORKSPACE/src-tauri/resources/engines/darwin/reckless/reckless"
+          DEST="$GITHUB_WORKSPACE/src-tauri/resources/engines/darwin/reckless"
+          mkdir -p "$DEST"
+          cp "target/${{ matrix.rust_targets }}/release/reckless" "$DEST/reckless"
+          chmod +x "$DEST/reckless"
 
       - name: Configure macOS signing
-        shell: bash
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
@@ -746,7 +696,8 @@ jobs:
           for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
             value="${!name}"
             if [ -n "$value" ]; then
-              echo "$name=$value" >> "$GITHUB_ENV"
+              # delimiter form, because the base64 certificate can span lines
+              printf '%s<<__END__\n%s\n__END__\n' "$name" "$value" >> "$GITHUB_ENV"
             fi
           done
 
@@ -760,16 +711,13 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           args: ${{ matrix.args }}
-          tagName: v__VERSION__
-          releaseName: "v__VERSION__"
-          releaseBody: "Desktop builds for Chess (Linux .deb/.rpm/.AppImage/.flatpak, Windows, macOS) plus source archives (.zip & .tar.gz)."
-          releaseDraft: false
-          prerelease: false
+          tagName: ${{ needs.release.outputs.tag }}
+          releaseName: ${{ needs.release.outputs.tag }}
+          releaseBody: ${{ env.RELEASE_BODY }}
 
       - name: Verify macOS signature and notarization
-        shell: bash
         run: |
-          if [ -z "$APPLE_CERTIFICATE" ]; then
+          if [ -z "${APPLE_CERTIFICATE:-}" ]; then
             echo "No Apple certificate configured; skipping verification."
             exit 0
           fi
@@ -791,13 +739,13 @@ jobs:
     runs-on: macos-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v5
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: 22
           cache: "pnpm"
@@ -882,7 +830,7 @@ jobs:
           xcrun altool --upload-app --type macos --file "$PKG" --apiKey "$APPLE_API_KEY_ID" --apiIssuer "$APPLE_API_ISSUER"
 
       - name: Upload .pkg artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: Chess-macos-mas-pkg
           path: "*.pkg"
