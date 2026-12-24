@@ -11,7 +11,7 @@ use log::error;
 use once_cell::sync::Lazy;
 use serde::Serialize;
 use specta::Type;
-use sysinfo::{Pid, ProcessExt, System, SystemExt};
+use sysinfo::{Pid, PidExt, ProcessExt, System, SystemExt};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines},
     process::{Child, ChildStdin, ChildStdout, Command},

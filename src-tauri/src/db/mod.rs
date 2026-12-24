@@ -119,10 +119,10 @@ fn get_duckdb_pool(
 ) -> Result<Arc<Pool<DuckdbConnectionManager>>, Error> {
     let existed = path.exists();
     let pool = database_pool(state, path)?.ok_or_else(|| {
-        std::io::Error::new(
+        Error::from(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
             "This database uses an older format. Convert it from the Databases page before using it.",
-        ).into()
+        ))
     })?;
     if existed {
         let db = pool.get()?;

@@ -14,7 +14,7 @@ use crate::{error::Error, AppState};
 use duckdb::{appender_params_from_iter, Appender};
 use rusqlite::{types::ValueRef, Connection as Sqlite, OpenFlags};
 use serde::Serialize;
-use shakmaty::{san::SanPlus, uci::UciMove, Chess, Position};
+use shakmaty::{san::SanPlus, uci::UciMove, Chess};
 use specta::Type;
 use std::{
     collections::{BTreeMap, HashMap},
@@ -623,7 +623,8 @@ fn unpickle(bytes: &[u8]) -> Option<Pickle> {
             }
             b't' => {
                 let mark = marks.pop()?;
-                stack.push(Pickle::Tuple(stack.split_off(mark)));
+                let items = stack.split_off(mark);
+                stack.push(Pickle::Tuple(items));
             }
             0x85 => {
                 let value = stack.pop()?;

@@ -8,7 +8,7 @@ use std::{ffi::CString, path::Path, sync::Mutex};
 
 use gaviota_sys as gtb;
 use serde::Serialize;
-use shakmaty::{fen::Fen, CastlingMode, Chess, Color, EnPassantMode, Position, Role};
+use shakmaty::{fen::Fen, CastlingMode, Chess, Color, EnPassantMode, FromSetup, Position, Role};
 use specta::Type;
 use tauri::{AppHandle, Manager};
 
@@ -77,8 +77,8 @@ fn tb_from_chess(pos: &Chess) -> TbPosition {
             continue;
         };
         let index = square.to_u32();
-        let role = role_to_tb(piece.role());
-        if piece.color() == Color::White {
+        let role = role_to_tb(piece.role);
+        if piece.color == Color::White {
             white_squares.push(index);
             white_pieces.push(role);
         } else {

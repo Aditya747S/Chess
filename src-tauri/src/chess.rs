@@ -501,8 +501,8 @@ pub async fn kill_all_engine_processes(state: tauri::State<'_, AppState>) -> Res
         else {
             continue;
         };
-        if let Ok(mut process) = process.try_lock() {
-            if let Err(error) = process.kill().await {
+        if let Ok(mut guard) = process.try_lock() {
+            if let Err(error) = guard.kill().await {
                 first_error.get_or_insert(error);
             }
         }
@@ -1243,9 +1243,7 @@ pub async fn deep_analyze(
                 .any(|path| path == &path_key);
             let variant = variant_from_options(&uci_options);
             let position = parse_game_position_and_apply_moves(&fen, &node.moves, variant)?;
-            if !seen_positions.insert(
-                Fen::from_position(&position, EnPassantMode::Legal).to_string(),
-            ) {
+            if !seen_positions.insert(position.to_fen_string()) {
                 continue;
             }
             let multipv = deep_branch_factor(&options, usize::from(node.ply), position.turn());

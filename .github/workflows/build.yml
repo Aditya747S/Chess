@@ -134,10 +134,20 @@ jobs:
 
       - name: Install CUDA toolkit (Linux)
         if: matrix.arch == 'amd64' || matrix.arch == 'arm64'
-        uses: Jimver/cuda-toolkit@v0.2.36
-        with:
-          cuda: '12.6.2'
-          method: 'network'
+        run: |
+          set -euxo pipefail
+          if [ "${{ matrix.arch }}" = "arm64" ]; then
+            ARCH_PATH=sbsa
+          else
+            ARCH_PATH=x86_64
+          fi
+          wget -q "https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/${ARCH_PATH}/cuda-keyring_1.1-1_all.deb" -O /tmp/cuda-keyring.deb
+          sudo dpkg -i /tmp/cuda-keyring.deb
+          sudo apt-get update
+          sudo apt-get -y install cuda-nvcc-12-6 cuda-cudart-dev-12-6 libcublas-dev-12-6
+          echo "/usr/local/cuda-12.6/bin" >> "$GITHUB_PATH"
+          echo "CUDA_PATH=/usr/local/cuda-12.6" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=/usr/local/cuda-12.6/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
           sub-packages: '["nvcc", "cudart", "cublas", "cublas_dev"]'
 
       - name: Build and stage lc0 GPU/CUDA (Linux)
@@ -398,14 +408,15 @@ jobs:
           $ErrorActionPreference = 'Stop'
           git clone --depth 1 --branch $env:LC0_REF https://github.com/LeelaChessZero/lc0.git $env:RUNNER_TEMP/lc0-src
           cd $env:RUNNER_TEMP/lc0-src
-          # lc0 v0.32.1 pins a stale zlib 1.2.11 wrap hash.
-          $wrap = Join-Path $env:RUNNER_TEMP "lc0-src/subprojects/zlib.wrap"
-          (Get-Content $wrap -Raw).Replace('c3e5e9fdd5004dcb542feda5ee4f0ff0744628baf8ed2dd5d66f8ca1197cb1a1','9d87c6086a4ef9b547cbe9bd6b57c0c259410e3bf15d9bc1cc676f9c2d0db7b1') | Set-Content $wrap -NoNewline
+          # lc0 v0.32.1's zlib wrap points at zlib.net which serves a changed/broken tarball.
+          $cache = Join-Path $env:RUNNER_TEMP "lc0-src/subprojects/packagecache"
+          New-Item -ItemType Directory -Force -Path $cache | Out-Null
+          Invoke-WebRequest -Uri "https://github.com/madler/zlib/releases/download/v1.2.11/zlib-1.2.11.tar.gz" -OutFile (Join-Path $cache "zlib-1.2.11.tar.gz")
           pip install meson ninja
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
           $vcvars = Join-Path $vs "VC\Auxiliary\Build\vcvarsarm64.bat"
           if (-not (Test-Path $vcvars)) { throw "vcvarsarm64.bat not found" }
-          cmd /c "`"$vcvars`" && set CC=cl && set CXX=cl && meson setup build-cpu --buildtype=release -Dgtest=false -Dopenblas=false -Dnative_arch=false && ninja -C build-cpu"
+          cmd /c "`"$vcvars`" && set "PATH=%PATH:C:\Strawberry\c\bin;=%" && set "PATH=%PATH:C:\Strawberry\perl\bin;=%" && meson setup build-cpu --buildtype=release -Dgtest=false -Dopenblas=false -Dnative_arch=false && ninja -C build-cpu"
           $exe = Join-Path $env:RUNNER_TEMP "lc0-src/build-cpu/lc0.exe"
           if (-not (Test-Path $exe)) { throw "lc0.exe not built" }
           $cpuDest = Join-Path $env:GITHUB_WORKSPACE "src-tauri/resources/engines/windows/lc0-cpu"
@@ -464,14 +475,15 @@ jobs:
           $ErrorActionPreference = 'Stop'
           git clone --depth 1 --branch $env:LC0_REF https://github.com/LeelaChessZero/lc0.git $env:RUNNER_TEMP/lc0-src
           cd $env:RUNNER_TEMP/lc0-src
-          # lc0 v0.32.1 pins a stale zlib 1.2.11 wrap hash.
-          $wrap = Join-Path $env:RUNNER_TEMP "lc0-src/subprojects/zlib.wrap"
-          (Get-Content $wrap -Raw).Replace('c3e5e9fdd5004dcb542feda5ee4f0ff0744628baf8ed2dd5d66f8ca1197cb1a1','9d87c6086a4ef9b547cbe9bd6b57c0c259410e3bf15d9bc1cc676f9c2d0db7b1') | Set-Content $wrap -NoNewline
+          # lc0 v0.32.1's zlib wrap points at zlib.net which serves a changed/broken tarball.
+          $cache = Join-Path $env:RUNNER_TEMP "lc0-src/subprojects/packagecache"
+          New-Item -ItemType Directory -Force -Path $cache | Out-Null
+          Invoke-WebRequest -Uri "https://github.com/madler/zlib/releases/download/v1.2.11/zlib-1.2.11.tar.gz" -OutFile (Join-Path $cache "zlib-1.2.11.tar.gz")
           pip install meson ninja
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
           $vcvars = Join-Path $vs "VC\Auxiliary\Build\vcvars64.bat"
           if (-not (Test-Path $vcvars)) { throw "vcvars64.bat not found" }
-          cmd /c "`"$vcvars`" && set CC=cl && set CXX=cl && meson setup build-cuda --buildtype=release -Dgtest=false -Dnative_arch=false && ninja -C build-cuda"
+          cmd /c "`"$vcvars`" && set "PATH=%PATH:C:\Strawberry\c\bin;=%" && set "PATH=%PATH:C:\Strawberry\perl\bin;=%" && meson setup build-cuda --buildtype=release -Dgtest=false -Dnative_arch=false && ninja -C build-cuda"
           $exe = Join-Path $env:RUNNER_TEMP "lc0-src/build-cuda/lc0.exe"
           if (-not (Test-Path $exe)) { throw "lc0.exe not built" }
           $gpuDest = Join-Path $env:GITHUB_WORKSPACE "src-tauri/resources/engines/windows/lc0-gpu"
@@ -683,36 +695,28 @@ jobs:
           cp "$RUNNER_TEMP/lc0/lc0" src-tauri/resources/engines/darwin/lc0-cpu/lc0
           cp "$RUNNER_TEMP/lc0/lc0" src-tauri/resources/engines/darwin/lc0-gpu/lc0
 
-      - name: Install Rosetta (macOS x64 cross-build)
-        if: matrix.arch == 'x64'
-        run: softwareupdate --install-rosetta --agree-to-license
-
-      - name: Build and stage Stockfish (macOS)
+      - name: Download and stage Stockfish (macOS)
         run: |
           set -euxo pipefail
-          git clone --depth 1 https://github.com/official-stockfish/Stockfish.git /tmp/stockfish
-          cd /tmp/stockfish/src
-          if [ "${{ matrix.arch }}" = "arm64" ]; then
-            make -j"$(sysctl -n hw.ncpu)" build ARCH=apple-silicon
-          else
-            make -j"$(sysctl -n hw.ncpu)" build ARCH=x86-64-modern
-          fi
+          mkdir -p "$RUNNER_TEMP/stockfish/extract"
+          curl -fL "https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-macos-universal.tar.gz" -o "$RUNNER_TEMP/stockfish/sf.tar.gz"
+          tar -xf "$RUNNER_TEMP/stockfish/sf.tar.gz" -C "$RUNNER_TEMP/stockfish/extract"
+          BIN=$(find "$RUNNER_TEMP/stockfish/extract" -type f -name 'stockfish*' ! -name '*.nnue' | head -1)
+          test -n "$BIN"
           mkdir -p "$GITHUB_WORKSPACE/src-tauri/resources/engines/darwin/stockfish"
-          cp stockfish "$GITHUB_WORKSPACE/src-tauri/resources/engines/darwin/stockfish/stockfish"
+          cp "$BIN" "$GITHUB_WORKSPACE/src-tauri/resources/engines/darwin/stockfish/stockfish"
           chmod +x "$GITHUB_WORKSPACE/src-tauri/resources/engines/darwin/stockfish/stockfish"
 
-      - name: Build and stage Fairy-Stockfish (macOS)
+      - name: Download and stage Fairy-Stockfish (macOS)
         run: |
           set -euxo pipefail
-          git clone --depth 1 https://github.com/fairy-stockfish/Fairy-Stockfish.git /tmp/fairy-stockfish
-          cd /tmp/fairy-stockfish/src
           if [ "${{ matrix.arch }}" = "arm64" ]; then
-            make -j"$(sysctl -n hw.ncpu)" build ARCH=apple-silicon largeboard=yes
+            ASSET="fairy-stockfish-largeboard_apple-silicon"
           else
-            make -j"$(sysctl -n hw.ncpu)" build ARCH=x86-64-modern largeboard=yes
+            ASSET="fairy-stockfish-largeboard_x86-64"
           fi
           mkdir -p "$GITHUB_WORKSPACE/src-tauri/resources/engines/darwin"
-          cp stockfish "$GITHUB_WORKSPACE/src-tauri/resources/engines/darwin/fairy-stockfish"
+          curl -fL "https://github.com/fairy-stockfish/Fairy-Stockfish/releases/download/fairy_sf_14_0_1_xq/$ASSET" -o "$GITHUB_WORKSPACE/src-tauri/resources/engines/darwin/fairy-stockfish"
           chmod +x "$GITHUB_WORKSPACE/src-tauri/resources/engines/darwin/fairy-stockfish"
 
       - name: Build and stage Reckless (macOS)

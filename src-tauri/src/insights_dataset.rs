@@ -878,8 +878,8 @@ fn engine_profile(input: &EngineProfileInput) -> Value {
         .map(|factor| (100.0 - (factor - 1.0) / 11.0 * 100.0).clamp(0.0, 100.0));
 
     let mut stats: Vec<Value> = Vec::new();
-    let mut style_candidates: Vec<(&str, f64)> = Vec::new();
-    let mut push = |key: &str, label: &str, score: Option<f64>, hint: &str| {
+    let mut style_candidates: Vec<(&'static str, f64)> = Vec::new();
+    let mut push = |key: &'static str, label: &str, score: Option<f64>, hint: &str| {
         let Some(score) = score else { return };
         let bounded = score.clamp(0.0, 100.0);
         let tone = if matches!(key, "trading" | "imbalance") {
@@ -1239,9 +1239,9 @@ pub fn compute_player_insights(games: Vec<NormalizedGame>, player_name: String) 
                     }
                 }
             }
-            if let Some(wdl) = ply.wdl {
-                for (total, value) in engine_wdl_sum.iter_mut().zip(wdl) {
-                    *total += value;
+            if let Some(wdl) = ply.wdl.as_ref() {
+                for (total, value) in engine_wdl_sum.iter_mut().zip(wdl.iter()) {
+                    *total += *value;
                 }
             }
             if let Some(engine) = &ply.engine {
