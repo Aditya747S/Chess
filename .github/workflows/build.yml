@@ -134,9 +134,9 @@ jobs:
 
       - name: Install CUDA toolkit (Linux)
         if: matrix.arch == 'amd64' || matrix.arch == 'arm64'
-        uses: Jimver/cuda-toolkit@v0.2.24
+        uses: Jimver/cuda-toolkit@v0.2.36
         with:
-          cuda: '12.4.1'
+          cuda: '12.6.2'
           method: 'network'
           sub-packages: '["nvcc", "cudart", "cublas", "cublas_dev"]'
 
@@ -398,11 +398,14 @@ jobs:
           $ErrorActionPreference = 'Stop'
           git clone --depth 1 --branch $env:LC0_REF https://github.com/LeelaChessZero/lc0.git $env:RUNNER_TEMP/lc0-src
           cd $env:RUNNER_TEMP/lc0-src
+          # lc0 v0.32.1 pins a stale zlib 1.2.11 wrap hash.
+          $wrap = Join-Path $env:RUNNER_TEMP "lc0-src/subprojects/zlib.wrap"
+          (Get-Content $wrap -Raw).Replace('c3e5e9fdd5004dcb542feda5ee4f0ff0744628baf8ed2dd5d66f8ca1197cb1a1','9d87c6086a4ef9b547cbe9bd6b57c0c259410e3bf15d9bc1cc676f9c2d0db7b1') | Set-Content $wrap -NoNewline
           pip install meson ninja
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
           $vcvars = Join-Path $vs "VC\Auxiliary\Build\vcvarsarm64.bat"
           if (-not (Test-Path $vcvars)) { throw "vcvarsarm64.bat not found" }
-          cmd /c "`"$vcvars`" && meson setup build-cpu --buildtype=release -Dgtest=false -Dopenblas=false -Dnative_arch=false && ninja -C build-cpu"
+          cmd /c "`"$vcvars`" && set CC=cl && set CXX=cl && meson setup build-cpu --buildtype=release -Dgtest=false -Dopenblas=false -Dnative_arch=false && ninja -C build-cpu"
           $exe = Join-Path $env:RUNNER_TEMP "lc0-src/build-cpu/lc0.exe"
           if (-not (Test-Path $exe)) { throw "lc0.exe not built" }
           $cpuDest = Join-Path $env:GITHUB_WORKSPACE "src-tauri/resources/engines/windows/lc0-cpu"
@@ -461,11 +464,14 @@ jobs:
           $ErrorActionPreference = 'Stop'
           git clone --depth 1 --branch $env:LC0_REF https://github.com/LeelaChessZero/lc0.git $env:RUNNER_TEMP/lc0-src
           cd $env:RUNNER_TEMP/lc0-src
+          # lc0 v0.32.1 pins a stale zlib 1.2.11 wrap hash.
+          $wrap = Join-Path $env:RUNNER_TEMP "lc0-src/subprojects/zlib.wrap"
+          (Get-Content $wrap -Raw).Replace('c3e5e9fdd5004dcb542feda5ee4f0ff0744628baf8ed2dd5d66f8ca1197cb1a1','9d87c6086a4ef9b547cbe9bd6b57c0c259410e3bf15d9bc1cc676f9c2d0db7b1') | Set-Content $wrap -NoNewline
           pip install meson ninja
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
           $vcvars = Join-Path $vs "VC\Auxiliary\Build\vcvars64.bat"
           if (-not (Test-Path $vcvars)) { throw "vcvars64.bat not found" }
-          cmd /c "`"$vcvars`" && meson setup build-cuda --buildtype=release -Dgtest=false -Dnative_arch=false && ninja -C build-cuda"
+          cmd /c "`"$vcvars`" && set CC=cl && set CXX=cl && meson setup build-cuda --buildtype=release -Dgtest=false -Dnative_arch=false && ninja -C build-cuda"
           $exe = Join-Path $env:RUNNER_TEMP "lc0-src/build-cuda/lc0.exe"
           if (-not (Test-Path $exe)) { throw "lc0.exe not built" }
           $gpuDest = Join-Path $env:GITHUB_WORKSPACE "src-tauri/resources/engines/windows/lc0-gpu"
@@ -607,11 +613,13 @@ jobs:
       matrix:
         include:
           - platform: macos-latest
+            arch: arm64
             args: --target aarch64-apple-darwin
             aix_target: osx_arm64
             rust_targets: aarch64-apple-darwin
             engine_target: aarch64-apple-darwin
           - platform: macos-latest
+            arch: x64
             args: --target x86_64-apple-darwin
             aix_target: osx_amd64
             rust_targets: x86_64-apple-darwin
@@ -675,6 +683,10 @@ jobs:
           cp "$RUNNER_TEMP/lc0/lc0" src-tauri/resources/engines/darwin/lc0-cpu/lc0
           cp "$RUNNER_TEMP/lc0/lc0" src-tauri/resources/engines/darwin/lc0-gpu/lc0
 
+      - name: Install Rosetta (macOS x64 cross-build)
+        if: matrix.arch == 'x64'
+        run: softwareupdate --install-rosetta --agree-to-license
+
       - name: Build and stage Stockfish (macOS)
         run: |
           set -euxo pipefail
@@ -708,9 +720,9 @@ jobs:
           set -euxo pipefail
           git clone --depth 1 --branch v0.9.0 https://github.com/codedeliveryservice/Reckless.git /tmp/reckless
           cd /tmp/reckless
-          cargo build --release --target ${{ matrix.rust_target }}
+          cargo build --release --target ${{ matrix.rust_targets }}
           mkdir -p "$GITHUB_WORKSPACE/src-tauri/resources/engines/darwin/reckless"
-          cp "target/${{ matrix.rust_target }}/release/reckless" "$GITHUB_WORKSPACE/src-tauri/resources/engines/darwin/reckless/reckless"
+          cp "target/${{ matrix.rust_targets }}/release/reckless" "$GITHUB_WORKSPACE/src-tauri/resources/engines/darwin/reckless/reckless"
           chmod +x "$GITHUB_WORKSPACE/src-tauri/resources/engines/darwin/reckless/reckless"
 
       - name: Configure macOS signing
