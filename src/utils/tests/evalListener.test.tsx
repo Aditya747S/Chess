@@ -233,6 +233,18 @@ test("tab switch stops and kills the hidden tab's kibitzer", async () => {
   expect(stopOrder).toBeLessThan(killOrder);
 });
 
+test("tab switch kills a kibitzer engine even if it was enabled in the play tab", async () => {
+  const store = await renderWithCoach(true, { analysisEnabled: true });
+  stopEngineMock.mockClear();
+  killEngineMock.mockClear();
+  await act(async () => {
+    store.set(activeTabAtom, "tab-2");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  });
+  expect(stopEngineMock).toHaveBeenCalledWith(engine, "tab-1");
+  expect(killEngineMock).toHaveBeenCalledWith(engine, "tab-1");
+});
+
 test("tab switch leaves an enabled analysis engine running in the background", async () => {
   const store = await renderWithCoach(false, {
     analysisEnabled: true,

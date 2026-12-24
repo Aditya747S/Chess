@@ -184,23 +184,15 @@ export const openingTrainingSessionAtom = atom<{
 /** Coach overlay shapes & UI state */
 export const coachShapeOverrideAtom = atom<DrawShape[]>([]);
 export const coachMessageAtom = atom<string | null>(null);
-export const explainMovesOpenAtom = atomWithStorage<boolean>(
-  "wb-explain-moves-open",
-  false,
-  undefined,
-  STORAGE_OPTS,
-);
+/** Session-only: a panel restored open at launch must not auto-start an engine. */
+export const explainMovesOpenAtom = atom<boolean>(false);
 export const calculationContextAtom = atom<{ fen: string; variant: string | null }>({
   fen: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
   variant: null,
 });
 
-export const assistedCalcOpenAtom = atomWithStorage<boolean>(
-  "wb-assisted-calc-open",
-  false,
-  undefined,
-  STORAGE_OPTS,
-);
+/** Session-only: a panel restored open at launch must not auto-start an engine. */
+export const assistedCalcOpenAtom = atom<boolean>(false);
 
 /** Kibitzer processes only run for a live game in a play tab. Analysis,
  * repertoire and other tabs must never spawn one. */

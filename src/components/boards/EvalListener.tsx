@@ -9,6 +9,7 @@ import { useShallow } from "zustand/react/shallow";
 import { type EngineOptions, events, type GoMode } from "@/bindings";
 import {
   activeTabAtom,
+  currentTabAtom,
   currentThreatAtom,
   engineMovesFamily,
   engineProgressFamily,
@@ -176,6 +177,7 @@ function EngineListener({
   const store = useContext(TreeStateContext)!;
   const setScore = useStore(store, (s) => s.setScore);
   const activeTab = useAtomValue(activeTabAtom);
+  const currentTab = useAtomValue(currentTabAtom);
   const explainEngineOwner = useAtomValue(explainEngineOwnerAtom);
   const isExplainOwned =
     explainEngineOwner?.tab === activeTab && explainEngineOwner.engines.includes(engine.id);
@@ -236,6 +238,8 @@ function EngineListener({
     const startedAsKibitzerProcess = kibitzerProcess;
     const startedEnabled = enabled;
     const startedExplainOwned = isExplainOwned;
+    const startedIsPlayingEngine = isPlayingEngine;
+    const startedTabType = currentTab?.type;
     return () => {
       const state = live.current;
       const tabChanged = state.activeTab !== tab;
@@ -247,28 +251,29 @@ function EngineListener({
         : state.isKibitzerProcess || state.isKibitzerBorrowed;
       const wasEnabled = tabChanged ? startedEnabled : state.enabled;
       const wasExplainOwned = tabChanged ? startedExplainOwned : state.isExplainOwned;
-      if (!wasKibitzerProcess && !wasKibitzer) return;
+      const wasPlayingEngine = tabChanged ? startedIsPlayingEngine : state.isPlayingEngine;
+      // Any non-playing engine started in a play tab is that game's kibitzer.
+      const wasPlayKibitzer = startedTabType === "play" && !wasPlayingEngine;
+      if (!wasKibitzerProcess && !wasKibitzer && !(tabChanged && wasPlayKibitzer)) return;
       // Explain Moves restarts and restores the process itself.
       if (wasExplainOwned) return;
       // A playing game may still need its bestmove: stop, never kill.
-      if (state.isPlayingEngine) {
+      if (wasPlayingEngine) {
         void stopEngine(localEngine, tab).catch(() => {});
         return;
       }
-      // A kibitzer instance belongs to this tab; the next tab starts its own.
-      if (wasKibitzerProcess) {
+      // Kibitzers watch only their current tab: release them on tab switch.
+      if (wasKibitzerProcess || tabChanged) {
         void stopEngine(localEngine, tab)
           .catch(() => {})
           .then(() => killEngine(localEngine, tab))
           .catch(() => {});
         return;
       }
-      // A borrowed kibitzer that is also an enabled analysis engine keeps
-      // running in the background (infinite analysis).
+      // A kibitzer that is also an enabled analysis engine keeps running while
+      // its feature stays on in the same tab.
       if (wasEnabled) return;
-      // Same tab: kibitzer no longer needed (feature/panel off) -> kill.
-      // Tab changed: this tab's borrowed kibitzer process must not survive.
-      if (state.isKibitzerNeeded && !tabChanged) return;
+      if (state.isKibitzerNeeded) return;
       void stopEngine(localEngine, tab)
         .catch(() => {})
         .then(() => killEngine(localEngine, tab))
