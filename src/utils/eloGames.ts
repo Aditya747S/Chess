@@ -7,12 +7,14 @@
  * with the recorded opponent's moves, exactly like Lucas does.
  */
 
+import { INITIAL_FEN } from "chessops/fen";
+
 export const ELO_GAMES_ROOT = "/training/elo";
 
 export type EloGameFlavour = "fide" | "fics" | "lichess";
 
 export interface EloGameRecord {
-  /** UCI moves from the initial position, both sides. */
+  /** UCI moves from the starting position, both sides. */
   moves: string[];
   white: string;
   black: string;
@@ -22,6 +24,8 @@ export interface EloGameRecord {
   opening: string;
   /** Side the human played in the source game. */
   side: "white" | "black";
+  /** Starting position when the game did not begin from the initial one. */
+  fen?: string;
 }
 
 export interface EloGameIndexEntry {
@@ -54,6 +58,7 @@ function parseEloGameRecord(raw: unknown): EloGameRecord | null {
   const moves = raw.m.trim().split(/\s+/);
   if (!moves.every((move) => /^[a-h][1-8][a-h][1-8][qrbn]?$/.test(move))) return null;
   if (raw.s !== "white" && raw.s !== "black") return null;
+  const fen = typeof raw.f === "string" && raw.f.trim() ? raw.f.trim() : undefined;
   return {
     moves,
     white: typeof raw.w === "string" ? raw.w : "",
@@ -63,6 +68,7 @@ function parseEloGameRecord(raw: unknown): EloGameRecord | null {
     result: typeof raw.r === "string" ? raw.r : "*",
     opening: typeof raw.o === "string" ? raw.o : "",
     side: raw.s,
+    ...(fen ? { fen } : {}),
   };
 }
 
@@ -89,11 +95,22 @@ export function opponentEloFor(record: EloGameRecord, playerSide: "white" | "bla
   return playerSide === "white" ? record.blackElo : record.whiteElo;
 }
 
+function startTurn(fen?: string): "white" | "black" {
+  const turn = fen?.split(/\s+/)[1];
+  return turn === "b" ? "black" : "white";
+}
+
 /** The opponent's recorded moves, in order, for a human playing `playerSide`. */
 export function opponentMovesFor(record: EloGameRecord, playerSide: "white" | "black"): string[] {
   const opponentSide = playerSide === "white" ? "black" : "white";
-  // The first move belongs to White, then the sides alternate.
-  return record.moves.filter((_, ply) => (ply % 2 === 0 ? "white" : "black") === opponentSide);
+  const first = startTurn(record.fen);
+  // Sides alternate from the starting position's turn.
+  return record.moves.filter((_, ply) => (ply % 2 === 0 ? first : first === "white" ? "black" : "white") === opponentSide);
+}
+
+/** Starting FEN for a recorded game (initial when absent). */
+export function eloGameFen(record: EloGameRecord): string {
+  return record.fen ?? INITIAL_FEN;
 }
 
 /** A game where the source human had the same side, if possible. */

@@ -5,6 +5,7 @@ mod legacy_encoding;
 mod lucas;
 mod models;
 mod pgn;
+mod schema;
 mod search;
 
 use crate::{db::models::*, error::Error, AppState};
@@ -32,6 +33,7 @@ use log::info;
 
 pub use self::legacy::convert_legacy_database;
 pub use self::lucas::import_lucas_databases;
+pub use self::schema::migrate_database_schema;
 pub use self::models::NormalizedGame;
 pub use self::models::Outcome;
 pub use self::models::Puzzle;
@@ -55,6 +57,7 @@ const GAME_COLUMNS: &[&str] = &[
     "utc_timestamp",
     "movedata",
     "annotations",
+    "other",
 ];
 
 fn game_appender(db: &Connection) -> duckdb::Result<duckdb::Appender<'_>> {
@@ -114,12 +117,24 @@ fn get_duckdb_pool(
     state: &AppState,
     path: &Path,
 ) -> Result<Arc<Pool<DuckdbConnectionManager>>, Error> {
-    database_pool(state, path)?.ok_or_else(|| {
+    let existed = path.exists();
+    let pool = database_pool(state, path)?.ok_or_else(|| {
         std::io::Error::new(
             std::io::ErrorKind::InvalidData,
             "This database uses an older format. Convert it from the Databases page before using it.",
         ).into()
-    })
+    })?;
+    if existed {
+        let db = pool.get()?;
+        if schema::needs_schema_migration(&db)? {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "This database uses an older schema. Convert it from the Databases page before using it.",
+            )
+            .into());
+        }
+    }
+    Ok(pool)
 }
 
 /// None identifies a legacy SQLite database; current databases share one pool.
@@ -346,7 +361,6 @@ fn prepare_pgn_import(
     }
 
     db.execute_batch(include_str!("init-database.sql"))?;
-    db.execute_batch("CREATE TABLE db_info (name VARCHAR PRIMARY KEY, value VARCHAR);")?;
     db.execute(
         "INSERT INTO db_info (name, value) VALUES ('title', ?), ('description', ?);",
         params![title, description.unwrap_or_default()],
@@ -357,6 +371,7 @@ fn prepare_pgn_import(
 #[derive(Serialize, Type)]
 pub struct DatabaseInfo {
     needs_conversion: bool,
+    needs_schema_conversion: bool,
     title: String,
     description: String,
     player_count: i32,
@@ -384,6 +399,7 @@ fn read_database_info(path: &Path, state: &AppState) -> Result<DatabaseInfo, Err
         return legacy::database_info(path);
     };
     let db = db_pool.get()?;
+    let needs_schema_conversion = schema::needs_schema_migration(&db)?;
 
     let event_count = db.query_row("SELECT COUNT(DISTINCT event) FROM games;", [], |row| {
         row.get::<_, i32>(0)
@@ -427,6 +443,7 @@ fn read_database_info(path: &Path, state: &AppState) -> Result<DatabaseInfo, Err
 
     Ok(DatabaseInfo {
         needs_conversion: false,
+        needs_schema_conversion,
         title,
         description,
         player_count,
@@ -730,6 +747,22 @@ fn parse_normalized_game(row: &duckdb::Row) -> duckdb::Result<NormalizedGame> {
         .map_err(duckdb::Error::InvalidParameterName)?
     };
 
+    let mut other: HashMap<String, String> = row
+        .get::<_, Option<String>>("other")?
+        .and_then(|json| serde_json::from_str(&json).ok())
+        .unwrap_or_default();
+    for (key, value) in [
+        ("WhiteTitle", row.get::<_, Option<String>>("white_title")?),
+        ("BlackTitle", row.get::<_, Option<String>>("black_title")?),
+    ] {
+        if let Some(value) = value {
+            other.insert(key.to_owned(), value);
+        }
+    }
+    if let Some(variant) = variant {
+        other.insert("Variant".to_owned(), variant);
+    }
+
     Ok(NormalizedGame {
         id: row.get("id")?,
         event: row.get::<_, Option<String>>("event")?.unwrap_or_default(),
@@ -749,16 +782,7 @@ fn parse_normalized_game(row: &duckdb::Row) -> duckdb::Result<NormalizedGame> {
         time: row.get("time")?,
         moves,
         time_control: row.get("time_control")?,
-        other: Some(
-            [
-                ("WhiteTitle", row.get::<_, Option<String>>("white_title")?),
-                ("BlackTitle", row.get::<_, Option<String>>("black_title")?),
-                ("Variant", variant),
-            ]
-            .into_iter()
-            .filter_map(|(key, value)| value.map(|value| (key.to_owned(), value)))
-            .collect(),
-        ),
+        other: Some(other),
     })
 }
 
@@ -832,7 +856,8 @@ fn query_games(
             movedata,
             annotations,
             time_control,
-            ply_count";
+            ply_count,
+            other";
 
     if query.position.is_some() && !query_options.skip_count && !pagination_sql.is_empty() {
         let sql = format!(
@@ -1362,7 +1387,7 @@ fn remove_duplicated_games(db: &Connection) -> duckdb::Result<()> {
                     ROW_NUMBER() OVER (
                         PARTITION BY event, site, round, fen, white, black,
                             white_rating, black_rating, white_title, black_title,
-                            result, time_control, ply_count, movedata, utc_timestamp, annotations
+                            result, time_control, ply_count, movedata, utc_timestamp, annotations, other
                         ORDER BY id
                     ) AS row_num
                 FROM games
@@ -1413,7 +1438,12 @@ fn format_rating_tag(rating: i32) -> String {
 
 fn export_game(row: &duckdb::Row) -> duckdb::Result<String> {
     let game = parse_normalized_game(row)?;
-    let mut tags = std::collections::BTreeMap::new();
+    let mut tags: std::collections::BTreeMap<String, String> = game
+        .other
+        .clone()
+        .unwrap_or_default()
+        .into_iter()
+        .collect();
     for (key, value) in [
         ("Event", game.event),
         ("Site", game.site),
@@ -1440,9 +1470,6 @@ fn export_game(row: &duckdb::Row) -> duckdb::Result<String> {
     if let Some(fen) = row.get::<_, Option<String>>("fen")? {
         tags.insert("FEN".into(), fen);
         tags.insert("SetUp".into(), "1".into());
-    }
-    if let Some(variant) = game.other.as_ref().and_then(|other| other.get("Variant")) {
-        tags.insert("Variant".into(), variant.clone());
     }
     let result = row
         .get::<_, Option<String>>("result")?
@@ -1483,7 +1510,7 @@ pub async fn export_to_pgn(
             white_rating, black_rating, white_title, black_title, result, time_control, ply_count,
             strftime(utc_timestamp, '%Y.%m.%d') AS date,
             strftime(utc_timestamp, '%H:%M:%S') AS time,
-            movedata, annotations
+            movedata, annotations, other
          FROM games ORDER BY id;",
     )?;
     let rows = statement.query_map([], export_game)?;
@@ -1537,7 +1564,7 @@ fn update_game(db: &Connection, game_id: i32, pgn: &str) -> Result<(), Error> {
         "UPDATE games SET event = ?, site = ?, round = ?, fen = ?,
             white = ?, black = ?, white_rating = ?, black_rating = ?,
             white_title = ?, black_title = ?, result = ?, time_control = ?,
-            ply_count = ?, utc_timestamp = ?, movedata = ?, annotations = ?
+            ply_count = ?, utc_timestamp = ?, movedata = ?, annotations = ?, other = ?
          WHERE id = ?;",
         duckdb::params_from_iter(values),
     )?;
@@ -1811,7 +1838,7 @@ mod tests {
         white, black, white_rating, black_rating, white_title, black_title, result, time_control, ply_count,
         strftime(utc_timestamp, '%Y.%m.%d') AS date,
         strftime(utc_timestamp, '%H:%M:%S') AS time,
-        movedata, annotations FROM games WHERE id = 0";
+        movedata, annotations, other FROM games WHERE id = 0";
 
     #[test]
     fn supported_headers_export_from_columns_and_utc_timestamp() {
@@ -1831,7 +1858,8 @@ mod tests {
         assert!(exported.contains("[UTCTime \"12:34:56\"]"));
         assert!(exported.contains("[WhiteElo \"2300\"]"));
         assert!(exported.contains("[BlackElo \"-\"]"));
-        assert!(!exported.contains("[UnknownTag "));
+        assert!(exported.contains("[UnknownTag \"discard\"]"));
+        assert!(exported.contains("[Date \"2026.10.15\"]"));
         let original = pgn::parse_single_game(input).unwrap().database_values();
         let restored = pgn::parse_single_game(&exported).unwrap().database_values();
         assert_eq!(original, restored);
@@ -1935,8 +1963,8 @@ mod tests {
         let other = game.other.as_ref().unwrap();
         assert_eq!(other["WhiteTitle"], "IM");
         assert_eq!(other["BlackTitle"], "GM");
-        assert!(!other.contains_key("ECO"));
-        assert!(!other.contains_key("Annotator"));
+        assert_eq!(other["ECO"], "C20");
+        assert_eq!(other["Annotator"], "Ana \"Quoted\" \\ Name");
         assert_eq!(game.ply_count, Some(3));
         for text in [
             "Root comentário",
@@ -1961,8 +1989,8 @@ mod tests {
         assert_eq!(first.movedata, restored.movedata);
         assert_eq!(first.annotations, restored.annotations);
         assert_eq!(first.database_values(), restored.database_values());
-        assert!(!exported.contains("[ECO "));
-        assert!(!exported.contains("[Annotator "));
+        assert!(exported.contains("[ECO \"C20\"]"));
+        assert!(exported.contains("[Annotator "));
 
         let edited = exported
             .replace("Original", "Edited")

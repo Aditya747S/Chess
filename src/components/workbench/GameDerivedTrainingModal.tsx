@@ -36,7 +36,7 @@ import {
 import { parseGamesMfn, type GameRecord } from "@/utils/visionTraining";
 
 const GAMES_URL = "/training/games/positions-games.mfn";
-const BOARD_SIZE = 288;
+const BOARD_SIZE = 420;
 
 let gamesCache: GameRecord[] | null = null;
 let gamesRequest: Promise<GameRecord[]> | null = null;
@@ -150,8 +150,8 @@ export function GameDerivedTrainingModal({
     <Modal
       opened={opened}
       onClose={onClose}
-      size={760}
-      radius="xs"
+      size={980}
+      radius="md"
       centered
       title={
         <Text fw={600} size="sm" lts={0.2}>

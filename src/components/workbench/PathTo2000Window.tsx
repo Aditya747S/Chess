@@ -19,15 +19,21 @@ import { pathTabConfigAtom, useTrainingTabConfig } from "@/state/trainingTabs";
 import { positionFromFen } from "@/utils/chessops";
 import { getBestMoves, killEngine, type LocalEngine, stopEngine } from "@/utils/engines";
 import {
+  addCredits,
+  canAffordMove,
+  consumeMove,
+  isLegalTransportMove,
   loadPathTo2000,
   nextUnfinishedTask,
   pickDefenderMove,
   playUci,
   recordAttempt,
+  transportDestinations,
   type PathCampaign,
   type PathPlayer,
   type PathTask,
   type PathTaskKind,
+  type TransportState,
 } from "@/utils/pathTo2000";
 import {
   TrainingActions,
@@ -43,11 +49,21 @@ import {
   TrainingTag,
 } from "./TrainingTabLayout";
 import { TrainingSetupModal } from "./TrainingSetupModal";
+import classes from "./PathTo2000Window.module.css";
 
 const TASK_KIND_LABELS: Record<PathTaskKind, { key: string; fallback: string }> = {
   opening: { key: "PathTo2000.Kind.Opening", fallback: "Opening line" },
   puzzle: { key: "PathTo2000.Kind.Puzzle", fallback: "Tactics" },
   ending: { key: "PathTo2000.Kind.Ending", fallback: "Endgame" },
+  play: { key: "PathTo2000.Kind.Play", fallback: "Play" },
+  replay: { key: "PathTo2000.Kind.Replay", fallback: "Replay" },
+  tamer: { key: "PathTo2000.Kind.Tamer", fallback: "Tamer" },
+  miniature: { key: "PathTo2000.Kind.Miniature", fallback: "Miniature" },
+  coordinates: { key: "PathTo2000.Kind.Coordinates", fallback: "Coordinates" },
+  writing: { key: "PathTo2000.Kind.Writing", fallback: "Writing down" },
+  unscramble: { key: "PathTo2000.Kind.Unscramble", fallback: "Unscramble moves" },
+  lights: { key: "PathTo2000.Kind.Lights", fallback: "Turn on lights" },
+  exit: { key: "PathTo2000.Kind.Exit", fallback: "Exit" },
 };
 
 function translationKey(kind: PathTaskKind) {
@@ -215,16 +231,22 @@ function TaskRunner({
     [engine, engineScope],
   );
 
+  const isLineTask = ["opening", "play", "replay", "miniature", "unscramble", "writing"].includes(task.kind);
+  const isPuzzleTask = ["puzzle", "tamer"].includes(task.kind);
+  const isCoordTask = ["coordinates", "lights"].includes(task.kind);
+
   const expectedMove = (): string | undefined => {
-    if (task.kind === "opening") return task.solution[index];
+    if (isCoordTask) return task.solution[index];
+    if (isLineTask) return task.solution[index];
     if (index % 2 !== 0) return undefined;
     return task.solution[index];
   };
 
   const canUserMove = (): boolean => {
     if (solved) return false;
-    if (task.kind === "opening") return index === task.solution.length - 1;
-    if (task.kind === "puzzle") return index < task.solution.length && index % 2 === 0;
+    if (isCoordTask) return index < task.solution.length;
+    if (isLineTask) return index < task.solution.length;
+    if (isPuzzleTask) return index < task.solution.length && index % 2 === 0;
     return pos?.turn === userColor;
   };
 
@@ -294,9 +316,26 @@ function TaskRunner({
 
   const handleMove = (orig: string, dest: string) => {
     if (!canUserMove()) return;
+    if (isCoordTask) {
+      const picked = dest.toLowerCase();
+      const expectedSq = (task.solution[index] ?? "").toLowerCase();
+      if (picked !== expectedSq) {
+        const nextErrors = errors + 1;
+        setErrors(nextErrors);
+        onAttempt(task.id, false, nextErrors);
+        setMessage(t("PathTo2000.WrongMove", { defaultValue: "Not the move. Try again." }));
+        return;
+      }
+      const nextIndex = index + 1;
+      setIndex(nextIndex);
+      setLastMove(picked);
+      setMessage(null);
+      if (nextIndex >= task.solution.length) finish();
+      return;
+    }
     const uci = moveFromSquares(fen, orig, dest);
     if (!uci) return;
-    const strict = task.kind !== "ending" || (task.solution.length > 0 && engine === undefined);
+    const strict = (isLineTask || isPuzzleTask) || (task.kind === "ending" && task.solution.length > 0 && engine === undefined);
     const expected = expectedMove();
     if (strict && expected && uci !== expected) {
       const nextErrors = errors + 1;
@@ -326,8 +365,10 @@ function TaskRunner({
     }
     setFen(nextFen);
     setIndex(nextIndex);
-    if (task.kind === "opening") {
-      finish();
+    if (isLineTask) {
+      // For line/replay/writing/unscramble/play/miniature, user must play every move in order.
+      if (nextIndex >= task.solution.length) { finish(); return; }
+      // Auto-play opponent side for play/miniature when it's not user's move in solution.
       return;
     }
     if (task.kind === "ending" && engine) {
@@ -335,10 +376,7 @@ function TaskRunner({
       return;
     }
     if (task.solution.length > 0) {
-      if (nextIndex >= task.solution.length) {
-        finish();
-        return;
-      }
+      if (nextIndex >= task.solution.length) { finish(); return; }
       scheduleSolutionReply(nextFen, nextIndex);
       return;
     }
@@ -433,25 +471,37 @@ function TaskRunner({
           </TrainingButton>
         </TrainingActions>
         <TrainingNote>
-          {task.kind === "opening" &&
-            t("PathTo2000.OpeningPrompt", {
-              defaultValue: "Replay the line in your head, then play the next move.",
-            })}
-          {task.kind === "puzzle" &&
-            t("PathTo2000.PuzzlePrompt", {
-              defaultValue: "Find the best continuation for the side to move.",
-            })}
-          {task.kind === "ending" &&
-            engine &&
-            t("PathTo2000.EndingEnginePrompt", {
-              defaultValue: "Win the position against {{name}}.",
-              name: sparring.name,
-            })}
-          {task.kind === "ending" &&
-            !engine &&
-            t("PathTo2000.EndingPrompt", {
-              defaultValue: "Play the winning side. Deliver mate to finish.",
-            })}
+          {task.prompt ?? (
+            <>
+              {task.kind === "opening" &&
+                t("PathTo2000.OpeningPrompt", {
+                  defaultValue: "Replay the line in your head, then play the next move.",
+                })}
+              {["puzzle", "tamer"].includes(task.kind) &&
+                t("PathTo2000.PuzzlePrompt", {
+                  defaultValue: "Find the best continuation for the side to move.",
+                })}
+              {task.kind === "ending" &&
+                engine &&
+                t("PathTo2000.EndingEnginePrompt", {
+                  defaultValue: "Win the position against {{name}}.",
+                  name: sparring.name,
+                })}
+              {task.kind === "ending" &&
+                !engine &&
+                t("PathTo2000.EndingPrompt", {
+                  defaultValue: "Play the winning side. Deliver mate to finish.",
+                })}
+              {["play", "replay", "miniature", "unscramble", "writing"].includes(task.kind) &&
+                t("PathTo2000.LinePrompt", {
+                  defaultValue: "Play the moves in the correct order.",
+                })}
+              {["coordinates", "lights"].includes(task.kind) &&
+                t("PathTo2000.TargetPrompt", {
+                  defaultValue: "Move a piece to the target square.",
+                })}
+            </>
+          )}
         </TrainingNote>
 
         <TrainingTag tone={solved ? "success" : canUserMove() ? "accent" : "neutral"}>
@@ -517,6 +567,101 @@ function TaskRunner({
         )}
       </TrainingSection>
     </TrainingTabLayout>
+  );
+}
+
+function BoardView({
+  level,
+  progress,
+  onSelectTask,
+}: {
+  level: { number: number; name: string; tasks: PathTask[]; cells: { cellId: number; task: PathTask | null; status: string }[]; exits: { white: number; black: number } };
+  progress: Record<string, { done: boolean }>;
+  onSelectTask: (id: string) => void;
+}) {
+  const { t } = useTranslation();
+  const storageKey = `path2000-board-v1-${level.number}`;
+  const [boardState, setBoardState] = useState<{ activeCell: number; transport: TransportState }>(() => {
+    if (typeof localStorage === "undefined") return { activeCell: 3, transport: { credits: 10, active: "horse" } };
+    try {
+      const raw = localStorage.getItem(storageKey);
+      if (raw) return JSON.parse(raw);
+    } catch {}
+    return { activeCell: 3, transport: { credits: 10, active: "horse" } };
+  });
+  useEffect(() => {
+    if (typeof localStorage !== "undefined") localStorage.setItem(storageKey, JSON.stringify(boardState));
+  }, [boardState, storageKey]);
+
+  const cells = level.cells.map((cell) => {
+    const done = cell.task ? Boolean(progress[cell.task.id]?.done) : cell.status === "open";
+    return { ...cell, done };
+  });
+  const active = boardState.activeCell;
+  const destinations = new Set(transportDestinations(boardState.transport.active, active));
+
+  const moveTo = (cellId: number) => {
+    const cell = cells[cellId];
+    if (!cell?.task) return;
+    if (cellId === active) { onSelectTask(cell.task.id); return; }
+    if (!destinations.has(cellId)) return;
+    if (!isLegalTransportMove(boardState.transport.active, active, cellId)) return;
+    if (!canAffordMove(boardState.transport)) return;
+    setBoardState((s) => ({ ...s, activeCell: cellId, transport: consumeMove(s.transport) }));
+    onSelectTask(cell.task.id);
+  };
+
+  const doneCount = level.tasks.filter((task) => progress[task.id]?.done).length;
+  return (
+    <TrainingPage>
+      <TrainingSection title={`Path to 2000 — Level ${level.number}: ${level.name}`}>
+        <TrainingActions>
+          <TrainingTag>{t("PathTo2000.Credits", { defaultValue: "Credits" })}: {boardState.transport.credits}</TrainingTag>
+          <TrainingTag>{t("PathTo2000.Transport", { defaultValue: "Transport" })}: {boardState.transport.active}</TrainingTag>
+          <TrainingTag>{doneCount}/{level.tasks.length}</TrainingTag>
+        </TrainingActions>
+        <TrainingActions>
+          {(["horse","bishop","rook"] as const).map((kind) => (
+            <TrainingButton key={kind} variant={boardState.transport.active===kind?"primary":"soft"} onClick={() => setBoardState((s)=>({...s, transport:{...s.transport, active:kind}}))}>
+              {kind} ({kind==="horse"?3:kind==="bishop"?4:5})
+            </TrainingButton>
+          ))}
+          <TrainingButton onClick={() => setBoardState((s)=>({...s, transport:addCredits(s.transport, 5)}))}>
+            {t("PathTo2000.GasStation", { defaultValue: "Gas station (+5)" })}
+          </TrainingButton>
+        </TrainingActions>
+        <div className={classes.boardGrid}>
+          {Array.from({ length: 64 }, (_, i) => 56 - Math.floor(i / 8) * 8 + (i % 8)).map((cellId) => {
+            const cell = cells[cellId];
+            const isActive = cellId === active;
+            const isDest = destinations.has(cellId);
+            const done = cell?.done;
+            const isExit = cell?.task?.kind === "exit";
+            const label = isExit ? "Exit" : cell?.task ? cell.task.kind.slice(0, 4) : "";
+            const sq = "abcdefgh"[cellId % 8] + String(Math.floor(cellId / 8) + 1);
+            return (
+              <button
+                key={cellId}
+                type="button"
+                className={classes.cell}
+                data-active={isActive || undefined}
+                data-dest={isDest || undefined}
+                data-done={done || undefined}
+                data-exit={isExit || undefined}
+                onClick={() => moveTo(cellId)}
+                title={cell?.task?.label ?? sq}
+              >
+                <span className={classes.cellLabel}>{label}</span>
+                <span className={classes.cellId}>{sq}</span>
+              </button>
+            );
+          })}
+        </div>
+        <TrainingNote>
+          {t("PathTo2000.BoardHelp", { defaultValue: "Pick a transport, move to a reachable cell (costs credits), and solve its task. Exits: e1/e8. Gas station gives credits." })}
+        </TrainingNote>
+      </TrainingSection>
+    </TrainingPage>
   );
 }
 
@@ -611,18 +756,12 @@ export function PathTo2000Panel({ tabId, active = true }: { tabId: string; activ
   }
 
   if (!task) {
-    const done = level.tasks.every((entry) => progress[entry.id]?.done);
     return (
-      <TrainingPage>
-        <TrainingEmpty
-          icon={<IconCheck size={18} />}
-          title={
-            done
-              ? t("PathTo2000.LevelComplete", { defaultValue: "Level complete" })
-              : t("Training.OpenFromTraining", "Open from Training to choose a drill")
-          }
-        />
-      </TrainingPage>
+      <BoardView
+        level={level}
+        progress={progress}
+        onSelectTask={(taskId) => setTask(taskId)}
+      />
     );
   }
 

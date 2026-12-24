@@ -1,7 +1,7 @@
 import { Button, Checkbox, Group, Modal, NumberInput, Select, Stack } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { useForm } from "@mantine/form";
-import { getDefaultStore, useAtom, useAtomValue } from "jotai";
+import { getDefaultStore, useAtom, useAtomValue, useSetAtom } from "jotai";
 import { atomWithStorage } from "jotai/utils";
 import { memo, useContext, useEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
@@ -9,6 +9,7 @@ import { useStore } from "zustand";
 import { commands, type GoMode } from "@/bindings";
 import { TreeStateContext } from "@/components/common/TreeStateContext";
 import { enginesAtom, referenceDbAtom, tabsAtom } from "@/state/atoms";
+import { runningReportIdsAtom } from "@/state/report";
 import { engineCanPlayVariant } from "@/utils/engineCapabilities";
 import type { AnnotatedLine } from "@/utils/annotatedPgn";
 import type { LocalEngine } from "@/utils/engines";
@@ -52,6 +53,7 @@ function ReportModal({
   const variant = useStore(store, (s) => s.headers.variant);
 
   const [reportSettings, setReportSettings] = useAtom(reportSettingsAtom);
+  const setRunningReportIds = useSetAtom(runningReportIdsAtom);
   const reportIdRef = useRef<string | null>(null);
 
   // Switching tabs also unmounts this panel, so only cancel when the tab was
@@ -67,6 +69,7 @@ function ReportModal({
       )
         return;
       void commands.cancelAnalysis(id).catch(() => {});
+      getDefaultStore().set(runningReportIdsAtom, (prev) => prev.filter((x) => x !== id));
     },
     [tab],
   );
@@ -121,6 +124,7 @@ function ReportModal({
 
     const reportId = `report_${tab}`;
     reportIdRef.current = reportId;
+    setRunningReportIds((prev) => (prev.includes(reportId) ? prev : [...prev, reportId]));
     commands
       .analyzeGame(
         reportId,
@@ -153,6 +157,7 @@ function ReportModal({
       })
       .finally(() => {
         reportIdRef.current = null;
+        setRunningReportIds((prev) => prev.filter((id) => id !== reportId));
         setInProgress(false);
       });
   }

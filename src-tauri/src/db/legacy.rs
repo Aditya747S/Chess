@@ -58,6 +58,7 @@ pub(super) fn database_info(path: &Path) -> Result<DatabaseInfo, Error> {
         .into_owned();
     Ok(DatabaseInfo {
         needs_conversion: true,
+        needs_schema_conversion: false,
         title: info(&db, "Title")?.unwrap_or_else(|| filename.clone()),
         description: info(&db, "Description")?.unwrap_or_default(),
         game_count: count("Games")?,
@@ -118,7 +119,7 @@ fn convert(
     mut progress: impl FnMut(u32),
 ) -> Result<u32, Error> {
     destination.execute_batch(include_str!("init-database.sql"))?;
-    destination.execute_batch("CREATE TABLE db_info (name VARCHAR PRIMARY KEY, value VARCHAR);")?;
+    // The schema marker is created by init-database.sql.
     for (old, new) in [("Title", "title"), ("Description", "description")] {
         destination.execute(
             "INSERT INTO db_info VALUES (?, ?)",

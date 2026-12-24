@@ -381,13 +381,13 @@ fn requested_multipv(options: &EngineOptions) -> u16 {
 
 fn parse_uci_attrs(
     attrs: Vec<UciInfoAttribute>,
-    fen: &Fen,
+    fen: &str,
     moves: &[String],
     variant: Variant,
 ) -> Result<BestMoves, Error> {
     let mut best_moves = BestMoves::default();
 
-    let mut pos = parse_game_position_and_apply_moves(&fen.to_string(), moves, variant)?;
+    let mut pos = parse_game_position_and_apply_moves(fen, moves, variant)?;
     let turn = pos.turn();
 
     for a in attrs {
@@ -475,6 +475,40 @@ pub async fn kill_engines(tab: String, state: tauri::State<'_, AppState>) -> Res
             first_error.get_or_insert(error);
         }
     }
+    match first_error {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn kill_all_engine_processes(state: tauri::State<'_, AppState>) -> Result<(), Error> {
+    for flag in state.analysis_cancel_flags.iter() {
+        flag.value().store(true, Ordering::SeqCst);
+    }
+    let keys: Vec<_> = state
+        .engine_processes
+        .iter()
+        .map(|entry| entry.key().clone())
+        .collect();
+    let mut first_error = None;
+    for key in keys {
+        let Some(process) = state
+            .engine_processes
+            .remove(&key)
+            .map(|(_, process)| process)
+        else {
+            continue;
+        };
+        if let Ok(mut process) = process.try_lock() {
+            if let Err(error) = process.kill().await {
+                first_error.get_or_insert(error);
+            }
+        }
+        // Locked by a busy task: drop our Arc; PID backstop below still kills it.
+    }
+    crate::engine::kill_all_engines();
     match first_error {
         Some(error) => Err(error),
         None => Ok(()),
@@ -587,16 +621,9 @@ fn spawn_engine_reader(
                         proc.base.log_engine(&line);
                         continue;
                     }
-                    let fen = match proc.options.fen.parse() {
-                        Ok(fen) => fen,
-                        Err(_) => {
-                            proc.base.log_engine(&line);
-                            continue;
-                        }
-                    };
                     match parse_uci_attrs(
                         attrs,
-                        &fen,
+                        &proc.options.fen,
                         &proc.options.moves,
                         variant_from_options(&proc.options.extra_options),
                     ) {
@@ -1102,7 +1129,7 @@ async fn deep_search_position(
                 proc.base.log_engine(&line);
                 match parse_uci_line(&line) {
                     UciMessage::Info(attrs) => {
-                        if let Ok(best) = parse_uci_attrs(attrs, &fen.parse::<Fen>()?, moves, variant_from_options(uci_options)) {
+                        if let Ok(best) = parse_uci_attrs(attrs, fen, moves, variant_from_options(uci_options)) {
                             latest.insert(best.multipv.max(1), best);
                             if latest.len() >= target {
                                 let mut lines = latest.values().cloned().take(target).collect::<Vec<_>>();
@@ -1508,7 +1535,7 @@ pub async fn analyze_game(
                 match parse_uci_line(&line) {
                     UciMessage::Info(attrs) => {
                         if let Ok(best_moves) =
-                            parse_uci_attrs(attrs, &proc.options.fen.parse()?, moves, variant)
+                            parse_uci_attrs(attrs, &proc.options.fen, moves, variant)
                         {
                             let multipv = best_moves.multipv;
                             let cur_depth = best_moves.depth;
@@ -1742,8 +1769,8 @@ mod tests {
         else {
             panic!("not an info line");
         };
-        let fen = Fen::from_position(&Chess::default(), EnPassantMode::Legal);
-        let best_moves = parse_uci_attrs(attrs, &fen, &[]).unwrap();
+        let fen = Fen::from_position(&Chess::default(), EnPassantMode::Legal).to_string();
+        let best_moves = parse_uci_attrs(attrs, &fen, &[], shakmaty::variant::Variant::Chess).unwrap();
         assert_eq!(best_moves.nodes, 10_400_457_464);
     }
 }

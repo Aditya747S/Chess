@@ -4,7 +4,6 @@ import {
   Chip,
   Divider,
   Group,
-  Menu,
   Paper,
   ScrollArea,
   Stack,
@@ -14,9 +13,7 @@ import {
   Tooltip,
 } from "@mantine/core";
 import { useHotkeys, useToggle } from "@mantine/hooks";
-import { notifications } from "@mantine/notifications";
 import {
-  IconBook,
   IconFileDescription,
   IconFilePlus,
   IconFolderPlus,
@@ -98,41 +95,40 @@ function FilesPage() {
   const [createDirModal, toggleCreateDirModal] = useToggle();
   const [editModal, toggleEditModal] = useToggle();
 
-  type BundledRepertoire = { name: string; file: string; description?: string };
-  const { data: bundledRepertoires } = useSWR<BundledRepertoire[]>(
-    "/repertoires/manifest.json",
-    async (url: string) => {
-      const res = await fetch(url);
-      if (!res.ok) throw new Error(`Failed to load ${url}`);
-      return res.json();
-    },
-  );
-
-  const importBundledRepertoire = useCallback(
-    async (entry: BundledRepertoire) => {
+  useEffect(() => {
+    if (!documentDir) return;
+    const key = "bundled-repertoires-seeded-v3";
+    if (localStorage.getItem(key)) return;
+    let cancelled = false;
+    (async () => {
       try {
-        const res = await fetch(`/repertoires/${entry.file}`);
-        if (!res.ok) throw new Error(`Failed to load ${entry.file}`);
-        const pgn = await res.text();
-        const result = await createFile({
-          filename: entry.name,
-          filetype: "repertoire",
-          pgn,
-          dir: documentDir,
-        });
-        if (result.isErr) throw result.error;
-        await mutate();
-        setSelected(result.value);
-      } catch (e) {
-        notifications.show({
-          title: t("Files.BundledRepertoires", "Bundled repertoires"),
-          message: e instanceof Error ? e.message : String(e),
-          color: "red",
-        });
+        const res = await fetch("/repertoires/manifest.json");
+        if (!res.ok) return;
+        const list: { name: string; file: string }[] = await res.json();
+        let created = false;
+        for (const entry of list) {
+          if (cancelled) return;
+          const pgnRes = await fetch(`/repertoires/${entry.file}`);
+          if (!pgnRes.ok) continue;
+          const pgn = await pgnRes.text();
+          const result = await createFile({
+            filename: entry.name,
+            filetype: "repertoire",
+            pgn,
+            dir: documentDir,
+          });
+          if (result.isOk) created = true;
+        }
+        localStorage.setItem(key, "1");
+        if (created) await mutate();
+      } catch {
+        /* ignore seed errors */
       }
-    },
-    [documentDir, mutate, t],
-  );
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [documentDir, mutate]);
 
   useHotkeys([
     [
@@ -312,32 +308,7 @@ function FilesPage() {
                   <ActionIcon variant="default" size="lg" onClick={() => toggleCreateDirModal()}>
                     <IconFolderPlus size="1rem" />
                   </ActionIcon>
-                </Tooltip>
-                <Menu position="bottom-start" width={280}>
-                  <Menu.Target>
-                    <ActionIcon
-                      variant="default"
-                      size="lg"
-                      aria-label={t("Files.BundledRepertoires", "Bundled repertoires")}
-                      disabled={!bundledRepertoires?.length}
-                    >
-                      <IconBook size="1rem" />
-                    </ActionIcon>
-                  </Menu.Target>
-                  <Menu.Dropdown>
-                    <Menu.Label>{t("Files.BundledRepertoires", "Bundled repertoires")}</Menu.Label>
-                    {bundledRepertoires?.map((entry) => (
-                      <Menu.Item
-                        key={entry.file}
-                        title={entry.description}
-                        onClick={() => importBundledRepertoire(entry)}
-                      >
-                        {entry.name}
-                      </Menu.Item>
-                    ))}
-                  </Menu.Dropdown>
-                </Menu>
-              </Group>
+                </Tooltip>              </Group>
               <Divider />
               <Group px="xs" py={6} gap={4} wrap="wrap">
                 {FILE_TYPES.map((type) => (

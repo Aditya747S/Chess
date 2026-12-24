@@ -6,6 +6,7 @@ use duckdb::types::{TimeUnit, Value};
 use duckdb::{appender_params_from_iter, Appender};
 use pgn_reader::{Nag, RawComment, RawTag, Reader, SanPlus, Skip, Visitor};
 use shakmaty::{fen::Fen as ShakmatyFen, CastlingMode, Chess, Color, FromSetup, Position};
+use std::collections::BTreeMap;
 use std::ops::ControlFlow;
 
 pub struct PgnProcessor<'a> {
@@ -37,6 +38,8 @@ pub struct Headers {
     utc_date: Option<String>,
     time: Option<String>,
     utc_time: Option<String>,
+    /// All other PGN tags (ECO, Opening, FIDE IDs, teams, ...), kept as-is.
+    other: BTreeMap<String, String>,
 }
 
 impl<'a> PgnProcessor<'a> {
@@ -99,6 +102,12 @@ impl StoredGame {
             .timestamp()
             .map(|ts| Value::Timestamp(TimeUnit::Microsecond, ts));
         let h = self.headers;
+        let mut other = h.other;
+        if let Some(variant) = h.variant.as_deref() {
+            other.insert("Variant".to_owned(), variant.to_owned());
+        }
+        let other = (!other.is_empty())
+            .then(|| serde_json::to_string(&other).expect("PGN metadata serializes"));
         vec![
             h.event.into(),
             h.site.into(),
@@ -116,6 +125,7 @@ impl StoredGame {
             timestamp.unwrap_or(Value::Null),
             Value::Blob(self.movedata),
             self.annotations.into(),
+            other.into(),
         ]
     }
 }
@@ -585,7 +595,15 @@ fn apply_tag(tags: &mut Headers, key: &[u8], value: RawTag<'_>) {
         b"UTCDate" => tags.utc_date = Some(value.decode_utf8_lossy().into_owned()),
         b"UTCTime" => tags.utc_time = Some(value.decode_utf8_lossy().into_owned()),
         b"FEN" => tags.fen = Some(value.decode_utf8_lossy().into_owned()),
-        _ => {}
+        // Derived from the moves, position and encoded move tree, so they are
+        // written back on export instead of stored as stale metadata.
+        b"PlyCount" | b"SetUp" => {}
+        _ => {
+            tags.other.insert(
+                String::from_utf8_lossy(key).into_owned(),
+                value.decode_utf8_lossy().into_owned(),
+            );
+        }
     };
 }
 

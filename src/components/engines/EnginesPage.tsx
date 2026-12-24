@@ -42,6 +42,7 @@ import { match, P } from "ts-pattern";
 import { commands } from "@/bindings";
 import { Route } from "@/routes/engines";
 import { enginesAtom } from "@/state/atoms";
+import { filterEnginesByGpu, useGpuCapability } from "@/utils/gpuEngines";
 import {
   type Engine,
   engineSchema,

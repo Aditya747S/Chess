@@ -1,6 +1,7 @@
 import {
   ActionIcon,
   Badge,
+  Divider,
   Group,
   Loader,
   ScrollArea,
@@ -187,52 +188,53 @@ function SqliteOpeningBookInner({
   };
 
   return (
-    <Stack gap="xs" p="xs" style={{ height: "100%", minHeight: 0 }}>
-      <Group justify="space-between" wrap="nowrap">
-        <Group gap={6} wrap="nowrap">
-          <IconBook size={15} />
-          <Text size="xs" fw={700}>
+    <ScrollArea h="100%" offsetScrollbars scrollbarSize={8}>
+      <Stack gap="sm" p="sm">
+      <Group justify="space-between" wrap="nowrap" gap="xs">
+        <Group gap={6} wrap="nowrap" miw={0}>
+          <IconBook size={16} />
+          <Text size="sm" fw={700} truncate>
             {t("Openings.SqliteBook")}
           </Text>
         </Group>
-        <Badge size="xs" variant="light">
-          150 lines • 3,641 ECO
-        </Badge>
-        <ActionIcon
-          size="sm"
-          variant="light"
-          title={t("PolyglotFactory.Open")}
-          aria-label={t("PolyglotFactory.Open")}
-          onClick={() => setFactoryOpen(true)}
-        >
-          <IconBinary size={14} />
-        </ActionIcon>
+        <Group gap={6} wrap="nowrap">
+          <Badge size="sm" variant="light">
+            {matchingLines.length}
+          </Badge>
+          <ActionIcon
+            size="sm"
+            variant="subtle"
+            title={t("PolyglotFactory.Open")}
+            aria-label={t("PolyglotFactory.Open")}
+            onClick={() => setFactoryOpen(true)}
+          >
+            <IconBinary size={15} />
+          </ActionIcon>
+        </Group>
       </Group>
 
       <TextInput
-        size="xs"
-        leftSection={<IconSearch size={13} />}
+        size="sm"
+        leftSection={<IconSearch size={14} />}
         placeholder={t("Board.Database.FilterOpening")}
         value={query}
         onChange={(e) => setQuery(e.currentTarget.value)}
       />
 
-      <Group gap={6} wrap="nowrap">
-        <Text size="11px" fw={600} c="dimmed" style={{ flex: "none" }}>
-          {t("Openings.PolyglotBook", { defaultValue: "Polyglot book" })}
-        </Text>
-        <Select
-          size="xs"
-          style={{ flex: 1 }}
-          data={BOOK_OPTIONS}
-          value={bookId}
-          onChange={(value) => value && setBookId(value)}
-          allowDeselect={false}
-          searchable
-        />
-      </Group>
+      <Select
+        size="sm"
+        label={t("Openings.PolyglotBook", { defaultValue: "Polyglot book" })}
+        data={BOOK_OPTIONS}
+        value={bookId}
+        onChange={(value) => value && setBookId(value)}
+        allowDeselect={false}
+        searchable
+      />
 
       <Stack gap={4}>
+        <Text size="xs" fw={600} c="dimmed">
+          {t("Openings.BookMoves", { defaultValue: "Book moves" })}
+        </Text>
         {bookError ? (
           <Text size="xs" c="red">
             {t("Openings.BookLoadError", { defaultValue: "Could not load this book." })}
@@ -258,14 +260,13 @@ function SqliteOpeningBookInner({
                   display: "inline-flex",
                   alignItems: "center",
                   gap: 6,
-                  padding: "4px 8px",
-                  borderRadius: 5,
+                  padding: "5px 10px",
+                  borderRadius: 6,
                   border: "1px solid var(--ui-border)",
                   background: "var(--ui-surface)",
-                  fontSize: 12,
                 }}
               >
-                <Text span fw={700} ff="monospace" size="xs">
+                <Text span fw={700} ff="monospace" size="sm">
                   {m.san}
                 </Text>
                 <Badge size="xs" variant="light">
@@ -279,8 +280,8 @@ function SqliteOpeningBookInner({
 
       {nextMoves.length > 0 && !query.trim() && (
         <Stack gap={4}>
-          <Text size="11px" fw={600} c="dimmed">
-            {t("Openings.BookMoves")}
+          <Text size="xs" fw={600} c="dimmed">
+            {t("Openings.NextInLine", { defaultValue: "Next moves in lines" })}
           </Text>
           <Group gap={6} wrap="wrap">
             {nextMoves.map((m) => (
@@ -292,14 +293,13 @@ function SqliteOpeningBookInner({
                   display: "inline-flex",
                   alignItems: "center",
                   gap: 6,
-                  padding: "4px 8px",
-                  borderRadius: 5,
+                  padding: "5px 10px",
+                  borderRadius: 6,
                   border: "1px solid var(--ui-border)",
                   background: "var(--ui-surface)",
-                  fontSize: 12,
                 }}
               >
-                <Text span fw={700} ff="monospace" size="xs">
+                <Text span fw={700} ff="monospace" size="sm">
                   {m.san}
                 </Text>
                 <Badge size="xs" variant="light">
@@ -311,41 +311,51 @@ function SqliteOpeningBookInner({
         </Stack>
       )}
 
-      <ScrollArea style={{ flex: 1 }} offsetScrollbars scrollbarSize={6}>
-        <Stack gap={3}>
-          {matchingLines.map((item) => (
-            <UnstyledButton
-              key={item.id}
-              onClick={() => playLine(item.pgn)}
-              style={{
-                padding: "6px 8px",
-                borderRadius: 5,
-                border: "1px solid var(--ui-border-subtle)",
-                background: "var(--ui-surface)",
-                textAlign: "left",
-              }}
-            >
-              <Group justify="space-between" wrap="nowrap" gap="xs">
-                <Text size="xs" fw={600} truncate>
-                  {item.displayName}
-                </Text>
-                <Badge size="xs" variant="light" style={{ flex: "none" }}>
-                  {item.eco}
-                </Badge>
-              </Group>
-              <Text size="11px" c="dimmed" ff="monospace" truncate>
-                {item.pgn}
+      <Divider />
+
+      <Group justify="space-between" wrap="nowrap">
+        <Text size="xs" fw={600} c="dimmed">
+          {t("Openings.MatchingLines", { defaultValue: "Lines" })}
+        </Text>
+        <Text size="xs" c="dimmed">
+          {matchingLines.length}
+        </Text>
+      </Group>
+
+      <Stack gap={6}>
+        {matchingLines.map((item) => (
+          <UnstyledButton
+            key={item.id}
+            onClick={() => playLine(item.pgn)}
+            style={{
+              padding: "8px 10px",
+              borderRadius: 8,
+              border: "1px solid var(--ui-border-subtle)",
+              background: "var(--ui-surface)",
+              textAlign: "left",
+            }}
+          >
+            <Group justify="space-between" wrap="nowrap" gap="xs" mb={2}>
+              <Text size="sm" fw={600} truncate>
+                {item.displayName}
               </Text>
-            </UnstyledButton>
-          ))}
-          {matchingLines.length === 0 && (
-            <Text size="xs" c="dimmed" ta="center" py="md">
-              {t("Openings.NoBookLines")}
+              <Badge size="sm" variant="light" style={{ flex: "none" }}>
+                {item.eco}
+              </Badge>
+            </Group>
+            <Text size="xs" c="dimmed" ff="monospace" lineClamp={2}>
+              {item.pgn}
             </Text>
-          )}
-        </Stack>
-      </ScrollArea>
+          </UnstyledButton>
+        ))}
+        {matchingLines.length === 0 && (
+          <Text size="sm" c="dimmed" ta="center" py="md">
+            {t("Openings.NoBookLines")}
+          </Text>
+        )}
+      </Stack>
       <PolyglotFactoryModal opened={factoryOpen} onClose={() => setFactoryOpen(false)} />
-    </Stack>
+      </Stack>
+    </ScrollArea>
   );
 }

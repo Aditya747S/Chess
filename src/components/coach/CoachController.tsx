@@ -245,7 +245,7 @@ function CoachControllerInner({ store }: { store: StoreApi<TreeStoreState> }) {
         movedColor,
         currentNode.san,
         bestSanFromParent,
-        coachSettings.level,
+        coachSettings.thresholdCp ?? 50,
       );
       if (result.shouldAlert && result.severity) {
         lastAlertKeyRef.current = alertKey;
@@ -321,7 +321,7 @@ function CoachControllerInner({ store }: { store: StoreApi<TreeStoreState> }) {
   }, [
     coachSettings.enabled,
     coachSettings.showPopup,
-    coachSettings.level,
+    coachSettings.thresholdCp,
     coachSettings.playSound,
     root,
     position,
@@ -480,7 +480,7 @@ function CoachControllerInner({ store }: { store: StoreApi<TreeStoreState> }) {
                 leftSection={<IconX size={13} />}
                 onClick={() => setCoachAlert(null)}
               >
-                {t("Coach.Ignore")}
+                {t("Coach.Ignore", { defaultValue: "I don't believe that" })}
               </Button>
               {coachAlert.bestSan && (
                 <Button
@@ -503,7 +503,7 @@ function CoachControllerInner({ store }: { store: StoreApi<TreeStoreState> }) {
                     setCoachAlert(null);
                   }}
                 >
-                  {t("Coach.ShowMove")}
+                  {t("Coach.ShowMove", { defaultValue: "Show best move" })}
                 </Button>
               )}
               <Button
@@ -513,10 +513,10 @@ function CoachControllerInner({ store }: { store: StoreApi<TreeStoreState> }) {
                   store.getState().deleteMove();
                   setCoachShapes([]);
                   setCoachAlert(null);
-                  setLastAction(t("Coach.TookBack", { move: coachAlert.playedSan }));
+                  setLastAction(t("Coach.TookBack", { move: coachAlert.playedSan, defaultValue: `Took back ${coachAlert.playedSan}` }));
                 }}
               >
-                {t("Coach.TakeBack")}
+                {t("Coach.TakeBack", { defaultValue: "OK, take that back" })}
               </Button>
             </Group>
           </Stack>

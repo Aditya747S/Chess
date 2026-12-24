@@ -38,7 +38,10 @@ use chess::{
     deep_analyze, set_deep_steering, BestMovesPayload, DeepAnalysisNodeEvent, EngineProcess,
 };
 use dashmap::DashMap;
-use db::{convert_legacy_database, convert_pgn, import_lucas_databases, DatabaseProgress};
+use db::{
+    convert_legacy_database, convert_pgn, import_lucas_databases, migrate_database_schema,
+    DatabaseProgress,
+};
 use derivative::Derivative;
 use game::GameManager;
 use progress::{clear_progress, get_progress, ProgressEvent, ProgressStore};
@@ -52,8 +55,8 @@ use tauri::{Emitter, Manager, Window};
 use tauri_plugin_log::{Target, TargetKind};
 
 use crate::chess::{
-    analyze_game, cancel_analysis, get_engine_config, get_engine_logs, kill_engine, kill_engines,
-    stop_engine,
+    analyze_game, cancel_analysis, get_engine_config, get_engine_logs, kill_all_engine_processes,
+    kill_engine, kill_engines, stop_engine,
 };
 use crate::db::{
     compact_database, delete_database, delete_db_game, delete_empty_games, export_to_pgn,
@@ -124,6 +127,57 @@ async fn close_splashscreen(window: Window) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(serde::Serialize, specta::Type)]
+pub struct GpuCapability {
+    has_gpu: bool,
+    nvidia: bool,
+    metal: bool,
+}
+
+#[tauri::command]
+#[specta::specta]
+fn detect_gpu_capability() -> GpuCapability {
+    #[cfg(target_os = "macos")]
+    {
+        return GpuCapability {
+            has_gpu: true,
+            nvidia: false,
+            metal: true,
+        };
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let nvidia = std::process::Command::new("nvidia-smi")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        // Most Windows targets have a DirectX-capable GPU; ONNX-DML works broadly.
+        return GpuCapability {
+            has_gpu: true,
+            nvidia,
+            metal: false,
+        };
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let nvidia = std::path::Path::new("/dev/nvidiactl").exists()
+            || std::process::Command::new("nvidia-smi")
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false);
+        let has_render = std::path::Path::new("/dev/dri").exists();
+        GpuCapability {
+            has_gpu: nvidia || has_render,
+            nvidia,
+            metal: false,
+        }
+    }
+}
+
 pub fn file_from_args(args: &[String], cwd: &str) -> Option<String> {
     let mut args = args.iter().skip(1);
     let first = args.next()?;
@@ -167,9 +221,11 @@ fn main() {
             stop_engine,
             kill_engine,
             kill_engines,
+            kill_all_engine_processes,
             get_engine_logs,
             analyze_all_moves,
             memory_size,
+            detect_gpu_capability,
             get_puzzle,
             search_opening_name,
             get_opening_from_fen,
@@ -182,6 +238,7 @@ fn main() {
             merge_players,
             convert_pgn,
             convert_legacy_database,
+            migrate_database_schema,
             import_lucas_databases,
             get_player,
             count_pgn_games,
@@ -447,11 +504,13 @@ fn copy_engine_dir(
 }
 
 fn install_bundled_engines(data_dir: &std::path::Path, resource_dir: &std::path::Path) {
-    // No engine binaries are shipped for macOS; the app uses downloadable or user engines.
-    if cfg!(target_os = "macos") {
-        return;
-    }
-    let os = if cfg!(windows) { "windows" } else { "linux" };
+    let os = if cfg!(target_os = "windows") {
+        "windows"
+    } else if cfg!(target_os = "macos") {
+        "darwin"
+    } else {
+        "linux"
+    };
     let engines_dir = data_dir.join("engines");
     let bundled_dir = resource_dir.join("engines");
     let manifest: serde_json::Value = match std::fs::read_to_string(bundled_dir.join("catalog.json"))

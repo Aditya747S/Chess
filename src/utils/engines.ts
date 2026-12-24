@@ -42,10 +42,15 @@ export function engineSupportsVariant(
 export function getFairyStockfishDownload(
     os: Platform | undefined,
     bmi2: boolean,
-): LocalEngine | null {    if (os !== "linux" && os !== "windows") return null;
-    const fileName = `fairy-stockfish-largeboard_x86-64${bmi2 ? "-bmi2" : ""}${
-        os === "windows" ? ".exe" : ""
-    }`;
+    cpuArch?: string,
+): LocalEngine | null {
+    const isMac = os === "macos";
+    const isArm = cpuArch === "aarch64" || cpuArch === "arm64";
+    if (os !== "linux" && os !== "windows" && !isMac) return null;
+    // The 14.0.1 largeboard release publishes x86_64 builds; use the generic
+    // x86_64 build on macOS/arm64 too (runs under Rosetta) when no native one exists.
+    const archSuffix = isMac && isArm ? "" : bmi2 ? "-bmi2" : "";
+    const fileName = `fairy-stockfish-largeboard_x86-64${archSuffix}${os === "windows" ? ".exe" : ""}`;
     return {
         id: "fairy-stockfish-download",
         name: "Fairy-Stockfish",
@@ -147,23 +152,33 @@ export function getBestMoves(
 export function useDefaultEngines(os: Platform | undefined, opened: boolean) {
     const { data, error, isLoading } = useSWR(opened ? os : null, async (os: Platform) => {
         const bmi2: boolean = await commands.isBmi2Compatible().catch(() => false);
-        const fairy = getFairyStockfishDownload(os, bmi2);
+        let cpuArch: string | undefined;
+        try {
+            const { arch } = await import("@tauri-apps/plugin-os");
+            cpuArch = await arch();
+        } catch {
+            // non-tauri / older runtime
+        }
+        const isArm = cpuArch === "aarch64" || cpuArch === "arm64";
+        const fairy = getFairyStockfishDownload(os, isArm ? false : bmi2, cpuArch);
         const withFairy = (list: LocalEngine[]) =>
             fairy && !list.some((e) => e.name.toLowerCase().includes("fairy"))
                 ? [...list, fairy]
                 : list;
         try {
-            const data = await fetch(`https://www.encroissant.org/engines?os=${os}&bmi2=${bmi2}`, {
+            const data = await fetch(`https://www.encroissant.org/engines?os=${os}&bmi2=${isArm ? false : bmi2}`, {
                 method: "GET",
             });
             if (!data.ok) {
                 return withFairy([]);
             }
             const list = (await data.json()).filter(
-                (e: { os: Platform; bmi2: boolean; downloadLink?: string }) =>
-                    e.os === os &&
-                    e.bmi2 === bmi2 &&
-                    !(e.downloadLink && UNAVAILABLE_ENGINE_LINKS.has(e.downloadLink)),
+                (e: { os: Platform; bmi2: boolean; downloadLink?: string; arch?: string }) => {
+                    if (e.os !== os) return false;
+                    if (e.arch && cpuArch && e.arch !== cpuArch) return false;
+                    if (!isArm && e.bmi2 !== bmi2) return false;
+                    return !(e.downloadLink && UNAVAILABLE_ENGINE_LINKS.has(e.downloadLink));
+                },
             ) as LocalEngine[];
             return withFairy(list);
         } catch {

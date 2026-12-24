@@ -255,7 +255,7 @@ export default function DatabasesPage() {
                                 <Text fw={500} fz="sm">
                                   {item.type !== "error" ? item.title : item.error}
                                 </Text>
-                                {item.type === "legacy" && (
+                                {(item.type === "legacy" || item.type === "outdated") && (
                                   <Badge color="yellow" size="sm">
                                     {t("Databases.Conversion.Required")}
                                   </Badge>
@@ -344,11 +344,17 @@ export default function DatabasesPage() {
 
                       <Text>{t("Databases.LoadError.Description")}</Text>
                     </>
-                  ) : selectedDatabase.type === "legacy" ? (
+                  ) : selectedDatabase.type === "legacy" ||
+                    selectedDatabase.type === "outdated" ? (
                     <>
                       <Title order={3}>{selectedDatabase.title}</Title>
                       <Alert color="yellow" title={t("Databases.Conversion.Required")}>
-                        {t("Databases.Conversion.Description")}
+                        {selectedDatabase.type === "outdated"
+                          ? t("Databases.Conversion.Description", {
+                              defaultValue:
+                                "This database uses an older schema. Convert it to keep using your games and metadata. A new database will be created and the original file will be kept.",
+                            })
+                          : t("Databases.Conversion.Description")}
                       </Alert>
                       <Button
                         disabled={conversionState.inProgress}
@@ -369,15 +375,47 @@ export default function DatabasesPage() {
                             sourceFileName: null,
                           }));
                           try {
-                            unwrap(
-                              await commands.convertLegacyDatabase(selectedDatabase.file, destFile),
-                            );
+                            if (selectedDatabase.type === "outdated") {
+                              const result = unwrap(
+                                await commands.migrateDatabaseSchema(
+                                  selectedDatabase.file,
+                                  destFile,
+                                ),
+                              );
+                              notifications.show({
+                                title: t("Databases.Conversion.Convert"),
+                                message: [
+                                  t("Databases.Conversion.Migrated", {
+                                    defaultValue:
+                                      "{{games}} games ({{annotations}} with annotations) migrated from schema {{from}} to {{to}}.",
+                                    games: result.games,
+                                    annotations: result.annotations,
+                                    from: result.from_version,
+                                    to: result.to_version,
+                                  }),
+                                  ...result.changes,
+                                ].join("\n"),
+                                color: "green",
+                              });
+                            } else {
+                              unwrap(
+                                await commands.convertLegacyDatabase(
+                                  selectedDatabase.file,
+                                  destFile,
+                                ),
+                              );
+                            }
                             setReferenceDatabase((current) =>
                               current === selectedDatabase.file ? destFile : current,
                             );
                             await mutate();
                             setSelected(destFile);
-                          } catch {
+                          } catch (error) {
+                            notifications.show({
+                              title: t("Common.Error"),
+                              message: String(error),
+                              color: "red",
+                            });
                           } finally {
                             setConversionState((prev) => ({
                               ...prev,

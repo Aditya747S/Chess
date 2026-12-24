@@ -11,12 +11,21 @@ export interface TournamentPairing {
 
 export type TournamentFormat = "roundRobin" | "knockout" | "custom" | "swiss";
 export type TournamentDrawPath = "nextGame" | "armageddon" | "draw";
+export type TournamentTieBreak =
+  | "buchholz"
+  | "sonnebornBerger"
+  | "directEncounter"
+  | "wins"
+  | "progressive"
+  | "gamesBlack";
+export const DEFAULT_TIE_BREAKS: TournamentTieBreak[] = ["buchholz", "sonnebornBerger", "directEncounter", "wins"];
 export interface TournamentPoints {
   win: number;
   draw: number;
   loss: number;
 }
 export const DEFAULT_TOURNAMENT_POINTS: TournamentPoints = { win: 1, draw: 0.5, loss: 0 };
+export const DEFAULT_BYE_POINTS = 1;
 /** Opponent name used for a Swiss bye in the completed-games list. */
 export const SWISS_BYE = "__bye__";
 export interface TournamentGameRule {
@@ -41,6 +50,10 @@ export interface TournamentPlan {
   rounds?: number;
   /** Points for a win, draw and loss. Defaults to 1 / 0.5 / 0. */
   points?: TournamentPoints;
+  /** Swiss/RR standings tiebreak order. */
+  tieBreaks?: TournamentTieBreak[];
+  /** Points awarded for a bye (Swiss/odd rounds). Defaults to 1. */
+  byePoints?: number;
 }
 
 export interface TournamentScheduledGame {
@@ -143,7 +156,7 @@ export function createTournamentRun(
   if (plan.gameRules.length === 0) throw new Error("A tournament needs at least one game rule.");
 
   const swissRound =
-    plan.format === "swiss" ? generateSwissRound(plan.engines, [], 1, plan.points) : null;
+    plan.format === "swiss" ? generateSwissRound(plan.engines, [], 1, plan.points, { tieBreaks: plan.tieBreaks, byePoints: plan.byePoints }) : null;
   const pairings =
     plan.format === "knockout"
       ? generateKnockoutRound(plan.engines, 1)
@@ -161,6 +174,8 @@ export function createTournamentRun(
     throw new Error("Every tournament pairing must use two different selected engines.");
   }
 
+  const knockoutBye =
+    !swissRound && plan.format === "knockout" && plan.engines.length % 2 === 1 ? plan.engines[0] : null;
   return {
     id,
     tabId,
@@ -170,9 +185,7 @@ export function createTournamentRun(
     ruleFens: plan.gameRules.map(createTournamentInitialFen),
     pairings,
     roundEntrants: plan.engines,
-    roundBye:
-      swissRound?.bye ??
-      (plan.format === "knockout" && plan.engines.length % 2 === 1 ? plan.engines[0] : null),
+    roundBye: swissRound?.bye ?? knockoutBye,
     roundWinners: [],
     pairingIndex: 0,
     gameIndex: 0,
@@ -180,7 +193,9 @@ export function createTournamentRun(
     currentPairingResults: [],
     completedGames: swissRound?.bye
       ? [swissByePairing(1, swissRound.bye, pairings.length + 1)]
-      : [],
+      : knockoutBye
+        ? [swissByePairing(1, knockoutBye, pairings.length + 1)]
+        : [],
     completed: false,
     winner: null,
   };
@@ -229,6 +244,9 @@ function completePairing(run: TournamentRun, completedGames: TournamentPairing[]
   if (run.plan.format !== "knockout") {
     const nextPairingIndex = run.pairingIndex + 1;
     const completed = nextPairingIndex >= run.pairings.length;
+    const standings = completed
+      ? computeStandings(run.plan.engines, completedGames, run.plan.points, { tieBreaks: run.plan.tieBreaks, byePoints: run.plan.byePoints })
+      : [];
     return {
       ...run,
       completedGames,
@@ -237,6 +255,7 @@ function completePairing(run: TournamentRun, completedGames: TournamentPairing[]
       isTiebreak: false,
       currentPairingResults: [],
       completed,
+      winner: completed ? standings[0]?.engine ?? null : run.winner,
     };
   }
 
@@ -290,12 +309,15 @@ function completePairing(run: TournamentRun, completedGames: TournamentPairing[]
       winner: nextRoundEntrants[0],
     };
   }
+  const nextBye = nextRoundEntrants.length % 2 === 1 ? nextRoundEntrants[0] : null;
   return {
     ...run,
-    completedGames,
+    completedGames: nextBye
+      ? [...completedGames, swissByePairing(round, nextBye, completedGames.length + 1)]
+      : completedGames,
     pairings,
     roundEntrants: nextRoundEntrants,
-    roundBye: nextRoundEntrants.length % 2 === 1 ? nextRoundEntrants[0] : null,
+    roundBye: nextBye,
     roundWinners: [],
     pairingIndex: 0,
     gameIndex: 0,
@@ -326,8 +348,9 @@ function completeSwissPairing(
 
   const currentRound = run.pairings[run.pairings.length - 1]?.round ?? 1;
   const totalRounds = swissRoundCount(run.plan);
+  const options = { tieBreaks: run.plan.tieBreaks, byePoints: run.plan.byePoints };
   if (currentRound >= totalRounds) {
-    const standings = computeStandings(run.plan.engines, completedGames, run.plan.points);
+    const standings = computeStandings(run.plan.engines, completedGames, run.plan.points, options);
     return {
       ...base,
       pairingIndex: nextPairingIndex,
@@ -337,9 +360,9 @@ function completeSwissPairing(
   }
 
   const round = currentRound + 1;
-  const next = generateSwissRound(run.plan.engines, completedGames, round, run.plan.points);
+  const next = generateSwissRound(run.plan.engines, completedGames, round, run.plan.points, options);
   if (next.pairings.length === 0) {
-    const standings = computeStandings(run.plan.engines, completedGames, run.plan.points);
+    const standings = computeStandings(run.plan.engines, completedGames, run.plan.points, options);
     return {
       ...base,
       pairingIndex: nextPairingIndex,
@@ -377,7 +400,12 @@ export function advanceTournamentRun(run: TournamentRun, result: GameResult): To
     return { ...run, completedGames, currentPairingResults, gameIndex: run.gameIndex + 1 };
   }
 
-  if (!run.isTiebreak && run.plan.format !== "swiss" && run.plan.drawPath !== "draw") {
+  // Only knockout matches use tiebreak/armageddon resolution.
+  if (
+    !run.isTiebreak &&
+    run.plan.format === "knockout" &&
+    run.plan.drawPath !== "draw"
+  ) {
     const score = matchScore(currentPairingResults, false);
     if (score.white === score.black) {
       return {
@@ -415,6 +443,11 @@ export interface TournamentStanding {
   losses: number;
   points: number;
   scorePct: number;
+  buchholz: number;
+  sonnebornBerger: number;
+  directEncounter: number;
+  progressive: number;
+  gamesBlack: number;
 }
 
 /**
@@ -554,9 +587,10 @@ export function generateSwissRound(
   completedGames: TournamentPairing[],
   round: number,
   points: TournamentPoints = DEFAULT_TOURNAMENT_POINTS,
+  options: { tieBreaks?: TournamentTieBreak[]; byePoints?: number } = {},
 ): { pairings: TournamentPairing[]; bye: string | null; standings: TournamentStanding[] } {
   const players = Array.from(new Set(engines.filter(Boolean)));
-  const standings = computeStandings(players, completedGames, points);
+  const standings = computeStandings(players, completedGames, points, options);
   const order = standings.map((standing) => standing.engine);
   const seed = new Map(players.map((engine, index) => [engine, index]));
   const played = new Map(players.map((engine) => [engine, new Set<string>()]));
@@ -612,56 +646,79 @@ export function computeStandings(
   engines: string[],
   pairings: TournamentPairing[],
   points: TournamentPoints = DEFAULT_TOURNAMENT_POINTS,
+  options: { tieBreaks?: TournamentTieBreak[]; byePoints?: number } = {},
 ): TournamentStanding[] {
+  const tieBreaks = options.tieBreaks ?? [];
+  const byePoints = options.byePoints ?? points.win;
   const map = new Map<string, TournamentStanding>();
   for (const e of engines) {
-    map.set(e, {
-      engine: e,
-      played: 0,
-      wins: 0,
-      draws: 0,
-      losses: 0,
-      points: 0,
-      scorePct: 0,
-    });
+    map.set(e, { engine: e, played: 0, wins: 0, draws: 0, losses: 0, points: 0, scorePct: 0, buchholz: 0, sonnebornBerger: 0, directEncounter: 0, progressive: 0, gamesBlack: 0 });
   }
+  const byRound = new Map<string, Array<{ round: number; points: number }>>();
 
   for (const p of pairings) {
     if (p.result === "*") continue;
     const w = map.get(p.white);
     if (!w) continue;
     if (p.black === SWISS_BYE) {
-      w.played++;
-      w.wins++;
-      w.points += points.win;
+      w.played++; w.wins++; w.points += byePoints;
+      byRound.set(p.white, [...(byRound.get(p.white) ?? []), { round: p.round, points: byePoints }]);
       continue;
     }
     const b = map.get(p.black);
     if (!b) continue;
-    w.played++;
-    b.played++;
+    w.played++; b.played++;
     if (p.result === "1-0") {
-      w.wins++;
-      w.points += points.win;
-      b.losses++;
-      b.points += points.loss;
+      w.wins++; w.points += points.win; b.losses++; b.points += points.loss;
+      byRound.set(p.white, [...(byRound.get(p.white) ?? []), { round: p.round, points: points.win }]);
+      byRound.set(p.black, [...(byRound.get(p.black) ?? []), { round: p.round, points: points.loss }]);
     } else if (p.result === "0-1") {
-      b.wins++;
-      b.points += points.win;
-      w.losses++;
-      w.points += points.loss;
+      b.wins++; b.points += points.win; w.losses++; w.points += points.loss;
+      byRound.set(p.white, [...(byRound.get(p.white) ?? []), { round: p.round, points: points.loss }]);
+      byRound.set(p.black, [...(byRound.get(p.black) ?? []), { round: p.round, points: points.win }]);
     } else {
-      w.draws++;
-      b.draws++;
-      w.points += points.draw;
-      b.points += points.draw;
+      w.draws++; b.draws++; w.points += points.draw; b.points += points.draw;
+      byRound.set(p.white, [...(byRound.get(p.white) ?? []), { round: p.round, points: points.draw }]);
+      byRound.set(p.black, [...(byRound.get(p.black) ?? []), { round: p.round, points: points.draw }]);
     }
+    b.gamesBlack++;
   }
 
-  const out = Array.from(map.values()).map((s) => ({
-    ...s,
-    scorePct: s.played > 0 ? Math.round((s.points / s.played) * 1000) / 10 : 0,
-  }));
-  out.sort((a, b) => b.points - a.points || b.wins - a.wins || a.engine.localeCompare(b.engine));
+  const scoreOf = (name: string) => map.get(name)?.points ?? 0;
+  for (const p of pairings) {
+    if (p.result === "*" || p.black === SWISS_BYE) continue;
+    const w = map.get(p.white);
+    const b = map.get(p.black);
+    if (!w || !b) continue;
+    w.buchholz += scoreOf(p.black);
+    b.buchholz += scoreOf(p.white);
+    if (p.result === "1-0") { w.sonnebornBerger += scoreOf(p.black); b.directEncounter += 0; w.directEncounter += 1; }
+    else if (p.result === "0-1") { b.sonnebornBerger += scoreOf(p.white); b.directEncounter += 1; }
+    else { w.sonnebornBerger += scoreOf(p.black) / 2; b.sonnebornBerger += scoreOf(p.white) / 2; w.directEncounter += 0.5; b.directEncounter += 0.5; }
+  }
+  for (const [name, rounds] of byRound) {
+    const s = map.get(name);
+    if (!s) continue;
+    let total = 0;
+    for (const r of rounds.sort((a, b) => a.round - b.round)) { total += r.points; s.progressive += total; }
+  }
+
+  const tieValue = (s: TournamentStanding, tb: TournamentTieBreak) => {
+    switch (tb) {
+      case "buchholz": return s.buchholz;
+      case "sonnebornBerger": return s.sonnebornBerger;
+      case "directEncounter": return s.directEncounter;
+      case "wins": return s.wins;
+      case "progressive": return s.progressive;
+      case "gamesBlack": return s.gamesBlack;
+    }
+  };
+
+  const out = Array.from(map.values()).map((s) => ({ ...s, scorePct: s.played > 0 ? Math.round((s.points / s.played) * 1000) / 10 : 0 }));
+  out.sort((a, b) => {
+    if (b.points !== a.points) return b.points - a.points;
+    for (const tb of tieBreaks) { const diff = tieValue(b, tb) - tieValue(a, tb); if (diff !== 0) return diff; }
+    return a.engine.localeCompare(b.engine);
+  });
   return out;
 }

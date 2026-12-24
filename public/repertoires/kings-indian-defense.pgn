@@ -1,0 +1,51 @@
+[Event "King's Indian Defence Repertoire"]
+[Site "Bundled"]
+[Date "2026.01.01"]
+[Round "-"]
+[White "Opponent"]
+[Black "You"]
+[Result "*"]
+[ECO "E97"]
+[Opening "King's Indian Defence: Classical"]
+[Orientation "black"]
+
+1. d4 Nf6 2. c4 g6 3. Nc3 Bg7 4. e4 d6 5. Nf3 O-O 6. Be2 e5 7. O-O Nc6 8. d5 Ne7 9. Ne1 a5 10. a3 Ne8 11. Be3 b6 {Classical KID: castle, play ...e5, then choose ...Nc6 or ...exd4. Prepare ...f5 or ...Nd7 for kingside play.} *
+
+[Event "King's Indian Defence Repertoire"]
+[Site "Bundled"]
+[Date "2026.01.01"]
+[Round "-"]
+[White "Opponent"]
+[Black "You"]
+[Result "*"]
+[ECO "E81"]
+[Opening "King's Indian Defence: Saemisch"]
+[Orientation "black"]
+
+1. d4 Nf6 2. c4 g6 3. Nc3 Bg7 4. e4 d6 5. f3 O-O 6. Be3 e5 7. d5 Nfd7 8. Qd2 f5 9. O-O-O a5 10. g4 fxg4 {Saemisch: White builds a big centre with f3. Strike with ...c5 or ...exd4 and aim for ...Nh5/...f5 counterplay.} *
+
+[Event "King's Indian Defence Repertoire"]
+[Site "Bundled"]
+[Date "2026.01.01"]
+[Round "-"]
+[White "Opponent"]
+[Black "You"]
+[Result "*"]
+[ECO "E73"]
+[Opening "King's Indian Defence: Averbakh"]
+[Orientation "black"]
+
+1. d4 Nf6 2. c4 g6 3. Nc3 Bg7 4. e4 d6 5. Be2 O-O 6. Be3 e5 7. d5 Na6 8. g4 Nc5 9. f3 a5 10. Qd2 h5 {Averbakh: solid setup. Develop naturally and break with ...exd4 or ...Ng4 to challenge the e3 bishop.} *
+
+[Event "King's Indian Defence Repertoire"]
+[Site "Bundled"]
+[Date "2026.01.01"]
+[Round "-"]
+[White "Opponent"]
+[Black "You"]
+[Result "*"]
+[ECO "E76"]
+[Opening "King's Indian Defence: Four Pawns Attack"]
+[Orientation "black"]
+
+1. d4 Nf6 2. c4 g6 3. Nc3 Bg7 4. e4 d6 5. f4 O-O 6. Nf3 c5 7. d5 e6 8. Be2 exd5 9. cxd5 Re8 10. e5 dxe5 {Four Pawns: White grabs maximum space. Counter immediately with ...c5 and pressure d4 before White consolidates.} *

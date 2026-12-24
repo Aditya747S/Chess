@@ -55,6 +55,8 @@ export type CoachLevel = "strict" | "balanced" | "relaxed";
 export interface CoachSettings {
   enabled: boolean;
   level: CoachLevel;
+  /** Minimum evaluation loss (centipawns) that triggers a warning. */
+  thresholdCp: number;
   showPopup: boolean;
   playSound: boolean;
   dynamicHints: boolean;
@@ -68,6 +70,7 @@ export interface CoachSettings {
 export const DEFAULT_COACH_SETTINGS: CoachSettings = {
   enabled: false,
   level: "balanced",
+  thresholdCp: 50,
   showPopup: true,
   playSound: true,
   dynamicHints: false,
@@ -95,6 +98,11 @@ export function getCoachThresholds(level: CoachLevel): CoachBlunderThreshold {
     default:
       return { inaccuracyCp: 60, mistakeCp: 130, blunderCp: 250, winChanceLoss: 10 };
   }
+}
+
+function thresholdsForCp(thresholdCp: number): CoachBlunderThreshold {
+  const t = Math.max(1, thresholdCp);
+  return { inaccuracyCp: t, mistakeCp: t * 2, blunderCp: t * 4, winChanceLoss: Math.max(5, t / 10) };
 }
 
 const PIECE_VALUES: Record<Role, number> = {
@@ -621,9 +629,9 @@ export function evaluateCoachWatch(
   movedColor: Color,
   playedSan: string,
   bestSan: string | null,
-  level: CoachLevel,
+  thresholdCp: number,
 ): CoachWatchResult {
-  const thresholds = getCoachThresholds(level);
+  const thresholds = thresholdsForCp(thresholdCp);
   const cpLoss = getCPLoss(prevScore, nextScore, movedColor);
   const prevCp = normalizeScore(prevScore, movedColor);
   const nextCp = normalizeScore(nextScore, movedColor);

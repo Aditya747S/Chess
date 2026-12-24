@@ -24,7 +24,7 @@ export default function EngineForm({
   const { os } = usePlatform();
   const config = useRef<{ name: string; options: UciOptionConfig[] } | null>(null);
   const settings = config.current?.options
-    .filter((o) => requiredEngineSettings.includes(o.value.name))
+    .filter((o) => requiredEngineSettings.includes(o.value.name) || o.value.name === "Backend")
     .filter((o) => o.type !== "button")
     .map((o) => ({
       name: o.value.name,

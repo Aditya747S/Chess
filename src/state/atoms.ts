@@ -32,6 +32,7 @@ import type { DefaultEngineMatrix } from "@/utils/defaultEngines";
 import type { SuccessDatabaseInfo } from "@/utils/db";
 import { type Engine, type EngineSettings, engineSchema } from "@/utils/engines";
 import { findKibitzerEngines } from "@/utils/kibitzers";
+import { filterEnginesByGpu, gpuCapabilityAtom } from "@/utils/gpuEngines";
 import {
   type LichessGamesOptions,
   lichessGamesOptionsSchema,
@@ -433,7 +434,11 @@ export const referenceDbAtom = unwrap(
 
     try {
       const result = await commands.getDbInfo(path);
-      return result.status === "ok" && !result.data.needs_conversion ? path : null;
+      return result.status === "ok" &&
+        !result.data.needs_conversion &&
+        !result.data.needs_schema_conversion
+        ? path
+        : null;
     } catch {
       return null;
     }
@@ -746,7 +751,7 @@ export const kibitzerEnginesFamily = atomFamily(
   (variant: string | null | undefined) =>
     atom((get) =>
       findKibitzerEngines(
-        get(enginesAtom) ?? [],
+        filterEnginesByGpu(get(enginesAtom) ?? [], get(gpuCapabilityAtom)),
         get(playingEngineIdsAtom),
         variant,
         get(resolvedKibitzerMatrixAtom),

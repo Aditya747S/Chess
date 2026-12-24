@@ -87,16 +87,16 @@ describe("coach core helpers", () => {
     expect(spy?.message).toContain("d4");
   });
 
-  test("evaluateCoachWatch honors strict, balanced, and relaxed thresholds", () => {
+  test("evaluateCoachWatch uses centipawn threshold", () => {
     const prev = { type: "cp" as const, value: 120 };
     const next = { type: "cp" as const, value: 65 }; // 55 cp loss
 
-    const strict = evaluateCoachWatch(prev, next, "white", "h3", "Nf3", "strict");
-    expect(strict.shouldAlert).toBe(true);
-    expect(strict.severity).toBe("inaccuracy");
+    const lowThreshold = evaluateCoachWatch(prev, next, "white", "h3", "Nf3", 40);
+    expect(lowThreshold.shouldAlert).toBe(true);
+    expect(lowThreshold.severity).toBe("inaccuracy");
 
-    const relaxed = evaluateCoachWatch(prev, next, "white", "h3", "Nf3", "relaxed");
-    expect(relaxed.shouldAlert).toBe(false);
+    const highThreshold = evaluateCoachWatch(prev, next, "white", "h3", "Nf3", 100);
+    expect(highThreshold.shouldAlert).toBe(false);
 
     const blunder = evaluateCoachWatch(
       { type: "cp", value: 150 },
@@ -104,7 +104,7 @@ describe("coach core helpers", () => {
       "white",
       "Qe4??",
       "Qd2",
-      "balanced",
+      50,
     );
     expect(blunder.shouldAlert).toBe(true);
     expect(blunder.severity).toBe("blunder");

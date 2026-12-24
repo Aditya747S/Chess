@@ -511,14 +511,27 @@ export const ENGINE_CATALOG: readonly EngineCatalogEntry[] = [
     platforms: { linux: { dir: "laser", binary: "Laser-1.17" } },
   },
   {
-    id: "lc0",
-    name: "Leela Chess Zero",
+    id: "lc0-gpu",
+    name: "Leela Chess Zero (GPU)",
     rating: 3332,
     eloBand: { min: 3232, max: 3432 },
     variants: ["standard"],
     platforms: {
-      linux: { dir: "lc0", binary: "Lc0-0.32.0" },
-      windows: { dir: "lc0", binary: "lc0.exe" },
+      linux: { dir: "lc0-gpu", binary: "lc0" },
+      windows: { dir: "lc0-gpu", binary: "lc0.exe" },
+      darwin: { dir: "lc0-gpu", binary: "lc0" },
+    },
+  },
+  {
+    id: "lc0-cpu",
+    name: "Leela Chess Zero (CPU)",
+    rating: 3332,
+    eloBand: { min: 3232, max: 3432 },
+    variants: ["standard"],
+    platforms: {
+      linux: { dir: "lc0-cpu", binary: "lc0" },
+      windows: { dir: "lc0-cpu", binary: "lc0.exe" },
+      darwin: { dir: "lc0-cpu", binary: "lc0" },
     },
   },
   {
@@ -720,6 +733,19 @@ export const ENGINE_CATALOG: readonly EngineCatalogEntry[] = [
     platforms: {
       linux: { dir: "stockfish", binary: "stockfish-linux-x86-64-universal" },
       windows: { dir: "stockfish", binary: "stockfish-windows-x86-64-universal.exe" },
+      darwin: { dir: "stockfish", binary: "stockfish" },
+    },
+  },
+  {
+    id: "reckless",
+    name: "Reckless",
+    rating: 3500,
+    eloBand: { min: 3400, max: 3600 },
+    variants: ["standard", "chess960"],
+    platforms: {
+      linux: { dir: "reckless", binary: "reckless" },
+      windows: { dir: "reckless", binary: "reckless.exe" },
+      darwin: { dir: "reckless", binary: "reckless" },
     },
   },
   {

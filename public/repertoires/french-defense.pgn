@@ -1,0 +1,51 @@
+[Event "French Defence Repertoire"]
+[Site "Bundled"]
+[Date "2026.01.01"]
+[Round "-"]
+[White "Opponent"]
+[Black "You"]
+[Result "*"]
+[ECO "C02"]
+[Opening "French Defence: Advance Variation"]
+[Orientation "black"]
+
+1. e4 e6 2. d4 d5 3. e5 c5 4. c3 Nc6 5. Nf3 Qb6 6. a3 Nh6 7. Bd3 cxd4 8. O-O Bd7 9. b4 Rc8 10. Ra2 Nf5 {Advance French: attack the d4 pawn with ...c5 and ...Qb6. Develop ...Nc6 and ...Bd7, keep pressure on the centre.} *
+
+[Event "French Defence Repertoire"]
+[Site "Bundled"]
+[Date "2026.01.01"]
+[Round "-"]
+[White "Opponent"]
+[Black "You"]
+[Result "*"]
+[ECO "C05"]
+[Opening "French Defence: Tarrasch, Closed"]
+[Orientation "black"]
+
+1. e4 e6 2. d4 d5 3. Nd2 Nf6 4. e5 Nfd7 5. Bd3 c5 6. c3 Nc6 7. Ngf3 cxd4 8. cxd4 f6 9. exf6 Nxf6 10. O-O Bd6 {Tarrasch closed: challenge the centre with ...c5 and ...Nc6. The light-squared bishop often goes to d7 or b5.} *
+
+[Event "French Defence Repertoire"]
+[Site "Bundled"]
+[Date "2026.01.01"]
+[Round "-"]
+[White "Opponent"]
+[Black "You"]
+[Result "*"]
+[ECO "C18"]
+[Opening "French Defence: Winawer Variation"]
+[Orientation "black"]
+
+1. e4 e6 2. d4 d5 3. Nc3 Bb4 4. e5 c5 5. a3 Bxc3+ 6. bxc3 Ne7 7. h4 Qa5 8. Bd2 c4 9. h5 h6 10. g4 Bd7 {Winawer: damage White's pawns with ...Bxc3 and hit the centre with ...c5 and ...Ne7. Play against the c4-c3 weaknesses.} *
+
+[Event "French Defence Repertoire"]
+[Site "Bundled"]
+[Date "2026.01.01"]
+[Round "-"]
+[White "Opponent"]
+[Black "You"]
+[Result "*"]
+[ECO "C01"]
+[Opening "French Defence: Exchange Variation"]
+[Orientation "black"]
+
+1. e4 e6 2. d4 d5 3. exd5 exd5 4. Nf3 Nf6 5. Bd3 Bd6 6. O-O O-O 7. Bg5 Bg4 8. Nbd2 h6 9. Bh4 c5 {Exchange French: symmetrical but playable. Develop quickly, castle, and look for ...c5 or ...Bg4 to create imbalances.} *

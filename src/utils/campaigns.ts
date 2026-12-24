@@ -437,6 +437,34 @@ export function buildEverestCampaign(
   return { id: "everest", title: CAMPAIGN_TITLES.everest, nodes };
 }
 
+/** Washing machine: a mixed cycle of mate, tactic and ending tasks. */
+export function buildWasherCampaign(
+  mates: TaskSeed[],
+  tactics: TaskSeed[],
+  endings: TaskSeed[],
+): Campaign {
+  const pool: { seed: TaskSeed; kind: CampaignTaskKind }[] = [];
+  const total = Math.max(mates.length, tactics.length, endings.length);
+  for (let i = 0; i < total; i++) {
+    const mate = mates[i];
+    if (mate) pool.push({ seed: mate, kind: "puzzle" });
+    const tactic = tactics[i];
+    if (tactic) pool.push({ seed: tactic, kind: "puzzle" });
+    const ending = endings[i];
+    if (ending) pool.push({ seed: ending, kind: "ending" });
+  }
+
+  const nodes: CampaignNode[] = [];
+  let lastId: string | null = null;
+  for (let i = 0; i < pool.length; i++) {
+    const { seed, kind } = pool[i];
+    const node = makeNode("washer", i, { ...seed, label: seed.label ?? `Cycle ${i + 1}` }, kind, lastId ? [lastId] : []);
+    nodes.push(node);
+    lastId = node.id;
+  }
+  return { id: "washer", title: CAMPAIGN_TITLES.washer, nodes };
+}
+
 /** Builds every campaign from the already-loaded native training text. */
 export function buildCampaigns(source: CampaignSource): CampaignSet {
   const mates = source.mateTexts.flatMap((text) => parseMateList(text, 24));
@@ -448,7 +476,7 @@ export function buildCampaigns(source: CampaignSource): CampaignSet {
     map: buildMapCampaign(mates, endings),
     railway: buildRailwayCampaign(tactics, endings, openings),
     everest: buildEverestCampaign(openings, endings, tours),
-    washer: { id: "washer", title: CAMPAIGN_TITLES.washer, nodes: [] },
+    washer: buildWasherCampaign(mates.slice(0, 12), tactics, endings.slice(0, 12)),
   };
 }
 

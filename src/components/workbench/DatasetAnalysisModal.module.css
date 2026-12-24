@@ -223,3 +223,18 @@
   border-top: 1px solid var(--ui-border-subtle);
   background: var(--ui-chrome);
 }
+
+.hero {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--ui-border-subtle);
+  background: var(--ui-surface-subtle);
+}
+.heroCard { min-width: 0; }
+.heroLabel { font-size: 11px; color: var(--ui-ink-muted); display:block; margin-bottom: 4px; }
+.heroValue { font-size: 16px; font-weight: 700; color: var(--ui-ink); font-variant-numeric: tabular-nums; }
+.heroMeta { font-size: 11px; color: var(--ui-ink-subtle); margin-top: 2px; display:block; }
+.grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 700px) { .hero { grid-template-columns: repeat(2, minmax(0,1fr)); } .grid2 { grid-template-columns: 1fr; } }

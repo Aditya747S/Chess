@@ -1,0 +1,38 @@
+[Event "Sicilian Najdorf Repertoire"]
+[Site "Bundled"]
+[Date "2026.01.01"]
+[Round "-"]
+[White "You"]
+[Black "Opponent"]
+[Result "*"]
+[ECO "B96"]
+[Opening "Sicilian Najdorf: 6.Bg5 Main Line (White)"]
+[Orientation "white"]
+
+1. e4 c5 2. Nf3 d6 3. d4 cxd4 4. Nxd4 Nf6 5. Nc3 a6 6. Bg5 e6 7. f4 Qb6 8. Qd2 Qxb2 9. Rb1 Qa3 10. f5 Be7 11. fxe6 Bxe6 {Against Najdorf, 6.Bg5 is aggressive. Follow with f4, Qf3 and O-O-O, aiming for e5 and kingside pressure.} *
+
+[Event "Sicilian Najdorf Repertoire"]
+[Site "Bundled"]
+[Date "2026.01.01"]
+[Round "-"]
+[White "You"]
+[Black "Opponent"]
+[Result "*"]
+[ECO "B90"]
+[Opening "Sicilian Najdorf: 6.Be3 English Attack (White)"]
+[Orientation "white"]
+
+1. e4 c5 2. Nf3 d6 3. d4 cxd4 4. Nxd4 Nf6 5. Nc3 a6 6. Be3 e5 7. Nb3 Be6 8. f3 Be7 9. Qd2 h5 10. Be2 Nbd7 11. Nd5 Bxd5 {English Attack: Be3, f3, Qd2, O-O-O and g4/h4. Play for a direct kingside attack while keeping the centre stable.} *
+
+[Event "Sicilian Najdorf Repertoire"]
+[Site "Bundled"]
+[Date "2026.01.01"]
+[Round "-"]
+[White "You"]
+[Black "Opponent"]
+[Result "*"]
+[ECO "B92"]
+[Opening "Sicilian Najdorf: 6.Be2 (White)"]
+[Orientation "white"]
+
+1. e4 c5 2. Nf3 d6 3. d4 cxd4 4. Nxd4 Nf6 5. Nc3 a6 6. Be2 e5 7. Nb3 Be7 8. Be3 Be6 9. Nd5 Nbd7 10. Qd3 Bxd5 {6.Be2 is flexible and solid. Castle kingside, develop Be3/f4, and play for space without overcommitting.} *

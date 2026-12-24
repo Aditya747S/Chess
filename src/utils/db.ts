@@ -133,7 +133,11 @@ async function getDatabase(name: string): Promise<DatabaseInfo> {
     const res = await commands.getDbInfo(path);
     if (res.status === "ok") {
         return {
-            type: res.data.needs_conversion ? "legacy" : "success",
+            type: res.data.needs_conversion
+                ? "legacy"
+                : res.data.needs_schema_conversion
+                  ? "outdated"
+                  : "success",
             ...res.data,
             file: path,
         };

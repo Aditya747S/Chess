@@ -34,12 +34,15 @@ function task(id: string): PathTask {
 }
 
 function level(number: number, taskIds: string[]): PathLevel {
+  const tasks = taskIds.map(task);
   return {
     number,
     name: `Level ${number}`,
     icon: "",
     sparring: { name: "Partner", date: "", rating: 1000, style: "balanced" },
-    tasks: taskIds.map(task),
+    tasks,
+    cells: tasks.map((t, i) => ({ cellId: i, task: t, status: "pending" })),
+    exits: { white: 4, black: 60 },
   };
 }
 
@@ -111,9 +114,9 @@ describe("findMateLine", () => {
 });
 
 describe("buildCampaign", () => {
-  test("builds six levels with a task mix and a sparring opponent", () => {
+  test("builds six Lucas levels with 64-cell boards, exits, and real task types", () => {
     const campaign = buildCampaign({
-      openingsText: "1|e2e4 e7e5\n1|d2d4 d7d5\n2|e2e4 e7e5",
+      openingsText: "1|e2e4 e7e5 g1f3 b8c6\n1|d2d4 d7d5 c2c4\n2|e2e4 c7c5 g1f3 d7d6",
       playersJson: JSON.stringify([
         ["Ana", "2024-01-02", 1200, "tactical"],
         ["Dee", "2024-05-06", 1700, "balanced"],
@@ -123,15 +126,20 @@ describe("buildCampaign", () => {
     });
     expect(campaign.levels).toHaveLength(6);
     const first = campaign.levels[0];
-    expect(first.name).toBe("First Steps");
+    expect(first.name).toBe("Beginner");
     expect(first.sparring.name).toBe("Ana");
-    expect(first.tasks.map((t) => t.kind)).toEqual(["opening", "opening", "puzzle", "ending"]);
-    expect(first.tasks[0].prefix).toHaveLength(1);
-    expect(first.tasks[0].solution).toEqual(["e2e4", "e7e5"]);
-    expect(first.tasks[2].solution).toEqual(["a1a8"]);
-    expect(first.tasks[3].solution).toEqual(["a1a8"]);
+    expect(first.cells).toHaveLength(64);
+    expect(first.exits).toEqual({ white: 4, black: 60 }); // e1/e8
+    expect(first.cells[4].task?.kind).toBe("exit");
+    expect(first.cells[60].task?.kind).toBe("exit");
+    expect(first.tasks.length).toBeGreaterThan(10);
+    expect(first.tasks.some((t) => t.kind === "opening")).toBe(true);
+    expect(first.tasks.some((t) => t.kind === "tamer")).toBe(true);
+    expect(first.tasks.some((t) => t.kind === "ending")).toBe(true);
+    expect(first.tasks.some((t) => t.kind === "coordinates")).toBe(true);
+    expect(first.tasks.some((t) => t.kind === "writing")).toBe(true);
+    expect(first.tasks.some((t) => t.kind === "lights")).toBe(true);
     expect(campaign.levels[5].sparring.name).toBe("Dee");
-    expect(campaign.levels[1].tasks.map((t) => t.kind)).toEqual(["opening"]);
   });
 });
 

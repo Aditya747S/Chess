@@ -1,0 +1,38 @@
+[Event "Ruy Lopez Repertoire"]
+[Site "Bundled"]
+[Date "2026.01.01"]
+[Round "-"]
+[White "Opponent"]
+[Black "You"]
+[Result "*"]
+[ECO "C88"]
+[Opening "Ruy Lopez: Morphy Defence, Closed (Black)"]
+[Orientation "black"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. O-O Be7 6. Re1 b5 7. Bb3 O-O 8. c3 d6 9. h3 Bb7 10. d4 Re8 11. Nbd2 Bf8 {Morphy Defence: ...a6 and ...b5 gain space, then ...d6 and ...O-O keep it solid. Break with ...c5 or ...d5 when ready.} *
+
+[Event "Ruy Lopez Repertoire"]
+[Site "Bundled"]
+[Date "2026.01.01"]
+[Round "-"]
+[White "Opponent"]
+[Black "You"]
+[Result "*"]
+[ECO "C80"]
+[Opening "Ruy Lopez: Open Variation"]
+[Orientation "black"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. O-O Nxe4 6. d4 b5 7. Bb3 d5 8. dxe5 Be6 9. c3 Bc5 {The Open Ruy Lopez: take on e4 and fight for the d5 square. Active piece play compensates for structural risks.} *
+
+[Event "Ruy Lopez Repertoire"]
+[Site "Bundled"]
+[Date "2026.01.01"]
+[Round "-"]
+[White "Opponent"]
+[Black "You"]
+[Result "*"]
+[ECO "C68"]
+[Opening "Ruy Lopez: Exchange Variation (Black)"]
+[Orientation "black"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Bxc6 dxc6 5. O-O f6 6. d4 exd4 7. Nxd4 c5 8. Ne2 Qxd1 9. Rxd1 Bd7 {Against the Exchange: recapture ...dxc6, keep the bishop pair, and play ...f6/...Bg4 or ...Bd6 plans.} *

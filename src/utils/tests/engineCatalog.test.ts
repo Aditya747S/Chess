@@ -39,10 +39,12 @@ describe("engine catalog", () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
-  test("filters by platform and ships nothing for macOS", () => {
+  test("filters by platform", () => {
     expect(platformEngines("linux").length).toBeGreaterThan(0);
     expect(platformEngines("windows").length).toBeGreaterThan(0);
-    expect(platformEngines("darwin")).toEqual([]);
+    const darwin = new Set(platformEngines("darwin").map((e) => e.id));
+    expect(darwin.has("stockfish")).toBe(true);
+    expect(darwin.has("lc0-cpu")).toBe(true);
 
     for (const os of ENGINE_OSES) {
       for (const entry of platformEngines(os)) {
@@ -61,11 +63,13 @@ describe("engine catalog", () => {
     expect(windows.has("umko")).toBe(true);
   });
 
-  test("the lc0 linux binary is an executable, not a shared library", () => {
-    const lc0 = ENGINE_CATALOG.find((entry) => entry.id === "lc0");
-    const mirrored = manifest.engines.find((entry) => entry.id === "lc0");
-    expect(lc0?.platforms.linux?.binary).not.toMatch(/\.so(\.\d+)*$/);
-    expect(lc0?.platforms.linux?.binary).toBe(mirrored?.platforms.linux?.binary);
+  test("the lc0 linux binaries are executables, not shared libraries", () => {
+    for (const id of ["lc0-cpu", "lc0-gpu"]) {
+      const lc0 = ENGINE_CATALOG.find((entry) => entry.id === id);
+      const mirrored = manifest.engines.find((entry) => entry.id === id);
+      expect(lc0?.platforms.linux?.binary).not.toMatch(/\.so(\.\d+)*$/);
+      expect(lc0?.platforms.linux?.binary).toBe(mirrored?.platforms.linux?.binary);
+    }
   });
 
   test("reports variant support from the engine's own options", () => {

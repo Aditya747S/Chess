@@ -116,6 +116,86 @@ jobs:
           ENGINE_CACHE_DIR: ${{ runner.temp }}/engine-cache
         run: node scripts/stage-engines.mjs
 
+      - name: Build and stage lc0 CPU (Linux)
+        if: matrix.arch == 'amd64' || matrix.arch == 'arm64'
+        env:
+          LC0_REF: v0.32.1
+        run: |
+          set -euxo pipefail
+          sudo apt-get install -y meson ninja-build libopenblas-dev pkg-config
+          git clone --depth 1 --branch "$LC0_REF" https://github.com/LeelaChessZero/lc0.git /tmp/lc0
+          # CPU (OpenBLAS) - official lc0 build instructions
+          cd /tmp/lc0
+          CC=gcc CXX=g++ meson setup build-cpu --buildtype=release -Dgtest=false -Dopenblas=true -Dnative_arch=false
+          ninja -C build-cpu
+          mkdir -p "$GITHUB_WORKSPACE/src-tauri/resources/engines/linux/lc0-cpu"
+          cp build-cpu/lc0 "$GITHUB_WORKSPACE/src-tauri/resources/engines/linux/lc0-cpu/lc0"
+          chmod +x "$GITHUB_WORKSPACE/src-tauri/resources/engines/linux/lc0-cpu/lc0"
+
+      - name: Install CUDA toolkit (Linux)
+        if: matrix.arch == 'amd64' || matrix.arch == 'arm64'
+        uses: Jimver/cuda-toolkit@v0.2.24
+        with:
+          cuda: '12.4.1'
+          method: 'network'
+          sub-packages: '["nvcc", "cudart", "cublas", "cublas_dev"]'
+
+      - name: Build and stage lc0 GPU/CUDA (Linux)
+        if: matrix.arch == 'amd64' || matrix.arch == 'arm64'
+        env:
+          LC0_REF: v0.32.1
+        run: |
+          set -euxo pipefail
+          cd /tmp/lc0
+          command -v nvcc
+          nvcc --version
+          rm -rf build-cuda
+          CC=gcc CXX=g++ meson setup build-cuda --buildtype=release -Dgtest=false -Dnative_arch=false
+          ninja -C build-cuda
+          test -f build-cuda/lc0
+          mkdir -p "$GITHUB_WORKSPACE/src-tauri/resources/engines/linux/lc0-gpu"
+          cp build-cuda/lc0 "$GITHUB_WORKSPACE/src-tauri/resources/engines/linux/lc0-gpu/lc0"
+          chmod +x "$GITHUB_WORKSPACE/src-tauri/resources/engines/linux/lc0-gpu/lc0"
+
+      - name: Download and stage Stockfish (Linux arm64)
+        if: matrix.arch == 'arm64'
+        run: |
+          set -euxo pipefail
+          mkdir -p "$RUNNER_TEMP/stockfish"
+          curl -L "https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-linux-arm64-universal.tar.gz" -o "$RUNNER_TEMP/stockfish/sf.tar.gz"
+          mkdir -p "$RUNNER_TEMP/stockfish/extract"
+          tar -xf "$RUNNER_TEMP/stockfish/sf.tar.gz" -C "$RUNNER_TEMP/stockfish/extract"
+          BIN=$(find "$RUNNER_TEMP/stockfish/extract" -type f -name 'stockfish*' ! -name '*.nnue' | head -1)
+          test -n "$BIN"
+          mkdir -p "$GITHUB_WORKSPACE/src-tauri/resources/engines/linux/stockfish"
+          cp "$BIN" "$GITHUB_WORKSPACE/src-tauri/resources/engines/linux/stockfish/stockfish-linux-x86-64-universal"
+          chmod +x "$GITHUB_WORKSPACE/src-tauri/resources/engines/linux/stockfish/stockfish-linux-x86-64-universal"
+
+      - name: Build and stage Fairy-Stockfish (Linux arm64)
+        if: matrix.arch == 'arm64'
+        run: |
+          set -euxo pipefail
+          git clone --depth 1 https://github.com/fairy-stockfish/Fairy-Stockfish.git /tmp/fairy-stockfish
+          cd /tmp/fairy-stockfish/src
+          make -j"$(nproc)" build ARCH=armv8 largeboard=yes
+          mkdir -p "$GITHUB_WORKSPACE/src-tauri/resources/engines/linux"
+          cp stockfish "$GITHUB_WORKSPACE/src-tauri/resources/engines/linux/fairy-stockfish"
+          chmod +x "$GITHUB_WORKSPACE/src-tauri/resources/engines/linux/fairy-stockfish"
+
+      - name: Stage Reckless (Linux)
+        run: |
+          set -euxo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/src-tauri/resources/engines/linux/reckless"
+          if [ "${{ matrix.arch }}" = "arm64" ]; then
+            git clone --depth 1 --branch v0.9.0 https://github.com/codedeliveryservice/Reckless.git /tmp/reckless
+            cd /tmp/reckless
+            cargo build --release
+            cp target/release/reckless "$GITHUB_WORKSPACE/src-tauri/resources/engines/linux/reckless/reckless"
+          else
+            curl -L "https://github.com/codedeliveryservice/Reckless/releases/download/v0.9.0/reckless-linux-generic" -o "$GITHUB_WORKSPACE/src-tauri/resources/engines/linux/reckless/reckless"
+          fi
+          chmod +x "$GITHUB_WORKSPACE/src-tauri/resources/engines/linux/reckless/reckless"
+
       - name: Build Chess (.deb, .rpm, .AppImage)
         uses: tauri-apps/tauri-action@v1
         env:
@@ -278,6 +358,120 @@ jobs:
           ENGINE_TARGET_TRIPLE: ${{ matrix.engine_target }}
           ENGINE_CACHE_DIR: ${{ runner.temp }}/engine-cache
         run: node scripts/stage-engines.mjs
+
+      - name: Download and stage lc0 CPU/GPU (Windows x64)
+        if: matrix.msix_arch == 'x64'
+        shell: pwsh
+        env:
+          LC0_TAG: v0.32.1
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = "https://github.com/LeelaChessZero/lc0/releases/download/$env:LC0_TAG"
+          $tmp = Join-Path $env:RUNNER_TEMP "lc0"
+          New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+          $cpuZip = Join-Path $tmp "lc0-cpu.zip"
+          $gpuZip = Join-Path $tmp "lc0-gpu.zip"
+          Invoke-WebRequest -Uri "$base/lc0-v0.32.1-windows-cpu-dnnl.zip" -OutFile $cpuZip
+          Invoke-WebRequest -Uri "$base/lc0-v0.32.1-windows-onnx-dml.zip" -OutFile $gpuZip
+          $cpuOut = Join-Path $tmp "cpu"
+          $gpuOut = Join-Path $tmp "gpu"
+          Expand-Archive -Path $cpuZip -DestinationPath $cpuOut -Force
+          Expand-Archive -Path $gpuZip -DestinationPath $gpuOut -Force
+          $cpuExe = Get-ChildItem -Path $cpuOut -Recurse -Filter "lc0.exe" | Select-Object -First 1
+          $gpuExe = Get-ChildItem -Path $gpuOut -Recurse -Filter "lc0.exe" | Select-Object -First 1
+          if (-not $cpuExe -or -not $gpuExe) { throw "lc0.exe not found in downloaded archives" }
+          $cpuDest = Join-Path $env:GITHUB_WORKSPACE "src-tauri/resources/engines/windows/lc0-cpu"
+          $gpuDest = Join-Path $env:GITHUB_WORKSPACE "src-tauri/resources/engines/windows/lc0-gpu"
+          New-Item -ItemType Directory -Force -Path $cpuDest,$gpuDest | Out-Null
+          Copy-Item $cpuExe.FullName (Join-Path $cpuDest "lc0.exe") -Force
+          Copy-Item $gpuExe.FullName (Join-Path $gpuDest "lc0.exe") -Force
+          # also copy any DLLs shipped alongside
+          Get-ChildItem -Path $cpuExe.DirectoryName -File | Where-Object { $_.Name -ne 'lc0.exe' } | ForEach-Object { Copy-Item $_.FullName (Join-Path $cpuDest $_.Name) -Force }
+          Get-ChildItem -Path $gpuExe.DirectoryName -File | Where-Object { $_.Name -ne 'lc0.exe' } | ForEach-Object { Copy-Item $_.FullName (Join-Path $gpuDest $_.Name) -Force }
+
+      - name: Build and stage lc0 CPU (Windows arm64)
+        if: matrix.msix_arch == 'arm64'
+        shell: pwsh
+        env:
+          LC0_REF: v0.32.1
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git clone --depth 1 --branch $env:LC0_REF https://github.com/LeelaChessZero/lc0.git $env:RUNNER_TEMP/lc0-src
+          cd $env:RUNNER_TEMP/lc0-src
+          pip install meson ninja
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $vcvars = Join-Path $vs "VC\Auxiliary\Build\vcvarsarm64.bat"
+          if (-not (Test-Path $vcvars)) { throw "vcvarsarm64.bat not found" }
+          cmd /c "`"$vcvars`" && meson setup build-cpu --buildtype=release -Dgtest=false -Dopenblas=false -Dnative_arch=false && ninja -C build-cpu"
+          $exe = Join-Path $env:RUNNER_TEMP "lc0-src/build-cpu/lc0.exe"
+          if (-not (Test-Path $exe)) { throw "lc0.exe not built" }
+          $cpuDest = Join-Path $env:GITHUB_WORKSPACE "src-tauri/resources/engines/windows/lc0-cpu"
+          $gpuDest = Join-Path $env:GITHUB_WORKSPACE "src-tauri/resources/engines/windows/lc0-gpu"
+          New-Item -ItemType Directory -Force -Path $cpuDest,$gpuDest | Out-Null
+          Copy-Item $exe (Join-Path $cpuDest "lc0.exe") -Force
+          # No official/standard Windows ARM64 NVIDIA CUDA lc0 build; stage CPU build as GPU-slot fallback only if no GPU binary exists.
+          Copy-Item $exe (Join-Path $gpuDest "lc0.exe") -Force
+
+      - name: Download and stage Stockfish (Windows arm64)
+        if: matrix.msix_arch == 'arm64'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tmp = Join-Path $env:RUNNER_TEMP "stockfish"
+          New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+          $zip = Join-Path $tmp "sf.zip"
+          Invoke-WebRequest -Uri "https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-windows-arm64-universal.zip" -OutFile $zip
+          $out = Join-Path $tmp "extract"
+          Expand-Archive -Path $zip -DestinationPath $out -Force
+          $bin = Get-ChildItem -Path $out -Recurse -File | Where-Object { $_.Name -like 'stockfish*.exe' } | Select-Object -First 1
+          if (-not $bin) { throw "Stockfish binary not found" }
+          $dest = Join-Path $env:GITHUB_WORKSPACE "src-tauri/resources/engines/windows/stockfish"
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          # Keep catalog filename for compatibility; binary is ARM64 native.
+          Copy-Item $bin.FullName (Join-Path $dest "stockfish-windows-x86-64-universal.exe") -Force
+
+      - name: Stage Reckless (Windows)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dest = Join-Path $env:GITHUB_WORKSPACE "src-tauri/resources/engines/windows/reckless"
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          if ("${{ matrix.msix_arch }}" -eq "arm64") {
+            git clone --depth 1 --branch v0.9.0 https://github.com/codedeliveryservice/Reckless.git $env:RUNNER_TEMP/reckless
+            cd $env:RUNNER_TEMP/reckless
+            cargo build --release --target aarch64-pc-windows-msvc
+            Copy-Item "target/aarch64-pc-windows-msvc/release/reckless.exe" (Join-Path $dest "reckless.exe") -Force
+          } else {
+            Invoke-WebRequest -Uri "https://github.com/codedeliveryservice/Reckless/releases/download/v0.9.0/reckless-windows-generic.exe" -OutFile (Join-Path $dest "reckless.exe")
+          }
+
+      - name: Install CUDA toolkit (Windows x64)
+        if: matrix.msix_arch == 'x64'
+        uses: Jimver/cuda-toolkit@v0.2.24
+        with:
+          cuda: '12.4.1'
+          method: 'network'
+
+      - name: Build and stage lc0 CUDA from source (Windows x64)
+        if: matrix.msix_arch == 'x64'
+        shell: pwsh
+        env:
+          LC0_REF: v0.32.1
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git clone --depth 1 --branch $env:LC0_REF https://github.com/LeelaChessZero/lc0.git $env:RUNNER_TEMP/lc0-src
+          cd $env:RUNNER_TEMP/lc0-src
+          pip install meson ninja
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $vcvars = Join-Path $vs "VC\Auxiliary\Build\vcvars64.bat"
+          if (-not (Test-Path $vcvars)) { throw "vcvars64.bat not found" }
+          cmd /c "`"$vcvars`" && meson setup build-cuda --buildtype=release -Dgtest=false -Dnative_arch=false && ninja -C build-cuda"
+          $exe = Join-Path $env:RUNNER_TEMP "lc0-src/build-cuda/lc0.exe"
+          if (-not (Test-Path $exe)) { throw "lc0.exe not built" }
+          $gpuDest = Join-Path $env:GITHUB_WORKSPACE "src-tauri/resources/engines/windows/lc0-gpu"
+          New-Item -ItemType Directory -Force -Path $gpuDest | Out-Null
+          Copy-Item $exe (Join-Path $gpuDest "lc0.exe") -Force
+          Get-ChildItem -Path (Split-Path $exe) -File -Filter *.dll -ErrorAction SilentlyContinue | ForEach-Object { Copy-Item $_.FullName (Join-Path $gpuDest $_.Name) -Force }
 
       - name: Prepare Windows runtime
         shell: pwsh
@@ -470,6 +664,54 @@ jobs:
           ENGINE_TARGET_TRIPLE: ${{ matrix.engine_target }}
           ENGINE_CACHE_DIR: ${{ runner.temp }}/engine-cache
         run: node scripts/stage-engines.mjs
+
+      - name: Download and stage lc0 CPU/GPU (macOS)
+        run: |
+          set -euxo pipefail
+          mkdir -p "$RUNNER_TEMP/lc0"
+          curl -L "https://github.com/LeelaChessZero/lc0/releases/download/v0.32.0/lc0-v0.32.0-macos_12.6.1" -o "$RUNNER_TEMP/lc0/lc0"
+          chmod +x "$RUNNER_TEMP/lc0/lc0"
+          mkdir -p src-tauri/resources/engines/darwin/lc0-cpu src-tauri/resources/engines/darwin/lc0-gpu
+          cp "$RUNNER_TEMP/lc0/lc0" src-tauri/resources/engines/darwin/lc0-cpu/lc0
+          cp "$RUNNER_TEMP/lc0/lc0" src-tauri/resources/engines/darwin/lc0-gpu/lc0
+
+      - name: Build and stage Stockfish (macOS)
+        run: |
+          set -euxo pipefail
+          git clone --depth 1 https://github.com/official-stockfish/Stockfish.git /tmp/stockfish
+          cd /tmp/stockfish/src
+          if [ "${{ matrix.arch }}" = "arm64" ]; then
+            make -j"$(sysctl -n hw.ncpu)" build ARCH=apple-silicon
+          else
+            make -j"$(sysctl -n hw.ncpu)" build ARCH=x86-64-modern
+          fi
+          mkdir -p "$GITHUB_WORKSPACE/src-tauri/resources/engines/darwin/stockfish"
+          cp stockfish "$GITHUB_WORKSPACE/src-tauri/resources/engines/darwin/stockfish/stockfish"
+          chmod +x "$GITHUB_WORKSPACE/src-tauri/resources/engines/darwin/stockfish/stockfish"
+
+      - name: Build and stage Fairy-Stockfish (macOS)
+        run: |
+          set -euxo pipefail
+          git clone --depth 1 https://github.com/fairy-stockfish/Fairy-Stockfish.git /tmp/fairy-stockfish
+          cd /tmp/fairy-stockfish/src
+          if [ "${{ matrix.arch }}" = "arm64" ]; then
+            make -j"$(sysctl -n hw.ncpu)" build ARCH=apple-silicon largeboard=yes
+          else
+            make -j"$(sysctl -n hw.ncpu)" build ARCH=x86-64-modern largeboard=yes
+          fi
+          mkdir -p "$GITHUB_WORKSPACE/src-tauri/resources/engines/darwin"
+          cp stockfish "$GITHUB_WORKSPACE/src-tauri/resources/engines/darwin/fairy-stockfish"
+          chmod +x "$GITHUB_WORKSPACE/src-tauri/resources/engines/darwin/fairy-stockfish"
+
+      - name: Build and stage Reckless (macOS)
+        run: |
+          set -euxo pipefail
+          git clone --depth 1 --branch v0.9.0 https://github.com/codedeliveryservice/Reckless.git /tmp/reckless
+          cd /tmp/reckless
+          cargo build --release --target ${{ matrix.rust_target }}
+          mkdir -p "$GITHUB_WORKSPACE/src-tauri/resources/engines/darwin/reckless"
+          cp "target/${{ matrix.rust_target }}/release/reckless" "$GITHUB_WORKSPACE/src-tauri/resources/engines/darwin/reckless/reckless"
+          chmod +x "$GITHUB_WORKSPACE/src-tauri/resources/engines/darwin/reckless/reckless"
 
       - name: Configure macOS signing
         shell: bash

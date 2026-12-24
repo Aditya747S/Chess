@@ -1,7 +1,6 @@
 /**
- * Pure logic for the Path to 2000 campaign: reads the bundled native training
- * files, builds the six levels and tracks per-task progress.
- * The UI lives in components/workbench/PathTo2000Window.
+ * Path to 2000 (Lucas Chess): 6 levels, each a 64-cell campaign board.
+ * Uses bundled Lucas resources (openings, k30 players, puzzles/endings .fns).
  */
 import { type Chess, isNormal, makeUci, type NormalMove, parseUci } from "chessops";
 import { INITIAL_FEN, makeFen } from "chessops/fen";
@@ -9,23 +8,22 @@ import { makeSan, parseSan } from "chessops/san";
 import { positionFromFen } from "@/utils/chessops";
 import { parseFns } from "@/utils/trainingFormats";
 
-// ------------------------------------------------------------------- constants
-
 export const DATA_ROOT = "/training/path-to-2000";
 export const LEVEL_COUNT = 6;
 export const UNLOCK_THRESHOLD = 60;
 
-/** How many tasks of each kind are picked per level. */
+/** How many tasks of each kind are picked per level (legacy summary). */
 export const TASK_MIX = { openings: 8, puzzles: 12, endings: 6 } as const;
 export const PLANNED_TASKS_PER_LEVEL = TASK_MIX.openings + TASK_MIX.puzzles + TASK_MIX.endings;
 
+// Lucas Chess Path to 2000 level names.
 export const LEVEL_NAMES = [
-  "First Steps",
-  "Tactics",
-  "Endgames",
-  "Calculation",
-  "Strategy",
-  "Mastery",
+  "Beginner",
+  "Amateur",
+  "Club player",
+  "Tournament player",
+  "Candidate master",
+  "Expert",
 ] as const;
 
 export const LEVEL_ICONS = [
@@ -41,61 +39,89 @@ export const TASK_ICONS = {
   opening: "unscramblemoves.svg",
   puzzle: "turnonlights.svg",
   ending: "finales.svg",
+  play: "play.svg",
+  replay: "replay.svg",
+  tamer: "tamer.svg",
+  miniature: "miniatura.svg",
+  coordinates: "coordinates.svg",
+  writing: "escribir.svg",
+  unscramble: "unscramblemoves.svg",
+  lights: "turnonlights.svg",
 } as const;
 
-// ---------------------------------------------------------------------- types
+export type PathTaskKind =
+  | "opening"
+  | "puzzle"
+  | "ending"
+  | "play"
+  | "replay"
+  | "tamer"
+  | "miniature"
+  | "coordinates"
+  | "writing"
+  | "unscramble"
+  | "lights"
+  | "exit";
 
-export type PathTaskKind = "opening" | "puzzle" | "ending";
-
-export type PathPlayer = {
-  name: string;
-  date: string;
-  rating: number;
-  style: string;
-};
+export type PathPlayer = { name: string; date: string; rating: number; style: string };
 
 export type PathTask = {
-  /** Globally unique, stable across sessions. */
   id: string;
   kind: PathTaskKind;
   level: number;
-  /** Position the board starts from. */
   startFen: string;
-  /** UCI moves replayed before the user takes over (opening lines). */
   prefix: string[];
-  /** Full UCI solution line from startFen, opponent replies included. */
   solution: string[];
   label: string;
   hint?: string;
+  /** For coordinates/writing/lights/unscramble tasks. */
+  prompt?: string;
+  /** Coordinates: target squares. Writing: SAN moves to type. Lights: initial on squares. */
+  data?: string[];
 };
+
+export type CellState = {
+  cellId: number; // 0..63
+  task: PathTask | null;
+  status: "pending" | "open" | "solved";
+};
+
+export type TransportState = { credits: number; active: "horse" | "bishop" | "rook" };
 
 export type PathLevel = {
   number: number;
   name: string;
   icon: string;
   sparring: PathPlayer;
-  tasks: PathTask[];
+  tasks: PathTask[]; // derived from board cells (compat)
+  cells: CellState[];
+  exits: { white: number; black: number };
 };
 
-export type PathCampaign = {
-  levels: PathLevel[];
-};
+export type PathCampaign = { levels: PathLevel[] };
 
 export type PathSource = {
   openingsText: string;
   playersJson: string;
-  /** Six texts, one per level. */
   puzzleTexts: string[];
   endingTexts: string[];
 };
 
-export type TaskProgress = {
-  done: boolean;
-  attempts: number;
-  best: number;
+export type TaskProgress = { done: boolean; attempts: number; best: number };
+export type PathProgress = Record<string, TaskProgress>;
+
+export type PathBoardState = {
+  activeCell: number;
+  transport: TransportState;
+  // per-level solved cell ids stored via task progress ids.
 };
 
-export type PathProgress = Record<string, TaskProgress>;
+export const TRANSPORT_COST: Record<TransportState["active"], number> = {
+  horse: 3,
+  bishop: 4,
+  rook: 5,
+};
+export const INITIAL_CREDITS = 10;
 
 // ------------------------------------------------------------- native readers
 
@@ -330,7 +356,54 @@ export function pickDefenderMove(fen: string): string | null {
   return best?.uci ?? null;
 }
 
-// -------------------------------------------------------------------- campaign
+export function cellToA1h8(cellId: number): string {
+  const row = Math.floor(cellId / 8);
+  const col = cellId % 8;
+  return "abcdefgh"[col] + String(row + 1);
+}
+export function a1h8ToCell(square: string): number | null {
+  if (square.length < 2) return null;
+  const col = "abcdefgh".indexOf(square[0].toLowerCase());
+  const row = Number.parseInt(square[1], 10) - 1;
+  if (col < 0 || row < 0 || row > 7) return null;
+  return row * 8 + col;
+}
+
+function rc(cell: number): [number, number] { return [Math.floor(cell / 8), cell % 8]; }
+
+export function isLegalTransportMove(
+  transport: TransportState["active"],
+  from: number,
+  to: number,
+): boolean {
+  if (from === to || to < 0 || to > 63) return false;
+  const [fr, fc] = rc(from);
+  const [tr, tc] = rc(to);
+  const dr = tr - fr;
+  const dc = tc - fc;
+  if (transport === "horse") return (Math.abs(dr) === 2 && Math.abs(dc) === 1) || (Math.abs(dr) === 1 && Math.abs(dc) === 2);
+  if (transport === "bishop") return Math.abs(dr) === Math.abs(dc) && dr !== 0;
+  if (transport === "rook") return (dr === 0) !== (dc === 0);
+  return false;
+}
+
+export function transportDestinations(transport: TransportState["active"], from: number): number[] {
+  const out: number[] = [];
+  for (let to = 0; to < 64; to++) if (isLegalTransportMove(transport, from, to)) out.push(to);
+  return out;
+}
+
+export function canAffordMove(transport: TransportState): boolean {
+  return transport.credits >= TRANSPORT_COST[transport.active];
+}
+
+export function consumeMove(transport: TransportState): TransportState {
+  return { ...transport, credits: Math.max(0, transport.credits - TRANSPORT_COST[transport.active]) };
+}
+
+export function addCredits(transport: TransportState, amount: number): TransportState {
+  return { ...transport, credits: transport.credits + Math.max(0, amount) };
+}
 
 export function sampleEvenly<T>(items: readonly T[], count: number): T[] {
   if (count >= items.length) return [...items];
@@ -342,10 +415,7 @@ export function sampleEvenly<T>(items: readonly T[], count: number): T[] {
 }
 
 function humanizeTag(tag: string): string {
-  return tag
-    .replace(/([a-z])([A-Z])/g, "$1 $2")
-    .replace(/[_-]+/g, " ")
-    .toLowerCase();
+  return tag.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").toLowerCase();
 }
 
 function puzzleLabel(solution: string, index: number): string {
@@ -355,75 +425,120 @@ function puzzleLabel(solution: string, index: number): string {
 }
 
 function sparringFor(players: PathPlayer[], level: number): PathPlayer {
-  const fallback: PathPlayer = {
-    name: "Sparring Partner",
-    date: "",
-    rating: 800 + level * 200,
-    style: "balanced",
-  };
+  const fallback: PathPlayer = { name: "Sparring Partner", date: "", rating: 800 + level * 200, style: "balanced" };
   if (players.length === 0) return fallback;
   const index = Math.round(((level - 1) / (LEVEL_COUNT - 1)) * (players.length - 1));
   return players[index];
 }
 
-function openingTasks(lines: OpeningLine[], level: number, nextId: (kind: string) => string) {
+function openingTasks(lines: OpeningLine[], level: number, nextId: (kind: string) => string): PathTask[] {
   const tasks: PathTask[] = [];
-  const candidates = lines
-    .map((line) => legalLine(INITIAL_FEN, line.moves))
-    .filter((legal) => legal.length >= 2);
+  const candidates = lines.map((line) => legalLine(INITIAL_FEN, line.moves)).filter((legal) => legal.length >= 2);
   for (const legal of sampleEvenly(candidates, TASK_MIX.openings)) {
     const prefix = legal.slice(0, -1);
     const san = uciLineToSan(INITIAL_FEN, legal);
-    tasks.push({
-      id: nextId("opening"),
-      kind: "opening",
-      level,
-      startFen: INITIAL_FEN,
-      prefix,
-      solution: legal,
-      label: san.slice(-2).join(" "),
-      hint: `Continue the line: ${san.slice(-2).join(" ")}`,
-    });
+    tasks.push({ id: nextId("opening"), kind: "opening", level, startFen: INITIAL_FEN, prefix, solution: legal, label: san.slice(-2).join(" "), hint: `Continue the line: ${san.slice(-2).join(" ")}` });
   }
   return tasks;
 }
 
-function puzzleTasks(text: string, level: number, nextId: (kind: string) => string) {
+function playTasks(lines: OpeningLine[], level: number, nextId: (kind: string) => string): PathTask[] {
+  const tasks: PathTask[] = [];
+  const candidates = lines.map((line) => legalLine(INITIAL_FEN, line.moves)).filter((legal) => legal.length >= 4);
+  for (const legal of sampleEvenly(candidates, 6)) {
+    const san = uciLineToSan(INITIAL_FEN, legal);
+    tasks.push({ id: nextId("play"), kind: "play", level, startFen: INITIAL_FEN, prefix: [], solution: legal, label: `Play: ${san.slice(0, 2).join(" ")}`, hint: "Play the opening line." });
+  }
+  return tasks;
+}
+
+function replayTasks(lines: OpeningLine[], level: number, nextId: (kind: string) => string): PathTask[] {
+  const tasks: PathTask[] = [];
+  const candidates = lines.map((line) => legalLine(INITIAL_FEN, line.moves)).filter((legal) => legal.length >= 3);
+  for (const legal of sampleEvenly(candidates, 4)) {
+    tasks.push({ id: nextId("replay"), kind: "replay", level, startFen: INITIAL_FEN, prefix: [], solution: legal, label: `Replay line (${legal.length} moves)`, hint: "Replay the moves in order." });
+  }
+  return tasks;
+}
+
+function unscrambleTasks(lines: OpeningLine[], level: number, nextId: (kind: string) => string): PathTask[] {
+  const tasks: PathTask[] = [];
+  const candidates = lines.map((line) => legalLine(INITIAL_FEN, line.moves)).filter((legal) => legal.length >= 4);
+  for (const legal of sampleEvenly(candidates, 4)) {
+    const san = uciLineToSan(INITIAL_FEN, legal);
+    tasks.push({ id: nextId("unscramble"), kind: "unscramble", level, startFen: INITIAL_FEN, prefix: [], solution: legal, label: "Unscramble moves", prompt: "Put the moves in the right order.", data: [...san].sort() });
+  }
+  return tasks;
+}
+
+function puzzleTasks(text: string, level: number, nextId: (kind: string) => string): PathTask[] {
   const entries = parseFns(text);
   const usable: PathTask[] = [];
   for (const entry of entries) {
     const solution = solutionToUci(entry.fen, entry.solution);
     if (solution.length === 0) continue;
-    usable.push({
-      id: nextId("puzzle"),
-      kind: "puzzle",
-      level,
-      startFen: entry.fen,
-      prefix: [],
-      solution,
-      label: puzzleLabel(entry.solution, usable.length),
-    });
+    usable.push({ id: nextId("tamer"), kind: "tamer", level, startFen: entry.fen, prefix: [], solution, label: puzzleLabel(entry.solution, usable.length) });
   }
   return sampleEvenly(usable, TASK_MIX.puzzles);
 }
 
-function endingTasks(text: string, level: number, nextId: (kind: string) => string) {
+function endingTasks(text: string, level: number, nextId: (kind: string) => string): PathTask[] {
   const entries = parseFns(text).filter((entry) => positionFromFen(entry.fen)[0]);
   const tasks: PathTask[] = [];
   for (const entry of sampleEvenly(entries, TASK_MIX.endings)) {
     const solution = findMateLine(entry.fen);
-    tasks.push({
-      id: nextId("ending"),
-      kind: "ending",
-      level,
-      startFen: entry.fen,
-      prefix: [],
-      solution: solution ?? [],
-      label: entry.label || `Endgame ${tasks.length + 1}`,
-      hint: solution ? `Try ${solution[0]}` : "Look for checks and forcing moves.",
-    });
+    tasks.push({ id: nextId("ending"), kind: "ending", level, startFen: entry.fen, prefix: [], solution: solution ?? [], label: entry.label || `Endgame ${tasks.length + 1}`, hint: solution ? `Try ${solution[0]}` : "Look for checks and forcing moves." });
   }
   return tasks;
+}
+
+function coordinatesTasks(level: number, nextId: (kind: string) => string): PathTask[] {
+  const squares = ["e4","d4","c5","f5","g6","b3","a7","h2","c1","f8"];
+  return sampleEvenly(squares, 4).map((sq) => ({ id: nextId("coordinates"), kind: "coordinates" as const, level, startFen: INITIAL_FEN, prefix: [], solution: [sq], label: `Find ${sq.toUpperCase()}`, prompt: `Click square ${sq.toUpperCase()}.`, data: [sq] }));
+}
+function writingTasks(lines: OpeningLine[], level: number, nextId: (kind: string) => string): PathTask[] {
+  const tasks: PathTask[] = [];
+  const candidates = lines.map((line) => legalLine(INITIAL_FEN, line.moves)).filter((legal) => legal.length >= 4);
+  for (const legal of sampleEvenly(candidates, 4)) {
+    const san = uciLineToSan(INITIAL_FEN, legal);
+    tasks.push({ id: nextId("writing"), kind: "writing", level, startFen: INITIAL_FEN, prefix: [], solution: legal, label: "Write the moves", prompt: "Replay the line from memory.", data: san });
+  }
+  return tasks;
+}
+function lightsTasks(level: number, nextId: (kind: string) => string): PathTask[] {
+  const patterns = [["e4","d5","c6","f3"],["a1","h1","a8","h8"],["d4","e4","d5","e5"],["b2","g2","b7","g7"]];
+  return sampleEvenly(patterns, 4).map((p, i) => ({ id: nextId("lights"), kind: "lights" as const, level, startFen: INITIAL_FEN, prefix: [], solution: p, label: `Turn on lights ${i+1}`, prompt: "Visit all target squares with a knight.", data: p }));
+}
+function miniatureTasks(lines: OpeningLine[], level: number, nextId: (kind: string) => string): PathTask[] {
+  const tasks: PathTask[] = [];
+  const candidates = lines.map((line) => legalLine(INITIAL_FEN, line.moves)).filter((legal) => legal.length >= 6);
+  for (const legal of sampleEvenly(candidates, 6)) {
+    const san = uciLineToSan(INITIAL_FEN, legal);
+    tasks.push({ id: nextId("miniature"), kind: "miniature", level, startFen: INITIAL_FEN, prefix: [], solution: legal, label: `Miniature: ${san[0] ?? ""}`, hint: "Play through the miniature." });
+  }
+  return tasks;
+}
+
+function buildLevelBoard(level: number, tasks: PathTask[]): PathLevel {
+  const exits = { white: 4, black: 60 }; // e1, e8
+  const cells: CellState[] = Array.from({ length: 64 }, (_, cellId) => ({ cellId, task: null, status: "pending" }));
+  // mark exits
+  for (const exitCell of [exits.white, exits.black]) {
+    cells[exitCell] = { cellId: exitCell, task: { id: `${level}-exit-${exitCell}`, kind: "exit", level, startFen: INITIAL_FEN, prefix: [], solution: [], label: exitCell === exits.white ? "White exit" : "Black exit" }, status: "open" };
+  }
+  const available = cells.map((c) => c.cellId).filter((id) => id !== exits.white && id !== exits.black);
+  // shuffle deterministically by level
+  const ordered = [...available].sort((a, b) => ((a * 17 + level * 13) % 64) - ((b * 17 + level * 13) % 64));
+  for (let i = 0; i < ordered.length && i < tasks.length; i++) {
+    const cellId = ordered[i];
+    cells[cellId] = { cellId, task: tasks[i], status: "pending" };
+  }
+  // open start cell (d1 = 3) and its neighbors for first move
+  const start = 3;
+  if (cells[start] && cells[start].task) cells[start].status = "open";
+  // open a few initial cells so player can move
+  for (const id of [1,2,3,5,6,8,9,10,11,12]) { if (cells[id]?.task && cells[id].status === "pending") cells[id].status = "open"; }
+  return { number: level, name: LEVEL_NAMES[level - 1], icon: LEVEL_ICONS[level - 1], sparring: { name: "Sparring Partner", date: "", rating: 800 + level * 200, style: "balanced" }, tasks, cells, exits };
 }
 
 /** Builds all six levels from already-loaded native file contents. */
@@ -437,16 +552,19 @@ export function buildCampaign(source: PathSource): PathCampaign {
     const levelOpenings = openingLines.filter((line) => line.level === number);
     const tasks = [
       ...openingTasks(levelOpenings, number, nextId),
+      ...playTasks(levelOpenings, number, nextId),
+      ...replayTasks(levelOpenings, number, nextId),
+      ...unscrambleTasks(levelOpenings, number, nextId),
       ...puzzleTasks(source.puzzleTexts[number - 1] ?? "", number, nextId),
       ...endingTasks(source.endingTexts[number - 1] ?? "", number, nextId),
+      ...miniatureTasks(levelOpenings, number, nextId),
+      ...coordinatesTasks(number, nextId),
+      ...writingTasks(levelOpenings, number, nextId),
+      ...lightsTasks(number, nextId),
     ];
-    levels.push({
-      number,
-      name: LEVEL_NAMES[number - 1],
-      icon: LEVEL_ICONS[number - 1],
-      sparring: sparringFor(players, number),
-      tasks,
-    });
+    const level = buildLevelBoard(number, tasks);
+    level.sparring = sparringFor(players, number);
+    levels.push(level);
   }
   return { levels };
 }
@@ -481,70 +599,58 @@ export function loadPathTo2000(): Promise<PathCampaign> {
     buildCampaign({ openingsText, playersJson, puzzleTexts, endingTexts }),
   );
   campaignCache = request;
-  request.catch(() => {
-    campaignCache = null;
-  });
+  request.catch(() => { campaignCache = null; });
   return request;
 }
 
 // -------------------------------------------------------------------- progress
 
-/** Percent of a level's tasks that are done. */
 export function levelCompletion(level: PathLevel, progress: PathProgress): number {
   if (level.tasks.length === 0) return 0;
   const done = level.tasks.filter((task) => progress[task.id]?.done).length;
   return Math.round((done / level.tasks.length) * 100);
 }
 
-/** Level 1 is always open; later levels need the previous level at the threshold. */
-export function isLevelUnlocked(
-  levels: PathLevel[],
-  progress: PathProgress,
-  levelNumber: number,
-): boolean {
+export function isLevelUnlocked(levels: PathLevel[], progress: PathProgress, levelNumber: number): boolean {
   if (levelNumber <= 1) return true;
   const previous = levels.find((level) => level.number === levelNumber - 1);
   if (!previous) return false;
   return levelCompletion(previous, progress) >= UNLOCK_THRESHOLD;
 }
 
-export function recordAttempt(
-  progress: PathProgress,
-  taskId: string,
-  correct: boolean,
-  errors: number,
-): PathProgress {
+export function recordAttempt(progress: PathProgress, taskId: string, correct: boolean, errors: number): PathProgress {
   const previous = progress[taskId] ?? { done: false, attempts: 0, best: 0 };
   const score = correct ? Math.max(0, 100 - errors * 20) : 0;
-  return {
-    ...progress,
-    [taskId]: {
-      done: previous.done || correct,
-      attempts: previous.attempts + 1,
-      best: Math.max(previous.best, score),
-    },
-  };
+  return { ...progress, [taskId]: { done: previous.done || correct, attempts: previous.attempts + 1, best: Math.max(previous.best, score) } };
 }
 
 export function nextUnfinishedTask(level: PathLevel, progress: PathProgress): PathTask | null {
   return level.tasks.find((task) => !progress[task.id]?.done) ?? null;
 }
 
-/** Card summary without loading the campaign: done tasks over the planned mix. */
 export function completionFromProgress(progress: PathProgress, levelNumber: number): number {
   const prefix = `${levelNumber}-`;
-  const done = Object.entries(progress).filter(
-    ([id, value]) => id.startsWith(prefix) && value.done,
-  ).length;
+  const done = Object.entries(progress).filter(([id, value]) => id.startsWith(prefix) && value.done).length;
   return Math.min(100, Math.round((done / PLANNED_TASKS_PER_LEVEL) * 100));
 }
 
 export function campaignCompletion(levels: PathLevel[], progress: PathProgress): number {
   const total = levels.reduce((sum, level) => sum + level.tasks.length, 0);
   if (total === 0) return 0;
-  const done = levels.reduce(
-    (sum, level) => sum + level.tasks.filter((task) => progress[task.id]?.done).length,
-    0,
-  );
+  const done = levels.reduce((sum, level) => sum + level.tasks.filter((task) => progress[task.id]?.done).length, 0);
   return Math.round((done / total) * 100);
 }
+
+export function taskIcon(task: PathTask): string {
+  if (task.kind === "opening" || task.kind === "unscramble") return TASK_ICONS.unscramble;
+  if (task.kind === "ending") return TASK_ICONS.ending;
+  if (task.kind === "tamer" || task.kind === "puzzle" || task.kind === "lights") return TASK_ICONS.lights;
+  if (task.kind === "miniature") return TASK_ICONS.miniature;
+  if (task.kind === "play") return TASK_ICONS.play;
+  if (task.kind === "replay") return TASK_ICONS.replay;
+  if (task.kind === "coordinates") return TASK_ICONS.coordinates;
+  if (task.kind === "writing") return TASK_ICONS.writing;
+  return TASK_ICONS.puzzle;
+}
+
+export function levelTaskCount(level: PathLevel): number { return level.tasks.length; }

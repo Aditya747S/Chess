@@ -2656,6 +2656,18 @@
     "EloGame.Title": "Play vs Elo",
     "EloGame.New": "New Elo Game",
     "EloGame.Notation": "Elo Game Notation",
-    "EloGame.Footer": "Elo play · rating updates after the game · {{timeControl}}"
+    "EloGame.Footer": "Elo play · rating updates after the game · {{timeControl}}",
+    "Board.Analysis.DockReportLeft": "Dock report left of board",
+    "Board.Analysis.DockReportRight": "Dock report right of board",
+    "Board.Analysis.GameReport": "Game report",
+    "Board.Analysis.NoAnnotatedMoves": "No annotated moves in this report.",
+    "Board.Analysis.OpenReport": "Open full report",
+    "Insights.EngineDepth": "Engine depth",
+    "Insights.EngineDepthLine": "max {{max}} · {{moves}} moves",
+    "Insights.EngineMatch": "Engine match",
+    "Insights.EngineMatchLine": "avg MultiPV {{multipv}} · {{engines}}",
+    "Insights.EngineWdl": "Engine WDL",
+    "Insights.EngineWdlLine": "{{nodes}} nodes · {{nps}} nps",
+    "Insights.PlayingProfile": "Playing profile"
   }
 }

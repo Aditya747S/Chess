@@ -47,6 +47,7 @@ import {
   fullscreenBoardModeAtom,
   gameCommandAtom,
   gameSetupRequestAtom,
+  insertPvRequestAtom,
   kibitzerNeededAtom,
   lastActionAtom,
   pendingGameStartAtom,
@@ -56,6 +57,7 @@ import {
 } from "@/state/workbench";
 import { getPGN, getVariationLine } from "@/utils/chess";
 import { positionFromFen } from "@/utils/chessops";
+import { getNodeAtPath } from "@/utils/treeReducer";
 import { speedFromSeconds } from "@/utils/datasetAnalysis";
 import { getDefaultEngine } from "@/utils/defaultEngines";
 import { useDocumentDir } from "@/utils/directories";
@@ -92,6 +94,7 @@ import { ScoreSheet } from "../workbench/ScoreSheet";
 import PrintController from "../workbench/PrintController";
 import { DEFAULT_TIME_CONTROL, type OpponentSettings } from "./OpponentForm";
 import Board from "./Board";
+import { DeepAnalysisLines } from "./BoardAnalysis";
 import BoardControls from "./BoardControls";
 import EditingCard from "./EditingCard";
 import EvalListener from "./EvalListener";
@@ -134,6 +137,26 @@ function BoardGame() {
   const setResult = useStore(store, (s) => s.setResult);
   const appendMove = useStore(store, (s) => s.appendMove);
   const resetTree = useStore(store, (s) => s.reset);
+  const makeMoves = useStore(store, (s) => s.makeMoves);
+  const insertPvRequest = useAtomValue(insertPvRequestAtom);
+  const setInsertPvRequest = useSetAtom(insertPvRequestAtom);
+  useEffect(() => {
+    if (!insertPvRequest) return;
+    const basePosition = store.getState().position;
+    for (const line of insertPvRequest.lines) {
+      if (!line.moves.length) continue;
+      store.getState().goToMove(basePosition);
+      makeMoves({ payload: line.moves });
+      if (line.score) store.getState().setScore(line.score);
+      if (line.comment) {
+        const current = getNodeAtPath(store.getState().root, store.getState().position)?.comment ?? "";
+        const next = current ? `${current}\n${line.comment}` : line.comment;
+        store.getState().setComment(next);
+      }
+    }
+    store.getState().goToMove(basePosition);
+    setInsertPvRequest(null);
+  }, [insertPvRequest, makeMoves, setInsertPvRequest, store]);
 
   const [tabs, setTabs] = useAtom(tabsAtom);
   const autoFlipBoard = useAtomValue(flipBoardAfterMoveAtom);
@@ -788,7 +811,7 @@ function BoardGame() {
       const nextRun = advanceTournamentRun(tournamentRun, result);
       setTournamentRun(nextRun);
       if (nextRun.completed) {
-        const standings = computeStandings(nextRun.plan.engines, nextRun.completedGames);
+        const standings = computeStandings(nextRun.plan.engines, nextRun.completedGames, nextRun.plan.points, { tieBreaks: nextRun.plan.tieBreaks, byePoints: nextRun.plan.byePoints });
         setLastAction(
           nextRun.winner
             ? `Tournament complete · ${nextRun.winner} wins`
@@ -1230,6 +1253,7 @@ function BoardGame() {
                       />
                     }
                   />
+                  <DeepAnalysisLines />
                   <div
                     style={{
                       padding: "5px 8px",

@@ -1,0 +1,51 @@
+[Event "London System Repertoire"]
+[Site "Bundled"]
+[Date "2026.01.01"]
+[Round "-"]
+[White "You"]
+[Black "Opponent"]
+[Result "*"]
+[ECO "D02"]
+[Opening "London System: vs ...Bd6"]
+[Orientation "white"]
+
+1. d4 d5 2. Bf4 Nf6 3. e3 e6 4. Nf3 Bd6 5. Bg3 O-O 6. Bd3 c5 7. dxc5 Bxc5 8. O-O Nh5 9. Bh4 Be7 10. Bxe7 Qxe7 {London: develop the dark bishop to f4, build the e3-Nf3-Bd3-Nbd2 pyramid, castle, and play for e4 or kingside pressure.} *
+
+[Event "London System Repertoire"]
+[Site "Bundled"]
+[Date "2026.01.01"]
+[Round "-"]
+[White "You"]
+[Black "Opponent"]
+[Result "*"]
+[ECO "D02"]
+[Opening "London System: vs ...c5"]
+[Orientation "white"]
+
+1. d4 d5 2. Bf4 Nf6 3. e3 c5 4. c3 Nc6 5. Nd2 e6 6. Ngf3 Bd6 7. Bg3 Bxg3 8. hxg3 Qb6 9. Qc2 h6 10. a4 cxd4 {Against ...c5: support d4 with c3, develop Nbd2-Nf3-Bd3 and castle. Meet ...Qb6 with Qb3 or Rb1.} *
+
+[Event "London System Repertoire"]
+[Site "Bundled"]
+[Date "2026.01.01"]
+[Round "-"]
+[White "You"]
+[Black "Opponent"]
+[Result "*"]
+[ECO "A48"]
+[Opening "London System: vs King's Indian Setup"]
+[Orientation "white"]
+
+1. d4 Nf6 2. Bf4 g6 3. e3 Bg7 4. Nf3 O-O 5. Be2 d6 6. h3 b6 7. a4 Nbd7 8. O-O a6 9. c4 Bb7 10. Nfd2 e5 {Against ...g6: use the same London shell (Bf4, e3, Nf3, Be2, h3) then castle and expand in the centre with c4 or e4.} *
+
+[Event "London System Repertoire"]
+[Site "Bundled"]
+[Date "2026.01.01"]
+[Round "-"]
+[White "You"]
+[Black "Opponent"]
+[Result "*"]
+[ECO "A45"]
+[Opening "London System: vs early ...c5"]
+[Orientation "white"]
+
+1. d4 Nf6 2. Bf4 c5 3. e3 cxd4 4. exd4 d5 5. Nf3 Nc6 6. c3 Bf5 7. Nbd2 e6 8. Qb3 Bd6 9. Qxb7 Bxf4 {Against an early ...c5: recapture with exd4 for a healthy centre and develop naturally (Nf3, Bd3, O-O).} *

@@ -1,0 +1,43 @@
+.scroll {
+  height: 100%;
+}
+
+.content {
+  container-type: inline-size;
+  min-width: 0;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--mantine-spacing-sm);
+  align-items: start;
+}
+
+.column {
+  min-width: 0;
+}
+
+@container (min-width: 640px) {
+  .grid:not([data-single]) {
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+  }
+}
+
+.annotationRow {
+  display: block;
+  width: 100%;
+  padding: 4px 6px;
+  border-radius: var(--mantine-radius-sm);
+  color: var(--ui-ink);
+  text-align: left;
+}
+
+.annotationRow:hover {
+  background: var(--ui-surface-subtle, var(--mantine-color-default-hover));
+}
+
+.annotationRow:focus-visible {
+  outline: 2px solid var(--mantine-primary-color-filled);
+  outline-offset: 1px;
+}

@@ -224,10 +224,10 @@ function EngineListener({
     activeTab,
   };
 
-  // Leaving the board (tab switch, route change, unmount) releases only the
-  // kibitzer-related processes. Infinite analysis keeps running in the
-  // background for a hidden tab; the disable path stops it when the user
-  // actually turns analysis off.
+  // Leaving the board (tab switch, route change, unmount) releases kibitzer
+  // processes owned by this listener. Infinite analysis (enabled analysis
+  // engines) keeps running in the background; Explain Moves and playing engines
+  // are also left alone.
   useEffect(() => {
     if (engine.type !== "local" || !activeTab) return;
     const localEngine = engine as LocalEngine;
@@ -235,19 +235,21 @@ function EngineListener({
     const startedAsKibitzer = isKibitzer;
     const startedAsKibitzerProcess = kibitzerProcess;
     const startedEnabled = enabled;
+    const startedExplainOwned = isExplainOwned;
     return () => {
       const state = live.current;
       const tabChanged = state.activeTab !== tab;
       // On a tab switch judge the hidden tab by what it was doing when it
-      // started, not by the new tab's settings.
+      // started, not by the destination tab's settings.
       const wasKibitzerProcess = tabChanged ? startedAsKibitzerProcess : state.isKibitzerProcess;
       const wasKibitzer = tabChanged
         ? startedAsKibitzer
         : state.isKibitzerProcess || state.isKibitzerBorrowed;
       const wasEnabled = tabChanged ? startedEnabled : state.enabled;
+      const wasExplainOwned = tabChanged ? startedExplainOwned : state.isExplainOwned;
       if (!wasKibitzerProcess && !wasKibitzer) return;
       // Explain Moves restarts and restores the process itself.
-      if (state.isExplainOwned) return;
+      if (wasExplainOwned) return;
       // A playing game may still need its bestmove: stop, never kill.
       if (state.isPlayingEngine) {
         void stopEngine(localEngine, tab).catch(() => {});
@@ -262,8 +264,10 @@ function EngineListener({
         return;
       }
       // A borrowed kibitzer that is also an enabled analysis engine keeps
-      // running in the background.
+      // running in the background (infinite analysis).
       if (wasEnabled) return;
+      // Same tab: kibitzer no longer needed (feature/panel off) -> kill.
+      // Tab changed: this tab's borrowed kibitzer process must not survive.
       if (state.isKibitzerNeeded && !tabChanged) return;
       void stopEngine(localEngine, tab)
         .catch(() => {})

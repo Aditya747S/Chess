@@ -85,6 +85,12 @@
   display: none !important;
 }
 
+.panelActions {
+  display: flex;
+  align-items: center;
+  flex: none;
+}
+
 .panelClose {
   flex: none;
   color: var(--ui-ink-muted);

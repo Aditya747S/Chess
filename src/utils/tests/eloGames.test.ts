@@ -36,7 +36,28 @@ describe("Elo game records", () => {
     expect(records).toHaveLength(1);
     expect(records[0].moves).toEqual(["e2e4", "e7e5", "g1f3", "b8c6", "f1b5"]);
     expect(records[0].whiteElo).toBe(1510);
+    expect(records[0].fen).toBeUndefined();
     expect(parseEloGameRecords("nope")).toEqual([]);
+  });
+
+  test("reads optional starting FEN and uses it for side parity", () => {
+    const [record] = parseEloGameRecords([
+      {
+        m: "e1g1 e7e5 f1c4",
+        w: "A",
+        b: "B",
+        we: 1500,
+        be: 1500,
+        r: "*",
+        o: "",
+        s: "white",
+        f: "rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 0 2",
+      },
+    ]);
+    expect(record.fen).toContain(" w ");
+    // White to move in the FEN, so opponent (black) plays plies 1,3,...
+    expect(opponentMovesFor(record, "white")).toEqual(["e7e5"]);
+    expect(opponentMovesFor(record, "black")).toEqual(["e1g1", "f1c4"]);
   });
 
   test("band levels and opponent Elo follow the selected side", () => {

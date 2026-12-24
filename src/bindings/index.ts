@@ -19,6 +19,10 @@ export type DatabaseInfo =
           file: string;
       })
     | (DatabaseInfoT & {
+          type: "outdated";
+          file: string;
+      })
+    | (DatabaseInfoT & {
           type: "success";
           file: string;
           downloadLink?: string;

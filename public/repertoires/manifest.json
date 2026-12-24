@@ -1,5 +1,95 @@
 [
   {
+    "name": "Evans Gambit (White)",
+    "file": "evans-gambit.pgn",
+    "description": "Evans Gambit accepted and declined lines for White, built around fast development and a big centre."
+  },
+  {
+    "name": "Evans Gambit (Black)",
+    "file": "evans-gambit-black.pgn",
+    "description": "How to meet the Evans Gambit as Black: solid declined and accepted setups."
+  },
+  {
+    "name": "King's Indian Defence (White)",
+    "file": "kings-indian-defense-white.pgn",
+    "description": "A practical White repertoire against the King's Indian: Classical, Saemisch and Exchange setups."
+  },
+  {
+    "name": "King's Indian Defence (Black)",
+    "file": "kings-indian-defense.pgn",
+    "description": "King's Indian setups against the Classical, Saemisch, Averbakh and Four Pawns systems."
+  },
+  {
+    "name": "Smith-Morra Gambit (White)",
+    "file": "smith-morra-gambit.pgn",
+    "description": "Smith-Morra Gambit against the Sicilian for White, trading a pawn for quick development and open lines."
+  },
+  {
+    "name": "Smith-Morra Gambit (Black)",
+    "file": "smith-morra-gambit-black.pgn",
+    "description": "How to face the Smith-Morra Gambit as Black with solid, reliable setups."
+  },
+  {
+    "name": "Ruy Lopez (White)",
+    "file": "ruy-lopez.pgn",
+    "description": "Ruy Lopez mainlines for White against the Morphy, Berlin, Steinitz and Classical defences."
+  },
+  {
+    "name": "Ruy Lopez (Black)",
+    "file": "ruy-lopez-black.pgn",
+    "description": "A Black repertoire against the Ruy Lopez based on the Morphy Defence and solid development."
+  },
+  {
+    "name": "Queen's Gambit (White)",
+    "file": "queens-gambit.pgn",
+    "description": "Queen's Gambit lines for White against the QGD, Slav, QGA and Albin Countergambit."
+  },
+  {
+    "name": "Queen's Gambit (Black)",
+    "file": "queens-gambit-black.pgn",
+    "description": "A Black repertoire against the Queen's Gambit: QGD solid setup with ...e6 and ...d5."
+  },
+  {
+    "name": "London System (White)",
+    "file": "london-system.pgn",
+    "description": "A solid London System repertoire for White against ...d5, ...c5 and King's Indian setups."
+  },
+  {
+    "name": "London System (Black)",
+    "file": "london-system-black.pgn",
+    "description": "How to play against the London System as Black with an early ...c5 and active development."
+  },
+  {
+    "name": "Sicilian Najdorf (White)",
+    "file": "sicilian-najdorf-white.pgn",
+    "description": "A White repertoire against the Najdorf with the main lines: 6.Bg5, 6.Be3 and 6.Be2."
+  },
+  {
+    "name": "Sicilian Najdorf (Black)",
+    "file": "sicilian-najdorf.pgn",
+    "description": "A Najdorf repertoire for Black against the main White tries: Bg5, English Attack, 6.Be2 and 6.Bc4."
+  },
+  {
+    "name": "French Defence (White)",
+    "file": "french-defense-white.pgn",
+    "description": "A White repertoire against the French: Advance, Tarrasch, Exchange and Winawer."
+  },
+  {
+    "name": "French Defence (Black)",
+    "file": "french-defense.pgn",
+    "description": "A French Defence repertoire for Black against the Advance, Tarrasch, Winawer and Exchange variations."
+  },
+  {
+    "name": "Italian Game (White)",
+    "file": "italian-game.pgn",
+    "description": "Italian Game repertoire for White with the Giuoco Pianissimo, centre attack and Two Knights lines."
+  },
+  {
+    "name": "Italian Game (Black)",
+    "file": "italian-game-black.pgn",
+    "description": "A Black repertoire against the Italian Game: Giuoco Piano and Two Knights defences."
+  },
+  {
     "name": "White 1.e4 repertoire",
     "file": "white-e4.pgn",
     "description": "Italian, Alapin Sicilian, French, Caro-Kann, Scandinavian and Alekhine lines for White."
@@ -10,13 +100,13 @@
     "description": "A 1...e5 repertoire against the Italian, Ruy Lopez, Scotch and Four Knights."
   },
   {
-    "name": "Black vs 1.d4 repertoire",
-    "file": "black-vs-d4.pgn",
-    "description": "Queen's Gambit Declined and Nimzo-Indian lines for Black."
-  },
-  {
     "name": "White 1.d4 repertoire",
     "file": "white-d4.pgn",
     "description": "Queen's Gambit, Slav, QGA, King's Indian and Nimzo-Indian lines for White."
+  },
+  {
+    "name": "Black vs 1.d4 repertoire",
+    "file": "black-vs-d4.pgn",
+    "description": "Queen's Gambit Declined and Nimzo-Indian lines for Black."
   }
 ]

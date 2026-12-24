@@ -1,0 +1,51 @@
+[Event "Sicilian Najdorf Repertoire"]
+[Site "Bundled"]
+[Date "2026.01.01"]
+[Round "-"]
+[White "Opponent"]
+[Black "You"]
+[Result "*"]
+[ECO "B96"]
+[Opening "Sicilian Defence: Najdorf, Classical Main Line"]
+[Orientation "black"]
+
+1. e4 c5 2. Nf3 d6 3. d4 cxd4 4. Nxd4 Nf6 5. Nc3 a6 6. Bg5 e6 7. f4 Be7 8. Qf3 Qc7 9. O-O-O h6 10. Bh4 Nbd7 11. Be2 b5 {Najdorf: flexible ...a6 keeps options. Against Bg5 play ...e6, ...Be7, ...Qc7 and prepare ...b5 or ...Nbd7.} *
+
+[Event "Sicilian Najdorf Repertoire"]
+[Site "Bundled"]
+[Date "2026.01.01"]
+[Round "-"]
+[White "Opponent"]
+[Black "You"]
+[Result "*"]
+[ECO "B90"]
+[Opening "Sicilian Defence: Najdorf, English Attack"]
+[Orientation "black"]
+
+1. e4 c5 2. Nf3 d6 3. d4 cxd4 4. Nxd4 Nf6 5. Nc3 a6 6. Be3 e5 7. Nb3 Be6 8. f3 Nc6 9. Qe2 b5 10. Qd2 d5 11. Nxd5 Nxd5 {Against the English Attack: strike the centre with ...e5, develop ...Be6 and be ready for ...h5/...Be7/...Nbd7.} *
+
+[Event "Sicilian Najdorf Repertoire"]
+[Site "Bundled"]
+[Date "2026.01.01"]
+[Round "-"]
+[White "Opponent"]
+[Black "You"]
+[Result "*"]
+[ECO "B92"]
+[Opening "Sicilian Defence: Najdorf, 6.Be2"]
+[Orientation "black"]
+
+1. e4 c5 2. Nf3 d6 3. d4 cxd4 4. Nxd4 Nf6 5. Nc3 a6 6. Be2 e5 7. Nb3 Be7 8. O-O O-O 9. Be3 Be6 10. Nd5 Nbd7 11. Qd3 Bxd5 {Against Be2: play the solid ...e5, ...Be7, ...O-O scheme and look for ...b5 or ...Be6 counterplay.} *
+
+[Event "Sicilian Najdorf Repertoire"]
+[Site "Bundled"]
+[Date "2026.01.01"]
+[Round "-"]
+[White "Opponent"]
+[Black "You"]
+[Result "*"]
+[ECO "B90"]
+[Opening "Sicilian Defence: Najdorf, 6.Bc4"]
+[Orientation "black"]
+
+1. e4 c5 2. Nf3 d6 3. d4 cxd4 4. Nxd4 Nf6 5. Nc3 a6 6. Bc4 e6 7. Bb3 Nbd7 8. Be3 Nc5 9. f3 Be7 10. Qd2 Qc7 {Against 6.Bc4: play ...e6 to blunt the bishop and develop with ...b5/...Be7/...Nbd7.} *

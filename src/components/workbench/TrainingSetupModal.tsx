@@ -104,6 +104,15 @@ const KIND_LABELS: Record<PathTaskKind, { key: string; fallback: string }> = {
   opening: { key: "PathTo2000.Kind.Opening", fallback: "Opening line" },
   puzzle: { key: "PathTo2000.Kind.Puzzle", fallback: "Tactics" },
   ending: { key: "PathTo2000.Kind.Ending", fallback: "Endgame" },
+  play: { key: "PathTo2000.Kind.Play", fallback: "Play" },
+  replay: { key: "PathTo2000.Kind.Replay", fallback: "Replay" },
+  tamer: { key: "PathTo2000.Kind.Tamer", fallback: "Tamer" },
+  miniature: { key: "PathTo2000.Kind.Miniature", fallback: "Miniature" },
+  coordinates: { key: "PathTo2000.Kind.Coordinates", fallback: "Coordinates" },
+  writing: { key: "PathTo2000.Kind.Writing", fallback: "Writing down" },
+  unscramble: { key: "PathTo2000.Kind.Unscramble", fallback: "Unscramble moves" },
+  lights: { key: "PathTo2000.Kind.Lights", fallback: "Turn on lights" },
+  exit: { key: "PathTo2000.Kind.Exit", fallback: "Exit" },
 };
 
 const CAMPAIGN_KIND_LABELS: Record<string, string> = {

@@ -1,0 +1,38 @@
+[Event "London System Repertoire"]
+[Site "Bundled"]
+[Date "2026.01.01"]
+[Round "-"]
+[White "Opponent"]
+[Black "You"]
+[Result "*"]
+[ECO "D02"]
+[Opening "London System: ...c5 Challenge (Black)"]
+[Orientation "black"]
+
+1. d4 d5 2. Bf4 Nf6 3. e3 c5 4. c3 Nc6 5. Nd2 e6 6. Ngf3 Bd6 7. Bg3 O-O 8. Bd3 b6 9. Ne5 Bb7 10. Ndf3 Ne7 {Against the London, challenge d4 early with ...c5. Trade the London bishop with ...Bd6 and develop smoothly toward ...Ne7/...Nf5 or ...Rc8.} *
+
+[Event "London System Repertoire"]
+[Site "Bundled"]
+[Date "2026.01.01"]
+[Round "-"]
+[White "Opponent"]
+[Black "You"]
+[Result "*"]
+[ECO "A48"]
+[Opening "London System: King's Indian Setup (Black)"]
+[Orientation "black"]
+
+1. d4 Nf6 2. Bf4 g6 3. e3 Bg7 4. Nf3 O-O 5. Be2 d6 6. h3 c5 7. c3 b6 8. O-O Bb7 9. Nbd2 Nbd7 {King's Indian setup vs London: fianchetto, castle, then strike with ...c5 or ...e5 depending on White's structure.} *
+
+[Event "London System Repertoire"]
+[Site "Bundled"]
+[Date "2026.01.01"]
+[Round "-"]
+[White "Opponent"]
+[Black "You"]
+[Result "*"]
+[ECO "D02"]
+[Opening "London System: Solid ...e6 Setup (Black)"]
+[Orientation "black"]
+
+1. d4 d5 2. Nf3 Nf6 3. Bf4 e6 4. e3 Bd6 5. Bd3 O-O 6. O-O b6 7. Qe2 c5 8. c3 Bxf4 9. exf4 a5 {Solid setup: mirror development, trade the dark bishop with ...Bxf4 when useful, and break with ...c5.} *

@@ -25,7 +25,6 @@ import {
 import type { Tab } from "@/utils/tabs";
 import { createTab } from "@/utils/tabs";
 import { unwrap } from "@/utils/unwrap";
-import CreateRepertoireModal from "./CreateRepertoireModal";
 import ImportModal from "./ImportModal";
 import classes from "./NewTabHome.module.css";
 import {
@@ -36,7 +35,6 @@ import {
   IconPuzzle,
   IconRoute,
   IconTarget,
-  IconTargetArrow,
   IconSearch,
 } from "@tabler/icons-react";
 import { useNavigate } from "@tanstack/react-router";
@@ -112,7 +110,6 @@ export default function NewTabHome({ id }: { id: string }) {
   const { t } = useTranslation();
 
   const [openModal, setOpenModal] = useState(false);
-  const [openRepertoireModal, setOpenRepertoireModal] = useState(false);
   const [pathOpen, setPathOpen] = useState(false);
   const [, setTabs] = useAtom(tabsAtom);
   const setActiveTab = useSetAtom(activeTabAtom);
@@ -206,15 +203,6 @@ export default function NewTabHome({ id }: { id: string }) {
       onClick: () => updateTab(t("Home.Card.AnalysisBoard.Title"), "analysis"),
     },
     {
-      icon: <IconTargetArrow size={60} />,
-      title: t("Home.Card.NewRepertoire.Title"),
-      description: t("Home.Card.NewRepertoire.Desc"),
-      label: t("Home.Card.NewRepertoire.Button"),
-      onClick: () => {
-        setOpenRepertoireModal(true);
-      },
-    },
-    {
       icon: <IconFileImport size={60} />,
       title: t("Home.Card.ImportGame.Title"),
       description: t("Home.Card.ImportGame.Desc"),
@@ -240,7 +228,6 @@ export default function NewTabHome({ id }: { id: string }) {
         setTabs={setTabs}
         setActiveTab={setActiveTab}
       />
-      <CreateRepertoireModal opened={openRepertoireModal} setOpened={setOpenRepertoireModal} />
       <PathTo2000Window opened={pathOpen} onClose={() => setPathOpen(false)} />
       <Stack gap="lg" pt="sm">
         <SimpleGrid cols={{ base: 1, sm: 2, lg: 6 }}>

@@ -70,7 +70,7 @@ import {
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { exit } from "@tauri-apps/plugin-process";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
-import { useAtom, useAtomValue, useSetAtom, useStore as useJotaiStore } from "jotai";
+import { getDefaultStore, useAtom, useAtomValue, useSetAtom, useStore as useJotaiStore } from "jotai";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -100,6 +100,7 @@ import {
   soundVolumeAtom,
   tabsAtom,
 } from "@/state/atoms";
+import { runningReportIdsAtom } from "@/state/report";
 import { positionSetupActiveAtom } from "@/state/positionSetup";
 import { eloFlavourSelectedAtom } from "@/state/eloFlavours";
 import type { EloFlavour } from "@/utils/eloFlavours";
@@ -1727,6 +1728,21 @@ function Ribbon({
                 setLastAction(!threat ? "Threat view on" : "Threat view off");
               },
             },
+            {
+              label: t("Coach.Threshold", {
+                defaultValue: `Mistake: ${coachSettings.thresholdCp ?? 50} cp`,
+                cp: coachSettings.thresholdCp ?? 50,
+              }),
+              icon: IconTargetArrow,
+              iconColor: "#a85519",
+              onClick: () => {
+                const steps = [30, 50, 80, 100, 150, 200, 300];
+                const current = coachSettings.thresholdCp ?? 50;
+                const next = steps[(steps.indexOf(current) + 1) % steps.length] ?? 50;
+                setCoachSettings((prev) => ({ ...prev, thresholdCp: next }));
+                setLastAction(`Mistake: ${next} cp`);
+              },
+            },
           ],
           checks: [
             {
@@ -2971,8 +2987,10 @@ function Workbench({
   const [quitOpen, setQuitOpen] = useState(false);
   // Set while a quit waits on an analysis' own stop confirmation.
   const [pendingQuit, setPendingQuit] = useState(false);
+  const runningReportIds = useAtomValue(runningReportIdsAtom);
   const dirtyTabCount = tabs.filter((tab) => tabHasUnsavedChanges(tab)).length;
   const hasLiveGame = tournamentRun !== null || tabs.some((tab) => tab.type === "play");
+  const hasRunningReports = runningReportIds.length > 0;
 
   // Returns true when something must be resolved before quitting. A running
   // analysis gets its own cancel confirmation first; everything else shares
@@ -2992,7 +3010,7 @@ function Workbench({
       setDatasetAnalysisQuitRequest((n) => n + 1);
       return true;
     }
-    if (dirtyTabCount > 0 || hasLiveGame) {
+    if (dirtyTabCount > 0 || hasLiveGame || hasRunningReports) {
       setQuitOpen(true);
       return true;
     }
@@ -3002,6 +3020,7 @@ function Workbench({
     deepAnalysisRunning,
     dirtyTabCount,
     hasLiveGame,
+    hasRunningReports,
     setDatasetAnalysisOpen,
     setDatasetAnalysisQuitRequest,
     setDeepAnalysisOpen,
@@ -3336,6 +3355,11 @@ function Workbench({
       >
         <Stack gap="md">
           <Text>{t("Quit.ConfirmMessage")}</Text>
+          {hasRunningReports && (
+            <Text size="sm" c="dimmed">
+              {runningReportIds.length} report(s) still running. Quitting will stop them.
+            </Text>
+          )}
           <Group justify="flex-end">
             <Button variant="default" onClick={() => setQuitOpen(false)}>
               {t("Common.Cancel")}
@@ -3344,7 +3368,18 @@ function Workbench({
               color="red"
               onClick={() => {
                 setQuitOpen(false);
-                if (IS_TAURI) void exit(0);
+                if (!IS_TAURI) return;
+                void (async () => {
+                  const store = getDefaultStore();
+                  const reportIds = store.get(runningReportIdsAtom);
+                  await Promise.allSettled(reportIds.map((id) => commands.cancelAnalysis(id)));
+                  const allTabs = store.get(tabsAtom);
+                  await Promise.allSettled(allTabs.map((tab) => commands.killEngines(tab.value)));
+                  if (tournamentRun?.activeGameId) {
+                    await commands.abortGame(tournamentRun.activeGameId).catch(() => {});
+                  }
+                  await exit(0);
+                })();
               }}
             >
               {t("Quit.QuitWithoutSaving")}

@@ -1,0 +1,51 @@
+[Event "French Defence Repertoire"]
+[Site "Bundled"]
+[Date "2026.01.01"]
+[Round "-"]
+[White "You"]
+[Black "Opponent"]
+[Result "*"]
+[ECO "C02"]
+[Opening "French Defence: Advance Variation (White)"]
+[Orientation "white"]
+
+1. e4 e6 2. d4 d5 3. e5 c5 4. c3 Nc6 5. Nf3 Qb6 6. a3 Bd7 7. b4 cxd4 8. cxd4 Rc8 9. Bb2 Nge7 10. Nc3 Na5 {Advance French: lock the centre with e5 and support d4 with c3. Use a3 to stop ...Nb4 and develop Bd3/O-O.} *
+
+[Event "French Defence Repertoire"]
+[Site "Bundled"]
+[Date "2026.01.01"]
+[Round "-"]
+[White "You"]
+[Black "Opponent"]
+[Result "*"]
+[ECO "C05"]
+[Opening "French Defence: Tarrasch (White)"]
+[Orientation "white"]
+
+1. e4 e6 2. d4 d5 3. Nd2 Nf6 4. e5 Nfd7 5. Bd3 c5 6. c3 Nc6 7. Ne2 cxd4 8. cxd4 f6 9. exf6 Nxf6 10. O-O e5 {Tarrasch: keep the centre firm and develop naturally. Play Ngf3, O-O and f4 or Qg4 plans depending on Black's setup.} *
+
+[Event "French Defence Repertoire"]
+[Site "Bundled"]
+[Date "2026.01.01"]
+[Round "-"]
+[White "You"]
+[Black "Opponent"]
+[Result "*"]
+[ECO "C01"]
+[Opening "French Defence: Exchange Variation (White)"]
+[Orientation "white"]
+
+1. e4 e6 2. d4 d5 3. exd5 exd5 4. Nf3 Nf6 5. Bd3 c5 6. c3 Bd6 7. dxc5 Bxc5 8. O-O O-O 9. h3 Qc7 {Exchange: safe and simple. Castle, develop pieces, and use the e5 break or kingside piece play to create chances.} *
+
+[Event "French Defence Repertoire"]
+[Site "Bundled"]
+[Date "2026.01.01"]
+[Round "-"]
+[White "You"]
+[Black "Opponent"]
+[Result "*"]
+[ECO "C18"]
+[Opening "French Defence: Winawer (White)"]
+[Orientation "white"]
+
+1. e4 e6 2. d4 d5 3. Nc3 Bb4 4. e5 c5 5. a3 Bxc3+ 6. bxc3 Ne7 7. Qg4 cxd4 8. Qxg7 Rg8 9. Qxh7 Qc7 10. Ne2 dxc3 {Winawer: accept doubled c-pawns for the bishop pair and space. Attack the kingside and target Black's weak dark squares.} *

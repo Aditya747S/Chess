@@ -43,10 +43,6 @@ const arch = /^(aarch64|arm64)/.test(triple)
     ? "x64"
     : null;
 
-if (os === "darwin") {
-  console.log("[engines] No engine binaries are shipped for macOS; nothing to stage.");
-  process.exit(0);
-}
 if (!os) {
   console.log(`[engines] Unsupported target ${triple}; staging nothing.`);
   process.exit(0);
@@ -57,12 +53,21 @@ const dest = join(root, "src-tauri", "resources", "engines", os);
 // architecture, so the Tauri resource mapping still resolves.
 mkdirSync(dest, { recursive: true });
 
-if (arch !== "x64") {
-  console.log(`[engines] No engine builds for ${triple}; leaving ${dest} empty.`);
+// macOS: no LucasChess mac archive; native engines are staged by workflow steps.
+if (os === "darwin") {
+  console.log("[engines] No LucasChess macOS archive; skipping archive staging (workflow may add native engines).");
+  process.exit(0);
+}
+
+// Linux ARM64: Lucas archive contains x86_64 binaries that won't run on arm64.
+if (os === "linux" && arch !== "x64") {
+  console.log(`[engines] No LucasChess Linux ${arch} archive; skipping archive staging (workflow may add native engines).`);
   process.exit(0);
 }
 
 // Release archives. The engine tree lives at ARCHIVE_ROOT/<os engines path>.
+// Windows ARM64 can run many x86/x64 Windows engines under emulation, so use
+// the same Windows archive as a fallback (native builds, when added, overwrite).
 const RELEASE = "https://github.com/lukasmonk/lucaschessR6/releases/download/R6.3.3a";
 const source =
   os === "windows"

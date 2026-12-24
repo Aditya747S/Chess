@@ -25,9 +25,12 @@ import {
   activeTabAtom,
   autoSaveAtom,
   currentTabAtom,
+  currentThreatAtom,
   eraseDrawablesOnClickAtom,
+  showArrowsAtom,
   tabsAtom,
 } from "@/state/atoms";
+import { coachShapeOverrideAtom } from "@/state/workbench";
 import { keyMapAtom } from "@/state/keybinds";
 import { getPGN } from "@/utils/chess";
 import { createTab } from "@/utils/tabs";
@@ -71,6 +74,16 @@ function BoardControls({
   const setActiveTab = useSetAtom(activeTabAtom);
   const autoSave = useAtomValue(autoSaveAtom);
   const eraseDrawablesOnClick = useAtomValue(eraseDrawablesOnClickAtom);
+  const setShowArrows = useSetAtom(showArrowsAtom);
+  const setThreat = useSetAtom(currentThreatAtom);
+  const setCoachShapes = useSetAtom(coachShapeOverrideAtom);
+
+  function clearBoardMarks() {
+    clearShapes();
+    setCoachShapes([]);
+    setThreat(false);
+    setShowArrows(false);
+  }
   const creatingPlayTab = useRef(false);
   const [isCreatingPlayTab, setIsCreatingPlayTab] = useState(false);
   const modeActionLabel = t(
@@ -195,7 +208,7 @@ function BoardControls({
       </Tooltip>
       {!eraseDrawablesOnClick && (
         <Tooltip position="right" label={t("Board.Action.ClearDrawings")}>
-          <ActionIcon onClick={() => clearShapes()}>
+          <ActionIcon onClick={clearBoardMarks}>
             <IconEraser size="1.2rem" />
           </ActionIcon>
         </Tooltip>

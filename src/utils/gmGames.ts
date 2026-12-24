@@ -161,3 +161,14 @@ export function moveFrequency(games: GmGame[], ply: number): MoveFrequency[] {
 export function mostCommonMove(games: GmGame[], ply: number): string | null {
   return moveFrequency(games, ply)[0]?.move ?? null;
 }
+
+/** A random GM move at a ply, weighted by how often it appears in the games. */
+export function randomMove(
+  games: GmGame[],
+  ply: number,
+  rng: () => number = Math.random,
+): string | null {
+  const options = games.map((game) => game.moves[ply]).filter((move): move is string => Boolean(move));
+  if (options.length === 0) return null;
+  return options[Math.min(options.length - 1, Math.floor(rng() * options.length))];
+}

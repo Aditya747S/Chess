@@ -1,5 +1,12 @@
 CREATE SEQUENCE game_id_sequence MINVALUE 0 START 0 MAXVALUE 2147483647;
 
+CREATE TABLE db_info (
+  name VARCHAR PRIMARY KEY,
+  value VARCHAR
+);
+
+INSERT INTO db_info (name, value) VALUES ('schema_version', '2');
+
 CREATE TABLE games (
   event VARCHAR,
   site VARCHAR,
@@ -20,5 +27,6 @@ CREATE TABLE games (
   utc_timestamp TIMESTAMP,
   movedata BLOB,
   annotations BLOB,
+  other VARCHAR,
   id INTEGER PRIMARY KEY DEFAULT nextval('game_id_sequence')
 );

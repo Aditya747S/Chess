@@ -79,6 +79,7 @@ import {
 } from "@/utils/eloFlavours";
 import {
   eloBandLevel,
+  eloGameFen,
   eloGameFlavour,
   loadEloGameIndex,
   loadEloGames,
@@ -464,12 +465,12 @@ export function EloPlayWindow({
       nextVariant: VariantKey = variantKey,
       nextFlavour: EloFlavour | null = activeFlavour,
       nextOpponentElo: number | null = activeOpponentElo,
-      nextReplay: { moves: string[]; side: "white" | "black"; result: string } | null = null,
+      nextReplay: { moves: string[]; side: "white" | "black"; result: string; fen?: string } | null = null,
     ) => {
       const generation = ++generationRef.current;
       await queueAbort(gameId);
       if (generation !== generationRef.current || !mountedRef.current) return;
-      const startFen = startFenForVariant(nextVariant);
+      const startFen = nextReplay?.fen ?? startFenForVariant(nextVariant);
       setGameId(null);
       setVariantKey(nextVariant);
       setFen(startFen);
@@ -1007,7 +1008,7 @@ export function EloPlayWindow({
     };
     const flavour = draftEngine && IS_TAURI ? draftFlavour : null;
     // A recorded game answers with a real player's moves; no engine is started.
-    let replay: { moves: string[]; side: "white" | "black"; result: string } | null = null;
+    let replay: { moves: string[]; side: "white" | "black"; result: string; fen?: string } | null = null;
     let opponentElo: number | null = null;
     if (flavour) {
       const gameFlavour =
@@ -1021,6 +1022,7 @@ export function EloPlayWindow({
               moves: opponentMovesFor(record, draftSide),
               side: draftSide,
               result: record.result,
+              fen: eloGameFen(record),
             };
             opponentElo = opponentEloFor(record, draftSide);
           }

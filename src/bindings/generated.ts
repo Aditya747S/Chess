@@ -227,6 +227,14 @@ async convertLegacyDatabase(file: string, destFile: string) : Promise<Result<nul
     else return { status: "error", error: e  as any };
 }
 },
+async migrateDatabaseSchema(file: string, destFile: string) : Promise<Result<SchemaMigrationResult, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("migrate_database_schema", { file, destFile }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async importLucasDatabases(files: string[], dbPath: string) : Promise<Result<LucasImportResult, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("import_lucas_databases", { files, dbPath }) };
@@ -635,7 +643,7 @@ export type AnalysisOptions = { fen: string; moves: string[]; annotateNovelties:
 export type BestMoves = { nodes: number; depth: number; score: Score; uciMoves: string[]; sanMoves: string[]; multipv: number; nps: number }
 export type BestMovesPayload = { bestLines: BestMoves[]; engine: string; tab: string; fen: string; moves: string[]; progress: number }
 export type ClockUpdateEvent = { gameId: string; whiteTime: bigint | null; blackTime: bigint | null }
-export type DatabaseInfo = { needs_conversion: boolean; title: string; description: string; player_count: number; event_count: number; game_count: number; storage_size: bigint; filename: string }
+export type DatabaseInfo = { needs_conversion: boolean; needs_schema_conversion: boolean; title: string; description: string; player_count: number; event_count: number; game_count: number; storage_size: bigint; filename: string }
 export type DatabaseProgress = { id: string; progress: number }
 export type DeepAnalysisOptions = { branchFactors: number[]; branchSide: string; variationLength: number; evalWindowCp: number; cutBadLines: boolean; searchMode: string; totalTimeMinutes: number; timeSeconds: number; depthMoves: number; rootExtraTimeSeconds: number; rootExtraDepthMoves: number; ignorePaths?: string[]; forceExpandPaths?: string[] }
 export type DeepAnalysisNode = { path: string[]; ply: number; best: BestMoves[]; cutLines: number }
@@ -705,6 +713,7 @@ export type ScoreValue =
  * Mate coming up in this many moves. Negative value means the engine is getting mated.
  */
 { type: "mate"; value: number }
+export type SchemaMigrationResult = { from_version: number; to_version: number; games: number; annotations: number; changes: string[] }
 export type Sides = "BlackWhite" | "WhiteBlack" | "Any"
 export type SimulationConfig = { fen: string; moves: string[]; variant: string; engine_path: string; engine_options: EngineOption[]; movetime_ms: number; games: number; max_plies: number; multipv: number; temperature: number }
 export type SimulationFirstMove = { uci: string; san: string; total: number; white: number; draw: number; black: number; avg_length: number }

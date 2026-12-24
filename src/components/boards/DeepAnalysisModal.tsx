@@ -114,7 +114,6 @@ export default function DeepAnalysisModal({ opened, onClose, target, onQuitCance
   const setDeepAnalysisLines = useSetAtom(deepAnalysisLinesAtom);
   const localEngines = useMemo(() => engines.filter((e) => e.type === "local"), [engines]);
   const [selected, setSelected] = useState<string[]>([]);
-  const [multiple, setMultiple] = useState(false);
   const [options, setOptions] = useState<DeepAnalysisOptions>(defaults);
   const [threads, setThreads] = useState(1);
   const [hashMb, setHashMb] = useState(16);
@@ -140,6 +139,12 @@ export default function DeepAnalysisModal({ opened, onClose, target, onQuitCance
 
   const toggle = (list: string[], set: (next: string[]) => void, key: string) =>
     set(list.includes(key) ? list.filter((item) => item !== key) : [...list, key]);
+
+  useEffect(() => {
+    setIgnored([]);
+    setForced([]);
+  }, [fen, variant, moves.join(" ")]);
+
   const [running, setRunning] = useState(false);
   const setRunningAtom = useSetAtom(deepAnalysisRunningAtom);
   const quitRequest = useAtomValue(deepAnalysisQuitRequestAtom);
@@ -355,6 +360,22 @@ export default function DeepAnalysisModal({ opened, onClose, target, onQuitCance
     void commands.setDeepSteering(runId, ignored, forced).catch(() => {});
   }, [running, runId, ignored, forced]);
 
+  // Keep the notation-panel mirror live while nodes stream in.
+  useEffect(() => {
+    if (!running || results.length === 0) return;
+    setDeepAnalysisLines(
+      results.map((result) => ({
+        engine: result.engine,
+        lines: result.nodes.slice(0, 12).flatMap((node) =>
+          node.best.slice(0, 3).map((line) => ({
+            text: `${node.path.length ? `${node.path.join(" ")} · ` : ""}${formatScore(line.score.value)} d${line.depth} ${line.sanMoves.join(" ")}`,
+            moves: [...node.path, ...line.sanMoves],
+          })),
+        ),
+      })),
+    );
+  }, [results, running, setDeepAnalysisLines]);
+
   // Nodes stream in per engine while the command is still running; the final
   // return value merges over them by path.
   useEffect(() => {
@@ -396,6 +417,50 @@ export default function DeepAnalysisModal({ opened, onClose, target, onQuitCance
     setDeepAnalysisLines([]);
     setProgress(0);
     try {
+      // Dry run: confirm every selected engine can actually run deep analysis for this variant.
+      for (const engine of chosen) {
+        if (stopRequested.current || !openedRef.current) return;
+        const uciOptions = (engine.settings ?? [])
+          .filter((setting) => setting.value != null)
+          .map(({ name, value }) => ({ name, value: String(value) }));
+        for (const [name, value] of [["Threads", threads], ["Hash", hashMb]] as const) {
+          const index = uciOptions.findIndex((o) => o.name.toLowerCase() === name.toLowerCase());
+          const option = { name, value: String(value) };
+          if (index >= 0) uciOptions[index] = option;
+          else uciOptions.push(option);
+        }
+        const rules = rulesFromVariant(variant);
+        const existing = uciOptions.findIndex((o) => o.name.toLowerCase() === "uci_variant");
+        const variantOption = { name: "UCI_Variant", value: rules };
+        if (existing >= 0) uciOptions[existing] = variantOption;
+        else if (rules !== "chess") uciOptions.push(variantOption);
+        try {
+          unwrap(
+            await commands.deepAnalyze(
+              `${id}-dry-${engine.id}`,
+              engine.path,
+              fen,
+              moves,
+              {
+                ...options,
+                searchMode: "depth",
+                depthMoves: 1,
+                totalTimeMinutes: 1,
+                timeSeconds: 1,
+                rootExtraTimeSeconds: 0,
+                rootExtraDepthMoves: 0,
+                variationLength: 1,
+                branchFactors: [1, 1, 1, 1],
+                ignorePaths: [],
+                forceExpandPaths: [],
+              },
+              uciOptions,
+            ),
+          );
+        } catch (e) {
+          throw new Error(`${engine.name}: ${String(e)}`);
+        }
+      }
       const all: { engine: string; nodes: DeepAnalysisNode[]; truncated: boolean }[] = [];
       for (let i = 0; i < chosen.length; i++) {
         if (stopRequested.current || !openedRef.current) break;
@@ -448,7 +513,7 @@ export default function DeepAnalysisModal({ opened, onClose, target, onQuitCance
             lines: result.nodes.slice(0, 12).flatMap((node) =>
               node.best.slice(0, 3).map((line) => ({
                 text: `${node.path.length ? `${node.path.join(" ")} · ` : ""}${formatScore(line.score.value)} d${line.depth} ${line.sanMoves.join(" ")}`,
-                moves: line.sanMoves,
+                moves: [...node.path, ...line.sanMoves],
               })),
             ),
           })),
@@ -457,6 +522,20 @@ export default function DeepAnalysisModal({ opened, onClose, target, onQuitCance
       }
       // A stopped run keeps its partial results, but must not store them as final.
       if (stopRequested.current || !openedRef.current) return;
+
+      // Auto-insert analyzed lines into notation (all engines, with evaluations).
+      const linesToInsert = all.flatMap((result) =>
+        result.nodes.flatMap((node) =>
+          node.best.slice(0, 1).map((line) => ({
+            moves: [...node.path, ...line.sanMoves],
+            score: line.score,
+            comment: `${result.engine} · d${line.depth}`,
+          })),
+        ),
+      );
+      if (linesToInsert.length > 0) {
+        setInsertPvRequest({ id: Date.now(), lines: linesToInsert });
+      }
       if (projectId) {
         const key = cacheKey(fen, moves, variant);
         const updated = await appendEvaluations(
@@ -699,35 +778,16 @@ export default function DeepAnalysisModal({ opened, onClose, target, onQuitCance
               checked={options.cutBadLines}
               onChange={(e) => update("cutBadLines", e.currentTarget.checked)}
             />
-            <Checkbox
-              label={t("DeepAnalysis.MultipleEngines")}
-              checked={multiple}
-              disabled={running}
-              onChange={(e) => {
-                const checked = e.currentTarget.checked;
-                setMultiple(checked);
-                if (!checked) setSelected((prev) => prev.slice(0, 1));
-              }}
-            />
           </Group>
-          <Select
-            label={t("DeepAnalysis.LocalEngines")}
-            placeholder={t("DeepAnalysis.ChooseLocalEngine")}
+          <MultiSelect
+            label={t("DeepAnalysis.Engines")}
+            placeholder={t("DeepAnalysis.SelectEngines")}
+            description={t("DeepAnalysis.MultipleEngines")}
             data={localEngines.map((e) => ({ value: e.id, label: e.name }))}
-            value={multiple ? undefined : (selected[0] ?? null)}
-            onChange={(v) => setSelected(v ? [v] : [])}
-            disabled={multiple || running}
+            value={selected}
+            onChange={setSelected}
+            disabled={running}
           />
-          {multiple && (
-            <MultiSelect
-              label={t("DeepAnalysis.Engines")}
-              placeholder={t("DeepAnalysis.SelectEngines")}
-              data={localEngines.map((e) => ({ value: e.id, label: e.name }))}
-              value={selected}
-              onChange={setSelected}
-              disabled={running}
-            />
-          )}
           {localEngines.length === 0 && (
             <Alert color="blue" variant="light" icon={<IconAlertCircle size={16} />}>
               {t("DeepAnalysis.NoLocalEngines")}
@@ -912,7 +972,22 @@ export default function DeepAnalysisModal({ opened, onClose, target, onQuitCance
                             variant="subtle"
                             aria-label={`${t("DeepAnalysis.InsertLine")}: ${line}`}
                             onClick={() =>
-                              setInsertPvRequest({ id: Date.now(), moves: evaluation.sanMoves })
+                              setInsertPvRequest({
+                                id: Date.now(),
+                                lines: [
+                                  {
+                                    moves: [...evaluation.path, ...evaluation.sanMoves],
+                                    score: {
+                                      value:
+                                        evaluation.scoreType === "mate"
+                                          ? { type: "mate", value: evaluation.mate ?? 0 }
+                                          : { type: "cp", value: evaluation.score },
+                                      wdl: (evaluation.wdl as [number, number, number] | null) ?? null,
+                                    } as import("@/bindings").Score,
+                                    comment: `${evaluation.engine} · d${evaluation.depth}`,
+                                  },
+                                ],
+                              })
                             }
                           >
                             {t("DeepAnalysis.InsertLine")}
@@ -961,22 +1036,26 @@ export default function DeepAnalysisModal({ opened, onClose, target, onQuitCance
                           <Text size="xs">
                             {t("DeepAnalysis.LineScore")} {row.line}
                           </Text>
-                          <Button
-                            size="compact-xs"
-                            variant={ignored.includes(row.key) ? "filled" : "subtle"}
-                            color={ignored.includes(row.key) ? "red" : "gray"}
-                            onClick={() => toggle(ignored, setIgnored, row.key)}
-                          >
-                            {t("DeepAnalysis.Ignore")}
-                          </Button>
-                          <Button
-                            size="compact-xs"
-                            variant={forced.includes(row.key) ? "filled" : "subtle"}
-                            color={forced.includes(row.key) ? "teal" : "gray"}
-                            onClick={() => toggle(forced, setForced, row.key)}
-                          >
-                            {t("DeepAnalysis.Force")}
-                          </Button>
+                          {row.depth > 0 && (
+                            <>
+                              <Button
+                                size="compact-xs"
+                                variant={ignored.includes(row.key) ? "filled" : "subtle"}
+                                color={ignored.includes(row.key) ? "red" : "gray"}
+                                onClick={() => toggle(ignored, setIgnored, row.key)}
+                              >
+                                {t("DeepAnalysis.Ignore")}
+                              </Button>
+                              <Button
+                                size="compact-xs"
+                                variant={forced.includes(row.key) ? "filled" : "subtle"}
+                                color={forced.includes(row.key) ? "teal" : "gray"}
+                                onClick={() => toggle(forced, setForced, row.key)}
+                              >
+                                {t("DeepAnalysis.Force")}
+                              </Button>
+                            </>
+                          )}
                         </Group>
                       ))}
                     </div>
@@ -1020,7 +1099,16 @@ export default function DeepAnalysisModal({ opened, onClose, target, onQuitCance
                                 size="compact-xs"
                                 variant="subtle"
                                 onClick={() =>
-                                  setInsertPvRequest({ id: Date.now(), moves: line.sanMoves })
+                                  setInsertPvRequest({
+                                    id: Date.now(),
+                                    lines: [
+                                      {
+                                        moves: [...node.path, ...line.sanMoves],
+                                        score: line.score,
+                                        comment: `${result.engine} · d${line.depth}`,
+                                      },
+                                    ],
+                                  })
                                 }
                               >
                                 {t("DeepAnalysis.InsertLine")}

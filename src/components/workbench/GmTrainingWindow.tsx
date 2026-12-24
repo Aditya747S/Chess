@@ -19,6 +19,8 @@ import {
   gamesMatchingMoves,
   loadGmGames,
   mostCommonMove,
+  moveFrequency,
+  randomMove,
   type GmGame,
   type GmSide,
 } from "@/utils/gmGames";
@@ -95,7 +97,7 @@ function createDrill(pool: GmGame[], side: GmSide): DrillState {
   };
   if (side !== "black") return base;
 
-  const reply = mostCommonMove(pool, 0);
+  const reply = randomMove(pool, 0);
   const played = reply ? playUci(INITIAL_FEN, reply) : null;
   if (!reply || !played) return base;
 
@@ -131,7 +133,7 @@ function afterUserMove(drill: DrillState, uci: string): DrillState | null {
     };
   }
 
-  const reply = mostCommonMove(pool, history.length);
+  const reply = randomMove(pool, history.length);
   if (!reply) {
     return {
       ...drill,
@@ -266,6 +268,15 @@ export function GmTrainingPanel({ tabId, active = true }: { tabId: string; activ
     const move = parseUci(hint);
     return move && position.isLegal(move) ? makeSan(position, move) : null;
   }, [hint, position]);
+  const alternatives = useMemo(() => {
+    if (!drill || drill.outOfBook) return [];
+    const options = moveFrequency(drill.pool, drill.history.length).slice(0, 5);
+    return options.map((option) => {
+      const move = parseUci(option.move);
+      const san = move && position?.isLegal(move) ? makeSan(position, move) : option.move;
+      return { ...option, san };
+    });
+  }, [drill, position]);
 
   const shapes: DrawShape[] = hint
     ? [{ orig: hint.slice(0, 2) as Key, dest: hint.slice(2, 4) as Key, brush: "blue" }]
@@ -507,6 +518,18 @@ export function GmTrainingPanel({ tabId, active = true }: { tabId: string; activ
                   : t("Gm.OpponentMove", "Opponent move.")}
             </TrainingTag>
             {hint && <TrainingTag tone="accent">{hintSan ?? hint}</TrainingTag>}
+            {!drill.finished && !drill.outOfBook && alternatives.length > 0 && (
+              <div className={classes.engineLines}>
+                {alternatives.map((option) => (
+                  <div key={option.move} className={classes.engineLine}>
+                    <TrainingTag tone="accent">{option.san}</TrainingTag>
+                    <span className={classes.engineMove}>
+                      {option.count}/{option.total}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
 
             <TrainingActions>
               <TrainingButton

@@ -1,0 +1,38 @@
+[Event "King's Indian Defence Repertoire"]
+[Site "Bundled"]
+[Date "2026.01.01"]
+[Round "-"]
+[White "You"]
+[Black "Opponent"]
+[Result "*"]
+[ECO "E97"]
+[Opening "King's Indian Defence: Classical (Mar del Plata)"]
+[Orientation "white"]
+
+1. d4 Nf6 2. c4 g6 3. Nc3 Bg7 4. e4 d6 5. Nf3 O-O 6. Be2 e5 7. O-O Nc6 8. d5 Ne7 9. Ne1 b6 10. Be3 a5 11. a3 Kh8 {Classical main line: close the centre with d5, then play Be3, Nd2 and expand on the queenside with c5 or b4.} *
+
+[Event "King's Indian Defence Repertoire"]
+[Site "Bundled"]
+[Date "2026.01.01"]
+[Round "-"]
+[White "You"]
+[Black "Opponent"]
+[Result "*"]
+[ECO "E81"]
+[Opening "King's Indian Defence: Saemisch (White)"]
+[Orientation "white"]
+
+1. d4 Nf6 2. c4 g6 3. Nc3 Bg7 4. e4 d6 5. f3 O-O 6. Be3 e5 7. d5 c6 8. Qd2 Na6 9. g4 cxd5 10. cxd5 h5 {Saemisch: build a strong centre with f3 and Be3. Castle queenside or kingside depending on Black's plan and push c5.} *
+
+[Event "King's Indian Defence Repertoire"]
+[Site "Bundled"]
+[Date "2026.01.01"]
+[Round "-"]
+[White "You"]
+[Black "Opponent"]
+[Result "*"]
+[ECO "E92"]
+[Opening "King's Indian Defence: Exchange Variation"]
+[Orientation "white"]
+
+1. d4 Nf6 2. c4 g6 3. Nc3 Bg7 4. e4 d6 5. Nf3 O-O 6. Be2 e5 7. dxe5 dxe5 8. Bg5 Qxd1+ 9. Rxd1 Na6 {Exchange: take on e5 to simplify. Develop calmly, castle, and use the extra space without overextending.} *

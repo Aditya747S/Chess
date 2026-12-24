@@ -38,6 +38,7 @@
       "../sound/": "sound/",
       "../aixchess.duckdb_extension": "aixchess.duckdb_extension",
       "data/engine-catalog.json": "engines/catalog.json",
+      "resources/engines/": "engines/",
       "resources/openings/": "openings/",
       "resources/gaviota/": "gaviota/",
       "resources/vision/": "vision/"

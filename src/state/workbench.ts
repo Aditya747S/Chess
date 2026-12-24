@@ -69,6 +69,13 @@ export const showEvalPanelAtom = atomWithStorage<boolean>(
   undefined,
   STORAGE_OPTS,
 );
+/** Preferred side of the board when the game-report dock has to be placed again. */
+export const reportDockSideAtom = atomWithStorage<"left" | "right">(
+  "wb-report-dock-side",
+  "right",
+  undefined,
+  STORAGE_OPTS,
+);
 
 /** Live telemetry shown in the status bar and clocks dock */
 export const lastActionAtom = atom<string>("Ready");
@@ -81,7 +88,13 @@ export const deepAnalysisTargetAtom = atom<{
   variant?: string | null;
 } | null>(null);
 /** One-shot request from Deep Analysis to insert a PV into the active analysis tree. */
-export const insertPvRequestAtom = atom<{ id: number; moves: string[] } | null>(null);
+export type InsertPvLine = {
+  moves: string[];
+  score?: import("@/bindings").Score;
+  comment?: string;
+};
+
+export const insertPvRequestAtom = atom<{ id: number; lines: InsertPvLine[] } | null>(null);
 /** Latest Deep Analysis continuations, shown in the notation panel. */
 export const deepAnalysisLinesAtom = atom<
   { engine: string; lines: { text: string; moves: string[] }[] }[]

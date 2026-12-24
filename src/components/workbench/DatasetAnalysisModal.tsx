@@ -692,463 +692,141 @@ export function DatasetAnalysisModal({ onQuitCancel }: { onQuitCancel?: () => vo
         title={
           <Group gap={8}>
             <IconDatabase size={17} />
-            <Text fw={600} size="sm">
-              {t("DatasetAnalysis.Title")}
-            </Text>
+            <div>
+              <Text fw={600} size="sm">{t("DatasetAnalysis.Title")}</Text>
+              <Text size="xs" c="dimmed">Pick a dataset, choose an engine, then run analysis.</Text>
+            </div>
           </Group>
         }
-        size={680}
+        size={860}
         centered
         classNames={{ body: classes.body }}
       >
         <div className={classes.content}>
-          <Section title={t("DatasetAnalysis.Source")}>
-            <Select
-              label={t("DatasetAnalysis.Dataset")}
-              placeholder={
-                databases.length === 0
-                  ? t("DatasetAnalysis.NoDatabases")
-                  : t("DatasetAnalysis.SelectDatabase")
-              }
-              data={databases}
-              value={selectedDb || null}
-              onChange={(v) => setSelectedDb(v ?? "")}
-              disabled={running}
-              size="xs"
-              radius="xs"
-            />
-            <Switch
-              size="xs"
-              checked={useDefaultEngines}
-              onChange={(e) => setUseDefaultEngines(e.currentTarget.checked)}
-              disabled={running}
-              label={t("DatasetAnalysis.UseDefaultEngines")}
-              description={t("DatasetAnalysis.UseDefaultEnginesDesc")}
-            />
-            <SimpleGrid cols={{ base: 1, sm: splitEngines ? 2 : 1 }} spacing="sm">
-              <Select
-                label={primaryEngineLabel}
-                placeholder={
-                  localEngines.length === 0
-                    ? t("DatasetAnalysis.AddEngineFirst")
-                    : t("DatasetAnalysis.SelectEngine")
-                }
-                data={localEngines.map((e) => ({ value: e.id, label: e.name }))}
-                value={engineId || null}
-                onChange={(v) => setEngineId(v ?? "")}
-                disabled={running}
-                size="xs"
-                radius="xs"
-              />
-              {splitEngines && (
-                <Select
-                  label={
-                    usingDefaultEngines
-                      ? t("DatasetAnalysis.ScopeFallbackEngine", {
-                          scope: t("DatasetAnalysis.Variant"),
-                        })
-                      : t("DatasetAnalysis.ScopeEngine", { scope: t("DatasetAnalysis.Variant") })
-                  }
-                  placeholder={
-                    localEngines.length === 0
-                      ? t("DatasetAnalysis.AddEngineFirst")
-                      : t("DatasetAnalysis.SelectEngine")
-                  }
-                  data={localEngines.map((e) => ({ value: e.id, label: e.name }))}
-                  value={variantEngineId || null}
-                  onChange={(v) => setVariantEngineId(v ?? "")}
-                  disabled={running}
-                  size="xs"
-                  radius="xs"
-                />
-              )}
+          <div className={classes.hero}>
+            <div className={classes.heroCard}>
+              <span className={classes.heroLabel}>Games selected</span>
+              <span className={classes.heroValue}>{filtered ? filtered.totalGames.toLocaleString() : "—"}</span>
+              <span className={classes.heroMeta}>{scanned ? scanned.title : t("DatasetAnalysis.SelectToScan")}</span>
+            </div>
+            <div className={classes.heroCard}>
+              <span className={classes.heroLabel}>To analyze</span>
+              <span className={classes.heroValue}>{filtered ? gamesToAnalyzeCount.toLocaleString() : "—"}</span>
+              <span className={classes.heroMeta}>{filtered ? `${filtered.alreadyAnalyzed.toLocaleString()} already analyzed` : "Scan a dataset first"}</span>
+            </div>
+            <div className={classes.heroCard}>
+              <span className={classes.heroLabel}>Estimate</span>
+              <span className={classes.heroValue}>{gamesToAnalyzeCount > 0 ? `~${estimate.formatted}` : "—"}</span>
+              <span className={classes.heroMeta}>{gamesToAnalyzeCount > 0 ? `${estimate.totalPositions.toLocaleString()} positions` : "No work queued"}</span>
+            </div>
+            <div className={classes.heroCard}>
+              <span className={classes.heroLabel}>Resources</span>
+              <span className={classes.heroValue}>{parallelAnalyses}×</span>
+              <span className={classes.heroMeta}>{resources.cpuCores} cores · {formatRam(resources.totalRamMb)}</span>
+            </div>
+          </div>
+
+          <Section title="1. Source & engine">
+            <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
+              <Select label={t("DatasetAnalysis.Dataset")} placeholder={databases.length === 0 ? t("DatasetAnalysis.NoDatabases") : t("DatasetAnalysis.SelectDatabase")} data={databases} value={selectedDb || null} onChange={(v) => setSelectedDb(v ?? "")} disabled={running} size="xs" radius="xs" />
+              <Select label={primaryEngineLabel} placeholder={localEngines.length === 0 ? t("DatasetAnalysis.AddEngineFirst") : t("DatasetAnalysis.SelectEngine")} data={localEngines.map((e) => ({ value: e.id, label: e.name }))} value={engineId || null} onChange={(v) => setEngineId(v ?? "")} disabled={running} size="xs" radius="xs" />
             </SimpleGrid>
+            <Switch size="xs" checked={useDefaultEngines} onChange={(e) => setUseDefaultEngines(e.currentTarget.checked)} disabled={running} label={t("DatasetAnalysis.UseDefaultEngines")} description={t("DatasetAnalysis.UseDefaultEnginesDesc")} />
+            {splitEngines && (
+              <Select label={usingDefaultEngines ? t("DatasetAnalysis.ScopeFallbackEngine", { scope: t("DatasetAnalysis.Variant") }) : t("DatasetAnalysis.ScopeEngine", { scope: t("DatasetAnalysis.Variant") })} placeholder={localEngines.length === 0 ? t("DatasetAnalysis.AddEngineFirst") : t("DatasetAnalysis.SelectEngine")} data={localEngines.map((e) => ({ value: e.id, label: e.name }))} value={variantEngineId || null} onChange={(v) => setVariantEngineId(v ?? "")} disabled={running} size="xs" radius="xs" />
+            )}
             <div className={classes.summaryLine}>
               {scanned && filtered ? (
                 <>
-                  <span>
-                    {t("DatasetAnalysis.GamesCount", {
-                      count: filtered.totalGames,
-                      formattedCount: filtered.totalGames.toLocaleString(),
-                    })}
-                  </span>
+                  <span>{t("DatasetAnalysis.GamesCount", { count: filtered.totalGames, formattedCount: filtered.totalGames.toLocaleString() })}</span>
                   <span className={classes.dot} />
-                  <span>
-                    {t("DatasetAnalysis.AlreadyAnalyzed", {
-                      total: filtered.alreadyAnalyzed.toLocaleString(),
-                    })}
-                  </span>
+                  <span>{t("DatasetAnalysis.AlreadyAnalyzed", { total: filtered.alreadyAnalyzed.toLocaleString() })}</span>
                   <span className={classes.dot} />
-                  <span>
-                    {t("DatasetAnalysis.ToAnalyze", {
-                      total: gamesToAnalyzeCount.toLocaleString(),
-                    })}
-                  </span>
+                  <span>{t("DatasetAnalysis.ToAnalyze", { total: gamesToAnalyzeCount.toLocaleString() })}</span>
                   <span className={classes.dot} />
                   <span>{t("DatasetAnalysis.PliesPerGame", { plies: filtered.avgPlies })}</span>
                 </>
-              ) : scanning ? (
-                <>
-                  <Loader size={12} />
-                  <span>{t("DatasetAnalysis.Scanning", { percent: scanProgress })}</span>
-                </>
-              ) : (
-                <span>
-                  {databases.length === 0
-                    ? t("DatasetAnalysis.DesktopOnly")
-                    : t("DatasetAnalysis.SelectToScan")}
-                </span>
+              ) : scanning ? (<><Loader size={12} /><span>{t("DatasetAnalysis.Scanning", { percent: scanProgress })}</span></>) : (
+                <span>{databases.length === 0 ? t("DatasetAnalysis.DesktopOnly") : t("DatasetAnalysis.SelectToScan")}</span>
               )}
             </div>
-            {enginesConflict && (
-              <div className={classes.issue} data-tone="error">
-                <IconAlertTriangle size={13} />
-                <span>{t("DatasetAnalysis.ChooseTwoEngines")}</span>
-              </div>
-            )}
-            {engineCannotAnalyzeVariants && (
-              <div className={classes.issue} data-tone="error">
-                <IconAlertTriangle size={13} />
-                <span>
-                  {splitEngines
-                    ? t("DatasetAnalysis.VariantEngineRequiredSplit")
-                    : t("DatasetAnalysis.VariantEngineRequired")}
-                </span>
-              </div>
-            )}
+            {enginesConflict && <div className={classes.issue} data-tone="error"><IconAlertTriangle size={13} /><span>{t("DatasetAnalysis.ChooseTwoEngines")}</span></div>}
+            {engineCannotAnalyzeVariants && <div className={classes.issue} data-tone="error"><IconAlertTriangle size={13} /><span>{splitEngines ? t("DatasetAnalysis.VariantEngineRequiredSplit") : t("DatasetAnalysis.VariantEngineRequired")}</span></div>}
           </Section>
 
-          <Section
-            title={t("DatasetAnalysis.GamesToInclude")}
-            aside={<span className={classes.sectionAside}>{t("DatasetAnalysis.FiltersHint")}</span>}
-          >
-            <SegmentedControl
-              fullWidth
-              size="xs"
-              value={gameScope}
-              onChange={(value) =>
-                setGameScope((value as "all" | "lastN" | "dateRange" | null) ?? "all")
-              }
-              disabled={running}
-              data={[
-                { value: "all", label: t("DatasetAnalysis.AllGames") },
-                { value: "lastN", label: t("DatasetAnalysis.LastNGames") },
-                { value: "dateRange", label: t("DatasetAnalysis.DateRange") },
-              ]}
-            />
-            {gameScope === "lastN" && (
-              <NumberInput
-                label={t("DatasetAnalysis.LastNGamesCount")}
-                value={lastNGames}
-                onChange={(v) => setLastNGames(Math.max(1, Number(v) || 1))}
-                min={1}
-                max={Math.max(
-                  1,
-                  databases.find((d) => d.value === selectedDb)?.gameCount ?? 1000000,
-                )}
-                w={160}
-                size="xs"
-                radius="xs"
-                disabled={running}
-              />
-            )}
+          <Section title="2. Games to include" aside={<span className={classes.sectionAside}>{t("DatasetAnalysis.FiltersHint")}</span>}>
+            <SegmentedControl fullWidth size="xs" value={gameScope} onChange={(value) => setGameScope((value as "all" | "lastN" | "dateRange" | null) ?? "all")} disabled={running} data={[{ value: "all", label: t("DatasetAnalysis.AllGames") }, { value: "lastN", label: t("DatasetAnalysis.LastNGames") }, { value: "dateRange", label: t("DatasetAnalysis.DateRange") }]} />
+            {gameScope === "lastN" && <NumberInput label={t("DatasetAnalysis.LastNGamesCount")} value={lastNGames} onChange={(v) => setLastNGames(Math.max(1, Number(v) || 1))} min={1} max={Math.max(1, databases.find((d) => d.value === selectedDb)?.gameCount ?? 1000000)} w={160} size="xs" radius="xs" disabled={running} />}
             {gameScope === "dateRange" && (
               <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
-                <DateInput
-                  label={t("Common.From")}
-                  placeholder="YYYY-MM-DD"
-                  clearable
-                  valueFormat="YYYY-MM-DD"
-                  maxDate={endDate ? dayjs(endDate, "YYYY.MM.DD").toDate() : undefined}
-                  value={startDate ? dayjs(startDate, "YYYY.MM.DD").toDate() : null}
-                  onChange={(value) =>
-                    setStartDate(value ? dayjs(value).format("YYYY.MM.DD") : undefined)
-                  }
-                  size="xs"
-                  radius="xs"
-                  disabled={running}
-                />
-                <DateInput
-                  label={t("Common.To")}
-                  placeholder="YYYY-MM-DD"
-                  clearable
-                  valueFormat="YYYY-MM-DD"
-                  minDate={startDate ? dayjs(startDate, "YYYY.MM.DD").toDate() : undefined}
-                  value={endDate ? dayjs(endDate, "YYYY.MM.DD").toDate() : null}
-                  onChange={(value) =>
-                    setEndDate(value ? dayjs(value).format("YYYY.MM.DD") : undefined)
-                  }
-                  size="xs"
-                  radius="xs"
-                  disabled={running}
-                />
+                <DateInput label={t("Common.From")} placeholder="YYYY-MM-DD" clearable valueFormat="YYYY-MM-DD" maxDate={endDate ? dayjs(endDate, "YYYY.MM.DD").toDate() : undefined} value={startDate ? dayjs(startDate, "YYYY.MM.DD").toDate() : null} onChange={(value) => setStartDate(value ? dayjs(value).format("YYYY.MM.DD") : undefined)} size="xs" radius="xs" disabled={running} />
+                <DateInput label={t("Common.To")} placeholder="YYYY-MM-DD" clearable valueFormat="YYYY-MM-DD" minDate={startDate ? dayjs(startDate, "YYYY.MM.DD").toDate() : undefined} value={endDate ? dayjs(endDate, "YYYY.MM.DD").toDate() : null} onChange={(value) => setEndDate(value ? dayjs(value).format("YYYY.MM.DD") : undefined)} size="xs" radius="xs" disabled={running} />
               </SimpleGrid>
             )}
-            <SegmentedControl
-              fullWidth
-              size="xs"
-              value={variantScope}
-              onChange={(value) =>
-                setVariantScope((value as DatasetFilters["variants"] | null) ?? "all")
-              }
-              disabled={running}
-              data={[
-                { value: "all", label: t("DatasetAnalysis.AllVariants") },
-                { value: "standard", label: t("DatasetAnalysis.StandardOnly") },
-                { value: "variants", label: t("DatasetAnalysis.VariantsOnly") },
-              ]}
-            />
-            <Checkbox.Group
-              value={speedFilters}
-              onChange={(value) => setSpeedFilters(value as GameSpeed[])}
-            >
-              <Group gap="md">
-                {GAME_SPEEDS.map((speed) => (
-                  <Checkbox
-                    key={speed.value}
-                    value={speed.value}
-                    label={t(GAME_SPEED_KEYS[speed.value])}
-                    size="xs"
-                    disabled={running}
-                  />
-                ))}
-              </Group>
+            <SegmentedControl fullWidth size="xs" value={variantScope} onChange={(value) => setVariantScope((value as DatasetFilters["variants"] | null) ?? "all")} disabled={running} data={[{ value: "all", label: t("DatasetAnalysis.AllVariants") }, { value: "standard", label: t("DatasetAnalysis.StandardOnly") }, { value: "variants", label: t("DatasetAnalysis.VariantsOnly") }]} />
+            <Checkbox.Group value={speedFilters} onChange={(value) => setSpeedFilters(value as GameSpeed[])}>
+              <Group gap="md">{GAME_SPEEDS.map((speed) => <Checkbox key={speed.value} value={speed.value} label={t(GAME_SPEED_KEYS[speed.value])} size="xs" disabled={running} />)}</Group>
             </Checkbox.Group>
           </Section>
 
-          <Section title={t("DatasetAnalysis.SearchBudget")}>
-            <Group align="flex-end" gap="sm" wrap="nowrap">
-              <SegmentedControl
-                size="xs"
-                value={goType}
-                onChange={(v) => {
-                  const next = v as "Time" | "Depth";
-                  setGoType(next);
-                  setGoValue(next === "Depth" ? 14 : 300);
-                }}
-                disabled={running}
-                data={[
-                  { value: "Time", label: t("DatasetAnalysis.TimePerMove") },
-                  { value: "Depth", label: t("DatasetAnalysis.FixedDepth") },
-                ]}
-                style={{ flex: 1 }}
-              />
-              <NumberInput
-                label={
-                  goType === "Depth"
-                    ? t("DatasetAnalysis.DepthPlies")
-                    : t("DatasetAnalysis.TimePerMoveMs")
-                }
-                value={goValue}
-                onChange={(v) => setGoValue(Number(v) || (goType === "Depth" ? 14 : 300))}
-                min={goType === "Depth" ? 1 : 50}
-                max={goType === "Depth" ? 40 : 60000}
-                step={goType === "Depth" ? 1 : 50}
-                w={150}
-                size="xs"
-                radius="xs"
-                disabled={running}
-              />
-            </Group>
-          </Section>
-
-          <Section
-            title={t("DatasetAnalysis.Resources")}
-            aside={
-              <span className={classes.sectionAside}>
-                {resources.source === "browser"
-                  ? t("DatasetAnalysis.ResourceSummaryEstimated", {
-                      cores: resources.cpuCores,
-                      ram: formatRam(resources.totalRamMb),
-                    })
-                  : t("DatasetAnalysis.ResourceSummary", {
-                      cores: resources.cpuCores,
-                      ram: formatRam(resources.totalRamMb),
-                    })}
-              </span>
-            }
-          >
-            <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="sm">
-              <NumberInput
-                label={t("DatasetAnalysis.CoresPerAnalysis")}
-                description={t("DatasetAnalysis.UciThreads")}
-                value={coresPerAnalysis}
-                onChange={(v) => setCoresPerAnalysis(Math.max(1, Number(v) || 1))}
-                min={1}
-                max={Math.max(1, resources.cpuCores * 2)}
-                size="xs"
-                radius="xs"
-                disabled={running}
-              />
-              <NumberInput
-                label={t("DatasetAnalysis.HashPerAnalysis")}
-                description={t("DatasetAnalysis.MbOfRam")}
-                value={ramPerAnalysisMb}
-                onChange={(v) => setRamPerAnalysisMb(Math.max(16, Number(v) || 16))}
-                min={16}
-                max={65536}
-                step={64}
-                size="xs"
-                radius="xs"
-                disabled={running}
-              />
-              <NumberInput
-                label={t("DatasetAnalysis.ParallelAnalyses")}
-                description={t("DatasetAnalysis.ConcurrentEngines")}
-                value={parallelAnalyses}
-                onChange={(v) => setParallelAnalyses(Math.max(1, Number(v) || 1))}
-                min={1}
-                max={Math.max(1, resources.cpuCores * 2)}
-                size="xs"
-                radius="xs"
-                disabled={running}
-              />
-            </SimpleGrid>
-            <div className={classes.meters}>
-              <Meter
-                label={t("DatasetAnalysis.Cpu")}
-                value={feasibility.cpuUtilizationPct}
-                detail={t("DatasetAnalysis.CpuDetail", {
-                  requested: feasibility.totalCoresRequested,
-                  available: resources.cpuCores,
-                  percent: feasibility.cpuUtilizationPct,
-                })}
-                tone={cpuTone}
-              />
-              <Meter
-                label={t("DatasetAnalysis.Memory")}
-                value={feasibility.ramUtilizationPct}
-                detail={t("DatasetAnalysis.MemoryDetail", {
-                  requested: formatRam(feasibility.totalRamRequestedMb),
-                  usable: formatRam(resources.usableRamMb),
-                  percent: feasibility.ramUtilizationPct,
-                })}
-                tone={ramTone}
-              />
-            </div>
-            {feasibility.errors.map((err) => (
-              <div key={err} className={classes.issue} data-tone="error">
-                <IconAlertTriangle size={13} />
-                <span>{err}</span>
+          <Section title="3. Analysis settings">
+            <div className={classes.grid2}>
+              <div>
+                <Group align="flex-end" gap="sm" wrap="nowrap">
+                  <SegmentedControl size="xs" value={goType} onChange={(v) => { const next = v as "Time" | "Depth"; setGoType(next); setGoValue(next === "Depth" ? 14 : 300); }} disabled={running} data={[{ value: "Time", label: t("DatasetAnalysis.TimePerMove") }, { value: "Depth", label: t("DatasetAnalysis.FixedDepth") }]} style={{ flex: 1 }} />
+                  <NumberInput label={goType === "Depth" ? t("DatasetAnalysis.DepthPlies") : t("DatasetAnalysis.TimePerMoveMs")} value={goValue} onChange={(v) => setGoValue(Number(v) || (goType === "Depth" ? 14 : 300))} min={goType === "Depth" ? 1 : 50} max={goType === "Depth" ? 40 : 60000} step={goType === "Depth" ? 1 : 50} w={150} size="xs" radius="xs" disabled={running} />
+                </Group>
+                <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="sm" mt="sm">
+                  <NumberInput label={t("DatasetAnalysis.CoresPerAnalysis")} description={t("DatasetAnalysis.UciThreads")} value={coresPerAnalysis} onChange={(v) => setCoresPerAnalysis(Math.max(1, Number(v) || 1))} min={1} max={Math.max(1, resources.cpuCores * 2)} size="xs" radius="xs" disabled={running} />
+                  <NumberInput label={t("DatasetAnalysis.HashPerAnalysis")} description={t("DatasetAnalysis.MbOfRam")} value={ramPerAnalysisMb} onChange={(v) => setRamPerAnalysisMb(Math.max(16, Number(v) || 16))} min={16} max={65536} step={64} size="xs" radius="xs" disabled={running} />
+                  <NumberInput label={t("DatasetAnalysis.ParallelAnalyses")} description={t("DatasetAnalysis.ConcurrentEngines")} value={parallelAnalyses} onChange={(v) => setParallelAnalyses(Math.max(1, Number(v) || 1))} min={1} max={Math.max(1, resources.cpuCores * 2)} size="xs" radius="xs" disabled={running} />
+                </SimpleGrid>
               </div>
-            ))}
-            {feasibility.ok &&
-              feasibility.warnings.map((warn) => (
-                <div key={warn} className={classes.issue} data-tone="warn">
-                  <IconAlertTriangle size={13} />
-                  <span>{warn}</span>
+              <div>
+                <div className={classes.meters}>
+                  <Meter label={t("DatasetAnalysis.Cpu")} value={feasibility.cpuUtilizationPct} detail={t("DatasetAnalysis.CpuDetail", { requested: feasibility.totalCoresRequested, available: resources.cpuCores, percent: feasibility.cpuUtilizationPct })} tone={cpuTone} />
+                  <Meter label={t("DatasetAnalysis.Memory")} value={feasibility.ramUtilizationPct} detail={t("DatasetAnalysis.MemoryDetail", { requested: formatRam(feasibility.totalRamRequestedMb), usable: formatRam(resources.usableRamMb), percent: feasibility.ramUtilizationPct })} tone={ramTone} />
                 </div>
-              ))}
-          </Section>
-
-          <Section title={t("DatasetAnalysis.Output")}>
-            <Stack gap={6}>
-              <Checkbox
-                size="xs"
-                label={t("DatasetAnalysis.SkipAnalyzed")}
-                checked={skipAlreadyAnalyzed}
-                onChange={(e) => setSkipAlreadyAnalyzed(e.currentTarget.checked)}
-                disabled={running}
-              />
-              <Checkbox
-                size="xs"
-                label={t("DatasetAnalysis.SaveVariations")}
-                checked={annotateVariations}
-                onChange={(e) => setAnnotateVariations(e.currentTarget.checked)}
-                disabled={running}
-              />
-            </Stack>
-            <div className={classes.estimate}>
-              <span className={classes.estimateLabel}>
-                <IconClock size={14} />
-                {t("DatasetAnalysis.EstimatedTime")}
-              </span>
-              <strong className={classes.estimateValue}>
-                {gamesToAnalyzeCount > 0 ? `~${estimate.formatted}` : "—"}
-              </strong>
-              <span className={classes.estimateMeta}>
-                {gamesToAnalyzeCount > 0
-                  ? t("DatasetAnalysis.EstimateMeta", {
-                      positions: estimate.totalPositions.toLocaleString(),
-                      seconds: estimate.perGameSeconds.toFixed(1),
-                      count: parallelAnalyses,
-                    })
-                  : t("DatasetAnalysis.SelectDataset")}
-              </span>
+                {feasibility.errors.map((err) => <div key={err} className={classes.issue} data-tone="error"><IconAlertTriangle size={13} /><span>{err}</span></div>)}
+                {feasibility.ok && feasibility.warnings.map((warn) => <div key={warn} className={classes.issue} data-tone="warn"><IconAlertTriangle size={13} /><span>{warn}</span></div>)}
+              </div>
             </div>
-            <Text size="xs" c="dimmed" lh={1.45}>
-              {t("DatasetAnalysis.WriteDirectly")}
-            </Text>
+            <Stack gap={6} mt="sm">
+              <Checkbox size="xs" label={t("DatasetAnalysis.SkipAnalyzed")} checked={skipAlreadyAnalyzed} onChange={(e) => setSkipAlreadyAnalyzed(e.currentTarget.checked)} disabled={running} />
+              <Checkbox size="xs" label={t("DatasetAnalysis.SaveVariations")} checked={annotateVariations} onChange={(e) => setAnnotateVariations(e.currentTarget.checked)} disabled={running} />
+            </Stack>
+            <div className={classes.estimate} style={{ marginTop: 10 }}>
+              <span className={classes.estimateLabel}><IconClock size={14} />{t("DatasetAnalysis.EstimatedTime")}</span>
+              <strong className={classes.estimateValue}>{gamesToAnalyzeCount > 0 ? `~${estimate.formatted}` : "—"}</strong>
+              <span className={classes.estimateMeta}>{gamesToAnalyzeCount > 0 ? t("DatasetAnalysis.EstimateMeta", { positions: estimate.totalPositions.toLocaleString(), seconds: estimate.perGameSeconds.toFixed(1), count: parallelAnalyses }) : t("DatasetAnalysis.SelectDataset")}</span>
+            </div>
+            <Text size="xs" c="dimmed" lh={1.45}>{t("DatasetAnalysis.WriteDirectly")}</Text>
           </Section>
 
           {running && (
             <section className={classes.running}>
               <div className={classes.runningHead}>
                 <span className={classes.runningTitle}>{t("DatasetAnalysis.Analyzing")}</span>
-                <span className={classes.runningLabel} title={progress.currentLabel}>
-                  {progress.currentLabel || t("DatasetAnalysis.Starting")}
-                </span>
-                <span className={classes.runningElapsed}>
-                  {formatDuration(progress.elapsedSec)}
-                </span>
+                <span className={classes.runningLabel} title={progress.currentLabel}>{progress.currentLabel || t("DatasetAnalysis.Starting")}</span>
+                <span className={classes.runningElapsed}>{formatDuration(progress.elapsedSec)}</span>
               </div>
               <Progress value={progressPct} animated size="sm" />
               <div className={classes.runningMeta}>
-                <span>
-                  {t(
-                    progress.failed > 0 && progress.skipped > 0
-                      ? "DatasetAnalysis.ProgressFailedSkipped"
-                      : progress.failed > 0
-                        ? "DatasetAnalysis.ProgressFailed"
-                        : progress.skipped > 0
-                          ? "DatasetAnalysis.ProgressSkipped"
-                          : "DatasetAnalysis.ProgressSaved",
-                    {
-                      saved: progress.completed,
-                      failed: progress.failed,
-                      skipped: progress.skipped,
-                    },
-                  )}
-                </span>
+                <span>{t(progress.failed > 0 && progress.skipped > 0 ? "DatasetAnalysis.ProgressFailedSkipped" : progress.failed > 0 ? "DatasetAnalysis.ProgressFailed" : progress.skipped > 0 ? "DatasetAnalysis.ProgressSkipped" : "DatasetAnalysis.ProgressSaved", { saved: progress.completed, failed: progress.failed, skipped: progress.skipped })}</span>
                 <span className={classes.runningPct}>{progressPct}%</span>
               </div>
             </section>
           )}
 
           <div className={classes.footer}>
-            <Button variant="default" size="xs" onClick={() => setMinimized(true)}>
-              {t("DatasetAnalysis.Minimize")}
-            </Button>
+            <Button variant="default" size="xs" onClick={() => setMinimized(true)}>{t("DatasetAnalysis.Minimize")}</Button>
             {running ? (
-              <Button
-                color="red"
-                size="xs"
-                leftSection={<IconPlayerStop size={14} />}
-                onClick={stopAnalysis}
-              >
-                {t("DatasetAnalysis.CancelKeepCompleted")}
-              </Button>
+              <Button color="red" size="xs" leftSection={<IconPlayerStop size={14} />} onClick={stopAnalysis}>{t("DatasetAnalysis.CancelKeepCompleted")}</Button>
             ) : (
               <>
-                <Button variant="default" size="xs" onClick={() => setOpened(false)}>
-                  {t("DatasetAnalysis.Close")}
-                </Button>
-                <Button
-                  size="xs"
-                  leftSection={
-                    feasibility.ok ? <IconPlayerPlay size={14} /> : <IconAlertTriangle size={14} />
-                  }
-                  disabled={!canStart}
-                  onClick={startBatchAnalysis}
-                >
-                  {!feasibility.ok
-                    ? t("DatasetAnalysis.AdjustResources")
-                    : gamesToAnalyzeCount > 0
-                      ? t("DatasetAnalysis.AnalyzeGames", {
-                          count: gamesToAnalyzeCount,
-                          formattedCount: gamesToAnalyzeCount.toLocaleString(),
-                        })
-                      : t("DatasetAnalysis.NothingToAnalyze")}
+                <Button variant="default" size="xs" onClick={() => setOpened(false)}>{t("DatasetAnalysis.Close")}</Button>
+                <Button size="xs" leftSection={feasibility.ok ? <IconPlayerPlay size={14} /> : <IconAlertTriangle size={14} />} disabled={!canStart} onClick={startBatchAnalysis}>
+                  {!feasibility.ok ? t("DatasetAnalysis.AdjustResources") : gamesToAnalyzeCount > 0 ? t("DatasetAnalysis.AnalyzeGames", { count: gamesToAnalyzeCount, formattedCount: gamesToAnalyzeCount.toLocaleString() }) : t("DatasetAnalysis.NothingToAnalyze")}
                 </Button>
               </>
             )}

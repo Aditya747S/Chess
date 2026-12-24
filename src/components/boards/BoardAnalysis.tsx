@@ -18,14 +18,18 @@ import {
   currentReportModalOpenAtom,
   currentTabAtom,
   currentTabSelectedAtom,
+  currentThreatAtom,
   enableAllAtom,
   practiceStateAtom,
+  showArrowsAtom,
   tabsAtom,
 } from "@/state/atoms";
 import { keyMapAtom } from "@/state/keybinds";
 import { defaultPGN, getPGN, getVariationLine } from "@/utils/chess";
+import { getNodeAtPath } from "@/utils/treeReducer";
 import {
   calculationContextAtom,
+  coachShapeOverrideAtom,
   deepAnalysisLinesAtom,
   deepAnalysisTargetAtom,
   fullscreenBoardModeAtom,
@@ -41,6 +45,7 @@ import { TreeStateContext } from "../common/TreeStateContext";
 import AnalysisPanel from "../panels/analysis/AnalysisPanel";
 import AnnotationPanel from "../panels/annotation/AnnotationPanel";
 import DatabasePanel from "../panels/database/DatabasePanel";
+import { SqliteOpeningBook } from "../panels/database/SqliteOpeningBook";
 import InfoPanel from "../panels/info/InfoPanel";
 import PracticePanel from "../panels/practice/PracticePanel";
 import { LiveStateSync } from "../workbench/LiveStateSync";
@@ -102,15 +107,37 @@ function BoardAnalysis() {
   const makeMoves = useStore(store, (s) => s.makeMoves);
   useEffect(() => {
     if (!insertPvRequest) return;
-    makeMoves({ payload: insertPvRequest.moves });
+    const basePosition = store.getState().position;
+    for (const line of insertPvRequest.lines) {
+      if (!line.moves.length) continue;
+      store.getState().goToMove(basePosition);
+      makeMoves({ payload: line.moves });
+      if (line.score) store.getState().setScore(line.score);
+      if (line.comment) {
+        const current = getNodeAtPath(store.getState().root, store.getState().position)?.comment ?? "";
+        const next = current ? `${current}\n${line.comment}` : line.comment;
+        store.getState().setComment(next);
+      }
+    }
+    store.getState().goToMove(basePosition);
     setInsertPvRequest(null);
-  }, [insertPvRequest, makeMoves, setInsertPvRequest]);
+  }, [insertPvRequest, makeMoves, setInsertPvRequest, store]);
 
   const dirty = useStore(store, (s) => s.dirty);
 
   const reset = useStore(store, (s) => s.reset);
   const clearShapes = useStore(store, (s) => s.clearShapes);
   const setAnnotation = useStore(store, (s) => s.setAnnotation);
+  const setCoachShapes = useSetAtom(coachShapeOverrideAtom);
+  const setThreat = useSetAtom(currentThreatAtom);
+  const setShowArrows = useSetAtom(showArrowsAtom);
+
+  const clearBoardMarks = useCallback(() => {
+    clearShapes();
+    setCoachShapes([]);
+    setThreat(false);
+    setShowArrows(false);
+  }, [clearShapes, setCoachShapes, setThreat, setShowArrows]);
 
   const saveFile = useCallback(async () => {
     saveToFile({
@@ -241,7 +268,7 @@ function BoardAnalysis() {
 
   useHotkeys([
     [keyMap.SAVE_FILE.keys, () => userSaveFile()],
-    [keyMap.CLEAR_SHAPES.keys, () => clearShapes()],
+    [keyMap.CLEAR_SHAPES.keys, () => clearBoardMarks()],
   ]);
   useHotkeys([
     [keyMap.ANNOTATION_BRILLIANT.keys, () => !isPracticeRating && setAnnotation("!!")],
@@ -281,6 +308,7 @@ function BoardAnalysis() {
   const validMiddleTabs = new Set([
     "notation",
     "scoresheet",
+    "book",
     "database",
     "annotate",
     "info",
@@ -380,7 +408,8 @@ function BoardAnalysis() {
               <Tabs.List>
                 <Tabs.Tab value="notation">{t("Board.Tabs.Notation")}</Tabs.Tab>
                 <Tabs.Tab value="scoresheet">{t("Board.Tabs.ScoreSheet")}</Tabs.Tab>
-                <Tabs.Tab value="database">{t("Workbench.OpeningsBook")}</Tabs.Tab>
+                <Tabs.Tab value="book">{t("Training.OpeningBook")}</Tabs.Tab>
+                <Tabs.Tab value="database">{t("Board.Tabs.Database")}</Tabs.Tab>
                 <Tabs.Tab value="annotate">{t("Board.Tabs.Annotate")}</Tabs.Tab>
                 <Tabs.Tab value="info">{t("Board.Tabs.Info")}</Tabs.Tab>
                 {isRepertoire && <Tabs.Tab value="practice">{t("Board.Tabs.Practice")}</Tabs.Tab>}
@@ -410,6 +439,19 @@ function BoardAnalysis() {
                 }}
               >
                 <ScoreSheet />
+              </Tabs.Panel>
+              <Tabs.Panel
+                value="book"
+                flex={1}
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  overflow: "hidden",
+                  minHeight: 0,
+                  minWidth: 0,
+                }}
+              >
+                <SqliteOpeningBook />
               </Tabs.Panel>
               <Tabs.Panel
                 value="database"
@@ -480,7 +522,7 @@ function BoardAnalysis() {
   );
 }
 
-function DeepAnalysisLines() {
+export function DeepAnalysisLines() {
   const { t } = useTranslation();
   const groups = useAtomValue(deepAnalysisLinesAtom);
   const store = useContext(TreeStateContext)!;

@@ -1,0 +1,38 @@
+[Event "Queen's Gambit Repertoire"]
+[Site "Bundled"]
+[Date "2026.01.01"]
+[Round "-"]
+[White "Opponent"]
+[Black "You"]
+[Result "*"]
+[ECO "D55"]
+[Opening "Queen's Gambit Declined: Orthodox (Black)"]
+[Orientation "black"]
+
+1. d4 d5 2. c4 e6 3. Nc3 Nf6 4. Bg5 Be7 5. e3 O-O 6. Nf3 Nbd7 7. Rc1 h6 8. Bh4 c5 9. cxd5 Nxd5 10. Bxe7 Nxe7 {QGD Orthodox: solid triangle with ...e6/...d5/...Nf6. Develop with ...Be7, ...O-O, ...Nbd7 and prepare ...c5.} *
+
+[Event "Queen's Gambit Repertoire"]
+[Site "Bundled"]
+[Date "2026.01.01"]
+[Round "-"]
+[White "Opponent"]
+[Black "You"]
+[Result "*"]
+[ECO "D45"]
+[Opening "Queen's Gambit Declined: Semi-Slav Setup"]
+[Orientation "black"]
+
+1. d4 d5 2. c4 e6 3. Nf3 Nf6 4. Nc3 c6 5. e3 Nbd7 6. Qc2 Bd6 7. Bd3 O-O 8. O-O dxc4 9. Bxc4 b5 10. Bd3 Bb7 {Semi-Slav setup: ...c6 supports d5 solidly, develop ...Nbd7/...Bd6, castle, and hit back with ...dxc4 and ...b5.} *
+
+[Event "Queen's Gambit Repertoire"]
+[Site "Bundled"]
+[Date "2026.01.01"]
+[Round "-"]
+[White "Opponent"]
+[Black "You"]
+[Result "*"]
+[ECO "D20"]
+[Opening "Queen's Gambit Accepted: Central Variation (Black)"]
+[Orientation "black"]
+
+1. d4 d5 2. c4 dxc4 3. e4 e5 4. Nf3 exd4 5. Bxc4 Nc6 6. O-O Be6 7. Bb5 Bc5 8. b4 Bb6 9. a4 a6 {Against e4 in the QGA: hit the centre with ...e5 or develop quickly with ...Nc6 and ...Nf6 to challenge White's centre.} *

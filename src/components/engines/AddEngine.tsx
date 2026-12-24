@@ -29,6 +29,7 @@ import {
   requiredEngineSettings,
   useDefaultEngines,
 } from "@/utils/engines";
+import { filterEnginesByGpu, pairedGpuEngineId, useGpuCapability } from "@/utils/gpuEngines";
 import { usePlatform } from "@/utils/files";
 import { formatBytes } from "@/utils/format";
 import { unwrap } from "@/utils/unwrap";
@@ -50,6 +51,8 @@ function AddEngine({
   const { os } = usePlatform();
 
   const { defaultEngines, error, isLoading } = useDefaultEngines(os, opened);
+  const gpuCapability = useGpuCapability();
+  const visibleDefaultEngines = filterEnginesByGpu(defaultEngines ?? [], gpuCapability);
 
   const form = useForm<LocalEngine>({
     initialValues: {
@@ -94,14 +97,19 @@ function AddEngine({
           )}
           <ScrollArea.Autosize mah={720} offsetScrollbars>
             <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }} spacing="sm">
-              {defaultEngines?.map((engine, i) => (
-                <EngineCard
-                  engine={engine}
-                  engineId={i}
-                  key={i}
-                  initInstalled={engines.some((e) => e.name === engine.name)}
-                />
-              ))}
+              {visibleDefaultEngines.map((engine, i) => {
+                const pairId = pairedGpuEngineId(engine.id);
+                const pairEngine = pairId ? (defaultEngines ?? []).find((e) => e.id === pairId) : undefined;
+                return (
+                  <EngineCard
+                    engine={engine}
+                    engineId={i}
+                    key={i}
+                    pairEngine={pairEngine}
+                    initInstalled={engines.some((e) => e.name === engine.name)}
+                  />
+                );
+              })}
               {error && (
                 <Alert icon={<IconAlertCircle size="1rem" />} title={t("Common.Error")} color="red">
                   {t("Engines.Add.ErrorFetch")}
@@ -203,10 +211,12 @@ function EngineCard({
   engine,
   engineId,
   initInstalled,
+  pairEngine,
 }: {
   engine: LocalEngine;
   engineId: number;
   initInstalled: boolean;
+  pairEngine?: LocalEngine;
 }) {
   const { t } = useTranslation();
 
@@ -215,18 +225,18 @@ function EngineCard({
   const downloadEngine = useCallback(
     async (id: number, url: string) => {
       setInProgress(true);
-      try {
+      const installOne = async (target: LocalEngine, targetId: number, targetUrl: string) => {
         const enginesDir = await getEnginesDir();
-        let path = await resolve(enginesDir, `${url.slice(url.lastIndexOf("/") + 1)}`);
-        if (/\.(?:zip|tar|tar\.gz)(?:[?#]|$)/.test(url)) {
+        let path = await resolve(enginesDir, `${targetUrl.slice(targetUrl.lastIndexOf("/") + 1)}`);
+        if (/\.(?:zip|tar|tar\.gz)(?:[?#]|$)/.test(targetUrl)) {
           path = enginesDir;
         }
-        unwrap(await commands.downloadFile(`engine_${id}`, url, path, null, null, null));
+        unwrap(await commands.downloadFile(`engine_${targetId}`, targetUrl, path, null, null, null));
         let enginesDirPath = enginesDir;
         if (enginesDirPath.endsWith("/") || enginesDirPath.endsWith("\\")) {
           enginesDirPath = enginesDirPath.slice(0, -1);
         }
-        const enginePath = await join(enginesDirPath, ...engine.path.split("/"));
+        const enginePath = await join(enginesDirPath, ...target.path.split("/"));
         if (!unwrap(await commands.fileExists(enginePath))) {
           throw new Error(`Engine binary was not found at ${enginePath} after extraction.`);
         }
@@ -235,13 +245,17 @@ function EngineCard({
         setEngines(async (prev) => [
           ...(await prev),
           {
-            ...engine,
+            ...target,
             id: crypto.randomUUID(),
             type: "local",
             path: enginePath,
             loaded: true,
             settings: config.options
-              .filter((o) => requiredEngineSettings.includes(o.value.name))
+              .filter(
+                (o) =>
+                  requiredEngineSettings.includes(o.value.name) ||
+                  o.value.name === "Backend",
+              )
               .map((o) => ({
                 name: o.value.name,
                 // @ts-expect-error
@@ -249,13 +263,21 @@ function EngineCard({
               })),
           },
         ]);
+      };
+      try {
+        await installOne(engine, id, url);
+        if (pairEngine?.downloadLink && !pairEngine.downloadLink.includes("://")) {
+          // ignore invalid
+        } else if (pairEngine?.downloadLink) {
+          await installOne(pairEngine, id + 100000, pairEngine.downloadLink);
+        }
       } catch (err) {
         notifications.show({ title: t("Common.Error"), message: String(err), color: "red" });
       } finally {
         setInProgress(false);
       }
     },
-    [engine, setEngines, t],
+    [engine, pairEngine, setEngines, t],
   );
 
   return (

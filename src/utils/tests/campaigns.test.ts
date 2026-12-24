@@ -169,7 +169,8 @@ describe("campaign builders", () => {
       openingText: "1|e2e4 e7e5 g1f3 b8c6",
     });
     expect(Object.keys(set)).toEqual(["map", "railway", "everest", "washer"]);
-    expect(set.washer.nodes).toEqual([]);
+    expect(set.washer.nodes.length).toBeGreaterThan(0);
+    expect(set.washer.nodes.every((node) => node.task.solution.length > 0)).toBe(true);
   });
 
   test("the opening start position is legal", () => {
