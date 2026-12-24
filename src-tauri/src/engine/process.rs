@@ -3,7 +3,7 @@ use std::{
     fmt::Display,
     path::PathBuf,
     process::Stdio,
-    sync::Mutex as StdMutex,
+    sync::{Arc, Mutex as StdMutex},
     time::Duration,
 };
 
@@ -15,6 +15,7 @@ use sysinfo::{Pid, PidExt, ProcessExt, System, SystemExt};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines},
     process::{Child, ChildStdin, ChildStdout, Command},
+    sync::Notify,
 };
 
 use crate::error::Error;
@@ -35,6 +36,11 @@ pub type EngineReader = Lines<BufReader<ChildStdout>>;
 
 // Engine output is unbounded during long analyses, so logs keep only the tail.
 const MAX_LOG_LINES: usize = 5_000;
+
+// Recent stderr is kept so startup failures can include the loader/engine message.
+const MAX_STDERR_LINES: usize = 50;
+const MAX_STDERR_LINE_CHARS: usize = 500;
+const STDERR_GRACE: Duration = Duration::from_millis(200);
 
 /// Pids of every live engine, so app exit can kill them even while another task
 /// holds their `EngineProcess` lock and `try_lock` would skip them.
@@ -82,6 +88,8 @@ pub struct BaseEngine {
     child: Child,
     pid: Option<u32>,
     logs: VecDeque<EngineLog>,
+    stderr_tail: Arc<StdMutex<VecDeque<String>>>,
+    stderr_done: Arc<Notify>,
 }
 
 impl BaseEngine {
@@ -93,6 +101,22 @@ impl BaseEngine {
         // A bare command name has an empty parent; current_dir("") fails with ENOENT.
         if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
             command.current_dir(parent);
+            // Bundled engines keep their shared libraries (e.g. CUDA runtime) next to the binary.
+            #[cfg(target_os = "linux")]
+            {
+                let lib_dir = std::fs::canonicalize(parent).unwrap_or_else(|_| {
+                    std::env::current_dir()
+                        .map(|cwd| cwd.join(parent))
+                        .unwrap_or_else(|_| parent.to_path_buf())
+                });
+                let existing = std::env::var_os("LD_LIBRARY_PATH").unwrap_or_default();
+                let mut value = lib_dir.into_os_string();
+                if !existing.is_empty() {
+                    value.push(":");
+                    value.push(existing);
+                }
+                command.env("LD_LIBRARY_PATH", value);
+            }
         }
         command
             .stdin(Stdio::piped())
@@ -117,12 +141,23 @@ impl BaseEngine {
             register_engine(pid);
         }
 
+        let stderr_tail = Arc::new(StdMutex::new(VecDeque::new()));
+        let stderr_done = Arc::new(Notify::new());
         if let Some(stderr) = child.stderr.take() {
+            let tail = Arc::clone(&stderr_tail);
+            let done = Arc::clone(&stderr_done);
             tokio::spawn(async move {
                 let mut stderr_reader = BufReader::new(stderr).lines();
                 while let Ok(Some(line)) = stderr_reader.next_line().await {
                     error!("Engine stderr: {}", line);
+                    let clipped: String = line.chars().take(MAX_STDERR_LINE_CHARS).collect();
+                    let mut tail = tail.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                    if tail.len() == MAX_STDERR_LINES {
+                        tail.pop_front();
+                    }
+                    tail.push_back(clipped);
                 }
+                done.notify_one();
             });
         }
 
@@ -132,6 +167,8 @@ impl BaseEngine {
             child,
             pid,
             logs: VecDeque::new(),
+            stderr_tail,
+            stderr_done,
         })
     }
 
@@ -174,21 +211,59 @@ impl BaseEngine {
         Ok(())
     }
 
+    async fn failure(&self, message: impl Into<String>) -> Error {
+        // Let the stderr reader catch up with a process that just exited.
+        tokio::select! {
+            _ = self.stderr_done.notified() => {}
+            _ = tokio::time::sleep(STDERR_GRACE) => {}
+        }
+        let message = message.into();
+        let tail = self
+            .stderr_tail
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let details: Vec<&str> = tail
+            .iter()
+            .map(String::as_str)
+            .filter(|line| !line.trim().is_empty())
+            .collect();
+        if details.is_empty() {
+            Error::EngineError(message)
+        } else {
+            Error::EngineError(format!("{message}\n{}", details.join("\n")))
+        }
+    }
+
     pub async fn send(&mut self, cmd: &str) -> Result<(), Error> {
         self.log_gui(cmd);
         let msg = format!("{}\n", cmd);
-        self.stdin.write_all(msg.as_bytes()).await?;
+        if let Err(err) = self.stdin.write_all(msg.as_bytes()).await {
+            return Err(self
+                .failure(format!("failed to write `{cmd}` to engine: {err}"))
+                .await);
+        }
         Ok(())
     }
 
     pub async fn wait_for(&mut self, expected: &str) -> Result<(), Error> {
         loop {
-            let line = {
-                let reader = self.reader.as_mut().ok_or(Error::EngineDisconnected)?;
-                reader.next_line().await?
+            let next = match self.reader.as_mut() {
+                Some(reader) => Some(reader.next_line().await),
+                None => None,
+            };
+            let line = match next {
+                Some(Ok(line)) => line,
+                Some(Err(err)) => {
+                    return Err(self
+                        .failure(format!("failed to read engine output: {err}"))
+                        .await)
+                }
+                None => {
+                    return Err(self.failure("engine output reader is unavailable").await);
+                }
             };
             let Some(line) = line else {
-                return Err(Error::EngineDisconnected);
+                return Err(self.failure("engine closed its output").await);
             };
             self.log_engine(&line);
             if line.starts_with(expected) {
@@ -255,5 +330,24 @@ mod tests {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .contains(&4242));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn handshake_failure_includes_engine_stderr() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("broken-engine");
+        std::fs::write(
+            &script,
+            "#!/bin/sh\necho 'libcublas.so.12: cannot open shared object file' >&2\nexit 1\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let mut engine = BaseEngine::spawn(script).await.unwrap();
+        let message = engine.init_uci().await.unwrap_err().to_string();
+        assert!(message.contains("libcublas"), "missing stderr in: {message}");
     }
 }

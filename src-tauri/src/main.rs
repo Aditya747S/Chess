@@ -484,8 +484,30 @@ fn memory_size() -> u32 {
     (total_bytes / 1024 / 1024) as u32
 }
 
+fn copy_file_if_changed(
+    source: &std::path::Path,
+    destination: &std::path::Path,
+) -> std::io::Result<()> {
+    if let (Ok(src), Ok(dst)) = (std::fs::metadata(source), std::fs::metadata(destination)) {
+        if src.len() == dst.len()
+            && matches!(
+                (src.modified().ok(), dst.modified().ok()),
+                (Some(src_time), Some(dst_time)) if dst_time >= src_time
+            )
+        {
+            return Ok(());
+        }
+    }
+    if let Some(parent) = destination.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::copy(source, destination)?;
+    Ok(())
+}
+
 /// Copies the engines shipped as app resources into the user's engines directory
 /// and seeds the engine list, so a fresh install can analyse and play right away.
+/// Existing engine dirs are merged so newly bundled weights/libraries reach upgrades.
 fn copy_engine_dir(
     source: &std::path::Path,
     target: &std::path::Path,
@@ -497,7 +519,7 @@ fn copy_engine_dir(
         if entry.file_type()?.is_dir() {
             copy_engine_dir(&entry.path(), &destination)?;
         } else {
-            std::fs::copy(entry.path(), &destination)?;
+            copy_file_if_changed(&entry.path(), &destination)?;
         }
     }
     Ok(())
@@ -533,14 +555,14 @@ fn install_bundled_engines(data_dir: &std::path::Path, resource_dir: &std::path:
         };
         let target_dir = engines_dir.join(dir);
         let target = target_dir.join(binary);
-        if !target.is_file() {
-            if !bundled_dir.join(dir).is_dir() {
-                continue;
-            }
-            if let Err(err) = copy_engine_dir(&bundled_dir.join(dir), &target_dir) {
+        let source_dir = bundled_dir.join(dir);
+        if source_dir.is_dir() {
+            if let Err(err) = copy_engine_dir(&source_dir, &target_dir) {
                 log::warn!("Failed to install bundled engine {dir}: {err}");
                 continue;
             }
+        } else if !target.is_file() {
+            continue;
         }
         #[cfg(unix)]
         {
@@ -596,5 +618,38 @@ fn install_bundled_engines(data_dir: &std::path::Path, resource_dir: &std::path:
             }
         }
         Err(err) => log::warn!("Failed to serialize the default engine list: {err}"),
+    }
+}
+
+#[cfg(test)]
+mod engine_copy_tests {
+    use super::copy_engine_dir;
+
+    #[test]
+    fn copy_engine_dir_merges_missing_and_changed_files() {
+        let source = tempfile::tempdir().unwrap();
+        let target = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(source.path().join("lc0")).unwrap();
+        std::fs::write(source.path().join("lc0/lc0"), b"v1").unwrap();
+        std::fs::write(source.path().join("lc0/net.pb.gz"), b"weights").unwrap();
+
+        copy_engine_dir(&source.path().join("lc0"), &target.path().join("lc0")).unwrap();
+        assert_eq!(
+            std::fs::read(target.path().join("lc0/net.pb.gz")).unwrap(),
+            b"weights"
+        );
+
+        // Existing installs pick up new weights and changed binaries without losing files.
+        std::fs::write(source.path().join("lc0/lc0"), b"binary-v2").unwrap();
+        std::fs::remove_file(target.path().join("lc0/net.pb.gz")).unwrap();
+        copy_engine_dir(&source.path().join("lc0"), &target.path().join("lc0")).unwrap();
+        assert_eq!(
+            std::fs::read(target.path().join("lc0/lc0")).unwrap(),
+            b"binary-v2"
+        );
+        assert_eq!(
+            std::fs::read(target.path().join("lc0/net.pb.gz")).unwrap(),
+            b"weights"
+        );
     }
 }

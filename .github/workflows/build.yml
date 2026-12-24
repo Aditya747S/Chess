@@ -11,6 +11,9 @@ permissions:
 
 env:
   LC0_REF: v0.32.1
+  LC0_NETWORK_NAME: t1-256x10-distilled-swa-2432500.pb.gz
+  LC0_NETWORK_URL: https://storage.lczero.org/files/networks-contrib/t1-256x10-distilled-swa-2432500.pb.gz
+  LC0_NETWORK_SHA256: bc27a6cae8ad36f2b9a80a6ad9dabb0d6fda25b1e7f481a79bc359e14f563406
   STOCKFISH_BASE: https://github.com/official-stockfish/Stockfish/releases/download/sf_19
   FAIRY_SHA: 4779441312a5ddfbee5e340ce46a6b95d23cd421
   RECKLESS_REF: v0.9.0
@@ -102,7 +105,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v6
         with:
-          node-version: 22
+          node-version: 26
           cache: "pnpm"
 
       - name: Setup Rust
@@ -145,7 +148,11 @@ jobs:
           CC=gcc CXX=g++ meson setup build-cpu --buildtype=release \
             -Dgtest=false -Dopenblas=false -Dplain_cuda=false -Dnative_arch=false
           ninja -C build-cpu
-          install -Dm755 build-cpu/lc0 "$GITHUB_WORKSPACE/src-tauri/resources/engines/linux/lc0-cpu/lc0"
+          DEST="$GITHUB_WORKSPACE/src-tauri/resources/engines/linux/lc0-cpu"
+          install -Dm755 build-cpu/lc0 "$DEST/lc0"
+          curl -fL "$LC0_NETWORK_URL" -o "$RUNNER_TEMP/$LC0_NETWORK_NAME"
+          echo "$LC0_NETWORK_SHA256  $RUNNER_TEMP/$LC0_NETWORK_NAME" | sha256sum -c -
+          install -Dm644 "$RUNNER_TEMP/$LC0_NETWORK_NAME" "$DEST/$LC0_NETWORK_NAME"
 
       - name: Install CUDA toolkit (Linux)
         run: |
@@ -171,7 +178,12 @@ jobs:
           ninja -C build-cuda
           # fail if CUDA was silently left out
           ldd build-cuda/lc0 | grep -q libcublas
-          install -Dm755 build-cuda/lc0 "$GITHUB_WORKSPACE/src-tauri/resources/engines/linux/lc0-gpu/lc0"
+          DEST="$GITHUB_WORKSPACE/src-tauri/resources/engines/linux/lc0-gpu"
+          install -Dm755 build-cuda/lc0 "$DEST/lc0"
+          install -Dm644 "$GITHUB_WORKSPACE/src-tauri/resources/engines/linux/lc0-cpu/$LC0_NETWORK_NAME" "$DEST/$LC0_NETWORK_NAME"
+          CUDA_LIB_DIR=/usr/local/cuda-12.6/lib64
+          cp -aL "$CUDA_LIB_DIR"/libcublas.so.12* "$CUDA_LIB_DIR"/libcublasLt.so.12* \
+            "$CUDA_LIB_DIR"/libcudart.so.12* "$DEST/"
 
       - name: Download and stage Stockfish (Linux arm64)
         if: matrix.arch == 'arm64'
@@ -332,7 +344,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v6
         with:
-          node-version: 22
+          node-version: 26
           cache: "pnpm"
 
       - name: Setup Rust
@@ -376,7 +388,11 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $base = "https://github.com/LeelaChessZero/lc0/releases/download/$env:LC0_REF"
           $cpu = "lc0-$env:LC0_REF-windows-cpu-dnnl.zip"
-          $gpu = if ("${{ matrix.msix_arch }}" -eq "x64") { "lc0-$env:LC0_REF-windows-gpu-nvidia-cuda12-nodll.zip" } else { $cpu }
+          $gpu = if ("${{ matrix.msix_arch }}" -eq "x64") { "lc0-$env:LC0_REF-windows-gpu-nvidia-cuda12.zip" } else { $cpu }
+          $network = Join-Path $env:RUNNER_TEMP $env:LC0_NETWORK_NAME
+          Invoke-WebRequest -Uri $env:LC0_NETWORK_URL -OutFile $network
+          $hash = (Get-FileHash -Algorithm SHA256 -Path $network).Hash.ToLower()
+          if ($hash -ne $env:LC0_NETWORK_SHA256.ToLower()) { throw "lc0 network sha256 mismatch: $hash" }
           $packages = @{ 'lc0-cpu' = $cpu; 'lc0-gpu' = $gpu }
           foreach ($slot in $packages.Keys) {
             $zip = Join-Path $env:RUNNER_TEMP "$slot.zip"
@@ -387,6 +403,7 @@ jobs:
             $dest = Join-Path $env:GITHUB_WORKSPACE "src-tauri/resources/engines/windows/$slot"
             New-Item -ItemType Directory -Force -Path $dest | Out-Null
             Copy-Item "$out/lc0.exe", "$out/*.dll" $dest -Force
+            Copy-Item $network (Join-Path $dest $env:LC0_NETWORK_NAME) -Force
           }
 
       - name: Download and stage Stockfish (Windows arm64)
@@ -569,7 +586,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v6
         with:
-          node-version: 22
+          node-version: 26
           cache: "pnpm"
 
       - name: Setup Rust
@@ -610,10 +627,13 @@ jobs:
         run: |
           set -euxo pipefail
           curl -fL "https://github.com/LeelaChessZero/lc0/releases/download/v0.32.0/lc0-v0.32.0-macos_12.6.1" -o "$RUNNER_TEMP/lc0"
+          curl -fL "$LC0_NETWORK_URL" -o "$RUNNER_TEMP/$LC0_NETWORK_NAME"
+          echo "$LC0_NETWORK_SHA256  $RUNNER_TEMP/$LC0_NETWORK_NAME" | shasum -a 256 -c -
           for slot in lc0-cpu lc0-gpu; do
             mkdir -p "src-tauri/resources/engines/darwin/$slot"
             cp "$RUNNER_TEMP/lc0" "src-tauri/resources/engines/darwin/$slot/lc0"
             chmod +x "src-tauri/resources/engines/darwin/$slot/lc0"
+            cp "$RUNNER_TEMP/$LC0_NETWORK_NAME" "src-tauri/resources/engines/darwin/$slot/$LC0_NETWORK_NAME"
           done
 
       - name: Download and stage Stockfish (macOS)
@@ -716,7 +736,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v6
         with:
-          node-version: 22
+          node-version: 26
           cache: "pnpm"
 
       - name: Setup Rust

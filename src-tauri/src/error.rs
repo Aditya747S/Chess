@@ -96,6 +96,9 @@ pub enum Error {
     #[error("Engine disconnected")]
     EngineDisconnected,
 
+    #[error("Engine error: {0}")]
+    EngineError(String),
+
     #[error("Analysis cancelled")]
     AnalysisCancelled,
 
