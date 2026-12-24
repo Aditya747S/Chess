@@ -18,10 +18,8 @@ describe("tactics library", () => {
   test("every collection file is bundled", () => {
     for (const collection of TACTICS_COLLECTIONS) {
       for (const file of collection.files) {
-        expect(
-          existsSync(`public/training/tactics/${file}`),
-          `${collection.id}: ${file}`,
-        ).toBe(true);
+        const root = collection.root ?? "/training/library";
+        expect(existsSync(`public${root}/${file}`), `${collection.id}: ${file}`).toBe(true);
       }
     }
   });
@@ -85,7 +83,8 @@ describe("tactics library", () => {
   test("real mate files parse into legal, mating lines", () => {
     for (const mateIn of [1, 2, 7, 8, 9]) {
       const collection = collectionById(`mate-${mateIn}`)!;
-      const text = readFileSync(`public/training/tactics/Mate in ${mateIn}.fns`, "utf8");
+      const root = collection.root ?? "/training/library";
+      const text = readFileSync(`public${root}/Mate in ${mateIn}.fns`, "utf8");
       const puzzles = tacticPuzzlesFromText(text, collection);
       expect(puzzles.length, `mate-${mateIn}`).toBeGreaterThan(20);
 

@@ -410,8 +410,8 @@ export function MateCoursePanel({
     Promise.all([
       readText("/training/endingsM.ini"),
       // Long mates only exist as tactic collections; the course continues with them.
-      readText("/training/tactics/Mate in 8.fns").catch(() => ""),
-      readText("/training/tactics/Mate in 9.fns").catch(() => ""),
+      readText("/training/library/Trainings/Checkmates in GM games/Mate in 8.fns").catch(() => ""),
+      readText("/training/library/Trainings/Checkmates in GM games/Mate in 9.fns").catch(() => ""),
     ])
       .then(([iniText, mate8, mate9]) => {
         if (cancelled) return;

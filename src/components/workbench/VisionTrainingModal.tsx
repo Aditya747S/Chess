@@ -84,12 +84,12 @@ const GAMES_URL = "/training/games/positions-games.mfn";
 
 /** A few representative tactic collections; the files stay in their native format. */
 const MEMORY_FNS_URLS = [
-  "/training/tactics/Mate in 1.fns",
-  "/training/tactics/Mate in 2.fns",
-  "/training/tactics/Pin_0.fns",
-  "/training/tactics/Decoy_0.fns",
-  "/training/tactics/Removal_0.fns",
-  "/training/tactics/Interference_0.fns",
+  "/training/library/Trainings/Checkmates in GM games/Mate in 1.fns",
+  "/training/library/Trainings/Checkmates in GM games/Mate in 2.fns",
+  "/training/library/Tactics/Tactics by Uwe Auerswald/Pin_0.fns",
+  "/training/library/Tactics/Tactics by Uwe Auerswald/Decoy_0.fns",
+  "/training/library/Tactics/Tactics by Uwe Auerswald/Removal_0.fns",
+  "/training/library/Tactics/Tactics by Uwe Auerswald/Interference_0.fns",
 ];
 
 const MEMORY_FALLBACK_FEN = "r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4";

@@ -36,7 +36,7 @@ export const TACTICS_FILES = [
   "Decoy_0.fns",
   "Deflection_0.fns",
   "Removal_0.fns",
-].map((name) => `/training/tactics/${name}`);
+].map((name) => `/training/library/Tactics/Tactics by Uwe Auerswald/${name}`);
 
 export const GAMES_FILE = "/training/games/positions-games.mfn";
 

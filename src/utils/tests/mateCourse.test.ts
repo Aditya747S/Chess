@@ -52,7 +52,7 @@ describe("buildMateLevels", () => {
   });
 
   test("the shipped Mate in 8 collection extends the course to M8", () => {
-    const text = readFileSync("public/training/tactics/Mate in 8.fns", "utf8");
+    const text = readFileSync("public/training/library/Trainings/Checkmates in GM games/Mate in 8.fns", "utf8");
     const entries = mateEntriesFromFns(text, "M8");
     expect(entries.length).toBeGreaterThan(20);
     expect(buildMateLevels(entries).map((level) => level.id)).toEqual(["M8"]);
