@@ -80,7 +80,7 @@ const DetachedEvalInner = memo(function DetachedEvalInner({
       engineId: processEngineId,
       defaultSettings,
       defaultGo,
-      defaultEnabled: isKibitzerAlias,
+      defaultEnabled: false,
       tab: activeTab!,
     }),
   );

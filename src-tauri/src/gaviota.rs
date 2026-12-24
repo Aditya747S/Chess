@@ -187,7 +187,9 @@ fn probe_raw(tb: &TbPosition) -> Option<(u32, u32)> {
         gtb::tb_probe_hard(
             stm as std::os::raw::c_uint,
             tb.ep_square,
-            gtb::TB_castling::tb_NOCASTLE.0,
+            // 0 = tb_NOCASTLE. Use the C value instead of TB_castling::tb_NOCASTLE.0,
+            // whose underlying type differs between MSVC (i32) and other targets (u32).
+            0,
             tb.white_squares.as_ptr(),
             tb.black_squares.as_ptr(),
             tb.white_pieces.as_ptr(),

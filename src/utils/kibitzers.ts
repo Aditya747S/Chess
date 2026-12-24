@@ -69,7 +69,7 @@ export function findKibitzerEngines(
     (engine) => engine.loaded && engineSupportsVariant(engine, variant),
   );
   const idle = compatible.filter((engine) => !playingIds.has(engine.id));
-  if (idle.length > 0) return idle;
+  if (idle.length > 0) return [idle[0]];
 
   const fallback = matrix ? findDefaultKibitzer(engines, new Set(), variant, matrix) : null;
   if (fallback) {

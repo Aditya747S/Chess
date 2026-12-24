@@ -252,6 +252,8 @@ describe("autoAnalysisNeededAtom", () => {
     });
 
     expect(store.get(autoAnalysisNeededAtom)).toBe(false);
+    expect(store.get(autoAnalysisEnabledAtom)).toBe(false);
+    store.set(autoAnalysisEnabledAtom, true);
     store.set(autoAnalysisActiveFamily("t1"), true);
     expect(store.get(autoAnalysisNeededAtom)).toBe(true);
     store.set(autoAnalysisEnabledAtom, false);

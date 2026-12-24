@@ -10,7 +10,6 @@ import {
 import { positionSetupActiveAtom } from "@/state/positionSetup";
 import { positionFromFen } from "@/utils/chessops";
 import type { EngineSettings } from "@/utils/engines";
-import { isKibitzerInstance } from "@/utils/kibitzers";
 import { TreeStateContext } from "../common/TreeStateContext";
 
 /** Two or three lines are enough to score the played move against the best. */
@@ -81,7 +80,7 @@ function AutoAnalysisController() {
         engineId: kibitzer?.id ?? "",
         defaultSettings: kibitzer?.type === "local" ? (kibitzer.settings ?? undefined) : undefined,
         defaultGo: kibitzer?.go ?? undefined,
-        defaultEnabled: kibitzer ? isKibitzerInstance(kibitzer.id) : false,
+        defaultEnabled: false,
       }),
     [tab, kibitzer],
   );

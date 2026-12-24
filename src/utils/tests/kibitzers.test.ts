@@ -62,6 +62,16 @@ describe("findDefaultKibitzer", () => {
     ]);
   });
 
+  test("starts at most one separate kibitzer process", () => {
+    const engines = [
+      { ...engine("sf"), loaded: true },
+      { ...engine("fairy", true), loaded: true },
+    ];
+    expect(findKibitzerEngines(engines, new Set(), "Standard").map((item) => item.id)).toEqual([
+      "sf",
+    ]);
+  });
+
   test("reuses the playing binary as a separate kibitzer process", () => {
     const engines = [{ ...engine("sf"), loaded: true }];
     const [kibitzer] = findKibitzerEngines(engines, new Set(["sf"]), "Standard");
@@ -120,15 +130,42 @@ describe("playingEngineIdsAtom", () => {
 });
 
 describe("kibitzerNeededAtom", () => {
-  test("stays off until an engine-backed coach feature is on", () => {
+  const playStore = () => {
     const store = createStore();
+    store.set(tabsAtom, [
+      { value: "t1", name: "Play", type: "play", gameOrigin: { kind: "none" } },
+    ]);
+    store.set(activeTabAtom, "t1");
+    store.set(currentGameStateAtom, "playing");
+    return store;
+  };
+
+  test("stays off until an engine-backed coach feature is on", () => {
+    const store = playStore();
     expect(store.get(kibitzerNeededAtom)).toBe(false);
     store.set(coachAtom, (prev) => ({ ...prev, dynamicHints: true }));
     expect(store.get(kibitzerNeededAtom)).toBe(true);
   });
 
-  test("threat view and assisted calculation request a kibitzer", () => {
+  test("never starts a kibitzer outside a live play game", () => {
     const store = createStore();
+    store.set(tabsAtom, [
+      { value: "t1", name: "Analysis", type: "analysis", gameOrigin: { kind: "none" } },
+    ]);
+    store.set(activeTabAtom, "t1");
+    store.set(coachAtom, (prev) => ({ ...prev, enabled: true }));
+    store.set(currentThreatAtom, true);
+    store.set(assistedCalcOpenAtom, true);
+    expect(store.get(kibitzerNeededAtom)).toBe(false);
+
+    const play = playStore();
+    play.set(coachAtom, (prev) => ({ ...prev, enabled: true }));
+    play.set(currentGameStateAtom, "gameOver");
+    expect(play.get(kibitzerNeededAtom)).toBe(false);
+  });
+
+  test("threat view and assisted calculation request a kibitzer", () => {
+    const store = playStore();
     store.set(currentThreatAtom, true);
     expect(store.get(kibitzerNeededAtom)).toBe(true);
     store.set(currentThreatAtom, false);

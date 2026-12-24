@@ -28,6 +28,8 @@ import LocalImage from "@/components/common/LocalImage";
 import EngineSettingsForm, { type Settings } from "@/components/panels/analysis/EngineSettingsForm";
 import {
   activeTabAtom,
+  currentGameStateAtom,
+  currentTabAtom,
   enginesAtom,
   kibitzerEnginesFamily,
   playingEngineIdsAtom,
@@ -172,12 +174,15 @@ export function KibitzersModal({ opened, onClose }: { opened: boolean; onClose: 
   const context = useAtomValue(calculationContextAtom);
   const defaultMatrix = useAtomValue(resolvedKibitzerMatrixAtom);
   const activeTab = useAtomValue(activeTabAtom);
+  const currentTab = useAtomValue(currentTabAtom);
+  const gameState = useAtomValue(currentGameStateAtom);
+  const kibitzerRunsHere = currentTab?.type === "play" && gameState === "playing";
   const jotaiStore = getDefaultStore();
   const variant = context.variant;
   const [defaultDismissed, setDefaultDismissed] = useState(false);
 
   function setEngineEnabled(engine: Engine, enabled: boolean) {
-    if (!activeTab) return;
+    if (!activeTab || currentTab?.type !== "play") return;
     jotaiStore.set(
       tabEngineSettingsFamily({
         tab: activeTab,
@@ -213,6 +218,7 @@ export function KibitzersModal({ opened, onClose }: { opened: boolean; onClose: 
   useEffect(() => {
     if (
       !opened ||
+      !kibitzerRunsHere ||
       defaultDismissed ||
       compatibleKibitzers.length > 0 ||
       !fallbackKibitzer ||
@@ -239,6 +245,7 @@ export function KibitzersModal({ opened, onClose }: { opened: boolean; onClose: 
     }
   }, [
     opened,
+    kibitzerRunsHere,
     defaultDismissed,
     compatibleKibitzers.length,
     fallbackKibitzer,

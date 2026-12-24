@@ -30,7 +30,7 @@ import { positionFromFen, swapMove } from "@/utils/chessops";
 import type { CustomPieceSet } from "@/utils/customPieceSets";
 import type { DefaultEngineMatrix } from "@/utils/defaultEngines";
 import type { SuccessDatabaseInfo } from "@/utils/db";
-import { type Engine, type EngineSettings, engineSchema } from "@/utils/engines";
+import { type Engine, type EngineSettings, engineSchema, engineSupportsVariant } from "@/utils/engines";
 import { findKibitzerEngines } from "@/utils/kibitzers";
 import { filterEnginesByGpu, gpuCapabilityAtom } from "@/utils/gpuEngines";
 import {
@@ -760,12 +760,33 @@ export const kibitzerEnginesFamily = atomFamily(
   (a, b) => a === b,
 );
 
-/** The single kibitzer the coach features share (local engine preferred). */
+/**
+ * Shared analysis engine for coach/annotation features. In a live play game it
+ * is the separate kibitzer process; elsewhere it only reuses engines that are
+ * already running (manually enabled infinite analysis), never spawning one.
+ */
 export const primaryKibitzerFamily = atomFamily(
   (variant: string | null | undefined) =>
     atom((get) => {
-      const kibitzers = get(kibitzerEnginesFamily(variant));
-      return kibitzers.find((engine) => engine.type === "local") ?? kibitzers[0] ?? null;
+      const tab = get(currentTabAtom);
+      if (tab?.type === "play" && get(currentGameStateAtom) === "playing") {
+        const kibitzers = get(kibitzerEnginesFamily(variant));
+        return kibitzers.find((engine) => engine.type === "local") ?? kibitzers[0] ?? null;
+      }
+      const engines = filterEnginesByGpu(get(enginesAtom) ?? [], get(gpuCapabilityAtom));
+      const active = engines.filter(
+        (engine) =>
+          get(
+            tabEngineSettingsFamily({
+              tab: tab?.value ?? "",
+              engineId: engine.id,
+              defaultSettings: engine.type === "local" ? (engine.settings ?? undefined) : undefined,
+              defaultGo: engine.go ?? undefined,
+            }),
+          ).enabled,
+      );
+      const compatible = active.filter((engine) => engineSupportsVariant(engine, variant));
+      return compatible.find((engine) => engine.type === "local") ?? compatible[0] ?? null;
     }),
   (a, b) => a === b,
 );

@@ -34,7 +34,6 @@ import {
 } from "@/utils/coach";
 import { getEngineConfigCached } from "@/utils/engineCapabilities";
 import { getBestMoves, killEngine, type LocalEngine } from "@/utils/engines";
-import { isKibitzerInstance } from "@/utils/kibitzers";
 import { formatScore } from "@/utils/score";
 import { rulesFromVariant } from "@/utils/variants";
 import classes from "./ExplainMovesModal.module.css";
@@ -186,7 +185,7 @@ export function ExplainMovesModal({
               engineId: selectedEngineId,
               defaultSettings: selectedEngine?.settings ?? undefined,
               defaultGo: selectedEngine?.go ?? undefined,
-              defaultEnabled: isKibitzerInstance(selectedEngineId),
+              defaultEnabled: false,
             }),
           ),
         ),

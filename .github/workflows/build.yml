@@ -309,13 +309,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - args: --config src-tauri/target/windows-runtime-x64.json
+          - args: --bundles nsis,msi --config src-tauri/target/windows-runtime-x64.json
             aix_target: windows_amd64
             rust_targets: ""
             msix_arch: x64
             msix_target: ""
             engine_target: x86_64-pc-windows-msvc
-          - args: --target aarch64-pc-windows-msvc --config src-tauri/target/windows-runtime-arm64.json
+          - args: --target aarch64-pc-windows-msvc --bundles nsis,msi --config src-tauri/target/windows-runtime-arm64.json
             aix_target: windows_arm64
             rust_targets: aarch64-pc-windows-msvc
             msix_arch: arm64
@@ -368,16 +368,16 @@ jobs:
           ENGINE_CACHE_DIR: ${{ runner.temp }}/engine-cache
         run: node scripts/stage-engines.mjs
 
-      - name: Download and stage lc0 CPU/GPU (Windows x64)
-        if: matrix.msix_arch == 'x64'
+      # lc0 publishes no Windows ARM64 binary. ARM64 packages ship the official x64
+      # CPU build in both slots, which Windows 11 on Arm runs under emulation.
+      - name: Download and stage lc0 CPU/GPU (Windows)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $base = "https://github.com/LeelaChessZero/lc0/releases/download/$env:LC0_REF"
-          $packages = @{
-            'lc0-cpu' = "lc0-$env:LC0_REF-windows-cpu-dnnl.zip"
-            'lc0-gpu' = "lc0-$env:LC0_REF-windows-gpu-nvidia-cuda12-nodll.zip"
-          }
+          $cpu = "lc0-$env:LC0_REF-windows-cpu-dnnl.zip"
+          $gpu = if ("${{ matrix.msix_arch }}" -eq "x64") { "lc0-$env:LC0_REF-windows-gpu-nvidia-cuda12-nodll.zip" } else { $cpu }
+          $packages = @{ 'lc0-cpu' = $cpu; 'lc0-gpu' = $gpu }
           foreach ($slot in $packages.Keys) {
             $zip = Join-Path $env:RUNNER_TEMP "$slot.zip"
             $out = Join-Path $env:RUNNER_TEMP $slot
@@ -387,51 +387,6 @@ jobs:
             $dest = Join-Path $env:GITHUB_WORKSPACE "src-tauri/resources/engines/windows/$slot"
             New-Item -ItemType Directory -Force -Path $dest | Out-Null
             Copy-Item "$out/lc0.exe", "$out/*.dll" $dest -Force
-          }
-
-      - name: Build and stage lc0 CPU (Windows arm64, cross-compiled)
-        if: matrix.msix_arch == 'arm64'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $PSNativeCommandUseErrorActionPreference = $true
-          pip install meson ninja
-          $src = Join-Path $env:RUNNER_TEMP "lc0-src"
-          git clone --depth 1 --branch $env:LC0_REF https://github.com/LeelaChessZero/lc0.git $src
-          Set-Location $src
-          # lc0's bundled zlib wrap points at a dead URL; take the current one from WrapDB
-          Remove-Item subprojects/zlib.wrap
-          meson wrap install zlib
-          # lc0 uses x86-only inline asm for non-x64 MSVC; use the ARM64 intrinsic instead
-          $mutex = "src/utils/mutex.h"
-          $code = Get-Content $mutex -Raw
-          if (-not $code.Contains('__asm {}')) { throw "mutex.h changed; review the ARM64 patch" }
-          $code = $code.Replace('__asm {}', '__yield();').Replace('#include <atomic>', "#include <atomic>`n#if defined(_M_ARM64)`n#include <intrin.h>`n#endif")
-          Set-Content $mutex $code -NoNewline
-          @(
-            "[binaries]", "c = 'cl'", "cpp = 'cl'", "ar = 'lib'",
-            "[host_machine]", "system = 'windows'", "cpu_family = 'aarch64'", "cpu = 'aarch64'", "endian = 'little'"
-          ) | Set-Content arm64.ini
-          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
-          $vcvars = Join-Path $vs "VC\Auxiliary\Build\vcvarsamd64_arm64.bat"
-          if (-not (Test-Path $vcvars)) { throw "$vcvars not found" }
-          # Strawberry Perl ships a GCC that meson would otherwise pick up
-          $env:PATH = ($env:PATH -split ';' | Where-Object { $_ -notlike '*Strawberry*' }) -join ';'
-          @(
-            "@echo off",
-            "call `"$vcvars`" || exit /b 1",
-            "meson setup build-cpu --cross-file arm64.ini --buildtype=release -Dgtest=false -Dopenblas=false -Dplain_cuda=false -Dnative_arch=false -Dpopcnt=false -Df16c=false || exit /b 1",
-            "ninja -C build-cpu || exit /b 1"
-          ) | Set-Content build-ci.cmd
-          cmd /c build-ci.cmd
-          $exe = Join-Path $src "build-cpu/lc0.exe"
-          if (-not (Test-Path $exe)) { throw "lc0.exe not built" }
-          # There is no CUDA build for Windows ARM64, so the GPU slot gets the CPU build
-          foreach ($slot in 'lc0-cpu', 'lc0-gpu') {
-            $dest = Join-Path $env:GITHUB_WORKSPACE "src-tauri/resources/engines/windows/$slot"
-            New-Item -ItemType Directory -Force -Path $dest | Out-Null
-            Copy-Item $exe (Join-Path $dest "lc0.exe") -Force
-            Get-ChildItem "$src/build-cpu" -Recurse -Filter *.dll | Copy-Item -Destination $dest -Force
           }
 
       - name: Download and stage Stockfish (Windows arm64)
@@ -531,6 +486,14 @@ jobs:
           path: |
             src-tauri/target/**/release/bundle/nsis/*-setup.exe*
             src-tauri/target/**/release/bundle/nsis/*.nsis.zip*
+          if-no-files-found: error
+
+      - name: Upload MSI installer artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: Chess-msi-${{ matrix.msix_arch }}
+          path: |
+            src-tauri/target/**/release/bundle/msi/*.msi*
           if-no-files-found: error
 
   # Combines the x64 and arm64 packages into one Store upload.

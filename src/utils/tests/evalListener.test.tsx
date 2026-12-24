@@ -7,12 +7,14 @@ import { TreeStateContext } from "@/components/common/TreeStateContext";
 import {
   activeTabAtom,
   coachAtom,
+  currentGameStateAtom,
   enginesAtom,
   tabEngineSettingsFamily,
   tabsAtom,
 } from "@/state/atoms";
 import { explainEngineOwnerAtom, kibitzerNeededAtom } from "@/state/workbench";
 import { createTreeStore } from "@/state/store/tree";
+import type { Tab } from "@/utils/tabs";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -83,20 +85,34 @@ const START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
 async function renderWithCoach(
   enabled: boolean,
-  { analysisEnabled = false }: { analysisEnabled?: boolean } = {},
+  {
+    analysisEnabled = false,
+    tabType = "play",
+    gameState = "playing",
+    savedKibitzer = false,
+  }: {
+    analysisEnabled?: boolean;
+    tabType?: Tab["type"];
+    gameState?: "settingUp" | "playing" | "gameOver";
+    savedKibitzer?: boolean;
+  } = {},
 ): Promise<ReturnType<typeof createStore>> {
   const store = createStore();
+  const activeEngine = savedKibitzer
+    ? { ...engine, id: `${engine.id}::kibitzer`, loaded: true }
+    : engine;
   store.set(tabsAtom, [
-    { value: "tab-1", name: "Tab", type: "analysis", gameOrigin: { kind: "none" } },
-    { value: "tab-2", name: "Other", type: "analysis", gameOrigin: { kind: "none" } },
+    { value: "tab-1", name: "Tab", type: tabType, gameOrigin: { kind: "none" } },
+    { value: "tab-2", name: "Other", type: tabType, gameOrigin: { kind: "none" } },
   ]);
   store.set(activeTabAtom, "tab-1");
-  store.set(enginesAtom, [engine]);
+  store.set(currentGameStateAtom, gameState);
+  store.set(enginesAtom, [activeEngine]);
   if (analysisEnabled) {
     store.set(
       tabEngineSettingsFamily({
         tab: "tab-1",
-        engineId: engine.id,
+        engineId: activeEngine.id,
         defaultSettings: [],
         defaultGo: { t: "Infinite" },
       }),
@@ -122,13 +138,13 @@ async function renderWithCoach(
   // The async engine storage load can settle after the first render and clear
   // the atom; restore it so the listener stays mounted for the test.
   await act(async () => {
-    store.set(enginesAtom, [engine]);
+    store.set(enginesAtom, [activeEngine]);
     await new Promise((resolve) => setTimeout(resolve, 50));
   });
   return store;
 }
 
-test("drives a loaded kibitzer engine even when it is paused in the analysis panel", async () => {
+test("drives a loaded kibitzer engine during a live play game even when it is paused in the analysis panel", async () => {
   await renderWithCoach(true);
   expect(getBestMovesMock).toHaveBeenCalledWith(
     engine,
@@ -140,6 +156,31 @@ test("drives a loaded kibitzer engine even when it is paused in the analysis pan
 
 test("does not start a paused engine when no coach feature needs a kibitzer", async () => {
   await renderWithCoach(false);
+  expect(getBestMovesMock).not.toHaveBeenCalled();
+});
+
+test("never starts a kibitzer engine in an analysis tab, even with coach features on", async () => {
+  await renderWithCoach(true, { tabType: "analysis", gameState: "settingUp" });
+  expect(getBestMovesMock).not.toHaveBeenCalled();
+});
+
+test("runs one process per manually enabled analysis engine and no kibitzer copies", async () => {
+  await renderWithCoach(true, { tabType: "analysis", gameState: "settingUp", analysisEnabled: true });
+  expect(getBestMovesMock).toHaveBeenCalledTimes(1);
+  expect(getBestMovesMock).toHaveBeenCalledWith(
+    engine,
+    "tab-1",
+    { t: "Infinite" },
+    expect.objectContaining({ fen: START_FEN }),
+  );
+});
+
+test("does not auto-start a saved kibitzer instance on an analysis tab", async () => {
+  await renderWithCoach(false, {
+    tabType: "analysis",
+    gameState: "settingUp",
+    savedKibitzer: true,
+  });
   expect(getBestMovesMock).not.toHaveBeenCalled();
 });
 
@@ -193,7 +234,11 @@ test("tab switch stops and kills the hidden tab's kibitzer", async () => {
 });
 
 test("tab switch leaves an enabled analysis engine running in the background", async () => {
-  const store = await renderWithCoach(false, { analysisEnabled: true });
+  const store = await renderWithCoach(false, {
+    analysisEnabled: true,
+    tabType: "analysis",
+    gameState: "settingUp",
+  });
   expect(getBestMovesMock).toHaveBeenCalledWith(
     engine,
     "tab-1",

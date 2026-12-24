@@ -191,7 +191,7 @@ function EngineListener({
       engineId: engine.id,
       defaultSettings: engine.settings ?? undefined,
       defaultGo: engine.go ?? undefined,
-      defaultEnabled: kibitzerProcess,
+      defaultEnabled: false,
       tab: activeTab!,
     }),
   );

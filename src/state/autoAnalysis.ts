@@ -6,7 +6,7 @@ import type { TreeNode } from "@/utils/treeReducer";
 
 export const autoAnalysisEnabledAtom = atomWithStorage<boolean>(
   "wb-auto-analysis",
-  true,
+  false,
   undefined,
   { getOnInit: true },
 );

@@ -54,7 +54,6 @@ import {
 import { explainEngineOwnerAtom, kibitzerNeededAtom } from "@/state/workbench";
 import { positionFromFen, squareFromBoardPoint } from "@/utils/chessops";
 import { getBestMoves, killEngine } from "@/utils/engines";
-import { isKibitzerInstance } from "@/utils/kibitzers";
 import { rulesFromVariant, variantInfo } from "@/utils/variants";
 import PromotionModal from "../boards/PromotionModal";
 import { ResizableSplit } from "../common/ResizableSplit";
@@ -170,17 +169,16 @@ export function AssistedCalculationWindow({
   const kibitzerEngine = useAtomValue(primaryKibitzerFamily(variant));
   // The Analysis panel reorders loaded engines; that array order is the priority order.
   const variantEngine = kibitzerEngine?.type === "local" ? kibitzerEngine : null;
-  const kibitzerProcess = isKibitzerInstance(variantEngine?.id ?? "");
   const [engineSettings] = useAtom(
     tabEngineSettingsFamily({
       engineId: variantEngine?.id ?? "",
       tab: engineTab,
       defaultSettings: variantEngine?.settings ?? undefined,
       defaultGo: variantEngine?.go ?? undefined,
-      defaultEnabled: kibitzerProcess,
+      defaultEnabled: false,
     }),
   );
-  const enabled = engineSettings.enabled && !kibitzerProcess;
+  const enabled = engineSettings.enabled;
   const kibitzerNeeded = useAtomValue(kibitzerNeededAtom);
   const gameState = useAtomValue(currentGameStateAtom);
   const playingIds = useAtomValue(playingEngineIdsAtom);

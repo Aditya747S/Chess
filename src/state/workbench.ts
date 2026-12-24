@@ -3,14 +3,12 @@ import { atom } from "jotai";
 import { atomWithStorage } from "jotai/utils";
 import {
   coachAtom,
-  currentDetachedEngineAtom,
   currentGameStateAtom,
   currentPlayersAtom,
   currentTabAtom,
   currentThreatAtom,
 } from "@/state/atoms";
 import type { OpponentSettings } from "@/components/boards/OpponentForm";
-import { autoAnalysisNeededAtom } from "@/state/autoAnalysis";
 import { positionSetupActiveAtom } from "@/state/positionSetup";
 import type { TournamentRun } from "@/utils/tournament";
 import type { VariantKey } from "@/utils/variants";
@@ -204,8 +202,11 @@ export const assistedCalcOpenAtom = atomWithStorage<boolean>(
   STORAGE_OPTS,
 );
 
-/** Kibitzer processes only run while an engine-backed coach feature is active. */
+/** Kibitzer processes only run for a live game in a play tab. Analysis,
+ * repertoire and other tabs must never spawn one. */
 export const kibitzerNeededAtom = atom((get) => {
+  const tab = get(currentTabAtom);
+  if (!tab || tab.type !== "play" || get(currentGameStateAtom) !== "playing") return false;
   // Position Setup is a scratchboard: no coach/kibitzer search until the
   // user leaves it and picks a mode again.
   if (get(positionSetupActiveAtom)) return false;
@@ -218,10 +219,7 @@ export const kibitzerNeededAtom = atom((get) => {
     coach.showSpy ||
     coach.showPlans ||
     get(currentThreatAtom) ||
-    get(explainMovesOpenAtom) ||
-    get(assistedCalcOpenAtom) ||
-    get(currentDetachedEngineAtom) ||
-    get(autoAnalysisNeededAtom),
+    get(assistedCalcOpenAtom)
   );
 });
 export const analysisBoardOpenAtom = atomWithStorage<boolean>(
