@@ -592,7 +592,7 @@ fn install_bundled_engines(data_dir: &std::path::Path, resource_dir: &std::path:
     }
 
     let mut entries = Vec::new();
-    for (id, name, elo, path) in &installed {
+    for &(id, name, elo, ref path) in &installed {
         let mut settings = vec![serde_json::json!({ "name": "Threads", "value": 1 })];
         // lc0 (including Maia) has no Hash option; sending it logs an unknown-option error.
         if id != "lc0-cpu" && id != "lc0-gpu" && id != "maia" {
