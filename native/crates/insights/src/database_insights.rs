@@ -13,7 +13,6 @@ use chess_core::Color;
 use db::{NormalizedGame, Outcome};
 use serde::{Deserialize, Serialize};
 
-use crate::dataset_analysis::game_speed;
 use crate::insights::{
     classify_by_win_chance_drop, resolve_mate_zero as resolve_score_mate_zero, InsightScore,
 };
@@ -1306,7 +1305,7 @@ pub const PIECE_ROLE_KEYS: &[(&str, &str)] = &[
     ("pawn", "Scoutfish.Piece.Pawn"),
 ];
 
-pub fn key_for(table: &[(&str, &str)], label: &str) -> Option<&'static str> {
+pub fn key_for<'a>(table: &[(&str, &'a str)], label: &str) -> Option<&'a str> {
     table
         .iter()
         .find(|(name, _)| *name == label)
@@ -1365,14 +1364,14 @@ fn sample_metric_value(sample: &InsightSample, metric: InsightMetricKey) -> Opti
     })
 }
 
-fn rating_slot_resolver(samples: &[InsightSample]) -> impl Fn(Option<i32>) -> Option<String> {
+fn rating_slot_resolver(samples: &[InsightSample]) -> Box<dyn Fn(Option<i32>) -> Option<String>> {
     let mut sorted: Vec<i32> = samples
         .iter()
         .filter_map(|sample| sample.opponent_elo)
         .collect();
     sorted.sort_unstable();
     if sorted.is_empty() {
-        return |_| None;
+        return Box::new(|_| None);
     }
     let count = sorted.len().min(4);
     let edges: Vec<i32> = (0..=count)
@@ -1392,7 +1391,7 @@ fn rating_slot_resolver(samples: &[InsightSample]) -> impl Fn(Option<i32>) -> Op
         }
         ranges.push((label, max));
     }
-    move |elo| {
+    Box::new(move |elo| {
         let elo = elo?;
         Some(
             ranges
@@ -1406,7 +1405,7 @@ fn rating_slot_resolver(samples: &[InsightSample]) -> impl Fn(Option<i32>) -> Op
                         .unwrap_or_default()
                 }),
         )
-    }
+    })
 }
 
 /// English short weekday labels matching `en-US` `Intl.DateTimeFormat("short")`.

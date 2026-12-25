@@ -138,11 +138,12 @@ pub fn render_aux_window(
         }
         AuxWindowKind::DatasetAnalysis => {
             let res = insights::SystemResources::detect();
-            let est = insights::estimate_dataset_time(
-                100,
+            let est = insights::estimate_dataset_analysis_time(
+                100.0,
                 40.0,
                 &insights::DatasetGoMode::Time(250),
-                1,
+                1.0,
+                1.0,
             );
             let cores = res.cpu_cores.to_string();
             let ram = format!("{} {}", res.usable_ram_mb, t("DatasetAnalysis.MbOfRam"));

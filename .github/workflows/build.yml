@@ -227,7 +227,7 @@ jobs:
           chmod +x "$DEST/reckless"
 
       - name: Build Chess (native)
-        run: cargo build --release --manifest-path native/Cargo.toml -p app --features gpui-app
+        run: cargo build --release --keep-going --manifest-path native/Cargo.toml -p app --features gpui-app
 
       - name: Assemble Linux package
         run: |
@@ -532,9 +532,9 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           if ("${{ matrix.arch }}" -eq "arm64") {
-            cargo build --release --manifest-path native/Cargo.toml -p app --features gpui-app --target aarch64-pc-windows-msvc
+            cargo build --release --keep-going --manifest-path native/Cargo.toml -p app --features gpui-app --target aarch64-pc-windows-msvc
           } else {
-            cargo build --release --manifest-path native/Cargo.toml -p app --features gpui-app
+            cargo build --release --keep-going --manifest-path native/Cargo.toml -p app --features gpui-app
           }
 
       - name: Assemble Windows package
@@ -681,7 +681,7 @@ jobs:
           chmod +x "$DEST/reckless"
 
       - name: Build Chess (native)
-        run: cargo build --release --manifest-path native/Cargo.toml -p app --features gpui-app --target ${{ matrix.rust_targets }}
+        run: cargo build --release --keep-going --manifest-path native/Cargo.toml -p app --features gpui-app --target ${{ matrix.rust_targets }}
 
       - name: Assemble macOS package
         run: |

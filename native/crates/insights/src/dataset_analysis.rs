@@ -6,9 +6,9 @@ use std::collections::{BTreeMap, HashMap};
 use chess_core::{Color, GameTree, Variant};
 use coach::model::{EngineLine, EngineOption};
 use coach::score::{
-    format_score, get_annotation, get_win_chance, move_accuracy, score_to_cp, ScoreValue,
+    format_score, get_annotation, get_win_chance, move_accuracy, ScoreValue,
 };
-use db::{NormalizedGame, Outcome};
+use db::NormalizedGame;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -47,7 +47,7 @@ pub enum DatasetError {
 
 // ------------------------------------------------------------------ speed
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum GameSpeed {
     Bullet,
@@ -1404,14 +1404,15 @@ fn parse_tree_for_injection(game: &NormalizedGame) -> Result<GameTree, DatasetEr
     }
     let variant = variant_from_label(Some(&game_variant_name(game)));
     let fen = game.fen.trim();
+    let default_fen = Variant::Standard.start_fen();
     if game.moves.trim().is_empty() {
         return Ok(GameTree::from_fen_variant(
-            if fen.is_empty() { Variant::Standard.start_fen() } else { fen },
+            if fen.is_empty() { default_fen.as_str() } else { fen },
             variant,
         )?);
     }
     let mut pgn = String::with_capacity(game.moves.len() + fen.len() + 64);
-    if !fen.is_empty() && fen != Variant::Standard.start_fen() {
+    if !fen.is_empty() && fen != default_fen {
         pgn.push_str("[SetUp \"1\"]\n[FEN \"");
         pgn.push_str(fen);
         pgn.push_str("\"]\n");
@@ -1428,7 +1429,7 @@ fn parse_tree_for_injection(game: &NormalizedGame) -> Result<GameTree, DatasetEr
         return Ok(tree);
     }
     Ok(GameTree::from_fen_variant(
-        if fen.is_empty() { Variant::Standard.start_fen() } else { fen },
+        if fen.is_empty() { default_fen.as_str() } else { fen },
         variant,
     )?)
 }
