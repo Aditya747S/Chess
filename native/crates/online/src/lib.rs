@@ -5,9 +5,11 @@
 //! Pure data/protocol layer — no blocking HTTP on the UI thread and no logging
 //! of access tokens.
 
+pub mod chesscom;
 pub mod download;
 pub mod download_options;
 pub mod error;
+pub mod explorer;
 pub mod http;
 pub mod keys;
 pub mod lichess;

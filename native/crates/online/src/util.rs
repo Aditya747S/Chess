@@ -108,7 +108,7 @@ pub struct SimpleUrl {
 /// Minimal URL splitter enough for the v0.3.3 import/URL handling code.
 pub fn parse_http_url(raw: &str) -> Option<SimpleUrl> {
     let raw = raw.trim();
-    let (schema, rest) = raw.split_once("://")?;
+    let (schema, _rest) = raw.split_once("://")?;
     if schema.is_empty() {
         return None;
     }
@@ -167,7 +167,7 @@ fn split_epoch_ms(ms: i64) -> (i64, u32, u32, u32, u32, u32) {
     let hour = (millis / 3_600_000) as u32;
     let minute = ((millis % 3_600_000) / 60_000) as u32;
     let second = ((millis % 60_000) / 1000) as u32;
-    let millis = (millis % 1000) as u32;
+    let _millis = (millis % 1000) as u32;
     (year, month, day, hour, minute, second)
 }
 

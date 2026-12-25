@@ -275,7 +275,10 @@ fn unzip_file(path: &Path, bytes: &[u8]) -> Result<(), OnlineError> {
             message: error.to_string(),
         })?;
         let outpath = path.join(mangled);
-        if file.name().ends_with('/') {
+        let name = file.name().map_err(|error| OnlineError::Archive {
+            message: error.to_string(),
+        })?;
+        if name.ends_with('/') {
             fs::create_dir_all(&outpath).map_err(|error| OnlineError::Io {
                 path: Some(outpath.clone()),
                 message: error.to_string(),

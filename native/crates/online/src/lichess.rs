@@ -273,10 +273,11 @@ impl LichessAccount {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum TablebaseCategory {
     #[serde(rename = "win")]
     Win,
+    #[default]
     #[serde(rename = "unknown")]
     Unknown,
     #[serde(rename = "maybe-win")]
@@ -1022,7 +1023,7 @@ impl std::fmt::Display for FideId {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum FideRating {
     Int(i64),

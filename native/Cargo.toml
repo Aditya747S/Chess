@@ -41,8 +41,8 @@ platform = { path = "crates/platform" }
 ui = { path = "crates/ui" }
 
 # GPUI pins match Disservin/fast so ui and app share one GPUI snapshot.
-gpui = { package = "gpui-pre", version = "=0.3.15" }
-gpui_platform = { package = "gpui-pre-platform", version = "=0.3.15", features = [
+gpui = { package = "gpui-pre", version = "=0.3.16" }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.16", features = [
   "font-kit",
   "x11",
   "wayland",
