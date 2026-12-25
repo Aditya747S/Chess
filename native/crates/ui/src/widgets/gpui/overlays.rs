@@ -209,7 +209,7 @@ impl RenderOnce for Dialog {
         let title_id = child_id(&id, "title");
         let animation_id = child_id(&id, "panel-anim");
 
-        let mut panel = v_flex()
+        let panel = v_flex()
             .relative()
             .w_full()
             .min_w_0()
@@ -289,7 +289,7 @@ impl RenderOnce for Dialog {
             animation_id,
             Animation::new(transition_duration(TransitionSpec::modal()))
                 .with_easing(gpui::ease_out_quint()),
-            |el, delta| {
+            move |el, delta| {
                 let (opacity, ty) = fade_down(delta, metrics.spacing.page);
                 el.opacity(opacity).top(px(ty))
             },
@@ -778,7 +778,7 @@ impl RenderOnce for ContextMenu {
         let close_for_click = on_close.clone();
         let handles_for_keys = handles.clone();
         let enabled_for_keys = Rc::new(enabled);
-        let mut panel = v_flex()
+        let panel = v_flex()
             .relative()
             .min_w(px(width))
             .p(px(padding.left))

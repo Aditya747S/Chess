@@ -1906,7 +1906,7 @@ pub struct RadioGroup<V: Copy + PartialEq + 'static> {
     on_select: Option<ValueHandler<V>>,
 }
 
-pub fn radio_group<V>(
+pub fn radio_group<V: Copy + PartialEq + 'static>(
     id: impl Into<ElementId>,
     options: Vec<Choice<V>>,
     selected: Option<V>,
@@ -1925,7 +1925,7 @@ pub fn radio_group<V>(
     }
 }
 
-impl<V> RadioGroup<V> {
+impl<V: Copy + PartialEq + 'static> RadioGroup<V> {
     pub fn label(mut self, label: impl Into<SharedString>) -> Self {
         self.label = Some(label.into());
         self
@@ -2050,6 +2050,7 @@ impl<V: Copy + PartialEq + 'static> RenderOnce for RadioGroup<V> {
                         }
                     });
                 let handles_for_keys = handles.clone();
+                let values = Rc::clone(&values);
                 option = option.on_key_down(move |event, window, cx| {
                     let key = event.keystroke.key.as_str();
                     if (key == "space" || key == "enter")
@@ -2099,7 +2100,7 @@ pub struct SegmentedControl<V: Copy + PartialEq + 'static> {
     on_select: Option<ValueHandler<V>>,
 }
 
-pub fn segmented_control<V>(
+pub fn segmented_control<V: Copy + PartialEq + 'static>(
     id: impl Into<ElementId>,
     options: Vec<Choice<V>>,
     selected: V,
@@ -2117,7 +2118,7 @@ pub fn segmented_control<V>(
     }
 }
 
-impl<V> SegmentedControl<V> {
+impl<V: Copy + PartialEq + 'static> SegmentedControl<V> {
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self
@@ -2323,7 +2324,7 @@ pub struct ToggleButtonGroup<V: Copy + 'static> {
     on_toggle: Option<ValueHandler<V>>,
 }
 
-pub fn toggle_button_group<V>(
+pub fn toggle_button_group<V: Copy + 'static>(
     id: impl Into<ElementId>,
     options: Vec<ToggleChoice<V>>,
     tokens: &ThemeTokens,
@@ -2339,7 +2340,7 @@ pub fn toggle_button_group<V>(
     }
 }
 
-impl<V> ToggleButtonGroup<V> {
+impl<V: Copy + 'static> ToggleButtonGroup<V> {
     pub fn label(mut self, label: impl Into<SharedString>) -> Self {
         self.label = Some(label.into());
         self
@@ -2974,7 +2975,7 @@ pub fn progress_bar_animated(
 ) -> Div {
     let height = metrics.spacing.sm;
     let fill = progress_fraction(fraction);
-    let mut bar = div()
+    let bar = div()
         .w_full()
         .h(px(height))
         .flex_none()

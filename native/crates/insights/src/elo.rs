@@ -16,10 +16,8 @@ pub use trainer::training_levels::{
 };
 
 pub use trainer::progress::{
-    DEFAULT_RIVAL_ELO, TUTOR_GRADES, TUTOR_PROGRESS_KEY, TUTOR_PROGRESS_VERSION, TutorGrade,
-    TutorGradeProgress, TutorProgress, TutorRival, TutorRivalSource, TutorSummary,
-    empty_grade_progress as empty_tutor_grade_progress, empty_tutor_progress,
-    is_rival_unlocked, load_tutor_progress, next_recommended_rival, parse_tutor_progress,
-    record_tutor_game, required_points_for_elo, reset_tutor_progress, save_tutor_progress,
-    summarize_tutor_progress, total_tutor_points, tutor_rivals_from_sources,
+    DEFAULT_RIVAL_ELO, TUTOR_GRADES, TUTOR_PROGRESS_VERSION, TutorGrade, TutorGradeProgress,
+    TutorProgress, TutorRival, TutorRivalSource, TutorSummary, is_rival_unlocked,
+    load_tutor_progress, next_recommended_rival, parse_tutor_progress, required_points_for_elo,
+    save_tutor_progress, tutor_rivals_from_sources,
 };

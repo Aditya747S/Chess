@@ -24,6 +24,7 @@ pub(crate) fn parent_dir(path: &Path) -> &Path {
         .unwrap_or_else(|| Path::new("."))
 }
 
+#[cfg_attr(not(feature = "duckdb"), allow(dead_code))]
 pub(crate) fn sync_file(path: &Path) -> Result<()> {
     OpenOptions::new()
         .write(true)
@@ -46,6 +47,7 @@ pub(crate) fn sync_parent(dir: &Path) -> Result<()> {
 }
 
 /// Publish a complete temporary file only when the destination does not exist.
+#[cfg_attr(not(feature = "duckdb"), allow(dead_code))]
 pub(crate) fn publish_new_file(working: &Path, destination: &Path) -> Result<()> {
     sync_file(working)?;
     tempfile::TempPath::from_path(working.to_path_buf())
@@ -75,6 +77,7 @@ pub(crate) fn write_backup_copy(source: &Path, backup: &Path) -> Result<()> {
 
 /// Keep `<destination>.previous` and atomically replace `destination` with
 /// `working`. Only used for explicit user operations such as compaction.
+#[cfg_attr(not(feature = "duckdb"), allow(dead_code))]
 pub(crate) fn replace_with_backup(working: &Path, destination: &Path) -> Result<PathBuf> {
     let backup = backup_path(destination);
     if destination.is_file() {

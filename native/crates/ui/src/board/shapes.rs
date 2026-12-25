@@ -123,7 +123,13 @@ impl Shape {
     }
 
     pub const fn with_scale(mut self, scale: u16) -> Self {
-        self.scale = scale.max(250).min(2000);
+        self.scale = if scale < 250 {
+            250
+        } else if scale > 2000 {
+            2000
+        } else {
+            scale
+        };
         self
     }
 

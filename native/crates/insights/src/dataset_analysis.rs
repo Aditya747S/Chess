@@ -1305,7 +1305,7 @@ pub fn inject_analysis_into_tree(
                     cp_loss,
                     accuracy: accuracy_value,
                     win_chance: played_cp.map(get_win_chance),
-                    move_elo: dif.map(move_elo),
+                    move_elo: dif.map(|d| f64::from(move_elo(d))),
                     classification: classification.map(|value| value.as_str().to_string()),
                     elo_factor: Some(elo_factor(classification) as f64),
                     wdl,

@@ -172,7 +172,7 @@ impl Default for TooltipConfig {
 
 impl TooltipConfig {
     /// Workbench ribbon tooltip: `position="bottom" openDelay={350}`.
-    pub const fn ribbon() -> Self {
+    pub fn ribbon() -> Self {
         Self {
             placement: TooltipPlacement::Bottom,
             open_delay_ms: 350,
@@ -181,7 +181,7 @@ impl TooltipConfig {
     }
 
     /// Board/MoveControls tooltip: `position="right" openDelay={250}`.
-    pub const fn board_action() -> Self {
+    pub fn board_action() -> Self {
         Self {
             placement: TooltipPlacement::Right,
             open_delay_ms: 250,
@@ -190,7 +190,7 @@ impl TooltipConfig {
     }
 
     /// Notation/ExplainMoves multiline tooltip (`multiline maw={280}`).
-    pub const fn multiline_details() -> Self {
+    pub fn multiline_details() -> Self {
         Self {
             multiline: true,
             ..Self::default()

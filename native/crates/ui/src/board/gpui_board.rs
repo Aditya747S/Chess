@@ -20,7 +20,7 @@ use gpui::{
     Animation, AnimationExt as _, AnyElement, Bounds, Context, Div, ElementId, EventEmitter,
     FontWeight, Hsla, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
     PathBuilder, Pixels, Point, Render, ScrollDelta, ScrollEvent, SharedString,
-    StatefulInteractiveElement, Window, canvas, deferred, div, img, point, prelude::*, px,
+    Window, canvas, deferred, div, img, point, prelude::*, px,
     relative,
 };
 
@@ -520,7 +520,7 @@ impl BoardView {
         &self,
         palette: BoardPalette,
         orientation: Orientation,
-        side: Pixels,
+        _side: Pixels,
     ) -> Div {
         let mut grid = div().absolute().inset_0().flex().flex_col();
         for row in 0..8u32 {
@@ -618,7 +618,7 @@ impl BoardView {
         &self,
         palette: BoardPalette,
         orientation: Orientation,
-        side: Pixels,
+        _side: Pixels,
         board_height: Pixels,
     ) -> Div {
         let metrics = self.style.metrics;
@@ -746,7 +746,7 @@ impl BoardView {
         &self,
         palette: BoardPalette,
         orientation: Orientation,
-        side: Pixels,
+        _side: Pixels,
         board_height: Pixels,
         margin: f32,
     ) -> Div {
@@ -853,7 +853,7 @@ impl BoardView {
                 };
                 let (left, top, width, height) =
                     piece_rect_fractions(square, orientation, is_3d);
-                let mut wrapper = div()
+                let wrapper = div()
                     .absolute()
                     .left(relative(left))
                     .top(relative(top))
@@ -1056,7 +1056,7 @@ impl BoardView {
     fn render_pockets(
         &self,
         palette: BoardPalette,
-        side: Pixels,
+        _side: Pixels,
         cx: &mut Context<Self>,
     ) -> Div {
         let metrics = self.style.metrics;
