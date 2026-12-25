@@ -185,7 +185,24 @@ impl ShellView {
         let focus = cx.focus_handle();
         let board_model = screens::board::BoardWorkspaceModel::default();
         let initial_pos = board_model.current_position().clone();
-        let board_view = cx.new(|_| ui::board::BoardView::new("main-board", initial_pos));
+        let is_3d = settings.settings().get_bool("is-3d").unwrap_or(false);
+        let piece_set = settings
+            .settings()
+            .get_string("piece-set-v3")
+            .unwrap_or_else(|| "merida".to_owned());
+        let piece_set = ui::board::normalize_piece_set(Some(&piece_set), is_3d);
+        let board_image = settings
+            .settings()
+            .get_string("board-image-v3")
+            .unwrap_or_else(|| "aero-blue.svg".to_owned());
+        let board_image = ui::board::normalize_board_image(Some(&board_image), is_3d);
+        let piece_provider = assets::piece_provider_for_set(piece_set, is_3d);
+        let board_asset = assets::board_asset_path(board_image, is_3d);
+        let board_view = cx.new(|_| {
+            ui::board::BoardView::new("main-board", initial_pos)
+                .with_piece_provider(Box::new(piece_provider))
+                .with_board_image(Some(board_asset))
+        });
         let board_subscription = cx.subscribe(
             &board_view,
             |this, _, event: &ui::board::BoardEvent, cx| match event {

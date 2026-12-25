@@ -26,6 +26,8 @@ pub struct BoardWorkspaceModel {
     pub black_clock_ms: u64,
     pub eval_cp: Option<i32>,
     pub eval_mate: Option<i32>,
+    /// Bounded centipawn history (White POV, normalized `[-1.0, 1.0]`) for the curve chart.
+    pub eval_history: Vec<f32>,
     pub pv_lines: Vec<AnalysisInfo>,
     pub engine_running: bool,
     pub engine_name: Option<String>,
@@ -43,6 +45,7 @@ impl Default for BoardWorkspaceModel {
             black_clock_ms: 5 * 60 * 1000,
             eval_cp: Some(0),
             eval_mate: None,
+            eval_history: vec![0.0],
             pv_lines: Vec::new(),
             engine_running: false,
             engine_name: None,
@@ -104,16 +107,22 @@ impl BoardWorkspaceModel {
     pub fn apply_analysis(&mut self, info: AnalysisInfo) {
         if let Some(score) = info.score {
             if info.multipv <= 1 {
-                match score {
+                let norm = match score {
                     Score::Cp(cp) => {
                         self.eval_cp = Some(cp);
                         self.eval_mate = None;
+                        (f64::from(cp) / 600.0).tanh() as f32
                     }
                     Score::Mate(mate) => {
                         self.eval_cp = None;
                         self.eval_mate = Some(mate);
+                        if mate >= 0 { 1.0 } else { -1.0 }
                     }
+                };
+                if self.eval_history.len() >= 500 {
+                    self.eval_history.remove(0);
                 }
+                self.eval_history.push(norm.clamp(-1.0, 1.0));
             }
         }
         let idx = info.multipv.saturating_sub(1) as usize;
@@ -462,15 +471,80 @@ pub fn render_explain_pane(
         .child(muted(t("ExplainMoves.Title"), tokens, scale))
 }
 
-/// Renders the evaluation chart dock pane (live score, depth & balance bar).
+/// Renders the evaluation curve chart dock pane using GPUI `canvas` + `PathBuilder`.
 pub fn render_eval_chart_pane(
     model: &BoardWorkspaceModel,
     tokens: &ThemeTokens,
     metrics: &LayoutMetrics,
     scale: FontScale,
 ) -> Div {
-    let ratio = model.white_bar_ratio();
     let depth = model.pv_lines.first().map(|l| l.depth).unwrap_or(0);
+    let history = model.eval_history.clone();
+    let line_color = gpui::Hsla::from(gpui::rgba(tokens.accent.to_rgba_u32()));
+    let fill_color = gpui::Hsla::from(gpui::rgba(Color::rgba(31, 127, 212, 0.22).to_rgba_u32()));
+    let mid_color = gpui::Hsla::from(gpui::rgba(tokens.border.to_rgba_u32()));
+    let chart_bg = tokens.surface_subtle;
+
+    let chart = gpui::canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| {
+            let w = f32::from(bounds.size.width).max(1.0);
+            let h = f32::from(bounds.size.height).max(1.0);
+            let x0 = f32::from(bounds.origin.x);
+            let y0 = f32::from(bounds.origin.y);
+            let mid_y = y0 + h * 0.5;
+
+            // Zero evaluation centerline.
+            let mut mid = gpui::PathBuilder::stroke(px(1.0));
+            mid.move_to(gpui::point(px(x0), px(mid_y)));
+            mid.line_to(gpui::point(px(x0 + w), px(mid_y)));
+            if let Ok(path) = mid.build() {
+                window.paint_path(path, mid_color);
+            }
+
+            if history.is_empty() {
+                return;
+            }
+            let count = history.len();
+            let point_for = |idx: usize, val: f32| {
+                let x = if count == 1 {
+                    x0 + w * 0.5
+                } else {
+                    x0 + (idx as f32 / (count - 1) as f32) * w
+                };
+                let y = mid_y - val.clamp(-1.0, 1.0) * (h * 0.44);
+                gpui::point(px(x), px(y))
+            };
+
+            if count >= 2 {
+                let mut area = gpui::PathBuilder::fill();
+                area.move_to(gpui::point(px(x0), px(mid_y)));
+                for (i, &v) in history.iter().enumerate() {
+                    area.line_to(point_for(i, v));
+                }
+                area.line_to(gpui::point(px(x0 + w), px(mid_y)));
+                area.close();
+                if let Ok(path) = area.build() {
+                    window.paint_path(path, fill_color);
+                }
+
+                let mut stroke = gpui::PathBuilder::stroke(px(2.0));
+                for (i, &v) in history.iter().enumerate() {
+                    let pt = point_for(i, v);
+                    if i == 0 {
+                        stroke.move_to(pt);
+                    } else {
+                        stroke.line_to(pt);
+                    }
+                }
+                if let Ok(path) = stroke.build() {
+                    window.paint_path(path, line_color);
+                }
+            }
+        },
+    )
+    .size_full();
+
     card(tokens, metrics)
         .w_full()
         .h_full()
@@ -485,34 +559,28 @@ pub fn render_eval_chart_pane(
         )
         .child(
             div()
+                .flex_1()
+                .min_h(px(metrics.controls.button_height() * 2.0))
                 .w_full()
-                .h(px(metrics.controls.button_height() * 0.45))
                 .rounded(px(tokens.radii.sm))
                 .border_aero(tokens.border)
+                .bg_aero(chart_bg)
                 .overflow_hidden()
-                .flex()
-                .flex_row()
-                .child(
-                    div()
-                        .w(relative(ratio))
-                        .h_full()
-                        .bg_aero(Color::rgb(244, 247, 251)),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .h_full()
-                        .bg_aero(Color::rgb(18, 23, 30)),
-                ),
+                .child(chart),
         )
-        .child(mono_row(tokens, metrics, t("DeepAnalysis.Depth"), depth.to_string(), scale))
-        .child(mono_row(
-            tokens,
-            metrics,
-            t("Board.Analysis.Multipv"),
-            model.pv_lines.len().to_string(),
-            scale,
-        ))
+        .child(
+            gpui_ui::h_flex()
+                .w_full()
+                .justify_between()
+                .child(mono_row(tokens, metrics, t("DeepAnalysis.Depth"), depth.to_string(), scale))
+                .child(mono_row(
+                    tokens,
+                    metrics,
+                    t("Board.Analysis.Multipv"),
+                    model.pv_lines.len().to_string(),
+                    scale,
+                )),
+        )
 }
 
 /// Renders the position setup / inspector dock pane backed by `chess_core`.

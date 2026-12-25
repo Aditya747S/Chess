@@ -238,6 +238,8 @@ jobs:
           cp -r sound dist/sound
           if [ -d src-tauri/resources/vision ]; then cp -r src-tauri/resources/vision dist/vision; fi
           if [ -d src-tauri/resources/openings ]; then cp -r src-tauri/resources/openings dist/openings; fi
+          mkdir -p dist/public
+          for d in board board-3d board-textures pieces pieces-3d; do if [ -d "public/$d" ]; then cp -r "public/$d" "dist/public/$d"; fi; done
           if [ -d src-tauri/resources/gaviota ]; then cp -r src-tauri/resources/gaviota dist/gaviota; fi
           mkdir -p dist/engines
           cp src-tauri/data/engine-catalog.json dist/engines/catalog.json
@@ -545,6 +547,8 @@ jobs:
           Copy-Item "sound" dist/sound -Recurse -Force
           if (Test-Path "src-tauri/resources/vision") { Copy-Item "src-tauri/resources/vision" dist/vision -Recurse -Force }
           if (Test-Path "src-tauri/resources/openings") { Copy-Item "src-tauri/resources/openings" dist/openings -Recurse -Force }
+          New-Item -ItemType Directory -Force -Path dist/public | Out-Null
+          foreach ($d in @("board","board-3d","board-textures","pieces","pieces-3d")) { if (Test-Path "public/$d") { Copy-Item "public/$d" "dist/public/$d" -Recurse -Force } }
           if (Test-Path "src-tauri/resources/gaviota") { Copy-Item "src-tauri/resources/gaviota" dist/gaviota -Recurse -Force }
           New-Item -ItemType Directory -Force -Path dist/engines | Out-Null
           Copy-Item "src-tauri/data/engine-catalog.json" dist/engines/catalog.json -Force
@@ -688,6 +692,8 @@ jobs:
           cp -r sound dist/sound
           if [ -d src-tauri/resources/vision ]; then cp -r src-tauri/resources/vision dist/vision; fi
           if [ -d src-tauri/resources/openings ]; then cp -r src-tauri/resources/openings dist/openings; fi
+          mkdir -p dist/public
+          for d in board board-3d board-textures pieces pieces-3d; do if [ -d "public/$d" ]; then cp -r "public/$d" "dist/public/$d"; fi; done
           if [ -d src-tauri/resources/gaviota ]; then cp -r src-tauri/resources/gaviota dist/gaviota; fi
           mkdir -p dist/engines
           cp src-tauri/data/engine-catalog.json dist/engines/catalog.json
