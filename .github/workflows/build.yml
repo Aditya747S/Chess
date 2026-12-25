@@ -232,6 +232,7 @@ jobs:
       - name: Assemble Linux package
         run: |
           set -euxo pipefail
+          node ./scripts/generate-training-manifest.mjs
           mkdir -p dist
           cp native/target/release/chess dist/chess
           cp aixchess.duckdb_extension dist/aixchess.duckdb_extension
@@ -239,7 +240,7 @@ jobs:
           if [ -d src-tauri/resources/vision ]; then cp -r src-tauri/resources/vision dist/vision; fi
           if [ -d src-tauri/resources/openings ]; then cp -r src-tauri/resources/openings dist/openings; fi
           mkdir -p dist/public
-          for d in board board-3d board-textures pieces pieces-3d; do if [ -d "public/$d" ]; then cp -r "public/$d" "dist/public/$d"; fi; done
+          if [ -d public ]; then cp -r public/. dist/public/; fi
           if [ -d src-tauri/resources/gaviota ]; then cp -r src-tauri/resources/gaviota dist/gaviota; fi
           mkdir -p dist/engines
           cp src-tauri/data/engine-catalog.json dist/engines/catalog.json
@@ -266,6 +267,7 @@ jobs:
           cp dist/aixchess.duckdb_extension "$PKGROOT/usr/lib/chess/aixchess.duckdb_extension"
           cp -r dist/sound "$PKGROOT/usr/lib/chess/sound"
           cp -r dist/engines "$PKGROOT/usr/lib/chess/engines"
+          if [ -d dist/public ]; then cp -r dist/public "$PKGROOT/usr/lib/chess/public"; fi
           if [ -d dist/vision ]; then cp -r dist/vision "$PKGROOT/usr/lib/chess/vision"; fi
           if [ -d dist/openings ]; then cp -r dist/openings "$PKGROOT/usr/lib/chess/openings"; fi
           if [ -d dist/gaviota ]; then cp -r dist/gaviota "$PKGROOT/usr/lib/chess/gaviota"; fi
@@ -286,27 +288,27 @@ jobs:
           fpm -s dir -t deb -n chess -v "$VERSION" --architecture "${{ matrix.arch }}" \
             --description "Desktop chess workbench" --license "GPL-3.0-only" \
             --url "https://github.com/${{ github.repository }}" \
-            -C "$PKGROOT" -p "out/Chess_${{ matrix.arch }}.deb" .
+            -C "$PKGROOT" -p "out/Chess_${VERSION}_${{ matrix.arch }}.deb" .
           fpm -s dir -t rpm -n chess -v "$VERSION" --architecture "$RPM_ARCH" \
             --description "Desktop chess workbench" --license "GPL-3.0-only" \
             --url "https://github.com/${{ github.repository }}" \
-            -C "$PKGROOT" -p "out/Chess_${{ matrix.arch }}.rpm" .
+            -C "$PKGROOT" -p "out/Chess-${VERSION}-1.${RPM_ARCH}.rpm" .
 
       - name: Upload Linux package artifacts
         uses: actions/upload-artifact@v6
         with:
           name: Chess-linux-packages-${{ matrix.arch }}
           path: |
-            out/Chess_${{ matrix.arch }}.deb
-            out/Chess_${{ matrix.arch }}.rpm
+            out/Chess_*.deb
+            out/Chess-*.rpm
 
       - name: Attach Linux packages to GitHub Release
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.release.outputs.tag }}
           files: |
-            out/Chess_${{ matrix.arch }}.deb
-            out/Chess_${{ matrix.arch }}.rpm
+            out/Chess_*.deb
+            out/Chess-*.rpm
 
       - name: Package Linux AppImage
         run: |
@@ -354,7 +356,8 @@ jobs:
           TOOL="$RUNNER_TEMP/appimagetool-${TOOL_ARCH}.AppImage"
           curl -fL "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${TOOL_ARCH}.AppImage" -o "$TOOL"
           chmod +x "$TOOL"
-          ARCH="$TOOL_ARCH" "$TOOL" --appimage-extract-and-run "$APPDIR" "out/Chess_${APPIMAGE_ARCH}.AppImage"
+          VERSION=$(node -p "require('./package.json').version")
+          ARCH="$TOOL_ARCH" "$TOOL" --appimage-extract-and-run "$APPDIR" "out/Chess_${VERSION}_${APPIMAGE_ARCH}.AppImage"
 
       - name: Upload Linux AppImage artifact
         uses: actions/upload-artifact@v6
@@ -394,6 +397,7 @@ jobs:
           if [ -d dist/engines ]; then
             cp -r dist/engines/. flatpak-build/lib/chess/engines/
           fi
+          if [ -d dist/public ]; then cp -r dist/public flatpak-build/lib/chess/public; fi
           if [ -d dist/vision ]; then cp -r dist/vision flatpak-build/lib/chess/vision; fi
           if [ -d dist/openings ]; then cp -r dist/openings flatpak-build/lib/chess/openings; fi
           if [ -d dist/gaviota ]; then cp -r dist/gaviota flatpak-build/lib/chess/gaviota; fi
@@ -433,6 +437,7 @@ jobs:
                   "install -Dm644 lib/chess/aixchess.duckdb_extension /app/lib/chess/aixchess.duckdb_extension",
                   "cp -r lib/chess/sound /app/lib/chess/sound",
                   "cp -r lib/chess/engines /app/lib/chess/engines",
+                  "if [ -d lib/chess/public ]; then cp -r lib/chess/public /app/lib/chess/public; fi",
                   "if [ -d lib/chess/vision ]; then cp -r lib/chess/vision /app/lib/chess/vision; fi",
                   "if [ -d lib/chess/openings ]; then cp -r lib/chess/openings /app/lib/chess/openings; fi",
                   "if [ -d lib/chess/gaviota ]; then cp -r lib/chess/gaviota /app/lib/chess/gaviota; fi",
@@ -601,6 +606,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          node ./scripts/generate-training-manifest.mjs
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item "${{ matrix.target_dir }}/chess.exe" dist/chess.exe -Force
           Copy-Item "aixchess.duckdb_extension" dist/aixchess.duckdb_extension -Force
@@ -608,7 +614,7 @@ jobs:
           if (Test-Path "src-tauri/resources/vision") { Copy-Item "src-tauri/resources/vision" dist/vision -Recurse -Force }
           if (Test-Path "src-tauri/resources/openings") { Copy-Item "src-tauri/resources/openings" dist/openings -Recurse -Force }
           New-Item -ItemType Directory -Force -Path dist/public | Out-Null
-          foreach ($d in @("board","board-3d","board-textures","pieces","pieces-3d")) { if (Test-Path "public/$d") { Copy-Item "public/$d" "dist/public/$d" -Recurse -Force } }
+          if (Test-Path "public") { Copy-Item "public/*" dist/public -Recurse -Force }
           if (Test-Path "src-tauri/resources/gaviota") { Copy-Item "src-tauri/resources/gaviota" dist/gaviota -Recurse -Force }
           New-Item -ItemType Directory -Force -Path dist/engines | Out-Null
           Copy-Item "src-tauri/data/engine-catalog.json" dist/engines/catalog.json -Force
@@ -640,12 +646,16 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          $nsisBin = "${env:ProgramFiles(x86)}\NSIS"
           if (-not (Get-Command makensis.exe -ErrorAction SilentlyContinue)) {
             choco install nsis -y --no-progress
-            $env:PATH += ";$env:ProgramFiles(x86)\NSIS"
+            $env:PATH += ";$nsisBin"
           }
+          $makensis = (Get-Command makensis.exe -ErrorAction SilentlyContinue)?.Source
+          if (-not $makensis) { $makensis = Join-Path $nsisBin "makensis.exe" }
+          if (-not (Test-Path $makensis)) { throw "makensis.exe not found at $makensis" }
           $version = node -p "require('./package.json').version"
-          $outFile = "Chess_${{ matrix.arch }}-setup.exe"
+          $outFile = "Chess_${version}_${{ matrix.arch }}-setup.exe"
           $nsi = @"
           !include "MUI2.nsh"
           Name "Chess"
@@ -669,20 +679,20 @@ jobs:
           SectionEnd
           "@
           Set-Content -Path "installer.nsi" -Value $nsi -Encoding UTF8
-          makensis.exe /V2 installer.nsi
+          & $makensis /V2 installer.nsi
           if ($LASTEXITCODE -ne 0) { throw "makensis failed with exit code $LASTEXITCODE" }
 
       - name: Upload NSIS installer artifact
         uses: actions/upload-artifact@v6
         with:
           name: Chess-nsis-${{ matrix.arch }}
-          path: Chess_${{ matrix.arch }}-setup.exe
+          path: Chess_*_${{ matrix.arch }}-setup.exe
 
       - name: Attach NSIS installer to GitHub Release
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.release.outputs.tag }}
-          files: Chess_${{ matrix.arch }}-setup.exe
+          files: Chess_*_${{ matrix.arch }}-setup.exe
 
       - name: Package Windows MSI installer
         shell: pwsh
@@ -710,7 +720,7 @@ jobs:
           </Wix>
           "@
           Set-Content -Path "installer.wxs" -Value $wxs -Encoding UTF8
-          wix.exe build -arch $wixArch installer.wxs -o "Chess_${{ matrix.arch }}.msi"
+          wix.exe build -arch $wixArch installer.wxs -o "Chess_${version}_${{ matrix.arch }}_en-US.msi"
           if ($LASTEXITCODE -ne 0) {
             Write-Warning "wix build exited with $LASTEXITCODE; continuing without failing other artifacts."
           }
@@ -720,14 +730,14 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: Chess-msi-${{ matrix.arch }}
-          path: Chess_${{ matrix.arch }}.msi
+          path: Chess_*_${{ matrix.arch }}_en-US.msi
 
       - name: Attach MSI installer to GitHub Release
         if: hashFiles('Chess_*.msi') != ''
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.release.outputs.tag }}
-          files: Chess_${{ matrix.arch }}.msi
+          files: Chess_*_${{ matrix.arch }}_en-US.msi
 
       - name: Package Windows MSIX (Store)
         shell: pwsh
@@ -784,7 +794,7 @@ jobs:
           }
           if (-not $makeAppx) { throw 'MakeAppx.exe not found.' }
           New-Item -ItemType Directory -Force -Path "msix-out" | Out-Null
-          & $makeAppx pack /o /d $stage /p "msix-out/Chess_${{ matrix.arch }}.msix"
+          & $makeAppx pack /o /d $stage /p "msix-out/Chess_${version}_${{ matrix.arch }}.msix"
           if ($LASTEXITCODE -ne 0) { throw "makeappx failed with exit code $LASTEXITCODE" }
 
       - name: Upload MSIX artifact
@@ -953,6 +963,7 @@ jobs:
       - name: Assemble macOS package
         run: |
           set -euxo pipefail
+          node ./scripts/generate-training-manifest.mjs
           mkdir -p dist
           cp "native/target/${{ matrix.rust_targets }}/release/chess" dist/chess
           cp aixchess.duckdb_extension dist/aixchess.duckdb_extension
@@ -960,7 +971,7 @@ jobs:
           if [ -d src-tauri/resources/vision ]; then cp -r src-tauri/resources/vision dist/vision; fi
           if [ -d src-tauri/resources/openings ]; then cp -r src-tauri/resources/openings dist/openings; fi
           mkdir -p dist/public
-          for d in board board-3d board-textures pieces pieces-3d; do if [ -d "public/$d" ]; then cp -r "public/$d" "dist/public/$d"; fi; done
+          if [ -d public ]; then cp -r public/. dist/public/; fi
           if [ -d src-tauri/resources/gaviota ]; then cp -r src-tauri/resources/gaviota dist/gaviota; fi
           mkdir -p dist/engines
           cp src-tauri/data/engine-catalog.json dist/engines/catalog.json
@@ -1002,28 +1013,30 @@ jobs:
           </plist>
           PLIST
           # Ad-hoc sign (acceptable; no Apple Developer cert in CI).
+          MAC_ARCH="${{ matrix.arch }}"
+          if [ "$MAC_ARCH" = "arm64" ]; then MAC_ARCH="aarch64"; fi
           codesign --force --deep --sign - "$APP" || true
-          ditto -c -k --sequesterRsrc --keepParent "$APP" "out/Chess_${{ matrix.arch }}_macos_native.zip"
-          tar -C out -czf "out/Chess_${{ matrix.arch }}.app.tar.gz" Chess.app
-          hdiutil create -volname "Chess" -srcfolder "$APP" -ov -format UDZO "out/Chess_${{ matrix.arch }}.dmg"
+          ditto -c -k --sequesterRsrc --keepParent "$APP" "out/Chess_${VERSION}_${MAC_ARCH}_macos.zip"
+          tar -C out -czf "out/Chess_${MAC_ARCH}.app.tar.gz" Chess.app
+          hdiutil create -volname "Chess" -srcfolder "$APP" -ov -format UDZO "out/Chess_${VERSION}_${MAC_ARCH}.dmg"
 
       - name: Upload macOS artifact
         uses: actions/upload-artifact@v6
         with:
           name: Chess-macos-${{ matrix.arch }}
           path: |
-            out/Chess_${{ matrix.arch }}_macos_native.zip
-            out/Chess_${{ matrix.arch }}.app.tar.gz
-            out/Chess_${{ matrix.arch }}.dmg
+            out/Chess_*_macos.zip
+            out/Chess_*.app.tar.gz
+            out/Chess_*.dmg
 
       - name: Attach macOS artifacts to GitHub Release
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.release.outputs.tag }}
           files: |
-            out/Chess_${{ matrix.arch }}_macos_native.zip
-            out/Chess_${{ matrix.arch }}.app.tar.gz
-            out/Chess_${{ matrix.arch }}.dmg
+            out/Chess_*_macos.zip
+            out/Chess_*.app.tar.gz
+            out/Chess_*.dmg
 
   # Mac App Store package. Enable with the MAS_ENABLED repository variable.
   # Produces a signed .pkg for App Store Connect; it is not attached to the
@@ -1042,8 +1055,8 @@ jobs:
       - name: Extract Chess.app and build .pkg
         run: |
           set -euxo pipefail
-          tar -xzf out/Chess_arm64.app.tar.gz -C out
-          productbuild --component out/Chess.app /Applications out/Chess_arm64_mas.pkg
+          tar -xzf out/Chess_aarch64.app.tar.gz -C out
+          productbuild --component out/Chess.app /Applications out/Chess_aarch64_mas.pkg
 
       - name: Upload MAS .pkg artifact
         uses: actions/upload-artifact@v6

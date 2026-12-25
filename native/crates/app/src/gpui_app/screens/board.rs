@@ -201,12 +201,25 @@ pub fn render_live_board_pane(
     card(tokens, metrics)
         .w_full()
         .h_full()
+        .min_w_0()
         .min_h_0()
         .overflow_hidden()
         .p(px(metrics.spacing.sm))
         .items_center()
         .justify_center()
-        .child(board_view.clone())
+        .child(
+            div()
+                .flex_1()
+                .w_full()
+                .h_full()
+                .min_w_0()
+                .min_h_0()
+                .overflow_hidden()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(board_view.clone()),
+        )
 }
 
 /// Renders the vertical evaluation bar dock pane.

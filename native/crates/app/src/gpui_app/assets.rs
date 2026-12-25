@@ -62,6 +62,7 @@ fn color_name(color: Color) -> &'static str {
 }
 
 /// Returns the `AssetSource` path for a piece in the bundled default Merida set.
+#[allow(dead_code)]
 pub fn piece_asset_path(piece: Piece) -> SharedString {
     piece_set_asset_path("merida", false, piece)
 }
@@ -83,6 +84,7 @@ pub fn board_asset_path(file: &str, is_3d: bool) -> SharedString {
 }
 
 /// Option-returning adapter for `ui::board::TablePieceProvider::from_lookup`.
+#[allow(dead_code)]
 pub fn piece_asset_path_opt(piece: Piece) -> Option<SharedString> {
     Some(piece_asset_path(piece))
 }
@@ -156,13 +158,60 @@ fn decode_piece_svg_from_css(css: &str, selector: &str) -> Option<Vec<u8>> {
                     let data_end = data
                         .find(['\'', '"', ')'])
                         .unwrap_or(data.len());
-                    return decode_base64(&data[..data_end]);
+                    return decode_base64(&data[..data_end])
+                        .map(upscale_svg_intrinsic_size);
                 }
             }
         }
         pos = abs + needle.len();
     }
     None
+}
+
+/// Ensures piece SVGs rasterize cleanly in GPUI/resvg instead of using tiny
+/// intrinsic sizes like `50mm` or `45px`. Preserves `viewBox` unchanged.
+fn upscale_svg_intrinsic_size(bytes: Vec<u8>) -> Vec<u8> {
+    let Ok(text) = std::str::from_utf8(&bytes) else {
+        return bytes;
+    };
+    let Some(svg_start) = text.find("<svg") else {
+        return bytes;
+    };
+    let Some(rel_end) = text[svg_start..].find('>') else {
+        return bytes;
+    };
+    let open_end = svg_start + rel_end;
+    let tag = &text[svg_start..open_end];
+    if !tag.contains("viewBox") {
+        return bytes;
+    }
+    let rewritten = rewrite_svg_dim(tag, "width", "512");
+    let rewritten = rewrite_svg_dim(&rewritten, "height", "512");
+    if rewritten == tag {
+        return bytes;
+    }
+    let mut out = String::with_capacity(text.len() + 16);
+    out.push_str(&text[..svg_start]);
+    out.push_str(&rewritten);
+    out.push_str(&text[open_end..]);
+    out.into_bytes()
+}
+
+fn rewrite_svg_dim(tag: &str, attr: &str, value: &str) -> String {
+    let needle = format!(" {attr}=\"");
+    let Some(pos) = tag.find(&needle) else {
+        return tag.to_owned();
+    };
+    let val_start = pos + needle.len();
+    let Some(val_rel_end) = tag[val_start..].find('"') else {
+        return tag.to_owned();
+    };
+    let val_end = val_start + val_rel_end;
+    let mut out = String::with_capacity(tag.len() + value.len());
+    out.push_str(&tag[..val_start]);
+    out.push_str(value);
+    out.push_str(&tag[val_end..]);
+    out
 }
 
 fn decode_merida_svg(selector: &str) -> Option<Vec<u8>> {
@@ -192,6 +241,7 @@ fn load_piece_from_dir(dir: &str, rest: &str) -> Option<Vec<u8>> {
 }
 
 /// Lists all available 2D or 3D piece-set IDs (`*.css` stems under `public/pieces(-3d)`).
+#[allow(dead_code)]
 pub fn list_piece_sets(is_3d: bool) -> Vec<String> {
     let dir = if is_3d { "pieces-3d" } else { "pieces" };
     let mut sets = Vec::new();
@@ -221,6 +271,7 @@ pub fn list_piece_sets(is_3d: bool) -> Vec<String> {
 }
 
 /// Lists all available 2D or 3D board image filenames (excluding thumbnails).
+#[allow(dead_code)]
 pub fn list_board_images(is_3d: bool) -> Vec<String> {
     let dir = if is_3d { "board-3d" } else { "board" };
     let mut boards = Vec::new();

@@ -78,8 +78,10 @@ enum ShellCommand {
     ConfirmKeybind,
     CancelKeybind,
     ResetKeybinds,
+    ToggleSettingBool(&'static str, bool),
     OpenNamedModal(&'static str),
     FileAction(&'static str),
+    #[allow(dead_code)]
     EngineAction(&'static str),
     SelectTab(String),
     CloseTab(String),
@@ -786,7 +788,21 @@ impl ShellView {
         };
 
         match action {
-            "start" | "analyze" | "deep-analysis" | "threat-check" => {
+            "deep-analysis" => {
+                self.chrome.open_named_modal("deep-analysis");
+                let _ = self.engine_bridge.model_mut().begin_search(&tab_id, &instance, next_search_id);
+                let _ = self.engine_bridge.apply(&EngineEvent {
+                    engine_id,
+                    generation,
+                    search_id: Some(next_search_id),
+                    kind: EngineEventKind::StateChanged(EngineState::Searching),
+                });
+                let label = ui::i18n::t("Workbench.DeepAnalysis").to_owned();
+                self.chrome.last_action = Some(label.clone());
+                self.chrome.push_notification("Workbench.DeepAnalysis", label, NotificationKind::Info);
+                cx.notify();
+            }
+            "start" | "analyze" | "threat-check" => {
                 let _ = self.engine_bridge.model_mut().begin_search(&tab_id, &instance, next_search_id);
                 let _ = self.engine_bridge.apply(&EngineEvent {
                     engine_id,
@@ -795,7 +811,6 @@ impl ShellView {
                     kind: EngineEventKind::StateChanged(EngineState::Searching),
                 });
                 let label = match action {
-                    "deep-analysis" => ui::i18n::t("Workbench.DeepAnalysis").to_owned(),
                     "threat-check" => ui::i18n::t("Workbench.ThreatCheck").to_owned(),
                     "analyze" => ui::i18n::t("Workbench.Analysis").to_owned(),
                     _ => ui::i18n::t("Workbench.StartStopEngine").to_owned(),
@@ -1070,6 +1085,14 @@ impl ShellView {
             }
             ShellCommand::SetSettingsCategory(category) => {
                 self.settings_category = category;
+                cx.notify();
+            }
+            ShellCommand::ToggleSettingBool(key, default) => {
+                let current = self.settings.settings().get_bool(key).unwrap_or(default);
+                self.settings
+                    .settings_mut()
+                    .set(key, serde_json::Value::Bool(!current));
+                self.persist_settings(cx);
                 cx.notify();
             }
             ShellCommand::StartKeybindRecording(action) => {
@@ -1693,12 +1716,12 @@ fn system_control(
 ) -> impl IntoElement {
     #[cfg(target_os = "windows")]
     {
-        div().id(id).window_control_area(area).child(control)
+        div().id(id).flex_none().h_full().window_control_area(area).child(control)
     }
     #[cfg(not(target_os = "windows"))]
     {
         let _ = (id, area);
-        div().child(control)
+        div().flex_none().h_full().child(control)
     }
 }
 
@@ -1886,8 +1909,6 @@ impl ShellView {
                     .child(customize),
             );
 
-        let show_subtitle = f32::from(window.viewport_size().width)
-            > metrics.typography.px(TextRole::Body) * 60.0;
         let center = gpui_ui::h_flex()
             .absolute()
             .left_0()
@@ -1895,62 +1916,78 @@ impl ShellView {
             .top_0()
             .bottom_0()
             .justify_center()
-            .gap(px(metrics.spacing.sm))
             .child(
                 text_el(PRODUCT_NAME, TextRole::Label, scale, tokens.ink)
                     .font_weight(FontWeight::SEMIBOLD),
-            )
-            .when(show_subtitle, |row| {
-                row.child(
-                    text_el(
-                        ui::i18n::t("About.Tagline"),
-                        TextRole::Fine,
-                        scale,
-                        tokens.ink_muted,
-                    )
-                    .truncate(),
-                )
-            });
+            );
 
+        let hover_bg = rgba(tokens.hover);
+        let close_hover_bg = gpui::rgba(0xe811_23ff);
+        let close_hover_fg = rgba(Color::rgb(255, 255, 255));
         let maximized = window.is_maximized();
         let minimize = system_control(
             "window-minimize-wrap",
             WindowControlArea::Min,
-            icon_button("window-minimize", "—", tokens, metrics)
-                .on_click(|_, window, _| window.minimize_window()),
+            gpui_ui::h_flex()
+                .id("window-minimize")
+                .flex_none()
+                .w(px(40.0))
+                .h_full()
+                .items_center()
+                .justify_center()
+                .text_aero(tokens.ink)
+                .font_sans()
+                .text_size(px(metrics.typography.px(TextRole::Body)))
+                .font_weight(FontWeight::SEMIBOLD)
+                .cursor_pointer()
+                .hover(move |style| style.bg(hover_bg))
+                .on_click(|_, window, _| window.minimize_window())
+                .child("—"),
         );
         let maximize = system_control(
             "window-maximize-wrap",
             WindowControlArea::Max,
-            icon_button(
-                "window-maximize",
-                if maximized { "❐" } else { "▢" },
-                tokens,
-                metrics,
-            )
-            .on_click(|_, window, _| window.zoom_window()),
+            gpui_ui::h_flex()
+                .id("window-maximize")
+                .flex_none()
+                .w(px(40.0))
+                .h_full()
+                .items_center()
+                .justify_center()
+                .text_aero(tokens.ink)
+                .font_sans()
+                .text_size(px(metrics.typography.px(TextRole::Body)))
+                .font_weight(FontWeight::SEMIBOLD)
+                .cursor_pointer()
+                .hover(move |style| style.bg(hover_bg))
+                .on_click(|_, window, _| window.zoom_window())
+                .child(if maximized { "❐" } else { "□" }),
         );
-        let close_bg = rgba(tokens.danger);
         let close = system_control(
             "window-close-wrap",
             WindowControlArea::Close,
             gpui_ui::h_flex()
                 .id("window-close")
-                .size(px(metrics.controls.title_bar_height() * 1.15))
+                .flex_none()
+                .w(px(40.0))
+                .h_full()
+                .items_center()
                 .justify_center()
-                .rounded(px(tokens.radii.sm))
+                .text_aero(tokens.ink)
+                .font_sans()
+                .text_size(px(metrics.typography.px(TextRole::BodyLarge)))
+                .font_weight(FontWeight::SEMIBOLD)
                 .cursor_pointer()
-                .hover(move |style| style.bg(close_bg))
+                .hover(move |style| style.bg(close_hover_bg).text_color(close_hover_fg))
                 .on_click(command_click(shared.clone(), ShellCommand::RequestQuit))
-                .child(
-                    text_el("✕", TextRole::Body, scale, Color::rgb(255, 255, 255))
-                        .font_weight(FontWeight::SEMIBOLD),
-                ),
+                .child("×"),
         );
         let controls = gpui_ui::h_flex()
             .id("title-window-controls")
+            .flex_none()
+            .h_full()
+            .items_center()
             .occlude()
-            .gap(px(metrics.spacing.xxs))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(minimize)
             .child(maximize)
@@ -2139,39 +2176,43 @@ impl ShellView {
                     .gap(px(metrics.spacing.sm));
                 for item in group.items.iter() {
                     let label = ui::i18n::t(item.label_key).to_owned();
-                    let big_width = metrics.controls.ribbon_tab_height() * 2.0;
-                    let max_width = metrics.typography.rem_px(6.0);
+                    let factor = metrics.factor();
+                    let min_width = 74.0 * factor;
+                    let max_width = 108.0 * factor;
+                    let icon_size = 30.0 * factor;
                     let hover_bg = rgba(tokens.hover);
+                    let hover_border = rgba(tokens.border);
                     let button = gpui_ui::v_flex()
                         .id(("ribbon-item", item_index))
                         .flex_none()
-                        .w(px(big_width))
+                        .min_w(px(min_width))
                         .max_w(px(max_width))
                         .h(px(group_body_height))
                         .items_center()
                         .justify_start()
-                        .gap(px(metrics.spacing.xs))
-                        .p(px(metrics.spacing.xs))
+                        .gap(px(4.0 * factor))
+                        .pt(px(4.0 * factor))
+                        .pb(px(3.0 * factor))
+                        .px(px(5.0 * factor))
                         .rounded(px(tokens.radii.sm))
                         .border_1()
-                        .border_color(rgba(tokens.border_subtle))
-                        .bg_aero(tokens.surface)
+                        .border_color(gpui::rgba(0x0000_0000))
                         .cursor_pointer()
-                        .hover(move |style| style.bg(hover_bg))
+                        .hover(move |style| style.bg(hover_bg).border_color(hover_border))
                         .on_click(command_click(
                             shared.clone(),
                             ShellCommand::Ribbon(item.command),
                         ))
+                        .child(super::ribbon_icons::render_ribbon_icon(
+                            item.label_key,
+                            icon_size,
+                            tokens,
+                        ))
                         .child(
                             div()
-                                .size(px(metrics.typography.px(TextRole::Heading)))
-                                .rounded(px(tokens.radii.xs))
-                                .bg_aero(tokens.accent_soft),
-                        )
-                        .child(
-                            div()
-                                .min_w_0()
-                                .truncate()
+                                .w_full()
+                                .max_w(px(100.0 * factor))
+                                .text_center()
                                 .font_sans()
                                 .text_size(px(metrics.typography.px(TextRole::Compact)))
                                 .text_aero(tokens.ink)
@@ -2298,7 +2339,9 @@ impl ShellView {
                     with_tooltip(
                         gpui_ui::h_flex()
                             .id(("workspace-tab-close", index))
+                            .flex_none()
                             .size(px(metrics.controls.tab_height() * 0.72))
+                            .items_center()
                             .justify_center()
                             .rounded(px(tokens.radii.xs))
                             .cursor_pointer()
@@ -2313,7 +2356,10 @@ impl ShellView {
                                     )
                                 });
                             })
-                            .child(text_el("×", TextRole::Body, scale, tokens.ink_muted)),
+                            .child(
+                                text_el("×", TextRole::Body, scale, tokens.ink)
+                                    .font_weight(FontWeight::MEDIUM),
+                            ),
                         close_tip.into(),
                     ),
                 );
@@ -2536,31 +2582,89 @@ impl ShellView {
         } else {
             ui::i18n::t("Workbench.MaximizeWindow")
         };
+        let close_hover = gpui::rgba(0xe811_23ff);
+        let ctrl_hover = rgba(tokens.hover);
+        let ctrl_border = rgba(tokens.border_subtle);
+        let ctrl_w = px(30.0 * metrics.factor());
+        let ctrl_h = px(26.0 * metrics.factor());
         let controls = gpui_ui::h_flex()
             .flex_none()
+            .items_center()
             .gap(px(metrics.spacing.xxs))
             .child(with_tooltip(
-                icon_button("page-minimize", "—", tokens, metrics)
-                    .on_click(command_click(shared.clone(), ShellCommand::PageMinimize)),
+                gpui_ui::h_flex()
+                    .id("page-minimize")
+                    .flex_none()
+                    .w(ctrl_w)
+                    .h(ctrl_h)
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(tokens.radii.sm))
+                    .border_1()
+                    .border_color(ctrl_border)
+                    .text_aero(tokens.ink)
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(ctrl_hover))
+                    .on_click(command_click(shared.clone(), ShellCommand::PageMinimize))
+                    .child(
+                        div()
+                            .font_sans()
+                            .text_size(px(metrics.typography.px(TextRole::Body)))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("—"),
+                    ),
                 ui::i18n::t("Workbench.MinimizeWindow").into(),
             ))
             .child(with_tooltip(
-                icon_button(
-                    "page-maximize",
-                    if self.chrome.page_maximized {
-                        "❐"
-                    } else {
-                        "▢"
-                    },
-                    tokens,
-                    metrics,
-                )
-                .on_click(command_click(shared.clone(), ShellCommand::PageMaximize)),
+                gpui_ui::h_flex()
+                    .id("page-maximize")
+                    .flex_none()
+                    .w(ctrl_w)
+                    .h(ctrl_h)
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(tokens.radii.sm))
+                    .border_1()
+                    .border_color(ctrl_border)
+                    .text_aero(tokens.ink)
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(ctrl_hover))
+                    .on_click(command_click(shared.clone(), ShellCommand::PageMaximize))
+                    .child(
+                        div()
+                            .font_sans()
+                            .text_size(px(metrics.typography.px(TextRole::Body)))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(if self.chrome.page_maximized {
+                                "❐"
+                            } else {
+                                "□"
+                            }),
+                    ),
                 maximize_tip.into(),
             ))
             .child(with_tooltip(
-                icon_button("page-close", "✕", tokens, metrics)
-                    .on_click(command_click(shared.clone(), ShellCommand::PageClose)),
+                gpui_ui::h_flex()
+                    .id("page-close")
+                    .flex_none()
+                    .w(ctrl_w)
+                    .h(ctrl_h)
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(tokens.radii.sm))
+                    .border_1()
+                    .border_color(ctrl_border)
+                    .text_aero(tokens.ink)
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(close_hover).border_color(close_hover).text_color(gpui::rgba(0xffff_ffff)))
+                    .on_click(command_click(shared.clone(), ShellCommand::PageClose))
+                    .child(
+                        div()
+                            .font_sans()
+                            .text_size(px(metrics.typography.px(TextRole::Subhead)))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("×"),
+                    ),
                 ui::i18n::t("Workbench.CloseWindow").into(),
             ));
 
@@ -2623,24 +2727,39 @@ impl ShellView {
             } else {
                 tokens.radii.lg
             }))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(header)
-            .child(div().flex_1().min_h_0().w_full().overflow_hidden().child(body));
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .w_full()
+                    .h_full()
+                    .overflow_hidden()
+                    .child(body),
+            );
 
-        let margin = if self.chrome.page_maximized {
-            metrics.spacing.md
+        let (margin_x, margin_y) = if self.chrome.page_maximized {
+            (8.0 * metrics.factor(), 8.0 * metrics.factor())
+        } else if viewport_w <= 900.0 {
+            (6.0 * metrics.factor(), 6.0 * metrics.factor())
         } else {
-            metrics.spacing.page
+            (24.0 * metrics.factor(), 20.0 * metrics.factor())
         };
-        let max_width = metrics.typography.rem_px(54.0);
-        let max_height = metrics.typography.rem_px(37.0);
-        let width = (viewport_w - margin * 2.0).max(0.0).min(max_width);
-        let height = (viewport_h - margin * 2.0).max(0.0).min(max_height);
+        let max_width = 1080.0 * metrics.factor();
+        let max_height = 740.0 * metrics.factor();
+        let width = (viewport_w - margin_x * 2.0).max(0.0).min(max_width);
+        let height = (viewport_h - margin_y * 2.0).max(0.0).min(max_height);
 
-        let pane_container = if self.chrome.page_maximized {
+        let pane_container = if self.chrome.page_maximized || viewport_w <= 900.0 {
             gpui_ui::v_flex()
                 .absolute()
                 .inset_0()
-                .p(px(margin))
+                .px(px(margin_x))
+                .py(px(margin_y))
                 .child(pane.flex_1().w_full())
         } else {
             gpui_ui::v_flex()
@@ -2648,7 +2767,8 @@ impl ShellView {
                 .inset_0()
                 .items_center()
                 .justify_center()
-                .p(px(margin))
+                .px(px(margin_x))
+                .py(px(margin_y))
                 .child(pane.w(px(width)).h(px(height)).max_w_full().max_h_full())
         };
 
@@ -2658,9 +2778,11 @@ impl ShellView {
             .inset_0()
             .child(
                 div()
+                    .id("page-backdrop")
                     .absolute()
                     .inset_0()
-                    .bg_aero(tokens.ink.with_alpha(0.36)),
+                    .bg_aero(tokens.ink.with_alpha(0.36))
+                    .on_click(command_click(shared.clone(), ShellCommand::PageClose)),
             )
             .child(pane_container)
     }
@@ -2775,14 +2897,35 @@ impl ShellView {
 
         if query.is_empty() {
             let section = match self.settings_category {
+                SettingsCategory::Board => {
+                    self.render_generic_settings_section(SettingsCategory::Board, None, tokens, metrics, scale, &shared)
+                }
+                SettingsCategory::Inputs => {
+                    self.render_generic_settings_section(SettingsCategory::Inputs, None, tokens, metrics, scale, &shared)
+                }
                 SettingsCategory::Appearance => {
                     self.render_appearance_section(None, tokens, metrics, scale, &shared)
+                }
+                SettingsCategory::Sound => {
+                    self.render_generic_settings_section(SettingsCategory::Sound, None, tokens, metrics, scale, &shared)
+                }
+                SettingsCategory::Engines => {
+                    self.render_generic_settings_section(SettingsCategory::Engines, None, tokens, metrics, scale, &shared)
+                }
+                SettingsCategory::Kibitzers => {
+                    self.render_generic_settings_section(SettingsCategory::Kibitzers, None, tokens, metrics, scale, &shared)
                 }
                 SettingsCategory::Keybinds => {
                     self.render_keybinds_section(None, tokens, metrics, scale, &shared)
                 }
                 SettingsCategory::Directories => {
                     self.render_directories_section(None, tokens, metrics, scale, &shared)
+                }
+                SettingsCategory::Repertoire => {
+                    self.render_generic_settings_section(SettingsCategory::Repertoire, None, tokens, metrics, scale, &shared)
+                }
+                SettingsCategory::Training => {
+                    self.render_generic_settings_section(SettingsCategory::Training, None, tokens, metrics, scale, &shared)
                 }
             };
             content = content.child(section.unwrap_or_else(|| {
@@ -2791,9 +2934,16 @@ impl ShellView {
         } else {
             let mut found = false;
             for section in [
+                self.render_generic_settings_section(SettingsCategory::Board, Some(&query), tokens, metrics, scale, &shared),
+                self.render_generic_settings_section(SettingsCategory::Inputs, Some(&query), tokens, metrics, scale, &shared),
                 self.render_appearance_section(Some(&query), tokens, metrics, scale, &shared),
+                self.render_generic_settings_section(SettingsCategory::Sound, Some(&query), tokens, metrics, scale, &shared),
+                self.render_generic_settings_section(SettingsCategory::Engines, Some(&query), tokens, metrics, scale, &shared),
+                self.render_generic_settings_section(SettingsCategory::Kibitzers, Some(&query), tokens, metrics, scale, &shared),
                 self.render_keybinds_section(Some(&query), tokens, metrics, scale, &shared),
                 self.render_directories_section(Some(&query), tokens, metrics, scale, &shared),
+                self.render_generic_settings_section(SettingsCategory::Repertoire, Some(&query), tokens, metrics, scale, &shared),
+                self.render_generic_settings_section(SettingsCategory::Training, Some(&query), tokens, metrics, scale, &shared),
             ]
             .into_iter()
             .flatten()
@@ -2818,6 +2968,209 @@ impl ShellView {
             .gap(px(metrics.spacing.sm))
             .child(nav)
             .child(content)
+    }
+
+    fn render_generic_settings_section(
+        &self,
+        category: SettingsCategory,
+        filter: Option<&str>,
+        tokens: &ThemeTokens,
+        metrics: &LayoutMetrics,
+        scale: FontScale,
+        entity: &Entity<ShellView>,
+    ) -> Option<Div> {
+        let query = filter.unwrap_or("").trim().to_ascii_lowercase();
+        let toggles: &[(&'static str, &'static str, &'static str, bool)] = match category {
+            SettingsCategory::Board => &[
+                ("piece-dest", "Settings.PieceDest", "Settings.PieceDest.Desc", true),
+                ("move-highlight", "Settings.MoveHighlight", "Settings.MoveHighlight.Desc", true),
+                ("arrows", "Settings.Arrows", "Settings.Arrows.Desc", true),
+                ("variation-arrows", "Settings.VariationArrows", "Settings.VariationArrows.Desc", true),
+                ("snap-arrows", "Settings.SnapArrows", "Settings.SnapArrows.Desc", true),
+                ("consecutive-arrows", "Settings.ConsecutiveArrows", "Settings.ConsecutiveArrows.Desc", false),
+                ("erase-drawables", "Settings.EraseDrawablesOnClick", "Settings.EraseDrawablesOnClick.Desc", true),
+                ("auto-save", "Settings.AutoSave", "Settings.AutoSave.Desc", false),
+                ("preview-board", "Settings.PreviewBoard", "Settings.PreviewBoard.Desc", true),
+                ("flip-board-after-move", "Settings.FlipBoardAfterMove", "Settings.FlipBoardAfterMove.Desc", false),
+                ("is-3d", "Workbench.Board3D", "Settings.Board.Desc", false),
+            ],
+            SettingsCategory::Inputs => &[
+                ("text-input", "Settings.Inputs", "Settings.Inputs.Desc", false),
+                ("spell-check", "Settings.Inputs", "Settings.Inputs.Desc", false),
+            ],
+            SettingsCategory::Sound => &[
+                ("sound-enabled", "Settings.Sound", "Settings.Sound.Collection.Desc", true),
+            ],
+            SettingsCategory::Repertoire => &[
+                ("practice-auto-difficulty", "Settings.Repertoire.AutoDifficulty", "Settings.Repertoire.AutoDifficulty.Desc", true),
+            ],
+            _ => &[],
+        };
+
+        let mut rows: Vec<Div> = Vec::new();
+        for (idx, &(setting_key, label_key, desc_key, default)) in toggles.iter().enumerate() {
+            let label = ui::i18n::t(label_key).to_owned();
+            let desc = ui::i18n::t(desc_key).to_owned();
+            if !query.is_empty()
+                && !label.to_ascii_lowercase().contains(&query)
+                && !desc.to_ascii_lowercase().contains(&query)
+                && !setting_key.contains(&query)
+            {
+                continue;
+            }
+            let enabled = self.settings.settings().get_bool(setting_key).unwrap_or(default);
+            let btn_label = ui::i18n::t(if enabled { "Common.On" } else { "Common.Off" });
+            let control = styled_button(
+                ("setting-toggle", idx + (category as usize) * 64),
+                btn_label.into(),
+                enabled,
+                tokens,
+                metrics,
+            )
+            .on_click(command_click(
+                entity.clone(),
+                ShellCommand::ToggleSettingBool(setting_key, default),
+            ));
+            rows.push(
+                gpui_ui::h_flex()
+                    .w_full()
+                    .justify_between()
+                    .items_center()
+                    .gap(px(metrics.spacing.md))
+                    .py(px(metrics.spacing.xs))
+                    .child(
+                        gpui_ui::v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(2.0))
+                            .child(text_el(label, TextRole::Body, scale, tokens.ink).truncate())
+                            .child(text_el(desc, TextRole::Caption, scale, tokens.ink_muted).truncate()),
+                    )
+                    .child(control),
+            );
+        }
+
+        // Extra action/info rows for categories backed by dedicated pages or stored values.
+        let extra_rows: Vec<(&'static str, String, Option<(&'static str, ShellCommand)>)> = match category {
+            SettingsCategory::Board => vec![
+                (
+                    "Settings.MoveNotation",
+                    self.settings.settings().get_string("move-notation").unwrap_or_else(|| "san".to_owned()),
+                    None,
+                ),
+                (
+                    "Settings.MoveMethod",
+                    self.settings.settings().get_string("move-method").unwrap_or_else(|| "both".to_owned()),
+                    None,
+                ),
+                (
+                    "Settings.PieceAnimation",
+                    self.settings.settings().get_string("piece-animation").unwrap_or_else(|| "medium".to_owned()),
+                    None,
+                ),
+                (
+                    "Settings.Coordinates",
+                    self.settings.settings().get_string("coordinates").unwrap_or_else(|| "inside".to_owned()),
+                    None,
+                ),
+                (
+                    "Settings.MaterialDisplay",
+                    self.settings.settings().get_string("material-display").unwrap_or_else(|| "diff".to_owned()),
+                    None,
+                ),
+                (
+                    "Settings.DefaultPanelTab",
+                    self.settings.settings().get_string("default-panel-tab").unwrap_or_else(|| "analysis".to_owned()),
+                    None,
+                ),
+            ],
+            SettingsCategory::Sound => vec![
+                (
+                    "Settings.Sound.Collection",
+                    self.settings.settings().get_string("sound-collection").unwrap_or_else(|| "standard".to_owned()),
+                    None,
+                ),
+            ],
+            SettingsCategory::Engines => vec![(
+                "SideBar.Engines",
+                ui::i18n::t("SideBar.Engines").to_owned(),
+                Some(("SideBar.Engines", ShellCommand::Navigate("/engines"))),
+            )],
+            SettingsCategory::Kibitzers => vec![(
+                "Kibitzers.Title",
+                ui::i18n::t("Settings.Kibitzers.Desc").to_owned(),
+                Some(("Kibitzers.Title", ShellCommand::OpenNamedModal("kibitzers"))),
+            )],
+            SettingsCategory::Training => vec![(
+                "Settings.TrainingResources",
+                ui::i18n::t("Settings.Training.Desc").to_owned(),
+                Some(("Workbench.OpeningTraining", ShellCommand::OpenNamedModal("opening-training"))),
+            )],
+            _ => vec![],
+        };
+
+        for (idx, (label_key, value, action)) in extra_rows.into_iter().enumerate() {
+            let label = ui::i18n::t(label_key).to_owned();
+            if !query.is_empty()
+                && !label.to_ascii_lowercase().contains(&query)
+                && !value.to_ascii_lowercase().contains(&query)
+            {
+                continue;
+            }
+            if let Some((btn_key, cmd)) = action {
+                let control = styled_button(
+                    ("setting-nav", idx + (category as usize) * 64),
+                    ui::i18n::t(btn_key).into(),
+                    false,
+                    tokens,
+                    metrics,
+                )
+                .on_click(command_click(entity.clone(), cmd));
+                rows.push(
+                    gpui_ui::h_flex()
+                        .w_full()
+                        .justify_between()
+                        .items_center()
+                        .gap(px(metrics.spacing.md))
+                        .py(px(metrics.spacing.xs))
+                        .child(
+                            gpui_ui::v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .gap(px(2.0))
+                                .child(text_el(label, TextRole::Body, scale, tokens.ink).truncate())
+                                .child(text_el(value, TextRole::Caption, scale, tokens.ink_muted).truncate()),
+                        )
+                        .child(control),
+                );
+            } else {
+                rows.push(value_row(tokens, metrics, label, value, scale));
+            }
+        }
+
+        if rows.is_empty() && !query.is_empty() {
+            return None;
+        }
+        let mut section = entry_card(tokens, metrics)
+            .child(
+                text_el(
+                    ui::i18n::t(category.label_key()),
+                    TextRole::Subhead,
+                    scale,
+                    tokens.ink,
+                )
+                .font_weight(FontWeight::SEMIBOLD),
+            )
+            .child(text_el(
+                ui::i18n::t(category.description_key()),
+                TextRole::Caption,
+                scale,
+                tokens.ink_muted,
+            ));
+        for row in rows {
+            section = section.child(row);
+        }
+        Some(section)
     }
 
     fn render_appearance_section(
@@ -3325,11 +3678,18 @@ impl ShellView {
         let mut overlays = div().absolute().top_0().left_0().size_full();
 
         if let Some(menu) = self.open_menu {
-            let top = if custom_title_bar {
+            let title_bar_h = if custom_title_bar {
                 metrics.controls.title_bar_height()
             } else {
                 0.0
-            } + metrics.spacing.xs;
+            };
+            let ribbon_tabs_h = metrics.controls.ribbon_tabs_height();
+            let top = match menu {
+                OpenMenu::Main | OpenMenu::Customize => title_bar_h + metrics.spacing.xs,
+                OpenMenu::OpenTabs | OpenMenu::Style => {
+                    title_bar_h + ribbon_tabs_h + metrics.spacing.xs
+                }
+            };
             let panel = match menu {
                 OpenMenu::Main => self.render_main_menu(tokens, metrics, &shared),
                 OpenMenu::OpenTabs => self.render_open_tabs_menu(tokens, metrics, scale, &shared),
@@ -3338,18 +3698,66 @@ impl ShellView {
                 }
                 OpenMenu::Style => self.render_style_menu(tokens, metrics, &shared),
             };
-            let left = if matches!(menu, OpenMenu::Main) {
-                metrics.spacing.lg
-            } else {
-                metrics.spacing.lg
+            let mut positioned = panel
+                .absolute()
+                .top(px(top))
+                .occlude()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation());
+            positioned = match menu {
+                OpenMenu::Main => positioned.left(px(metrics.spacing.lg)),
+                OpenMenu::Customize => positioned.left(px(metrics.controls.title_bar_height() * 5.2)),
+                OpenMenu::OpenTabs => {
+                    positioned.right(px(metrics.spacing.lg + 130.0 * metrics.factor()))
+                }
+                OpenMenu::Style => {
+                    positioned.right(px(metrics.spacing.lg + 54.0 * metrics.factor()))
+                }
             };
-            let mut positioned = panel.absolute().top(px(top));
-            positioned = if matches!(menu, OpenMenu::Main) {
-                positioned.left(px(left))
-            } else {
-                positioned.right(px(left))
-            };
-            overlays = overlays.child(positioned);
+            let dismiss_left = shared.clone();
+            let dismiss_right = shared.clone();
+            let backdrop = div()
+                .id("menu-dismiss-backdrop")
+                .absolute()
+                .inset_0()
+                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                    dismiss_left.update(cx, |this, cx| {
+                        this.open_menu = None;
+                        cx.notify();
+                    });
+                })
+                .on_mouse_down(MouseButton::Right, move |_, _, cx| {
+                    dismiss_right.update(cx, |this, cx| {
+                        this.open_menu = None;
+                        cx.notify();
+                    });
+                });
+            overlays = overlays.child(backdrop).child(positioned);
+        }
+
+        // Auto-dismiss every toast notification after 5 seconds (matches v0.3.3).
+        thread_local! {
+            static SCHEDULED_TOASTS: std::cell::RefCell<std::collections::BTreeSet<u64>> =
+                const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
+        }
+        let active_ids: Vec<u64> = self.chrome.notifications.iter().map(|n| n.id).collect();
+        for id in active_ids {
+            let needs_timer = SCHEDULED_TOASTS.with(|set| set.borrow_mut().insert(id));
+            if needs_timer {
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor()
+                        .timer(Duration::from_secs(5))
+                        .await;
+                    SCHEDULED_TOASTS.with(|set| {
+                        set.borrow_mut().remove(&id);
+                    });
+                    let _ = this.update(cx, |this, cx| {
+                        this.chrome.dismiss_notification(id);
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
         }
 
         overlays = overlays.child(self.render_notifications(tokens, metrics, scale, &shared));
@@ -3640,51 +4048,74 @@ impl ShellView {
         entity: &Entity<ShellView>,
     ) -> Div {
         let bottom = if self.chrome.show_status_bar {
-            metrics.controls.status_bar_height() + metrics.spacing.md
+            metrics.controls.status_bar_height() + metrics.spacing.lg
         } else {
-            metrics.spacing.md
+            metrics.spacing.lg
         };
         let mut column = gpui_ui::v_flex()
             .absolute()
             .right(px(metrics.spacing.page))
             .bottom(px(bottom))
             .gap(px(metrics.spacing.sm))
-            .w(px(metrics.typography.rem_px(21.0)));
+            .w(px(320.0 * metrics.factor()));
         let notifications: Vec<ShellNotification> =
             self.chrome.notifications.iter().cloned().collect();
+        let hover_bg = rgba(tokens.hover);
         for notification in notifications.into_iter().take(MAX_NOTIFICATIONS) {
             let accent = match notification.kind {
                 NotificationKind::Info => tokens.accent,
                 NotificationKind::Warning => tokens.warning,
                 NotificationKind::Error => tokens.danger,
             };
-            let dismiss = icon_button(
-                ("notification-dismiss", notification.id as usize),
-                "×",
-                tokens,
-                metrics,
-            )
-            .on_click(command_click(
-                entity.clone(),
-                ShellCommand::DismissNotification(notification.id),
-            ));
+            let dismiss = gpui_ui::h_flex()
+                .id(("notification-dismiss", notification.id as usize))
+                .flex_none()
+                .w(px(22.0 * metrics.factor()))
+                .h(px(22.0 * metrics.factor()))
+                .items_center()
+                .justify_center()
+                .rounded(px(tokens.radii.sm))
+                .text_aero(tokens.ink_muted)
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover_bg))
+                .on_click(command_click(
+                    entity.clone(),
+                    ShellCommand::DismissNotification(notification.id),
+                ))
+                .child(
+                    div()
+                        .font_sans()
+                        .text_size(px(metrics.typography.px(TextRole::Body)))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child("×"),
+                );
             column = column.child(
                 gpui_ui::h_flex()
                     .id(("notification", notification.id as usize))
                     .occlude()
                     .w_full()
-                    .items_start()
-                    .gap(px(metrics.spacing.sm))
-                    .p(px(metrics.spacing.lg))
+                    .items_stretch()
+                    .gap(px(12.0 * metrics.factor()))
+                    .py(px(10.0 * metrics.factor()))
+                    .pl(px(8.0 * metrics.factor()))
+                    .pr(px(10.0 * metrics.factor()))
                     .rounded(px(tokens.radii.md))
                     .bg_aero(tokens.surface)
                     .border_1()
-                    .border_color(rgba(accent))
+                    .border_color(rgba(tokens.border))
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(5.0 * metrics.factor()))
+                            .rounded(px(tokens.radii.sm))
+                            .bg_aero(accent),
+                    )
                     .child(
                         gpui_ui::v_flex()
                             .flex_1()
                             .min_w_0()
-                            .gap(px(metrics.spacing.xxs))
+                            .justify_center()
+                            .gap(px(2.0 * metrics.factor()))
                             .child(
                                 text_el(
                                     ui::i18n::t(notification.title_key),
@@ -3705,7 +4136,12 @@ impl ShellView {
                                 .truncate(),
                             ),
                     )
-                    .child(dismiss),
+                    .child(
+                        gpui_ui::v_flex()
+                            .flex_none()
+                            .justify_center()
+                            .child(dismiss),
+                    ),
             );
         }
         column
@@ -3721,7 +4157,23 @@ impl ShellView {
     ) -> gpui::Stateful<Div> {
         let padding = metrics.controls.dialog_padding();
         let header_padding = metrics.controls.dialog_header_padding();
-        let width = metrics.typography.rem_px(27.0);
+        let width = match &modal {
+            ShellModal::Named { id, .. }
+                if matches!(
+                    *id,
+                    "explain-moves"
+                        | "deep-analysis"
+                        | "analyze-dataset"
+                        | "opening-training"
+                        | "endgame-library"
+                        | "assisted-calculation"
+                        | "game-info"
+                ) =>
+            {
+                metrics.typography.rem_px(46.0)
+            }
+            _ => metrics.typography.rem_px(27.0),
+        };
         let (title_key, body, buttons): (
             &'static str,
             Div,
@@ -3790,39 +4242,122 @@ impl ShellView {
                 )
             }
             ShellModal::Named { id, title_key } => {
-                let detail = match id {
-                    "game-info" => ui::i18n::t("Workbench.GameInfo").to_owned(),
-                    "kibitzers" => ui::i18n::t("Kibitzers.Title").to_owned(),
-                    "engine-match" => ui::i18n::t("Workbench.EngineMatch").to_owned(),
-                    "tournament" => ui::i18n::t("Workbench.Tournament").to_owned(),
-                    "epd-suite" => ui::i18n::t("Workbench.EPDTestSuite").to_owned(),
-                    "endgame-library" => ui::i18n::t("Training.EndgameLibrary").to_owned(),
-                    "analyze-dataset" => ui::i18n::t("Workbench.AnalyzeDataset").to_owned(),
-                    "openings-book" => ui::i18n::t("Workbench.OpeningsBook").to_owned(),
-                    "opening-training" => ui::i18n::t("Workbench.OpeningTraining").to_owned(),
-                    "explain-moves" => ui::i18n::t("Workbench.ExplainMoves").to_owned(),
-                    "coach-hint" => ui::i18n::t("Workbench.Hint").to_owned(),
-                    "coach-suggestion" => ui::i18n::t("Workbench.Suggestion").to_owned(),
-                    "assisted-calculation" => ui::i18n::t("Workbench.AssistedCalculation").to_owned(),
-                    "piece-sets" => ui::i18n::t("Workbench.PieceSets2D").to_owned(),
-                    "board-presets" => ui::i18n::t("Workbench.BoardColorPresets").to_owned(),
-                    "surface-presets" => ui::i18n::t("Workbench.SurfacePresets3D").to_owned(),
-                    "print-game" => ui::i18n::t("Menu.File.PrintGame").to_owned(),
-                    "print-diagram" => ui::i18n::t("Menu.File.PrintDiagram").to_owned(),
-                    "print-evaluation" => ui::i18n::t("Menu.File.PrintEvaluation").to_owned(),
-                    "print-scoresheet" => ui::i18n::t("Menu.File.PrintScoresheet").to_owned(),
-                    "check-update" => ui::i18n::t("Menu.Help.CheckUpdate").to_owned(),
-                    _ => ui::i18n::t(title_key).to_owned(),
+                let noop_modal_cb: std::sync::Arc<
+                    dyn Fn(super::screens::modals::CoreModalAction) + 'static,
+                > = std::sync::Arc::new(|_| {});
+                let body = match id {
+                    "explain-moves" => {
+                        let engines = vec![super::screens::analysis_panel::EngineInstanceState::new(
+                            "default-engine",
+                            ui::i18n::t("Board.Analysis.Title").to_owned(),
+                        )];
+                        let explain = super::screens::analysis_panel::ExplainMovesState::default();
+                        super::screens::analysis_panel::render_explain_moves_panel(
+                            &explain,
+                            &engines,
+                            tokens,
+                            metrics,
+                            scale,
+                            |_, _, _| {},
+                        )
+                    }
+                    "deep-analysis" => {
+                        let state = super::screens::modals::DeepAnalysisModalState::default();
+                        super::screens::modals::render_deep_analysis_modal(
+                            &state,
+                            tokens,
+                            metrics,
+                            scale,
+                            noop_modal_cb,
+                        )
+                    }
+                    "analyze-dataset" => {
+                        let data = super::screens::aux_windows::AuxWindowData::default();
+                        super::screens::aux_windows::render_aux_window_with_data(
+                            super::AuxWindowKind::DatasetAnalysis,
+                            ui::i18n::t("DatasetAnalysis.Title").to_owned(),
+                            &data,
+                            tokens,
+                            metrics,
+                            scale,
+                        )
+                    }
+                    "game-info" => {
+                        let draft = super::screens::modals::GameInfoDraft::default();
+                        super::screens::modals::render_game_info_modal(
+                            &draft,
+                            tokens,
+                            metrics,
+                            scale,
+                            noop_modal_cb,
+                        )
+                    }
+                    "opening-training" => {
+                        let state = super::screens::training_modes::TrainingModeState::default_for(
+                            super::screens::training::TrainingModeId::OpeningTraining,
+                        );
+                        super::screens::training_modes::render_training_mode(
+                            &state,
+                            std::rc::Rc::new(|_| {}),
+                            tokens,
+                            metrics,
+                            scale,
+                        )
+                    }
+                    "endgame-library" => {
+                        let state = super::screens::training_modes::TrainingModeState::default_for(
+                            super::screens::training::TrainingModeId::EndgameLibrary,
+                        );
+                        super::screens::training_modes::render_training_mode(
+                            &state,
+                            std::rc::Rc::new(|_| {}),
+                            tokens,
+                            metrics,
+                            scale,
+                        )
+                    }
+                    "assisted-calculation" => {
+                        let state = super::screens::training_modes::TrainingModeState::default_for(
+                            super::screens::training::TrainingModeId::AssistedCalculation,
+                        );
+                        super::screens::training_modes::render_training_mode(
+                            &state,
+                            std::rc::Rc::new(|_| {}),
+                            tokens,
+                            metrics,
+                            scale,
+                        )
+                    }
+                    _ => {
+                        let detail = match id {
+                            "kibitzers" => ui::i18n::t("Kibitzers.Title").to_owned(),
+                            "engine-match" => ui::i18n::t("Workbench.EngineMatch").to_owned(),
+                            "tournament" => ui::i18n::t("Workbench.Tournament").to_owned(),
+                            "epd-suite" => ui::i18n::t("Workbench.EPDTestSuite").to_owned(),
+                            "openings-book" => ui::i18n::t("Workbench.OpeningsBook").to_owned(),
+                            "coach-hint" => ui::i18n::t("Workbench.Hint").to_owned(),
+                            "coach-suggestion" => ui::i18n::t("Workbench.Suggestion").to_owned(),
+                            "piece-sets" => ui::i18n::t("Workbench.PieceSets2D").to_owned(),
+                            "board-presets" => ui::i18n::t("Workbench.BoardColorPresets").to_owned(),
+                            "surface-presets" => ui::i18n::t("Workbench.SurfacePresets3D").to_owned(),
+                            "print-game" => ui::i18n::t("Menu.File.PrintGame").to_owned(),
+                            "print-diagram" => ui::i18n::t("Menu.File.PrintDiagram").to_owned(),
+                            "print-evaluation" => ui::i18n::t("Menu.File.PrintEvaluation").to_owned(),
+                            "print-scoresheet" => ui::i18n::t("Menu.File.PrintScoresheet").to_owned(),
+                            "check-update" => ui::i18n::t("Menu.Help.CheckUpdate").to_owned(),
+                            _ => ui::i18n::t(title_key).to_owned(),
+                        };
+                        gpui_ui::v_flex()
+                            .gap(px(metrics.spacing.sm))
+                            .child(text_el(detail, TextRole::Body, scale, tokens.ink))
+                            .child(text_el(
+                                ui::i18n::t("Workbench.Panel"),
+                                TextRole::Caption,
+                                scale,
+                                tokens.ink_muted,
+                            ))
+                    }
                 };
-                let body = gpui_ui::v_flex()
-                    .gap(px(metrics.spacing.sm))
-                    .child(text_el(detail, TextRole::Body, scale, tokens.ink))
-                    .child(text_el(
-                        ui::i18n::t("Workbench.Panel"),
-                        TextRole::Caption,
-                        scale,
-                        tokens.ink_muted,
-                    ));
                 (
                     title_key,
                     body,

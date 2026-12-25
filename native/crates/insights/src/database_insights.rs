@@ -387,6 +387,7 @@ fn mean(values: &[f64]) -> f64 {
     }
 }
 
+#[allow(dead_code)]
 fn sample_variance(values: &[f64], average: f64) -> f64 {
     if values.len() < 2 {
         return 0.0;
@@ -1316,6 +1317,7 @@ pub fn metric_supports_phase(metric: InsightMetricKey) -> bool {
     matches!(metric, InsightMetricKey::Accuracy | InsightMetricKey::Acpl)
 }
 
+#[allow(dead_code)]
 fn metric_key_name(metric: InsightMetricKey) -> &'static str {
     match metric {
         InsightMetricKey::Accuracy => "accuracy",

@@ -142,6 +142,7 @@ impl OAuthSession {
     }
 
     /// The PKCE verifier is only exposed to the token transport.
+    #[allow(dead_code)]
     pub(crate) fn pkce_verifier(&self) -> &str {
         &self.pkce_verifier
     }

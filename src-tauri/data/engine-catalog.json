@@ -15,20 +15,6 @@
       }
     },
     {
-      "id": "amoeba",
-      "name": "Amoeba",
-      "rating": 2911,
-      "variants": [
-        "standard"
-      ],
-      "platforms": {
-        "linux": {
-          "dir": "amoeba",
-          "binary": "Amoeba-2.6"
-        }
-      }
-    },
-    {
       "id": "amyan",
       "name": "Amyan",
       "rating": 2575,
@@ -94,34 +80,6 @@
       }
     },
     {
-      "id": "asymptote",
-      "name": "Asymptote",
-      "rating": 2909,
-      "variants": [
-        "standard"
-      ],
-      "platforms": {
-        "linux": {
-          "dir": "asymptote",
-          "binary": "Asymptote-0.8"
-        }
-      }
-    },
-    {
-      "id": "beef",
-      "name": "Beef",
-      "rating": 3097,
-      "variants": [
-        "standard"
-      ],
-      "platforms": {
-        "linux": {
-          "dir": "beef",
-          "binary": "Beef-0.36"
-        }
-      }
-    },
-    {
       "id": "bikjump",
       "name": "Bikjump",
       "rating": 2061,
@@ -132,20 +90,6 @@
         "windows": {
           "dir": "bikjump",
           "binary": "bikjump.exe"
-        }
-      }
-    },
-    {
-      "id": "cassandre",
-      "name": "Cassandre",
-      "rating": 1140,
-      "variants": [
-        "standard"
-      ],
-      "platforms": {
-        "linux": {
-          "dir": "cassandre",
-          "binary": "Cassandre-0.24"
         }
       }
     },
@@ -247,20 +191,6 @@
       }
     },
     {
-      "id": "counter",
-      "name": "Counter",
-      "rating": 2963,
-      "variants": [
-        "standard"
-      ],
-      "platforms": {
-        "linux": {
-          "dir": "counter",
-          "binary": "Counter-3.7"
-        }
-      }
-    },
-    {
       "id": "critter",
       "name": "Critter",
       "rating": 3091,
@@ -343,20 +273,6 @@
       }
     },
     {
-      "id": "delocto",
-      "name": "Delocto",
-      "rating": 2625,
-      "variants": [
-        "standard"
-      ],
-      "platforms": {
-        "linux": {
-          "dir": "delocto",
-          "binary": "Delocto-0.61n"
-        }
-      }
-    },
-    {
       "id": "demolito",
       "name": "Demolito",
       "rating": 2627,
@@ -385,34 +301,6 @@
         "windows": {
           "dir": "discocheck",
           "binary": "DiscoCheck.exe"
-        }
-      }
-    },
-    {
-      "id": "dragontooth",
-      "name": "Dragontooth",
-      "rating": 1225,
-      "variants": [
-        "standard"
-      ],
-      "platforms": {
-        "linux": {
-          "dir": "dragontooth",
-          "binary": "Dragontooth-0.2"
-        }
-      }
-    },
-    {
-      "id": "drofa",
-      "name": "Drofa",
-      "rating": 2642,
-      "variants": [
-        "standard"
-      ],
-      "platforms": {
-        "linux": {
-          "dir": "drofa",
-          "binary": "Drofa-3.3.0"
         }
       }
     },
@@ -449,21 +337,6 @@
         "windows": {
           "dir": "eguzkilore",
           "binary": "eguzkilore.exe"
-        }
-      }
-    },
-    {
-      "id": "ethereal",
-      "name": "Ethereal",
-      "rating": 3392,
-      "variants": [
-        "standard",
-        "chess960"
-      ],
-      "platforms": {
-        "linux": {
-          "dir": "ethereal",
-          "binary": "Ethereal-12.75"
         }
       }
     },
@@ -569,20 +442,6 @@
       }
     },
     {
-      "id": "goldfish",
-      "name": "Goldfish",
-      "rating": 2050,
-      "variants": [
-        "standard"
-      ],
-      "platforms": {
-        "linux": {
-          "dir": "goldfish",
-          "binary": "Goldfish-1.13.0"
-        }
-      }
-    },
-    {
       "id": "greko",
       "name": "Greko",
       "rating": 2508,
@@ -633,34 +492,6 @@
       }
     },
     {
-      "id": "gunborg",
-      "name": "Gunborg",
-      "rating": 2086,
-      "variants": [
-        "standard"
-      ],
-      "platforms": {
-        "linux": {
-          "dir": "gunborg",
-          "binary": "Gunborg-1.35"
-        }
-      }
-    },
-    {
-      "id": "hactar",
-      "name": "Hactar",
-      "rating": 1421,
-      "variants": [
-        "standard"
-      ],
-      "platforms": {
-        "linux": {
-          "dir": "hactar",
-          "binary": "Hactar-0.9.0"
-        }
-      }
-    },
-    {
       "id": "hamsters",
       "name": "Hamsters",
       "rating": 2487,
@@ -689,20 +520,6 @@
       }
     },
     {
-      "id": "igel",
-      "name": "Igel",
-      "rating": 3402,
-      "variants": [
-        "standard"
-      ],
-      "platforms": {
-        "linux": {
-          "dir": "igel",
-          "binary": "Igel-3.0.10"
-        }
-      }
-    },
-    {
       "id": "irina",
       "name": "Irina",
       "rating": 1600,
@@ -721,20 +538,6 @@
       }
     },
     {
-      "id": "k2",
-      "name": "K2",
-      "rating": 2704,
-      "variants": [
-        "standard"
-      ],
-      "platforms": {
-        "linux": {
-          "dir": "k2",
-          "binary": "K2-0.99"
-        }
-      }
-    },
-    {
       "id": "k30",
       "name": "K30",
       "rating": 2400,
@@ -749,20 +552,6 @@
         "windows": {
           "dir": "k30",
           "binary": "k30.exe"
-        }
-      }
-    },
-    {
-      "id": "laser",
-      "name": "Laser",
-      "rating": 3227,
-      "variants": [
-        "standard"
-      ],
-      "platforms": {
-        "linux": {
-          "dir": "laser",
-          "binary": "Laser-1.17"
         }
       }
     },
@@ -844,20 +633,6 @@
       }
     },
     {
-      "id": "marvin",
-      "name": "Marvin",
-      "rating": 3112,
-      "variants": [
-        "standard"
-      ],
-      "platforms": {
-        "linux": {
-          "dir": "marvin",
-          "binary": "Marvin-5.0.0"
-        }
-      }
-    },
-    {
       "id": "monarch",
       "name": "Monarch",
       "rating": 1985,
@@ -868,35 +643,6 @@
         "windows": {
           "dir": "monarch",
           "binary": "Monarch(v1.7).exe"
-        }
-      }
-    },
-    {
-      "id": "monochrome",
-      "name": "Monochrome",
-      "rating": 1601,
-      "variants": [
-        "standard"
-      ],
-      "platforms": {
-        "linux": {
-          "dir": "monochrome",
-          "binary": "Monochrome"
-        }
-      }
-    },
-    {
-      "id": "monolith",
-      "name": "Monolith",
-      "rating": 3003,
-      "variants": [
-        "standard",
-        "chess960"
-      ],
-      "platforms": {
-        "linux": {
-          "dir": "monolith",
-          "binary": "Monolith-2.01"
         }
       }
     },
@@ -948,48 +694,6 @@
         "windows": {
           "dir": "pawny",
           "binary": "windows/pawny_0.3.1_x86.exe"
-        }
-      }
-    },
-    {
-      "id": "pigeon",
-      "name": "Pigeon",
-      "rating": 1836,
-      "variants": [
-        "standard"
-      ],
-      "platforms": {
-        "linux": {
-          "dir": "pigeon",
-          "binary": "Pigeon-1.5.1"
-        }
-      }
-    },
-    {
-      "id": "pulse",
-      "name": "Pulse",
-      "rating": 1615,
-      "variants": [
-        "standard"
-      ],
-      "platforms": {
-        "linux": {
-          "dir": "pulse",
-          "binary": "Pulse-1.6.1"
-        }
-      }
-    },
-    {
-      "id": "quokka",
-      "name": "Quokka",
-      "rating": 1448,
-      "variants": [
-        "standard"
-      ],
-      "platforms": {
-        "linux": {
-          "dir": "quokka",
-          "binary": "Quokka-2.1"
         }
       }
     },
@@ -1058,20 +762,6 @@
       }
     },
     {
-      "id": "shallow-blue",
-      "name": "Shallow Blue",
-      "rating": 1712,
-      "variants": [
-        "standard"
-      ],
-      "platforms": {
-        "linux": {
-          "dir": "shallow-blue",
-          "binary": "Shallow-blue-2.0.0"
-        }
-      }
-    },
-    {
       "id": "simplex",
       "name": "Simplex",
       "rating": 2396,
@@ -1086,35 +776,6 @@
         "windows": {
           "dir": "simplex",
           "binary": "Windows/simplex-098-32-ja.exe"
-        }
-      }
-    },
-    {
-      "id": "spacedog",
-      "name": "SpaceDog",
-      "rating": 2231,
-      "variants": [
-        "standard"
-      ],
-      "platforms": {
-        "linux": {
-          "dir": "spacedog",
-          "binary": "SpaceDog-0.97.7"
-        }
-      }
-    },
-    {
-      "id": "stash",
-      "name": "Stash",
-      "rating": 3065,
-      "variants": [
-        "standard",
-        "chess960"
-      ],
-      "platforms": {
-        "linux": {
-          "dir": "stash",
-          "binary": "Stash-29.0"
         }
       }
     },
@@ -1165,20 +826,6 @@
       }
     },
     {
-      "id": "supernova",
-      "name": "Supernova",
-      "rating": 2646,
-      "variants": [
-        "standard"
-      ],
-      "platforms": {
-        "linux": {
-          "dir": "supernova",
-          "binary": "Supernova-2.3"
-        }
-      }
-    },
-    {
       "id": "tarrasch",
       "name": "Tarrasch",
       "rating": 1481,
@@ -1189,21 +836,6 @@
         "windows": {
           "dir": "tarrasch",
           "binary": "TarraschToyEngineV0.906.exe"
-        }
-      }
-    },
-    {
-      "id": "teki",
-      "name": "Teki",
-      "rating": 2439,
-      "variants": [
-        "standard",
-        "chess960"
-      ],
-      "platforms": {
-        "linux": {
-          "dir": "teki",
-          "binary": "Teki-2"
         }
       }
     },
@@ -1244,20 +876,6 @@
       }
     },
     {
-      "id": "tucano",
-      "name": "Tucano",
-      "rating": 2940,
-      "variants": [
-        "standard"
-      ],
-      "platforms": {
-        "linux": {
-          "dir": "tucano",
-          "binary": "Tucano-9.00"
-        }
-      }
-    },
-    {
       "id": "ufim",
       "name": "Ufim",
       "rating": 2532,
@@ -1286,34 +904,6 @@
       }
     },
     {
-      "id": "velvet",
-      "name": "Velvet",
-      "rating": 2764,
-      "variants": [
-        "standard"
-      ],
-      "platforms": {
-        "linux": {
-          "dir": "velvet",
-          "binary": "Velvet-1.2.0"
-        }
-      }
-    },
-    {
-      "id": "weiss",
-      "name": "Weiss",
-      "rating": 2982,
-      "variants": [
-        "standard"
-      ],
-      "platforms": {
-        "linux": {
-          "dir": "weiss",
-          "binary": "Weiss-1.2"
-        }
-      }
-    },
-    {
       "id": "wildcat",
       "name": "WildCat",
       "rating": 2627,
@@ -1324,34 +914,6 @@
         "windows": {
           "dir": "wildcat",
           "binary": "WildCat_8.exe"
-        }
-      }
-    },
-    {
-      "id": "wowl",
-      "name": "Wowl",
-      "rating": 1925,
-      "variants": [
-        "standard"
-      ],
-      "platforms": {
-        "linux": {
-          "dir": "wowl",
-          "binary": "Wowl-1.3.7"
-        }
-      }
-    },
-    {
-      "id": "wyldchess",
-      "name": "WyldChess",
-      "rating": 2682,
-      "variants": [
-        "standard"
-      ],
-      "platforms": {
-        "linux": {
-          "dir": "wyldchess",
-          "binary": "WyldChess-1.51"
         }
       }
     },
@@ -1370,160 +932,6 @@
         "windows": {
           "dir": "zappa",
           "binary": "zappa.exe"
-        }
-      }
-    },
-    {
-      "id": "zurichess",
-      "name": "Zurichess",
-      "rating": 2830,
-      "variants": [
-        "standard"
-      ],
-      "platforms": {
-        "linux": {
-          "dir": "zurichess",
-          "binary": "Zurichess-1.7.4"
-        }
-      }
-    },
-    {
-      "id": "alouette",
-      "name": "Alouette",
-      "rating": 800,
-      "variants": [
-        "standard"
-      ],
-      "platforms": {
-        "linux": {
-          "dir": "alouette",
-          "binary": "alouette64"
-        }
-      }
-    },
-    {
-      "id": "arasan",
-      "name": "Arasan",
-      "rating": 3259,
-      "variants": [
-        "standard"
-      ],
-      "platforms": {
-        "linux": {
-          "dir": "arasan",
-          "binary": "Arasan-22.2"
-        }
-      }
-    },
-    {
-      "id": "ceechess",
-      "name": "CeeChess",
-      "rating": 2268,
-      "variants": [
-        "standard"
-      ],
-      "platforms": {
-        "linux": {
-          "dir": "ceechess",
-          "binary": "CeeChess-1.3.2"
-        }
-      }
-    },
-    {
-      "id": "chessika",
-      "name": "Chessika",
-      "rating": 1441,
-      "variants": [
-        "standard"
-      ],
-      "platforms": {
-        "linux": {
-          "dir": "chessika",
-          "binary": "Chessika-2.21"
-        }
-      }
-    },
-    {
-      "id": "fractal",
-      "name": "FracTal",
-      "rating": 2010,
-      "variants": [
-        "standard"
-      ],
-      "platforms": {
-        "linux": {
-          "dir": "fractal",
-          "binary": "FracTal-1.0"
-        }
-      }
-    },
-    {
-      "id": "godel",
-      "name": "Godel",
-      "rating": 2979,
-      "variants": [
-        "standard"
-      ],
-      "platforms": {
-        "linux": {
-          "dir": "godel",
-          "binary": "Godel-7.0"
-        }
-      }
-    },
-    {
-      "id": "jabba",
-      "name": "Jabba",
-      "rating": 2078,
-      "variants": [
-        "standard"
-      ],
-      "platforms": {
-        "linux": {
-          "dir": "jabba",
-          "binary": "Jabba-1.0"
-        }
-      }
-    },
-    {
-      "id": "octochess",
-      "name": "Octochess",
-      "rating": 2771,
-      "variants": [
-        "standard"
-      ],
-      "platforms": {
-        "linux": {
-          "dir": "octochess",
-          "binary": "Octochess-r5190"
-        }
-      }
-    },
-    {
-      "id": "sissa",
-      "name": "Sissa",
-      "rating": 1957,
-      "variants": [
-        "standard"
-      ],
-      "platforms": {
-        "linux": {
-          "dir": "sissa",
-          "binary": "Sissa-2.0"
-        }
-      }
-    },
-    {
-      "id": "tunguska",
-      "name": "Tunguska",
-      "rating": 2439,
-      "variants": [
-        "standard"
-      ],
-      "platforms": {
-        "linux": {
-          "dir": "tunguska",
-          "binary": "Tunguska-1.1"
         }
       }
     },

@@ -348,12 +348,18 @@ impl BoardView {
     fn piece_element(&self, piece: Piece, size: Pixels) -> AnyElement {
         if let Some(source) = self.provider.image(piece) {
             let scale = self.provider.piece_scale().clamp(0.4, 1.0);
+            let target = px((f32::from(size) * scale).round().max(1.0));
             return div()
                 .size_full()
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(img(source).size(relative(scale)))
+                .child(
+                    img(source)
+                        .w(target)
+                        .h(target)
+                        .object_fit(gpui::ObjectFit::Contain),
+                )
                 .into_any_element();
         }
         let tokens = self.style.tokens;
@@ -1404,15 +1410,32 @@ impl Render for BoardView {
 
         let pocket_rail = has_pockets.then(|| self.render_pockets(palette, board_height, cx));
 
+        let variant_line = variant_status_line(&self.model);
+        let has_variant_line = variant_line.is_some();
+        let metrics = self.style.metrics;
+        let bar_h = if has_variant_line {
+            metrics.spacing.lg + metrics.spacing.xs
+        } else {
+            0.0
+        };
+
         let measure_canvas = canvas(
             move |bounds, _, cx| {
                 let available_width = f32::from(bounds.size.width).max(1.0);
+                let available_height = f32::from(bounds.size.height);
                 let chrome = if has_pockets {
                     rail_width + rail_gap
                 } else {
                     0.0
                 };
-                let usable = (available_width - chrome - 2.0 * margin).max(1.0);
+                let usable_w = (available_width - chrome - 2.0 * margin).max(1.0);
+                let usable = if available_height > 1.0 {
+                    let usable_h =
+                        (available_height - bar_h - 2.0 * margin).max(1.0) / aspect;
+                    usable_w.min(usable_h).max(1.0)
+                } else {
+                    usable_w
+                };
                 let capped = max_side.map_or(usable, |max| usable.min(f32::from(max)));
                 let side = snap_board_size(capped, scale).max(1.0);
                 let _ = measure_entity.update(cx, |board, cx| {
@@ -1427,29 +1450,43 @@ impl Render for BoardView {
         .absolute()
         .inset_0();
 
-        let variant_line = variant_status_line(&self.model);
         let board_row = div()
             .id(self.id.clone())
             .relative()
+            .flex_1()
             .w_full()
-            .h(px(outer_h))
+            .min_w_0()
+            .min_h_0()
             .flex()
             .items_center()
             .justify_center()
             .gap(px(rail_gap))
+            .overflow_hidden()
             .on_scroll(cx.listener(|board, event: &ScrollEvent, _, cx| {
                 board.handle_scroll(event, cx);
             }))
-            .child(measure_canvas)
             .child(wrapper)
             .children(pocket_rail);
 
+        let mut root = div()
+            .relative()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .overflow_hidden()
+            .child(measure_canvas)
+            .child(board_row);
+
         if let Some(line) = variant_line {
-            let metrics = self.style.metrics;
             let tokens = self.style.tokens;
             let status_bar = div()
                 .w_full()
-                .h(px(metrics.spacing.lg + metrics.spacing.xs))
+                .h(px(bar_h))
+                .flex_none()
                 .flex()
                 .items_center()
                 .justify_center()
@@ -1457,21 +1494,10 @@ impl Render for BoardView {
                 .text_size(px(metrics.typography.px(crate::typography::TextRole::Caption)))
                 .text_color(aero_rgba(tokens.ink_muted))
                 .child(line);
-            div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .items_center()
-                .child(board_row)
-                .child(status_bar)
-        } else {
-            div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .items_center()
-                .child(board_row)
+            root = root.child(status_bar);
         }
+
+        root
     }
 }
 

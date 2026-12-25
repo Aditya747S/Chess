@@ -40,9 +40,16 @@ pub const MAX_NOTIFICATIONS: usize = 8;
 /// Settings categories implemented by the native shell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsCategory {
+    Board,
+    Inputs,
     Appearance,
+    Sound,
+    Engines,
+    Kibitzers,
     Keybinds,
     Directories,
+    Repertoire,
+    Training,
 }
 
 impl Default for SettingsCategory {
@@ -52,21 +59,46 @@ impl Default for SettingsCategory {
 }
 
 impl SettingsCategory {
-    pub const ALL: [Self; 3] = [Self::Appearance, Self::Keybinds, Self::Directories];
+    pub const ALL: [Self; 10] = [
+        Self::Board,
+        Self::Inputs,
+        Self::Appearance,
+        Self::Sound,
+        Self::Engines,
+        Self::Kibitzers,
+        Self::Keybinds,
+        Self::Directories,
+        Self::Repertoire,
+        Self::Training,
+    ];
 
     pub const fn label_key(self) -> &'static str {
         match self {
+            Self::Board => "Settings.Board",
+            Self::Inputs => "Settings.Inputs",
             Self::Appearance => "Settings.Appearance",
+            Self::Sound => "Settings.Sound",
+            Self::Engines => "SideBar.Engines",
+            Self::Kibitzers => "Kibitzers.Title",
             Self::Keybinds => "Settings.Keybinds",
             Self::Directories => "Settings.Directories",
+            Self::Repertoire => "Settings.Repertoire",
+            Self::Training => "Settings.Training",
         }
     }
 
     pub const fn description_key(self) -> &'static str {
         match self {
+            Self::Board => "Settings.Board.Desc",
+            Self::Inputs => "Settings.Inputs.Desc",
             Self::Appearance => "Settings.Appearance.Desc",
+            Self::Sound => "Settings.Sound.Desc",
+            Self::Engines => "SideBar.Engines",
+            Self::Kibitzers => "Settings.Kibitzers.Desc",
             Self::Keybinds => "Settings.Keybinds.Desc",
             Self::Directories => "Settings.Directories.Desc",
+            Self::Repertoire => "Settings.Repertoire.Desc",
+            Self::Training => "Settings.Training.Desc",
         }
     }
 }
@@ -205,17 +237,20 @@ static HOME_CLIPBOARD: &[RibbonItemDef] = items![
     ("Workbench.CopyGame", RibbonCommand::FileAction("copy-game")),
     ("Workbench.SaveGame", RibbonCommand::Key(KeyAction::SaveFile)),
     ("Workbench.OpenPGN", RibbonCommand::Key(KeyAction::OpenFile)),
-    ("Workbench.Print", RibbonCommand::FileAction("print")),
-    ("Workbench.PrintSavePDF", RibbonCommand::FileAction("print-pdf")),
 ];
 static HOME_GAME: &[RibbonItemDef] = items![
     ("Workbench.NewGame", RibbonCommand::NewGame),
     ("Workbench.PositionSetup", RibbonCommand::PositionSetup),
-    ("Workbench.EditGameData", RibbonCommand::OpenModal("game-info")),
     ("Workbench.CancelMove", RibbonCommand::Key(KeyAction::PreviousMove)),
-    ("Workbench.OfferDraw", RibbonCommand::OpenModal("offer-draw")),
-    ("Workbench.Resign", RibbonCommand::OpenModal("resign")),
     ("Workbench.FlipBoard", RibbonCommand::Key(KeyAction::SwapOrientation)),
+    ("Workbench.FirstMove", RibbonCommand::Key(KeyAction::GoToStart)),
+    ("Workbench.NextMove", RibbonCommand::Key(KeyAction::NextMove)),
+    ("Workbench.LastMove", RibbonCommand::Key(KeyAction::GoToEnd)),
+];
+static HOME_GAME_CONTROL: &[RibbonItemDef] = items![
+    ("Workbench.Resign", RibbonCommand::OpenModal("resign")),
+    ("Workbench.OfferDraw", RibbonCommand::OpenModal("offer-draw")),
+    ("Workbench.EngineLogs", RibbonCommand::OpenModal("engine-logs")),
 ];
 static HOME_TIME: &[RibbonItemDef] = items![
     ("Workbench.InfiniteAnalysis", RibbonCommand::NewAnalysis),
@@ -349,6 +384,7 @@ static COACH_OVERLAYS: &[RibbonItemDef] = items![
 static COACH_REPERTOIRE: &[RibbonItemDef] = items![
     ("Workbench.Practice", RibbonCommand::Key(KeyAction::PracticeTab)),
     ("Workbench.Repertoires", RibbonCommand::Navigate("/files")),
+    ("Workbench.PlayTutor", RibbonCommand::NewPlayMode("tutor")),
 ];
 
 static ANALYSIS_ANALYSIS: &[RibbonItemDef] = items![
@@ -467,6 +503,7 @@ static VIEW_STYLE: &[RibbonItemDef] = items![
 static HOME_GROUPS: &[RibbonGroupDef] = &[
     group("Workbench.Clipboard", HOME_CLIPBOARD),
     group("Workbench.Game", HOME_GAME),
+    group("Workbench.GameControl", HOME_GAME_CONTROL),
     group("Workbench.TimeControl", HOME_TIME),
 ];
 static INSERT_GROUPS: &[RibbonGroupDef] = &[

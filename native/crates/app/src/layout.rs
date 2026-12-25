@@ -112,6 +112,49 @@ impl MosaicNode {
         }
     }
 
+    /// Returns all leaf pane ids in visual left-to-right / top-to-bottom order.
+    pub fn leaves(&self) -> Vec<PaneId> {
+        let mut out = Vec::new();
+        self.collect_leaves(&mut out);
+        out
+    }
+
+    fn collect_leaves(&self, out: &mut Vec<PaneId>) {
+        match self {
+            Self::Leaf(pane) => out.push(*pane),
+            Self::Split { first, second, .. } => {
+                first.collect_leaves(out);
+                second.collect_leaves(out);
+            }
+        }
+    }
+
+    /// Swaps two leaf panes in place. Returns `true` when both leaves exist
+    /// and were swapped, or `false` when `a == b` or either leaf is missing.
+    pub fn swap_leaves(&mut self, a: PaneId, b: PaneId) -> bool {
+        if a == b || !self.has_view(a) || !self.has_view(b) {
+            return false;
+        }
+        self.swap_leaves_unchecked(a, b);
+        true
+    }
+
+    fn swap_leaves_unchecked(&mut self, a: PaneId, b: PaneId) {
+        match self {
+            Self::Leaf(pane) => {
+                if *pane == a {
+                    *pane = b;
+                } else if *pane == b {
+                    *pane = a;
+                }
+            }
+            Self::Split { first, second, .. } => {
+                first.swap_leaves_unchecked(a, b);
+                second.swap_leaves_unchecked(a, b);
+            }
+        }
+    }
+
     /// Drops panes not in `visible`; a split with one side left collapses to
     /// that side (`filterViews` in `BoardsPage.tsx`).
     pub fn filter_views(&self, visible: &BTreeSet<PaneId>) -> Option<Self> {
@@ -566,6 +609,44 @@ mod tests {
         );
         assert!(MosaicNode::Leaf(PaneId::Left).has_view(PaneId::Left));
         assert!(!node.has_view(PaneId::Material));
+    }
+
+    #[test]
+    fn mosaic_leaves_order_and_swap() {
+        let mut node = MosaicNode::row(
+            MosaicNode::Leaf(PaneId::Left),
+            MosaicNode::column(
+                MosaicNode::Leaf(PaneId::Clocks),
+                MosaicNode::column(
+                    MosaicNode::Leaf(PaneId::TopRight),
+                    MosaicNode::Leaf(PaneId::BottomRight),
+                    55.0,
+                ),
+                20.0,
+            ),
+            68.0,
+        );
+        assert_eq!(
+            node.leaves(),
+            vec![
+                PaneId::Left,
+                PaneId::Clocks,
+                PaneId::TopRight,
+                PaneId::BottomRight
+            ]
+        );
+        assert!(node.swap_leaves(PaneId::Left, PaneId::BottomRight));
+        assert_eq!(
+            node.leaves(),
+            vec![
+                PaneId::BottomRight,
+                PaneId::Clocks,
+                PaneId::TopRight,
+                PaneId::Left
+            ]
+        );
+        assert!(!node.swap_leaves(PaneId::Left, PaneId::Left));
+        assert!(!node.swap_leaves(PaneId::Left, PaneId::Material));
     }
 
     #[test]

@@ -7,6 +7,7 @@
 mod assets;
 pub mod bridge;
 mod hosts;
+pub mod ribbon_icons;
 pub mod screens;
 mod view;
 
