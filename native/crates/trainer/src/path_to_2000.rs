@@ -724,50 +724,69 @@ mod tests {
 
         let t = task(
             PathTaskKind::Puzzle,
-            "r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R b KQkq - 0 4",
-            &["a7a6", "b5a4"],
+            "2r3k1/1Q3p1p/p5P1/8/Pp4q1/3P1pP1/1PP1nP2/2R2K2 b - - 1 38",
+            &["g4h3", "f1e1", "h3h1", "e1d2", "h1c1"],
         );
-        // Not a legal user move for this task, just verifies ignored turn.
         let mut run = create_path_run(&t);
-        assert_eq!(run.index, 0);
+        assert!(path_can_user_move(&t, &run));
+        assert_eq!(path_expected_move(&t, &run).as_deref(), Some("g4h3"));
+        assert_eq!(
+            path_handle_move(&t, &mut run, "g4", "h3", false),
+            PathMoveOutcome::NeedsSolutionReply
+        );
+        assert_eq!(run.index, 1);
         assert!(!path_can_user_move(&t, &run));
+        assert_eq!(path_apply_solution_reply(&t, &mut run), PathMoveOutcome::Accepted);
+        assert_eq!(run.index, 2);
+        assert!(path_can_user_move(&t, &run));
+        assert_eq!(
+            path_handle_move(&t, &mut run, "h3", "h1", false),
+            PathMoveOutcome::NeedsSolutionReply
+        );
+        assert_eq!(path_apply_solution_reply(&t, &mut run), PathMoveOutcome::Accepted);
+        assert_eq!(
+            path_handle_move(&t, &mut run, "h1", "c1", false),
+            PathMoveOutcome::Solved
+        );
+        assert!(run.solved);
     }
 
     #[test]
     fn ending_task_without_engine_uses_solution_defense() {
         let t = task(
             PathTaskKind::Ending,
-            "8/8/8/8/8/2k5/4K3/8 w - - 0 1",
-            &["e2d3", "c3d3"],
+            "8/8/8/8/8/2k5/8/4K3 w - - 0 1",
+            &["e1f2", "c3d3"],
         );
         let mut run = create_path_run(&t);
         assert_eq!(
-            path_handle_move(&t, &mut run, "e2", "d3", false),
+            path_handle_move(&t, &mut run, "e1", "f2", false),
             PathMoveOutcome::NeedsSolutionReply
         );
         assert_eq!(
             path_apply_solution_reply(&t, &mut run),
-            PathMoveOutcome::Accepted
+            PathMoveOutcome::Solved
         );
         assert_eq!(run.index, 2);
-        assert!(path_can_user_move(&t, &run));
-        let hint = path_show_hint(&t, &mut run, false);
-        assert!(hint.is_some());
-        assert_eq!(run.hint, hint);
+        assert!(run.solved);
+        assert!(!path_can_user_move(&t, &run));
+        assert_eq!(path_show_hint(&t, &mut run, false), None);
+        assert_eq!(run.message.as_deref(), Some(PATH_MESSAGE_SOLVED));
     }
 
     #[test]
     fn ending_task_with_engine_requests_defense() {
         let t = task(
             PathTaskKind::Ending,
-            "8/8/8/8/8/2k5/4K3/8 w - - 0 1",
+            "8/8/8/8/8/2k5/8/4K3 w - - 0 1",
             &[],
         );
         let mut run = create_path_run(&t);
         assert_eq!(
-            path_handle_move(&t, &mut run, "e2", "d3", true),
+            path_handle_move(&t, &mut run, "e1", "f2", true),
             PathMoveOutcome::NeedsDefense
         );
+        assert_eq!(run.index, 1);
         assert_eq!(path_show_hint(&t, &mut run, true), None);
         let outcome = path_auto_defense(&mut run);
         assert!(matches!(outcome, PathMoveOutcome::Accepted | PathMoveOutcome::Stalemate | PathMoveOutcome::Mated));
