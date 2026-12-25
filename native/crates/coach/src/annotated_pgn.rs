@@ -501,7 +501,8 @@ pub fn annotate_game(
     let thresholds = AnnotatedThresholds::with_overrides(input.thresholds);
     let detect_sacrifices = input.sacrifices;
     let start_fen = input.start_fen.as_deref().unwrap_or(INITIAL_FEN);
-    let start_position = GamePosition::from_fen_variant(start_fen, Variant::Standard).ok();
+    let start_variant = Variant::from_fen(start_fen).unwrap_or(Variant::Standard);
+    let start_position = GamePosition::from_fen_variant(start_fen, start_variant).ok();
     let mut pos = start_position.clone();
     let mut move_number = start_position
         .as_ref()

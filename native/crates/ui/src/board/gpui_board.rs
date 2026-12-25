@@ -520,7 +520,7 @@ impl BoardView {
         &self,
         palette: BoardPalette,
         orientation: Orientation,
-        _side: Pixels,
+        side: Pixels,
     ) -> Div {
         let mut grid = div().absolute().inset_0().flex().flex_col();
         for row in 0..8u32 {
@@ -746,7 +746,7 @@ impl BoardView {
         &self,
         palette: BoardPalette,
         orientation: Orientation,
-        _side: Pixels,
+        side: Pixels,
         board_height: Pixels,
         margin: f32,
     ) -> Div {
@@ -979,6 +979,43 @@ impl BoardView {
         layer
     }
 
+    fn render_explosion_layer(&self, orientation: Orientation, cell: Pixels) -> Div {
+        let mut layer = div().absolute().inset_0();
+        let Some(explosion) = self.model.explosion() else {
+            return layer;
+        };
+        if !explosion.is_active() {
+            return layer;
+        }
+        let serial = self.model.animation_serial();
+        let key_index = (serial as usize) % EXPLOSION_KEYS.len();
+        let duration = Duration::from_millis((super::animation::EXPLOSION_STAGE_MS as u64) * 2);
+        let stage_alpha = if explosion.stage == 1 { 0.85f32 } else { 0.55f32 };
+        let core_color = AeroColor::rgb(0xff, 0x6b, 0x2b);
+        let ring_color = AeroColor::rgb(0xff, 0xd4, 0x3b);
+        let border_w = px((f32::from(cell) * 0.08).max(1.5));
+        for square in explosion.squares {
+            let (column, row) = orientation.grid(square);
+            let id = (EXPLOSION_KEYS[key_index], square.to_u32());
+            let burst = div()
+                .absolute()
+                .left(relative(column as f32 / 8.0))
+                .top(relative(row as f32 / 8.0))
+                .size(relative(0.125))
+                .rounded_full()
+                .bg(aero_rgba(core_color))
+                .border(border_w)
+                .border_color(aero_rgba(ring_color))
+                .with_animation(
+                    id,
+                    Animation::new(duration).with_easing(gpui::ease_out_quint()),
+                    move |el, delta| el.opacity(stage_alpha * (1.0 - delta)),
+                );
+            layer = layer.child(burst);
+        }
+        layer
+    }
+
     fn render_promotion(
         &self,
         promotion: PromotionState,
@@ -1056,7 +1093,7 @@ impl BoardView {
     fn render_pockets(
         &self,
         palette: BoardPalette,
-        _side: Pixels,
+        side: Pixels,
         cx: &mut Context<Self>,
     ) -> Div {
         let metrics = self.style.metrics;
@@ -1153,7 +1190,9 @@ impl BoardView {
                                         board.emit_edit_if_changed(before, cx);
                                         cx.notify();
                                     }
-                                } else if board.model.select_pocket_role(Some(role)) {
+                                } else if board.model.can_drop_color(color)
+                                    && board.model.select_pocket_role(Some(role))
+                                {
                                     cx.notify();
                                 }
                             }),
@@ -1322,6 +1361,7 @@ impl Render for BoardView {
         board_layer = board_layer
             .child(self.render_overlay_layer(palette, orientation, side, board_height))
             .child(self.render_pieces_layer(orientation, cell, hidden))
+            .child(self.render_explosion_layer(orientation, cell))
             .child(self.render_circles_layer(palette, orientation, cell))
             .child(self.render_hints_layer(palette, orientation, cell))
             .child(board_canvas)
@@ -1387,7 +1427,8 @@ impl Render for BoardView {
         .absolute()
         .inset_0();
 
-        div()
+        let variant_line = variant_status_line(&self.model);
+        let board_row = div()
             .id(self.id.clone())
             .relative()
             .w_full()
@@ -1401,7 +1442,36 @@ impl Render for BoardView {
             }))
             .child(measure_canvas)
             .child(wrapper)
-            .children(pocket_rail)
+            .children(pocket_rail);
+
+        if let Some(line) = variant_line {
+            let metrics = self.style.metrics;
+            let tokens = self.style.tokens;
+            let status_bar = div()
+                .w_full()
+                .h(px(metrics.spacing.lg + metrics.spacing.xs))
+                .flex()
+                .items_center()
+                .justify_center()
+                .font_family(SANS_FAMILY)
+                .text_size(px(metrics.typography.px(crate::typography::TextRole::Caption)))
+                .text_color(aero_rgba(tokens.ink_muted))
+                .child(line);
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .child(board_row)
+                .child(status_bar)
+        } else {
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .child(board_row)
+        }
     }
 }
 
@@ -1441,6 +1511,25 @@ const FADE_KEYS: [&str; 16] = [
     "f0", "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12", "f13",
     "f14", "f15",
 ];
+const EXPLOSION_KEYS: [&str; 16] = [
+    "e0", "e1", "e2", "e3", "e4", "e5", "e6", "e7", "e8", "e9", "e10", "e11", "e12", "e13",
+    "e14", "e15",
+];
+
+fn variant_status_line(model: &BoardModel) -> Option<String> {
+    let variant = model.variant();
+    match variant {
+        Variant::Standard | Variant::Chess960 | Variant::Crazyhouse => None,
+        Variant::ThreeCheck => {
+            if let Some((white, black)) = model.remaining_checks() {
+                Some(format!("{} · checks left {white}–{black}", variant.label()))
+            } else {
+                Some(variant.label().to_owned())
+            }
+        }
+        _ => Some(variant.label().to_owned()),
+    }
+}
 
 fn piece_rect_fractions(
     square: Square,

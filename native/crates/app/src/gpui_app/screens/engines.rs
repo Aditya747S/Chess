@@ -95,6 +95,49 @@ impl StoredEngineSummary {
             _ => true,
         }
     }
+
+    /// Returns whether this engine can analyze the given variant (accepts
+    /// Lichess keys, PGN headers, display labels, or common aliases via
+    /// [`chess_core::Variant::from_name`]).
+    ///
+    /// Mirrors v0.3.3 `engineSupportsVariant` / `configSupportsVariant`:
+    /// Standard and Chess960 accept any engine (`!requires_variant_engine()`),
+    /// while the other seven variants require variant support via
+    /// `self.variants`, a local engine's `UCI_Variant` setting (filtering
+    /// combo `options` when present), or a Fairy-Stockfish name fallback.
+    pub fn engine_supports_variant(&self, variant_label_or_key: &str) -> bool {
+        let Some(target) = chess_core::Variant::from_name(variant_label_or_key) else {
+            return self
+                .variants
+                .iter()
+                .any(|v| v.eq_ignore_ascii_case(variant_label_or_key));
+        };
+        if !target.requires_variant_engine() {
+            return true;
+        }
+        if self
+            .variants
+            .iter()
+            .any(|v| chess_core::Variant::from_name(v) == Some(target))
+        {
+            return true;
+        }
+        if self.kind == "local"
+            && let Some(opt) = self
+                .settings
+                .iter()
+                .find(|s| s.name.eq_ignore_ascii_case("uci_variant"))
+        {
+            if opt.kind.eq_ignore_ascii_case("combo") && !opt.options.is_empty() {
+                return opt
+                    .options
+                    .iter()
+                    .any(|name| chess_core::Variant::from_name(name) == Some(target));
+            }
+            return true;
+        }
+        self.name.to_ascii_lowercase().contains("fairy")
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1153,12 +1196,7 @@ pub fn render_variant_engine_modal(
 ) -> Div {
     let compatible: Vec<&StoredEngineSummary> = entries
         .iter()
-        .filter(|e| {
-            e.variants
-                .iter()
-                .any(|v| v.eq_ignore_ascii_case(variant_label))
-                || e.name.to_ascii_lowercase().contains("fairy")
-        })
+        .filter(|e| e.engine_supports_variant(variant_label))
         .collect();
 
     let title = ui::i18n::t_with(

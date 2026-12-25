@@ -465,7 +465,8 @@ pub fn analysis_indices(fen: &str, is_white: bool, lines: &[ScoreValue]) -> Anal
     if lines.is_empty() {
         return AnalysisIndices::EMPTY;
     }
-    let Ok(position) = GamePosition::from_fen_variant(fen, Variant::Standard) else {
+    let variant = Variant::from_fen(fen).unwrap_or(Variant::Standard);
+    let Ok(position) = GamePosition::from_fen_variant(fen, variant) else {
         return AnalysisIndices::EMPTY;
     };
     let board = position.board();

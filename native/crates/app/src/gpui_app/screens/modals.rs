@@ -546,18 +546,18 @@ pub fn render_import_modal(
                 scale,
             )),
         ImportTab::Fen => {
-            let variants = ["standard", "chess960", "crazyhouse", "antichess", "atomic"];
             let mut variant_chips = gpui_ui::h_flex()
                 .w_full()
                 .flex_wrap()
                 .gap(px(metrics.spacing.xs));
-            for variant in variants {
+            for variant in chess_core::Variant::ALL {
+                let key = variant.key();
                 let cb = on_action.clone();
-                let owned = variant.to_owned();
+                let owned = key.to_owned();
                 variant_chips = variant_chips.child(chip_btn(
-                    format!("import-fen-variant-{variant}"),
-                    variant,
-                    state.fen_variant == variant,
+                    format!("import-fen-variant-{key}"),
+                    variant.short_label(),
+                    state.fen_variant == key,
                     tokens,
                     metrics,
                     scale,

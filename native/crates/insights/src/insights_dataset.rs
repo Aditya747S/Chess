@@ -6,7 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use chess_core::{Color, GamePosition, Position, Role, Variant};
+use chess_core::{Color, GamePosition, Role};
 use db::{NormalizedGame, Outcome};
 use serde::Serialize;
 use serde_json::{json, Value};

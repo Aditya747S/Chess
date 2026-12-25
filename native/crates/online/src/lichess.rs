@@ -72,6 +72,12 @@ pub struct LichessPerfs {
     #[serde(default)]
     pub horde: Option<LichessPerf>,
     #[serde(default)]
+    pub antichess: Option<LichessPerf>,
+    #[serde(default)]
+    pub crazyhouse: Option<LichessPerf>,
+    #[serde(default)]
+    pub three_check: Option<LichessPerf>,
+    #[serde(default)]
     pub puzzle: Option<LichessPerf>,
     #[serde(default)]
     pub classical: Option<LichessPerf>,

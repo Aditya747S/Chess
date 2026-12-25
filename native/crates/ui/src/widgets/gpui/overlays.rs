@@ -209,7 +209,7 @@ impl RenderOnce for Dialog {
         let title_id = child_id(&id, "title");
         let animation_id = child_id(&id, "panel-anim");
 
-        let panel = v_flex()
+        let mut panel = v_flex()
             .relative()
             .w_full()
             .min_w_0()

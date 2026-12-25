@@ -1765,13 +1765,6 @@ pub fn render_download_games_modal(
     on_action: AccountsActionCallback,
 ) -> Div {
     let draft = &state.download_draft;
-    let variants = [
-        ("standard", "Standard"),
-        ("chess960", "Chess960"),
-        ("crazyhouse", "Crazyhouse"),
-        ("antichess", "Antichess"),
-        ("atomic", "Atomic"),
-    ];
     let speeds = [
         ("ultraBullet", t("TimeControl.UltraBullet")),
         ("bullet", t("TimeControl.Bullet")),
@@ -1780,18 +1773,18 @@ pub fn render_download_games_modal(
         ("classical", t("TimeControl.Classical")),
         ("correspondence", t("TimeControl.Correspondence")),
     ];
-
     let mut variant_chips = gpui_ui::h_flex()
         .w_full()
         .flex_wrap()
         .gap(px(metrics.spacing.xs));
-    for (key, lbl) in variants {
+    for variant in chess_core::Variant::ALL {
+        let key = variant.key();
         let cb = on_action.clone();
         let active = draft.variants.iter().any(|v| v == key);
         let owned = key.to_owned();
         variant_chips = variant_chips.child(chip_button(
             format!("dl-variant-{key}"),
-            lbl,
+            variant.label(),
             active,
             tokens,
             metrics,

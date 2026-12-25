@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 
+use chess_core::Variant;
 use coach::{GoMode, MoveQuality};
 use engine::{AnalysisInfo, Score};
 use gpui::{App, Div, FontWeight, Window, div, prelude::*, px, relative};
@@ -204,6 +205,7 @@ pub struct ReportPanelState {
 /// State for `MonteCarloPanel`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MonteCarloState {
+    pub active_variant: Variant,
     pub selected_engine_id: Option<String>,
     pub games: u32,
     pub movetime_ms: u32,
@@ -222,6 +224,7 @@ pub struct MonteCarloState {
 impl Default for MonteCarloState {
     fn default() -> Self {
         Self {
+            active_variant: Variant::Standard,
             selected_engine_id: None,
             games: 40,
             movetime_ms: 100,
@@ -278,6 +281,7 @@ impl Default for ExplainMovesState {
 /// Top-level state for the Engine & Analysis panel.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AnalysisPanelState {
+    pub active_variant: Variant,
     pub active_tab: AnalysisTab,
     pub eval_display: EvalDisplay,
     pub engines: Vec<EngineInstanceState>,
@@ -561,6 +565,24 @@ where
             on_action.clone(),
         ))
         .child(div().flex_1());
+
+    if state.active_variant != Variant::Standard {
+        let variant_tag = if state.active_variant.is_chess960() {
+            format!("{} · UCI_Chess960", state.active_variant.label())
+        } else {
+            format!(
+                "{} · UCI_Variant={}",
+                state.active_variant.short_label(),
+                state.active_variant.uci_variant()
+            )
+        };
+        let badge_color = if state.active_variant.requires_variant_engine() {
+            tokens.warning
+        } else {
+            tokens.accent
+        };
+        toolbar = toolbar.child(badge(variant_tag, badge_color, tokens, metrics, scale));
+    }
 
     if let Some(first_id) = state.selected_engine_id.clone().or_else(|| {
         state.engines.first().map(|e| e.id.clone())
@@ -2012,6 +2034,30 @@ where
 
     if !has_local {
         panel = panel.child(muted(t("Board.Analysis.NoEngineHint"), tokens, scale));
+    }
+
+    if mc.active_variant != Variant::Standard {
+        let warning_text = if mc.active_variant.requires_variant_engine() {
+            format!(
+                "{} ({}): {}",
+                mc.active_variant.label(),
+                mc.active_variant.uci_variant(),
+                t("Board.Analysis.VariantEngineHint")
+            )
+        } else {
+            format!(
+                "{} · UCI_Chess960",
+                mc.active_variant.label()
+            )
+        };
+        panel = panel.child(
+            label(warning_text, TextRole::Caption, scale, tokens.warning)
+                .px(px(metrics.spacing.xs))
+                .py(px(metrics.spacing.xxs))
+                .rounded(px(tokens.radii.sm))
+                .border_aero(tokens.warning)
+                .bg_aero(tokens.surface_subtle),
+        );
     }
 
     let total = mc.white_wins + mc.draws + mc.black_wins;

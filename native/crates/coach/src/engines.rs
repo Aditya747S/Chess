@@ -46,37 +46,16 @@ impl EngineDescriptor {
     }
 }
 
-fn normalize_variant(name: Option<&str>) -> String {
-    name.unwrap_or("")
-        .trim()
-        .to_lowercase()
-        .chars()
-        .filter(|ch| !ch.is_whitespace() && *ch != '_' && *ch != '-')
-        .collect()
-}
-
-/// `rulesFromVariant`: maps Lichess names, UCI names and aliases to the
-/// chessops ruleset. Unknown names and Chess960 map to standard chess rules
-/// (Chess960 is chess with Chess960 castling and is selected via
-/// `UCI_Chess960`, not `UCI_Variant`).
 pub fn rules_from_variant(name: Option<&str>) -> Variant {
-    match normalize_variant(name).as_str() {
-        "antichess" | "giveaway" | "giveawaychess" | "giveaway(antichess)" | "suicide" => {
-            Variant::Antichess
-        }
-        "atomic" => Variant::Atomic,
-        "crazyhouse" => Variant::Crazyhouse,
-        "horde" => Variant::Horde,
-        "kingofthehill" => Variant::KingOfTheHill,
-        "racingkings" => Variant::RacingKings,
-        "threecheck" | "3check" => Variant::ThreeCheck,
-        _ => Variant::Standard,
+    match name.and_then(Variant::from_name) {
+        Some(Variant::Chess960) | None => Variant::Standard,
+        Some(variant) => variant,
     }
 }
 
 /// `variantInfo(name).key === "chess960"`.
 pub fn is_chess960_variant(name: Option<&str>) -> bool {
-    normalize_variant(name) == "chess960"
+    name.and_then(Variant::from_name) == Some(Variant::Chess960)
 }
 
 /// `isVariantEngineRequired`: Standard and Chess960 work with any UCI engine.

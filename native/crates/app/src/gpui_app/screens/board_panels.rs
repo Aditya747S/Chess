@@ -2758,6 +2758,17 @@ pub fn render_editing_card(
         ));
     }
 
+    // Variant helper note matching v0.3.3 `EditingCard.tsx` for Crazyhouse & Three-check.
+    let variant_note = match state.variant {
+        Variant::Crazyhouse => Some(
+            "Edit pieces in hand with the bracketed part of the FEN, e.g. …/8/4K3[QNq] w - - 0 1.",
+        ),
+        Variant::ThreeCheck => {
+            Some("Edit remaining checks with the +N+N fields in the FEN.")
+        }
+        _ => None,
+    };
+
     // 6×2 interactive PiecesGrid.
     let roles = [
         Role::Pawn,
@@ -2822,7 +2833,7 @@ pub fn render_editing_card(
         grid = grid.child(row);
     }
 
-    card(tokens, metrics)
+    let mut card_div = card(tokens, metrics)
         .w_full()
         .min_w_0()
         .gap(px(metrics.spacing.xs))
@@ -2830,6 +2841,11 @@ pub fn render_editing_card(
         .child(fen_bar)
         .child(quick_btns)
         .child(castling)
-        .child(variant_strip)
-        .child(grid)
+        .child(variant_strip);
+
+    if let Some(note) = variant_note {
+        card_div = card_div.child(muted(note, tokens, scale));
+    }
+
+    card_div.child(grid)
 }

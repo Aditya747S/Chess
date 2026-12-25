@@ -58,6 +58,39 @@ impl BoardWorkspaceModel {
         self.cursor.node()
     }
 
+    pub fn variant(&self) -> Variant {
+        self.tree.variant
+    }
+
+    /// Switches the active game variant and resets the tree to that variant's
+    /// starting position (`Variant::start_fen()` for standard/variants, and a
+    /// randomized Chess960 start position via `GameTree::chess960` /
+    /// `Variant::start_fen_960` for `Variant::Chess960`).
+    pub fn set_variant(&mut self, variant: Variant) {
+        let tree = match variant {
+            Variant::Chess960 => {
+                let nanos = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.subsec_nanos())
+                    .unwrap_or(518);
+                let number = (nanos % 960) as u16;
+                GameTree::from_fen_variant(&Variant::start_fen_960(number), Variant::Chess960)
+                    .unwrap_or_else(|_| GameTree::chess960(number))
+            }
+            _ => {
+                let fen = variant.start_fen();
+                GameTree::from_fen_variant(&fen, variant)
+                    .unwrap_or_else(|_| GameTree::from_variant(variant))
+            }
+        };
+        self.cursor = tree.cursor();
+        self.tree = tree;
+        self.eval_cp = Some(0);
+        self.eval_mate = None;
+        self.eval_history = vec![0.0];
+        self.pv_lines.clear();
+    }
+
     pub fn current_position(&self) -> &GamePosition {
         &self.tree.node(self.cursor.node()).pos
     }
@@ -804,7 +837,7 @@ pub fn render_position_setup_pane(
             tokens,
             metrics,
             t("Board.Variant"),
-            format!("{:?}", pos.variant()),
+            pos.variant().label().to_owned(),
             scale,
         ))
         .child(mono_row(
