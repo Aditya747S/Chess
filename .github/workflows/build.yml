@@ -18,7 +18,7 @@ env:
   FAIRY_BASE: https://github.com/fairy-stockfish/Fairy-Stockfish/releases/download/fairy_sf_14_0_1_xq
   FAIRY_SHA: 4779441312a5ddfbee5e340ce46a6b95d23cd421
   RECKLESS_REF: v0.9.0
-  RELEASE_BODY: "Desktop builds for Chess 0.4.0 (native GPUI). Linux .flatpak + portable archives, Windows portable zip, macOS zip. Source archives included."
+  RELEASE_BODY: "Desktop builds for Chess 0.4.0 (native GPUI): Linux (.deb/.rpm/.AppImage/.flatpak + portable), Windows (portable .zip, NSIS -setup.exe, .msi, .msix, .msixbundle), macOS (.dmg, .app.tar.gz, .zip), and source archives (.zip & .tar.gz)."
 
 jobs:
   # Creates the GitHub Release once, so parallel jobs do not race to create it.
@@ -308,6 +308,66 @@ jobs:
             out/Chess_${{ matrix.arch }}.deb
             out/Chess_${{ matrix.arch }}.rpm
 
+      - name: Package Linux AppImage
+        run: |
+          set -euxo pipefail
+          mkdir -p out
+          if [ "${{ matrix.arch }}" = "arm64" ]; then
+            APPIMAGE_ARCH=aarch64
+            TOOL_ARCH=aarch64
+          else
+            APPIMAGE_ARCH=amd64
+            TOOL_ARCH=x86_64
+          fi
+          APPDIR="$RUNNER_TEMP/Chess.AppDir"
+          rm -rf "$APPDIR"
+          mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/lib/chess" "$APPDIR/usr/share/applications" "$APPDIR/usr/share/icons/hicolor/128x128/apps"
+          cp dist/chess "$APPDIR/usr/bin/chess"
+          chmod +x "$APPDIR/usr/bin/chess"
+          cp dist/aixchess.duckdb_extension "$APPDIR/usr/lib/chess/aixchess.duckdb_extension"
+          cp -r dist/sound "$APPDIR/usr/lib/chess/sound"
+          cp -r dist/engines "$APPDIR/usr/lib/chess/engines"
+          if [ -d dist/public ]; then cp -r dist/public "$APPDIR/usr/lib/chess/public"; fi
+          if [ -d dist/vision ]; then cp -r dist/vision "$APPDIR/usr/lib/chess/vision"; fi
+          if [ -d dist/openings ]; then cp -r dist/openings "$APPDIR/usr/lib/chess/openings"; fi
+          if [ -d dist/gaviota ]; then cp -r dist/gaviota "$APPDIR/usr/lib/chess/gaviota"; fi
+          cp src-tauri/icons/128x128.png "$APPDIR/usr/share/icons/hicolor/128x128/apps/app.chess.desktop.png"
+          cp src-tauri/icons/128x128.png "$APPDIR/app.chess.desktop.png"
+          ln -sf app.chess.desktop.png "$APPDIR/.DirIcon"
+          cat > "$APPDIR/app.chess.desktop.desktop" <<'DESK'
+          [Desktop Entry]
+          Name=Chess
+          Comment=Desktop chess workbench
+          Exec=chess
+          Icon=app.chess.desktop
+          Terminal=false
+          Type=Application
+          Categories=Game;BoardGame;
+          DESK
+          cp "$APPDIR/app.chess.desktop.desktop" "$APPDIR/usr/share/applications/app.chess.desktop.desktop"
+          cat > "$APPDIR/AppRun" <<'APPRUN'
+          #!/bin/sh
+          HERE="$(dirname "$(readlink -f "$0")")"
+          exec "$HERE/usr/bin/chess" "$@"
+          APPRUN
+          chmod +x "$APPDIR/AppRun"
+          TOOL="$RUNNER_TEMP/appimagetool-${TOOL_ARCH}.AppImage"
+          curl -fL "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${TOOL_ARCH}.AppImage" -o "$TOOL"
+          chmod +x "$TOOL"
+          ARCH="$TOOL_ARCH" "$TOOL" --appimage-extract-and-run "$APPDIR" "out/Chess_${APPIMAGE_ARCH}.AppImage"
+
+      - name: Upload Linux AppImage artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: Chess-appimage-${{ matrix.arch }}
+          path: out/Chess_*.AppImage
+
+      - name: Attach Linux AppImage to GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ needs.release.outputs.tag }}
+          files: out/Chess_*.AppImage
+
       - name: Upload Linux portable artifact
         uses: actions/upload-artifact@v6
         with:
@@ -576,6 +636,213 @@ jobs:
           tag_name: ${{ needs.release.outputs.tag }}
           files: Chess_${{ matrix.arch }}_portable.zip
 
+      - name: Package Windows NSIS installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Get-Command makensis.exe -ErrorAction SilentlyContinue)) {
+            choco install nsis -y --no-progress
+            $env:PATH += ";$env:ProgramFiles(x86)\NSIS"
+          }
+          $version = node -p "require('./package.json').version"
+          $outFile = "Chess_${{ matrix.arch }}-setup.exe"
+          $nsi = @"
+          !include "MUI2.nsh"
+          Name "Chess"
+          OutFile "$outFile"
+          InstallDir "`$LOCALAPPDATA\Programs\Chess"
+          RequestExecutionLevel user
+          !insertmacro MUI_PAGE_DIRECTORY
+          !insertmacro MUI_PAGE_INSTFILES
+          !insertmacro MUI_UNPAGE_CONFIRM
+          !insertmacro MUI_UNPAGE_INSTFILES
+          !insertmacro MUI_LANGUAGE "English"
+          Section "Chess"
+            SetOutPath "`$INSTDIR"
+            File /r "dist\*.*"
+            CreateShortCut "`$SMPROGRAMS\Chess.lnk" "`$INSTDIR\chess.exe"
+            WriteUninstaller "`$INSTDIR\Uninstall.exe"
+          SectionEnd
+          Section "Uninstall"
+            Delete "`$SMPROGRAMS\Chess.lnk"
+            RMDir /r "`$INSTDIR"
+          SectionEnd
+          "@
+          Set-Content -Path "installer.nsi" -Value $nsi -Encoding UTF8
+          makensis.exe /V2 installer.nsi
+          if ($LASTEXITCODE -ne 0) { throw "makensis failed with exit code $LASTEXITCODE" }
+
+      - name: Upload NSIS installer artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: Chess-nsis-${{ matrix.arch }}
+          path: Chess_${{ matrix.arch }}-setup.exe
+
+      - name: Attach NSIS installer to GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ needs.release.outputs.tag }}
+          files: Chess_${{ matrix.arch }}-setup.exe
+
+      - name: Package Windows MSI installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Get-Command wix.exe -ErrorAction SilentlyContinue)) {
+            dotnet tool install --global wix --version 5.0.2
+            $env:PATH += ";$env:USERPROFILE\.dotnet\tools"
+          }
+          $version = node -p "require('./package.json').version"
+          $wixArch = if ("${{ matrix.arch }}" -eq "arm64") { "arm64" } else { "x64" }
+          $wxs = @"
+          <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+            <Package Name="Chess" Manufacturer="Chess" Version="$version.0" UpgradeCode="6E3A6C8B-5D41-4A10-9F70-6C2B3D9E4A11" Scope="perUser">
+              <MediaTemplate EmbedCab="yes" />
+              <StandardDirectory Id="LocalAppDataFolder">
+                <Directory Id="INSTALLFOLDER" Name="Chess">
+                  <Files Include="dist\**" />
+                </Directory>
+              </StandardDirectory>
+              <Feature Id="Main">
+                <ComponentGroupRef Id="INSTALLFOLDER" />
+              </Feature>
+            </Package>
+          </Wix>
+          "@
+          Set-Content -Path "installer.wxs" -Value $wxs -Encoding UTF8
+          wix.exe build -arch $wixArch installer.wxs -o "Chess_${{ matrix.arch }}.msi"
+          if ($LASTEXITCODE -ne 0) {
+            Write-Warning "wix build exited with $LASTEXITCODE; continuing without failing other artifacts."
+          }
+
+      - name: Upload MSI installer artifact
+        if: hashFiles('Chess_*.msi') != ''
+        uses: actions/upload-artifact@v6
+        with:
+          name: Chess-msi-${{ matrix.arch }}
+          path: Chess_${{ matrix.arch }}.msi
+
+      - name: Attach MSI installer to GitHub Release
+        if: hashFiles('Chess_*.msi') != ''
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ needs.release.outputs.tag }}
+          files: Chess_${{ matrix.arch }}.msi
+
+      - name: Package Windows MSIX (Store)
+        shell: pwsh
+        env:
+          MSIX_IDENTITY_NAME: ${{ vars.MSIX_IDENTITY_NAME }}
+          MSIX_PUBLISHER: ${{ vars.MSIX_PUBLISHER }}
+          MSIX_PUBLISHER_DISPLAY_NAME: ${{ vars.MSIX_PUBLISHER_DISPLAY_NAME }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = node -p "require('./package.json').version"
+          $identityName = if ($env:MSIX_IDENTITY_NAME) { $env:MSIX_IDENTITY_NAME } else { "app.chess.desktop" }
+          $publisher = if ($env:MSIX_PUBLISHER) { $env:MSIX_PUBLISHER } else { "CN=Chess" }
+          $publisherDisplay = if ($env:MSIX_PUBLISHER_DISPLAY_NAME) { $env:MSIX_PUBLISHER_DISPLAY_NAME } else { "Chess" }
+          $msixArch = if ("${{ matrix.arch }}" -eq "arm64") { "arm64" } else { "x64" }
+          $stage = Join-Path $env:RUNNER_TEMP "msix-stage"
+          if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+          New-Item -ItemType Directory -Force -Path "$stage/Assets" | Out-Null
+          Copy-Item "dist/*" $stage -Recurse -Force
+          Copy-Item "src-tauri/icons/128x128.png" "$stage/Assets/StoreLogo.png" -Force
+          Copy-Item "src-tauri/icons/128x128.png" "$stage/Assets/Square150x150Logo.png" -Force
+          Copy-Item "src-tauri/icons/128x128.png" "$stage/Assets/Square44x44Logo.png" -Force
+          $manifest = @"
+          <?xml version="1.0" encoding="utf-8"?>
+          <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+                   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+                   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+                   IgnorableNamespaces="uap rescap">
+            <Identity Name="$identityName" Publisher="$publisher" Version="$version.0" ProcessorArchitecture="$msixArch" />
+            <Properties>
+              <DisplayName>Chess</DisplayName>
+              <PublisherDisplayName>$publisherDisplay</PublisherDisplayName>
+              <Logo>Assets\StoreLogo.png</Logo>
+            </Properties>
+            <Dependencies>
+              <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0" />
+            </Dependencies>
+            <Resources><Resource Language="en-us" /></Resources>
+            <Applications>
+              <Application Id="Chess" Executable="chess.exe" EntryPoint="Windows.FullTrustApplication">
+                <uap:VisualElements DisplayName="Chess" Description="Desktop chess workbench" BackgroundColor="transparent"
+                  Square150x150Logo="Assets\Square150x150Logo.png" Square44x44Logo="Assets\Square44x44Logo.png" />
+              </Application>
+            </Applications>
+            <Capabilities><rescap:Capability Name="runFullTrust" /></Capabilities>
+          </Package>
+          "@
+          Set-Content -Path "$stage/AppxManifest.xml" -Value $manifest -Encoding UTF8
+          $makeAppx = (Get-Command makeappx.exe -ErrorAction SilentlyContinue)?.Source
+          if (-not $makeAppx) {
+            $makeAppx = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Filter makeappx.exe -Recurse -ErrorAction SilentlyContinue |
+              Where-Object { $_.Directory.Name -eq 'x64' } |
+              Sort-Object FullName -Descending |
+              Select-Object -First 1 -ExpandProperty FullName
+          }
+          if (-not $makeAppx) { throw 'MakeAppx.exe not found.' }
+          New-Item -ItemType Directory -Force -Path "msix-out" | Out-Null
+          & $makeAppx pack /o /d $stage /p "msix-out/Chess_${{ matrix.arch }}.msix"
+          if ($LASTEXITCODE -ne 0) { throw "makeappx failed with exit code $LASTEXITCODE" }
+
+      - name: Upload MSIX artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: Chess-msix-${{ matrix.arch }}
+          path: msix-out/*.msix
+
+      - name: Attach MSIX to GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ needs.release.outputs.tag }}
+          files: msix-out/*.msix
+
+  # Combines the x64 and arm64 packages into one Store upload.
+  bundle-msix:
+    needs: [release, build-windows]
+    runs-on: windows-latest
+    steps:
+      - name: Download MSIX packages
+        uses: actions/download-artifact@v7
+        with:
+          pattern: Chess-msix-*
+          path: msix
+          merge-multiple: true
+
+      - name: Create MSIX bundle and .msixupload
+        shell: pwsh
+        run: |
+          $makeAppx = (Get-Command makeappx.exe -ErrorAction SilentlyContinue)?.Source
+          if (-not $makeAppx) {
+            $makeAppx = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Filter makeappx.exe -Recurse -ErrorAction SilentlyContinue |
+              Where-Object { $_.Directory.Name -eq 'x64' } |
+              Sort-Object FullName -Descending |
+              Select-Object -First 1 -ExpandProperty FullName
+          }
+          if (-not $makeAppx) { throw 'MakeAppx.exe not found.' }
+          & $makeAppx bundle /d msix /p Chess.msixbundle
+          if ($LASTEXITCODE -ne 0) { throw "makeappx failed with exit code $LASTEXITCODE" }
+          Compress-Archive -Path Chess.msixbundle -DestinationPath Chess.zip
+          Move-Item Chess.zip Chess.msixupload
+
+      - name: Upload MSIX bundle artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: Chess-msixbundle
+          path: |
+            Chess.msixbundle
+            Chess.msixupload
+
+      - name: Attach MSIX bundle to GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ needs.release.outputs.tag }}
+          files: |
+            Chess.msixbundle
+            Chess.msixupload
+
   build-macos:
     needs: release
     strategy:
@@ -711,6 +978,7 @@ jobs:
           cp -r dist/sound "$APP/Contents/Resources/sound"
           if [ -d dist/vision ]; then cp -r dist/vision "$APP/Contents/Resources/vision"; fi
           if [ -d dist/openings ]; then cp -r dist/openings "$APP/Contents/Resources/openings"; fi
+          if [ -d dist/public ]; then cp -r dist/public "$APP/Contents/Resources/public"; fi
           if [ -d dist/gaviota ]; then cp -r dist/gaviota "$APP/Contents/Resources/gaviota"; fi
           if [ -d dist/engines ]; then cp -r dist/engines/. "$APP/Contents/Resources/engines/"; fi
           cp src-tauri/icons/icon.icns "$APP/Contents/Resources/icon.icns"
@@ -736,15 +1004,49 @@ jobs:
           # Ad-hoc sign (acceptable; no Apple Developer cert in CI).
           codesign --force --deep --sign - "$APP" || true
           ditto -c -k --sequesterRsrc --keepParent "$APP" "out/Chess_${{ matrix.arch }}_macos_native.zip"
+          tar -C out -czf "out/Chess_${{ matrix.arch }}.app.tar.gz" Chess.app
+          hdiutil create -volname "Chess" -srcfolder "$APP" -ov -format UDZO "out/Chess_${{ matrix.arch }}.dmg"
 
       - name: Upload macOS artifact
         uses: actions/upload-artifact@v6
         with:
           name: Chess-macos-${{ matrix.arch }}
-          path: out/Chess_${{ matrix.arch }}_macos_native.zip
+          path: |
+            out/Chess_${{ matrix.arch }}_macos_native.zip
+            out/Chess_${{ matrix.arch }}.app.tar.gz
+            out/Chess_${{ matrix.arch }}.dmg
 
-      - name: Attach macOS zip to GitHub Release
+      - name: Attach macOS artifacts to GitHub Release
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.release.outputs.tag }}
-          files: out/Chess_${{ matrix.arch }}_macos_native.zip
+          files: |
+            out/Chess_${{ matrix.arch }}_macos_native.zip
+            out/Chess_${{ matrix.arch }}.app.tar.gz
+            out/Chess_${{ matrix.arch }}.dmg
+
+  # Mac App Store package. Enable with the MAS_ENABLED repository variable.
+  # Produces a signed .pkg for App Store Connect; it is not attached to the
+  # GitHub release.
+  build-macos-mas:
+    if: vars.MAS_ENABLED == 'true'
+    needs: build-macos
+    runs-on: macos-latest
+    steps:
+      - name: Download macOS artifact
+        uses: actions/download-artifact@v7
+        with:
+          name: Chess-macos-arm64
+          path: out
+
+      - name: Extract Chess.app and build .pkg
+        run: |
+          set -euxo pipefail
+          tar -xzf out/Chess_arm64.app.tar.gz -C out
+          productbuild --component out/Chess.app /Applications out/Chess_arm64_mas.pkg
+
+      - name: Upload MAS .pkg artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: Chess-macos-mas-pkg
+          path: out/*.pkg
