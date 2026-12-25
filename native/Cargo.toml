@@ -48,7 +48,7 @@ gpui_platform = { package = "gpui-pre-platform", version = "=0.3.16", features =
   "wayland",
   "runtime_shaders",
 ] }
-gpui-component = { git = "https://github.com/longbridge/gpui-component", rev = "9c23699cebdf9222964a41dd12e9825ada246fde" }
+gpui-component = { git = "https://github.com/longbridge/gpui-component", rev = "141aa755a0fafcec191b854873de36ae6e4b425f" }
 
 # Speed: cross-crate inlining and one codegen unit. Low RAM: strip debug symbols.
 [profile.release]
