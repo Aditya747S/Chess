@@ -1610,7 +1610,7 @@ fn icon_button(
 ) -> Stateful<Div> {
     let side = metrics.controls.title_bar_height() * 1.15;
     let hover_bg = rgba(tokens.hover);
-    let _scale = metrics.scale();
+    let scale = metrics.scale();
     gpui_ui::h_flex()
         .id(id)
         .size(px(side))
@@ -1635,7 +1635,7 @@ fn menu_item(
 ) -> Stateful<Div> {
     let padding = metrics.controls.menu_item_padding();
     let hover_bg = rgba(tokens.hover);
-    let _scale = metrics.scale();
+    let scale = metrics.scale();
     gpui_ui::h_flex()
         .id(id)
         .h(px(metrics.controls.menu_item_height()))
