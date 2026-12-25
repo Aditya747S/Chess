@@ -5,12 +5,16 @@
 //! sizes, pixel gaps or user-facing strings.
 
 pub mod accounts;
+pub mod analysis_panel;
 pub mod aux_windows;
 pub mod board;
+pub mod board_panels;
 pub mod databases;
 pub mod engines;
 pub mod files;
+pub mod modals;
 pub mod training;
+pub mod training_modes;
 
 use gpui::{Div, FontWeight, SharedString, div, prelude::*, px};
 use ui::gpui_ui::{self, AeroStyleExt};
