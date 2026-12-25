@@ -253,6 +253,8 @@ pub fn render_mosaic(
     mode: LayoutMode,
     path: &[bool],
     index: &mut usize,
+    board_model: &screens::board::BoardWorkspaceModel,
+    board_view: &gpui::Entity<ui::board::BoardView>,
     tokens: &ThemeTokens,
     metrics: &LayoutMetrics,
     scale: FontScale,
@@ -260,7 +262,8 @@ pub fn render_mosaic(
 ) -> gpui::AnyElement {
     match node {
         MosaicNode::Leaf(pane) => {
-            render_mosaic_leaf(*pane, tokens, metrics, scale).into_any_element()
+            render_mosaic_leaf(*pane, board_model, board_view, tokens, metrics, scale)
+                .into_any_element()
         }
         MosaicNode::Split {
             direction,
@@ -301,6 +304,8 @@ pub fn render_mosaic(
                                     mode,
                                     &first_path,
                                     index,
+                                    board_model,
+                                    board_view,
                                     tokens,
                                     metrics,
                                     scale,
@@ -330,6 +335,8 @@ pub fn render_mosaic(
                                     mode,
                                     &second_path,
                                     index,
+                                    board_model,
+                                    board_view,
                                     tokens,
                                     metrics,
                                     scale,
@@ -359,6 +366,8 @@ pub fn render_mosaic(
                                     mode,
                                     &first_path,
                                     index,
+                                    board_model,
+                                    board_view,
                                     tokens,
                                     metrics,
                                     scale,
@@ -388,6 +397,8 @@ pub fn render_mosaic(
                                     mode,
                                     &second_path,
                                     index,
+                                    board_model,
+                                    board_view,
                                     tokens,
                                     metrics,
                                     scale,
@@ -435,41 +446,37 @@ pub fn render_mosaic(
 
 fn render_mosaic_leaf(
     pane: PaneId,
+    board_model: &screens::board::BoardWorkspaceModel,
+    board_view: &gpui::Entity<ui::board::BoardView>,
     tokens: &ThemeTokens,
     metrics: &LayoutMetrics,
     scale: FontScale,
 ) -> Div {
-    let model = screens::board::BoardWorkspaceModel::default();
     match pane {
-        PaneId::TopRight => screens::board::render_analysis_pane(&model, tokens, metrics, scale),
-        PaneId::BottomRight => screens::board::render_notation_pane(&model, tokens, metrics, scale),
-        PaneId::Clocks => screens::board::render_clocks_pane(&model, tokens, metrics, scale),
-        PaneId::Material => screens::board::render_material_pane(&model, tokens, metrics, scale),
-        PaneId::EvalBarWhite | PaneId::EvalBarBlack => {
-            screens::board::render_eval_bar(&model, tokens, metrics, scale)
+        PaneId::Left | PaneId::AnalysisBoard => {
+            screens::board::render_live_board_pane(board_view, tokens, metrics)
         }
-        PaneId::ExplainMoves => screens::board::render_explain_pane(&model, tokens, metrics, scale),
-        PaneId::Left | PaneId::AnalysisBoard | PaneId::EvalChart | PaneId::PositionSetup => {
-            let title = t(pane_label_key(pane));
-            let detail = match pane {
-                PaneId::Left | PaneId::AnalysisBoard => "Workbench.BoardWorkspace",
-                PaneId::EvalChart => "Workbench.EvaluationChart",
-                PaneId::PositionSetup => "Workbench.PositionSetup",
-                _ => "Workbench.BoardWorkspace",
-            };
-            panel(tokens, metrics, scale, pane_label_key(pane), detail).child(
-                gpui::div()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .rounded(gpui::px(tokens.radii.md))
-                    .border_aero(tokens.border)
-                    .bg_aero(tokens.surface_subtle)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(muted(title, tokens, scale)),
-            )
+        PaneId::TopRight => {
+            screens::board::render_analysis_pane(board_model, tokens, metrics, scale)
+        }
+        PaneId::BottomRight => {
+            screens::board::render_notation_pane(board_model, tokens, metrics, scale)
+        }
+        PaneId::Clocks => screens::board::render_clocks_pane(board_model, tokens, metrics, scale),
+        PaneId::Material => {
+            screens::board::render_material_pane(board_model, tokens, metrics, scale)
+        }
+        PaneId::EvalBarWhite | PaneId::EvalBarBlack => {
+            screens::board::render_eval_bar(board_model, tokens, metrics, scale)
+        }
+        PaneId::ExplainMoves => {
+            screens::board::render_explain_pane(board_model, tokens, metrics, scale)
+        }
+        PaneId::EvalChart => {
+            screens::board::render_eval_chart_pane(board_model, tokens, metrics, scale)
+        }
+        PaneId::PositionSetup => {
+            screens::board::render_position_setup_pane(board_model, tokens, metrics, scale)
         }
     }
 }

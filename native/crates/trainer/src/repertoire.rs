@@ -100,6 +100,26 @@ pub struct RepNode {
     pub user_turn: bool,
     #[serde(default, skip_serializing_if = "arc_is_empty")]
     pub note: Arc<str>,
+    /// Hand-curated tree row; when any node has one only curated rows show.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub row: Option<CuratedRow>,
+}
+
+/// Hand-curated tree row metadata (depth and display label).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CuratedRow {
+    pub depth: usize,
+    pub label: String,
+}
+
+/// One displayed repertoire tree row after collapsing unbranched chains.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TreeRow {
+    pub depth: usize,
+    pub label: String,
+    pub status: RepStatus,
+    pub path: Vec<Arc<str>>,
 }
 
 fn arc_is_empty(value: &Arc<str>) -> bool {
@@ -256,6 +276,7 @@ impl Repertoire {
             position: root_key.clone(),
             user_turn: side.is_user_turn(pos.turn()),
             note: Arc::from(""),
+            row: None,
         };
         let mut positions = HashSet::new();
         positions.insert(root_key);
@@ -433,6 +454,7 @@ impl Repertoire {
                     position: step.position.clone(),
                     user_turn: step.user_turn,
                     note: Arc::from(""),
+                    row: None,
                 });
                 self.nodes[parent as usize].children.push(id);
                 self.index
@@ -509,6 +531,7 @@ impl Repertoire {
                         position: position.clone(),
                         user_turn,
                         note: Arc::clone(&game_node.comment),
+                        row: None,
                     });
                     self.nodes[rep_parent as usize].children.push(id);
                     self.index
@@ -697,6 +720,148 @@ impl Repertoire {
                 State::Review => RepStatus::Known,
             },
         }
+    }
+
+    /// Card attached to the move leading to `id` (only user moves get cards).
+    fn node_card(&self, id: RepNodeId) -> Option<&Card> {
+        let node = self.nodes.get(id as usize)?;
+        let parent = node.parent?;
+        let parent_node = self.nodes.get(parent as usize)?;
+        if !parent_node.user_turn {
+            return None;
+        }
+        self.cards
+            .get(&card_key(&parent_node.position, node.san.as_ref()))
+    }
+
+    /// Status of a subtree's own line: the most urgent of its unbranched moves.
+    pub fn line_status(&self, node_id: RepNodeId, now_ms: i64) -> RepStatus {
+        fn worst(a: RepStatus, b: RepStatus) -> RepStatus {
+            let rank = |status: RepStatus| match status {
+                RepStatus::Known => 0,
+                RepStatus::Learning => 1,
+                RepStatus::New => 2,
+                RepStatus::Due => 3,
+            };
+            if rank(b) > rank(a) { b } else { a }
+        }
+        let mut status = Self::card_status(self.node_card(node_id), now_ms);
+        let mut current = node_id;
+        while let Some(node) = self.nodes.get(current as usize) {
+            if node.children.len() != 1 {
+                break;
+            }
+            current = node.children[0];
+            let next = Self::card_status(self.node_card(current), now_ms);
+            status = worst(status, next);
+        }
+        status
+    }
+
+    /// The tree as displayed rows: unbranched chains collapse into one row,
+    /// branches indent, and curated rows replace the automatic listing.
+    pub fn tree_rows(&self, now_ms: i64) -> Vec<TreeRow> {
+        const MAX_ROW_PLIES: usize = 6;
+        fn has_curated(repertoire: &Repertoire, ids: &[RepNodeId]) -> bool {
+            ids.iter().any(|&id| {
+                let node = &repertoire.nodes[id as usize];
+                node.row.is_some() || has_curated(repertoire, &node.children)
+            })
+        }
+        fn own_status(repertoire: &Repertoire, id: RepNodeId, now_ms: i64) -> RepStatus {
+            let node = &repertoire.nodes[id as usize];
+            let card = repertoire.node_card(id).or_else(|| {
+                node.children
+                    .first()
+                    .and_then(|&child| repertoire.node_card(child))
+            });
+            match card {
+                Some(card) => Repertoire::card_status(Some(card), now_ms),
+                None => RepStatus::Known,
+            }
+        }
+        fn curated(
+            repertoire: &Repertoire,
+            ids: &[RepNodeId],
+            path: &mut Vec<Arc<str>>,
+            now_ms: i64,
+            rows: &mut Vec<TreeRow>,
+        ) {
+            for &id in ids {
+                let node = &repertoire.nodes[id as usize];
+                if let Some(row) = &node.row {
+                    let mut row_path = path.clone();
+                    row_path.push(Arc::clone(&node.san));
+                    rows.push(TreeRow {
+                        depth: row.depth,
+                        label: row.label.clone(),
+                        status: own_status(repertoire, id, now_ms),
+                        path: row_path,
+                    });
+                }
+                path.push(Arc::clone(&node.san));
+                curated(repertoire, &node.children, path, now_ms, rows);
+                path.pop();
+            }
+        }
+        fn automatic(
+            repertoire: &Repertoire,
+            ids: &[RepNodeId],
+            depth: usize,
+            path: &mut Vec<Arc<str>>,
+            now_ms: i64,
+            rows: &mut Vec<TreeRow>,
+        ) {
+            for &id in ids {
+                let start_len = path.len();
+                let node = &repertoire.nodes[id as usize];
+                let mut row_path = path.clone();
+                row_path.push(Arc::clone(&node.san));
+                let mut chain = vec![id];
+                let mut last = id;
+                while repertoire.nodes[last as usize].children.len() == 1 {
+                    last = repertoire.nodes[last as usize].children[0];
+                    chain.push(last);
+                }
+                let shown: Vec<String> = chain
+                    .iter()
+                    .take(MAX_ROW_PLIES)
+                    .map(|&node_id| repertoire.nodes[node_id as usize].san.to_string())
+                    .collect();
+                let mut label = chess_core::format_pv(start_len as u32, &shown);
+                if chain.len() > MAX_ROW_PLIES {
+                    label.push_str(" …");
+                }
+                rows.push(TreeRow {
+                    depth,
+                    label,
+                    status: repertoire.line_status(id, now_ms),
+                    path: row_path,
+                });
+                path.extend(
+                    chain
+                        .iter()
+                        .map(|&node_id| Arc::clone(&repertoire.nodes[node_id as usize].san)),
+                );
+                automatic(
+                    repertoire,
+                    &repertoire.nodes[last as usize].children,
+                    depth + 1,
+                    path,
+                    now_ms,
+                    rows,
+                );
+                path.truncate(start_len);
+            }
+        }
+        let roots = self.nodes[0].children.clone();
+        let mut rows = Vec::new();
+        if has_curated(self, &roots) {
+            curated(self, &roots, &mut Vec::new(), now_ms, &mut rows);
+        } else {
+            automatic(self, &roots, 0, &mut Vec::new(), now_ms, &mut rows);
+        }
+        rows
     }
 
     fn user_move_nodes(&self) -> impl Iterator<Item = (RepNodeId, RepNodeId)> + '_ {
@@ -1102,4 +1267,35 @@ mod tests {
             Err(TrainerError::IncompatiblePosition)
         ));
     }
+    #[test]
+    fn automatic_tree_rows_collapse_chains_and_curated_rows_replace() {
+        let rep = sample();
+        let rows = rep.tree_rows(0);
+        let labels: Vec<(&str, usize)> = rows
+            .iter()
+            .map(|row| (row.label.as_str(), row.depth))
+            .collect();
+        assert_eq!(
+            labels,
+            vec![
+                ("1.e4", 0),
+                ("1…c5 2.Nf3", 1),
+                ("2…d6 3.d4", 2),
+                ("2…Nc6 3.Bb5", 2),
+                ("1…e5", 1),
+            ]
+        );
+        assert_eq!(rows[0].status, RepStatus::New);
+        let mut curated = sample();
+        let root_child = curated.nodes[0].children[0];
+        curated.nodes[root_child as usize].row = Some(CuratedRow {
+            depth: 0,
+            label: "King's pawn".to_owned(),
+        });
+        let rows = curated.tree_rows(0);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].label, "King's pawn");
+        assert_eq!(rows[0].status, RepStatus::New);
+    }
+
 }

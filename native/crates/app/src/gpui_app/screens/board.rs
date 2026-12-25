@@ -4,8 +4,8 @@
 
 use chess_core::{Cursor, GamePosition, GameTree, Move, NodeId, Variant};
 use engine::{AnalysisInfo, Score};
-use gpui::{Div, FontWeight, div, prelude::*, px, relative};
-use ui::board::{LastMove, MaterialDisplayMode};
+use gpui::{Div, Entity, FontWeight, div, prelude::*, px, relative};
+use ui::board::{BoardView, LastMove, MaterialDisplayMode};
 use ui::gpui_ui::{self, AeroStyleExt};
 use ui::metrics::LayoutMetrics;
 use ui::theme::{Color, ThemeTokens};
@@ -155,6 +155,23 @@ fn format_clock(ms: u64) -> String {
     let mins = total_secs / 60;
     let secs = total_secs % 60;
     format!("{mins:02}:{secs:02}")
+}
+
+/// Renders the live interactive `BoardView` inside the workbench dock pane.
+pub fn render_live_board_pane(
+    board_view: &Entity<BoardView>,
+    tokens: &ThemeTokens,
+    metrics: &LayoutMetrics,
+) -> Div {
+    card(tokens, metrics)
+        .w_full()
+        .h_full()
+        .min_h_0()
+        .overflow_hidden()
+        .p(px(metrics.spacing.sm))
+        .items_center()
+        .justify_center()
+        .child(board_view.clone())
 }
 
 /// Renders the vertical evaluation bar dock pane.
@@ -443,4 +460,100 @@ pub fn render_explain_pane(
             scale,
         ))
         .child(muted(t("ExplainMoves.Title"), tokens, scale))
+}
+
+/// Renders the evaluation chart dock pane (live score, depth & balance bar).
+pub fn render_eval_chart_pane(
+    model: &BoardWorkspaceModel,
+    tokens: &ThemeTokens,
+    metrics: &LayoutMetrics,
+    scale: FontScale,
+) -> Div {
+    let ratio = model.white_bar_ratio();
+    let depth = model.pv_lines.first().map(|l| l.depth).unwrap_or(0);
+    card(tokens, metrics)
+        .w_full()
+        .h_full()
+        .min_h_0()
+        .overflow_hidden()
+        .child(
+            gpui_ui::h_flex()
+                .w_full()
+                .justify_between()
+                .child(section_title(t("Workbench.EvaluationChart"), tokens, scale))
+                .child(badge(model.eval_label(), tokens.accent, tokens, metrics, scale)),
+        )
+        .child(
+            div()
+                .w_full()
+                .h(px(metrics.controls.button_height() * 0.45))
+                .rounded(px(tokens.radii.sm))
+                .border_aero(tokens.border)
+                .overflow_hidden()
+                .flex()
+                .flex_row()
+                .child(
+                    div()
+                        .w(relative(ratio))
+                        .h_full()
+                        .bg_aero(Color::rgb(244, 247, 251)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .h_full()
+                        .bg_aero(Color::rgb(18, 23, 30)),
+                ),
+        )
+        .child(mono_row(tokens, metrics, "Depth", depth.to_string(), scale))
+        .child(mono_row(
+            tokens,
+            metrics,
+            "PV lines",
+            model.pv_lines.len().to_string(),
+            scale,
+        ))
+}
+
+/// Renders the position setup / inspector dock pane backed by `chess_core`.
+pub fn render_position_setup_pane(
+    model: &BoardWorkspaceModel,
+    tokens: &ThemeTokens,
+    metrics: &LayoutMetrics,
+    scale: FontScale,
+) -> Div {
+    let pos = model.current_position();
+    let side_to_move = match pos.turn() {
+        chess_core::Color::White => t("Common.White"),
+        chess_core::Color::Black => t("Common.Black"),
+    };
+    card(tokens, metrics)
+        .w_full()
+        .h_full()
+        .min_h_0()
+        .overflow_hidden()
+        .child(section_title(t("Workbench.PositionSetup"), tokens, scale))
+        .child(mono_row(tokens, metrics, "FEN", model.current_fen(), scale))
+        .child(mono_row(
+            tokens,
+            metrics,
+            "Variant",
+            format!("{:?}", pos.variant()),
+            scale,
+        ))
+        .child(mono_row(tokens, metrics, "Turn", side_to_move, scale))
+        .child(mono_row(
+            tokens,
+            metrics,
+            "Legal moves",
+            pos.legal_moves_len().to_string(),
+            scale,
+        ))
+        .child(mono_row(
+            tokens,
+            metrics,
+            "Halfmove / Fullmove",
+            format!("{} / {}", pos.halfmoves(), pos.fullmoves()),
+            scale,
+        ))
 }

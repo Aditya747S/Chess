@@ -1,10 +1,13 @@
 # Native rewrite status (v0.4.0)
 
-Baseline: current Tauri app at HEAD `6ec75e5` (tag `v0.3.3`). The old app stays
-the reference and remains untouched. All native code in this workspace was
-written by inspection: **no compilation, test execution or binary launch has
-been performed**. Treat APIs, tests and GPUI wiring below as unverified until a
-build pass is allowed.
+Baseline: Tauri app at HEAD `6ec75e5` (tag `v0.3.3`, preserved in git history).
+Legacy frontend TS/TSX/CSS (`src/`, `index.html`, `vite.config.ts`, `tsconfig.*`,
+`i18next.config.ts`) has been removed from the working tree; `package.json`,
+`scripts/` and `src-tauri/` assets remain temporarily because
+`.github/workflows/build.yml` reads version, staging scripts, icons and bundled
+resources from them. All native code in this workspace was written by inspection:
+**no local compilation, test execution or binary launch has been performed**
+(CI-only via GitHub Actions).
 
 ## What is implemented (code present, unverified)
 
@@ -15,7 +18,7 @@ build pass is allowed.
 | Design/i18n/typography | `native/crates/ui` (pure modules) | Aero tokens/theme presets, 19 embedded locale JSONs (2,669 en-US keys), interpolation/plural/fallback runtime, typography with new 100% = old 125% baseline, `font-size-v3` migration helpers, adaptive layout metrics/label/table policies; tests present. | No runtime/font shaping/screenshot verification. |
 | Board | `native/crates/ui/src/board` | Pure variant-aware board model/geometry/shapes/style; GPUI renderer in `gpui_board.rs` behind `gpui-ui`; tests present. | GPUI board API not compiled; no input/render parity verification. |
 | Widget library | `native/crates/ui/src/widgets` | Pure sizing/validation/table/virtual-list/duration policies; GPUI controls under `widgets/gpui` behind `gpui-ui`; modular widget roots deduped. | GPUI widget API not compiled; no accessibility/screenshot verification. |
-| GPUI shell | `native/crates/app/src/{gpui_app,shell_model,main.rs}` | Optional `gpui-app` feature/binary (`chess`) now depends on `chess_core`, `coach`, `trainer`, and `db` (plus optional `duckdb` feature). Window bootstrap/restore, custom title bar, ribbon, workspace tabs, docks/mosaic hosts, modular `gpui_app/screens/*` (`board`, `engines`, `databases`, `files`, `accounts`, `training`, `aux_windows`), settings body, menus/modals/notifications, adaptive metrics, engine-event bridge, and `ShellRuntime` global (`gpui_app/bridge.rs`). All 10 `AuxWindowKind` windows render structured views. | No local build/test run (CI-only). Interactive click/drag/edit flows across screens, live `BoardView` entity binding per tab, and DuckDB worker-thread queries still need CI compile + runtime validation. |
+| GPUI shell | `native/crates/app/src/{gpui_app,shell_model,main.rs}` | Optional `gpui-app` feature/binary (`chess`) depends on `chess_core`, `coach`, `trainer`, and `db` (plus optional `duckdb` feature). Owns a live `BoardWorkspaceModel` (`chess_core::{GameTree, Cursor}`) and `Entity<ui::board::BoardView>` subscribed to `BoardEvent::{Moved, ScrollStep}`; `SwapOrientation`, `NextMove`, `PreviousMove`, `GoToStart`/`GoToBranchStart`, `GoToEnd`/`GoToBranchEnd`, and `ClearShapes` drive the real board & tree; engine `AnalysisInfo` events feed live MultiPV/eval bar/eval chart panes. Zero placeholder mosaic leaves remain (`Left`, `AnalysisBoard`, `TopRight`, `BottomRight`, `Clocks`, `Material`, `EvalBar*`, `ExplainMoves`, `EvalChart`, `PositionSetup` all render real modules). Modular `gpui_app/screens/*` (`board`, `engines` with `to_engine_config`, `databases`, `files`, `accounts`, `training`, `aux_windows`), all 10 `AuxWindowKind` views, settings body, menus/modals/notifications, adaptive metrics, and `ShellRuntime` global (`gpui_app/bridge.rs`). | No local build/test run (CI-only). Run GitHub Actions to verify compilation and fix any compiler diagnostics. |
 | UI button fix | `native/crates/ui/src/gpui_ui.rs` | Fixed `button`/`adaptive_button` return type to `Stateful<Div>` (matches `.id(...)`). Verified all i18n keys used in `gpui_app/screens/*` against `en-US.json` and fixed `material_row_for` arg order + `MaterialRow.lead`. | Not compiled locally (CI-only). |
 | Persistence | `native/crates/platform` | Tauri-matching app paths, atomic writes + `.previous` backup/read fallback, lossless flat settings map, unknown/localStorage keys preserved, `font-size-v3` migration (old 125 -> 100), data lock/temp cleanup, JSON dump + WebView profile extraction helpers (best-effort per platform), dialog/opener abstractions; tests present. | No real WebView profile extraction run on real user profiles; no end-to-end migration run. |
 | Database | `native/crates/db` | Format/schema classification, query/filter contracts, bounded legacy SQLite reader + move decoder, import/cancellation accounting, analysis-project store (read/write/migration/backup), atomic backup/publish helpers. Feature `codec`: aix LOW codec, zstd JSON annotations, variant PGN pass-through, PGN parse/streaming. Feature `duckdb`: DuckDB v2 open/create/migrate/query/import/export/position search/puzzle DB/legacy conversion/backup+compact helpers. Puzzle row mapping to trainer model documented. | Not compiled/executed; no real DuckDB/aix extension fixture validation; app-layer worker wiring/progress UI/backup orchestration still not fully connected. |

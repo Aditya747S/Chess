@@ -1,7 +1,8 @@
 //! Engines Manager screen backed by `<engines_dir>/engines.json`.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+use engine::{EngineConfig, EngineId};
 use gpui::Div;
 use serde::Deserialize;
 use ui::metrics::LayoutMetrics;
@@ -32,6 +33,22 @@ pub struct StoredEngineSummary {
     pub loaded: Option<bool>,
     #[serde(default)]
     pub enabled: Option<bool>,
+}
+
+impl StoredEngineSummary {
+    /// Builds a supervisor `EngineConfig` for local engines with v0.3.3
+    /// immediate-kill defaults (`kill_grace = Duration::ZERO`).
+    pub fn to_engine_config(&self, engine_id: EngineId) -> Option<EngineConfig> {
+        if self.kind != "local" {
+            return None;
+        }
+        let path = PathBuf::from(self.path.as_deref()?);
+        Some(EngineConfig {
+            id: engine_id,
+            path,
+            ..EngineConfig::default()
+        })
+    }
 }
 
 /// Reads `<engines_dir>/engines.json` without modifying it. Returns an empty

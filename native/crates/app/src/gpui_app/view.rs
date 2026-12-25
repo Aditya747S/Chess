@@ -20,6 +20,7 @@ use ui::typography::{FontScale, TextRole};
 use crate::engine_state::EngineStateModel;
 use crate::gpui_app::assets;
 use crate::gpui_app::hosts;
+use crate::gpui_app::screens;
 use crate::gpui_app::{
     AuxWindowKind, ShellAbout, ShellCheckUpdates, ShellFlipBoard, ShellNewAnalysis, ShellNewGame,
     ShellOpenFile, ShellOpenSettings, ShellPreviousMove, ShellQuit, ShellSaveGame,
@@ -128,6 +129,8 @@ pub struct ShellView {
     board_blur: bool,
     move_cursor: usize,
     game_index: usize,
+    board_model: screens::board::BoardWorkspaceModel,
+    board_view: Entity<ui::board::BoardView>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -180,6 +183,45 @@ impl ShellView {
             route
         };
         let focus = cx.focus_handle();
+        let board_model = screens::board::BoardWorkspaceModel::default();
+        let initial_pos = board_model.current_position().clone();
+        let board_view = cx.new(|_| ui::board::BoardView::new("main-board", initial_pos));
+        let board_subscription = cx.subscribe(
+            &board_view,
+            |this, _, event: &ui::board::BoardEvent, cx| match event {
+                ui::board::BoardEvent::Moved(mv) => {
+                    if this.board_model.play_move(mv.clone()) {
+                        this.move_cursor =
+                            this.board_model.tree.node(this.board_model.current_node_id()).ply
+                                as usize;
+                        this.sync_board_view(cx);
+                        this.chrome.last_action = Some(
+                            this.board_model
+                                .tree
+                                .node(this.board_model.current_node_id())
+                                .san
+                                .to_string(),
+                        );
+                        cx.notify();
+                    }
+                }
+                ui::board::BoardEvent::ScrollStep(forward) => {
+                    let changed = if *forward {
+                        this.board_model.goto_next()
+                    } else {
+                        this.board_model.goto_prev()
+                    };
+                    if changed {
+                        this.move_cursor =
+                            this.board_model.tree.node(this.board_model.current_node_id()).ply
+                                as usize;
+                        this.sync_board_view(cx);
+                        cx.notify();
+                    }
+                }
+                _ => {}
+            },
+        );
         let mut view = Self {
             settings,
             platform,
@@ -213,7 +255,9 @@ impl ShellView {
             board_blur: false,
             move_cursor: 0,
             game_index: 0,
-            _subscriptions: vec![search_subscription],
+            board_model,
+            board_view,
+            _subscriptions: vec![search_subscription, board_subscription],
         };
         let bounds_subscription = cx.observe_window_bounds(window, |view, window, cx| {
             view.remember_window_bounds(window, cx)
@@ -248,11 +292,34 @@ impl ShellView {
         cx.notify();
     }
 
+    fn sync_board_view(&mut self, cx: &mut Context<Self>) {
+        let pos = self.board_model.current_position().clone();
+        let last_move = self.board_model.last_move();
+        let board_view = self.board_view.clone();
+        board_view.update(cx, |board, cx| {
+            board.set_position(pos, last_move, cx);
+        });
+    }
+
     fn poll_engine_events(&mut self) -> usize {
         let Some(receiver) = self.engine_receiver.clone() else {
             return 0;
         };
-        self.engine_bridge.drain_receiver(&receiver)
+        let mut applied = 0usize;
+        while let Ok(event) = receiver.try_recv() {
+            if let engine::EngineEventKind::AnalysisInfo(info) = &event.kind {
+                self.board_model.engine_running = true;
+                self.board_model.apply_analysis(info.clone());
+            } else if matches!(
+                event.kind,
+                engine::EngineEventKind::Exited(_) | engine::EngineEventKind::Failed(_)
+            ) {
+                self.board_model.engine_running = false;
+            }
+            let _ = self.engine_bridge.apply(&event);
+            applied += 1;
+        }
+        applied
     }
 
     fn metrics(&self) -> LayoutMetrics {
@@ -772,7 +839,9 @@ impl ShellView {
                 cx.notify();
             }
             KeyAction::SwapOrientation => {
-                self.board_flipped = !self.board_flipped;
+                self.board_model.flip();
+                self.board_flipped = self.board_model.flipped;
+                self.board_view.update(cx, |board, cx| board.flip(cx));
                 let msg = if self.board_flipped {
                     "Board flipped".to_owned()
                 } else {
@@ -782,26 +851,44 @@ impl ShellView {
                 cx.notify();
             }
             KeyAction::ClearShapes => {
+                self.board_view.update(cx, |board, cx| {
+                    board.set_overlay_shapes(&[], cx);
+                });
                 self.chrome.last_action = Some(ui::i18n::t("Workbench.ClearShapes").to_owned());
                 cx.notify();
             }
             KeyAction::NextMove => {
-                self.move_cursor = self.move_cursor.saturating_add(1);
+                if self.board_model.goto_next() {
+                    self.move_cursor =
+                        self.board_model.tree.node(self.board_model.current_node_id()).ply as usize;
+                    self.sync_board_view(cx);
+                }
                 self.chrome.last_action = Some(format!("Move {}", self.move_cursor));
                 cx.notify();
             }
             KeyAction::PreviousMove => {
-                self.move_cursor = self.move_cursor.saturating_sub(1);
+                if self.board_model.goto_prev() {
+                    self.move_cursor =
+                        self.board_model.tree.node(self.board_model.current_node_id()).ply as usize;
+                    self.sync_board_view(cx);
+                }
                 self.chrome.last_action = Some(format!("Move {}", self.move_cursor));
                 cx.notify();
             }
             KeyAction::GoToBranchStart | KeyAction::GoToStart => {
-                self.move_cursor = 0;
+                if self.board_model.goto_first() {
+                    self.move_cursor = 0;
+                    self.sync_board_view(cx);
+                }
                 self.chrome.last_action = Some(ui::i18n::t("Workbench.First").to_owned());
                 cx.notify();
             }
             KeyAction::GoToBranchEnd | KeyAction::GoToEnd => {
-                self.move_cursor = usize::MAX / 2; // sentinel "end"; real tree cursor wired when move tree is mounted
+                if self.board_model.goto_last() {
+                    self.move_cursor =
+                        self.board_model.tree.node(self.board_model.current_node_id()).ply as usize;
+                    self.sync_board_view(cx);
+                }
                 self.chrome.last_action = Some(ui::i18n::t("Workbench.Last").to_owned());
                 cx.notify();
             }
@@ -2321,6 +2408,8 @@ impl ShellView {
                         mode,
                         &[],
                         &mut index,
+                        &self.board_model,
+                        &self.board_view,
                         tokens,
                         metrics,
                         scale,
