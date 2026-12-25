@@ -27,8 +27,10 @@ pub use simulation::{
 pub use simulation_runner::run_simulation_with_policy;
 pub use vision::{
     MAX_IMAGE_ALLOC, MAX_IMAGE_DIMENSION, MODEL_FILE_NAME, RgbImageBuffer, SIZE, SYMBOLS,
-    fen_from_logits, imported_fen, model_path, placement, preprocess, resize_normalize,
+    fen_from_logits, imported_fen, model_path, placement, resize_normalize,
 };
+#[cfg(feature = "image")]
+pub use vision::preprocess;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
