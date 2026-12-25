@@ -8,7 +8,6 @@
 use chess_core::{Color, GamePosition, Variant};
 use serde::{Deserialize, Serialize};
 
-use crate::coach::MoveReason;
 use crate::i18n::Message;
 use crate::model::EngineLine;
 use crate::score::{format_score, score_to_cp, ScoreValue};
@@ -132,7 +131,7 @@ impl AnnotatedThresholds {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AnnotatedPly {
     pub san: String,
@@ -148,7 +147,7 @@ pub struct AnnotatedPly {
     pub nags: Vec<u16>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AnnotatedGameInput {
     /// PGN headers in insertion order.
@@ -731,7 +730,7 @@ pub fn to_annotated_pgn(
         if tag.is_some() || !body.is_empty() {
             pgn.push_str(" {");
             if let Some(tag) = tag {
-                pgn.push_str(tag);
+                pgn.push_str(&tag);
                 if !body.is_empty() {
                     pgn.push(' ');
                 }
@@ -838,8 +837,6 @@ pub struct MovesAnnotation {
 }
 
 const DEFAULT_IMPROVEMENT_CP: i32 = 50;
-const DEFAULT_MISTAKE_CP: i32 = 100;
-const DEFAULT_BLUNDER_CP: i32 = 200;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AnnotationThresholds {

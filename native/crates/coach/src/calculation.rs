@@ -4,11 +4,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use chess_core::{Color, File, GamePosition, Move, Role, Square};
+use chess_core::{Color, GamePosition, Move, Role, Square};
+use chess_core::shakmaty::File;
 use serde::{Deserialize, Serialize};
 
-use crate::coach::{piece_value, role_name, MoveRating};
-use crate::engines::{parse_position, rules_from_variant};
+use crate::coach::{role_name, MoveRating};
+use crate::engines::parse_position;
 use crate::explain::ExplainSearchPlan;
 use crate::i18n::Message;
 use crate::model::{BoardShape, EngineLine, EngineOption, GoMode, ShapePiece};
@@ -904,11 +905,11 @@ impl RawMove {
     }
 
     fn role_value(&self) -> Option<Role> {
-        self.role.as_deref().and_then(parse_role_text)
+        self.role.as_deref().and_then(Self::parse_role_text)
     }
 
     fn promotion_value(&self) -> Option<Role> {
-        self.promotion.as_deref().and_then(parse_role_text)
+        self.promotion.as_deref().and_then(Self::parse_role_text)
     }
 }
 

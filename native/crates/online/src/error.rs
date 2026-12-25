@@ -59,6 +59,13 @@ impl Message {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LichessExplorerKind {
+    All,
+    Masters,
+    Player,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum OnlineError {
     #[error("http {status} for {url}")]
@@ -84,6 +91,19 @@ pub enum OnlineError {
     InvalidUrl { url: String },
     #[error("invalid response: {detail}")]
     InvalidResponse { detail: String },
+    #[error("Lichess explorer fetch failed ({kind:?}): {status} {status_text}")]
+    LichessExplorerUnavailable {
+        kind: LichessExplorerKind,
+        status: u16,
+        status_text: String,
+    },
+    #[error("could not load Lichess game {game_id}: {status_text}")]
+    LichessGameLoad {
+        game_id: String,
+        status_text: String,
+    },
+    #[error("Chess.com game fetch failed for {url}")]
+    ChessComGameFetchFailed { url: String },
     #[error("Lichess account unavailable ({username:?}) at {url}")]
     LichessAccountUnavailable {
         username: Option<String>,
@@ -206,6 +226,13 @@ impl OnlineError {
             Self::ChessComGamesUnavailable { .. } => keys::ERR_CHESSCOM_GAMES_FETCH,
             Self::ChessComEventUrl { .. } => keys::ERR_CHESSCOM_EVENT_URL,
             Self::ChessComUnsupportedUrl { .. } => keys::ERR_CHESSCOM_URL_FORMAT,
+            Self::ChessComGameFetchFailed { .. } => keys::ERR_CHESSCOM_GAME_FETCH,
+            Self::LichessExplorerUnavailable { kind, .. } => match kind {
+                LichessExplorerKind::All => keys::ERR_LICHESS_GAMES_FETCH,
+                LichessExplorerKind::Masters => keys::ERR_LICHESS_MASTERS_FETCH,
+                LichessExplorerKind::Player => keys::ERR_LICHESS_PLAYER_GAMES_FETCH,
+            },
+            Self::LichessGameLoad { .. } => keys::ERR_LICHESS_GAME_LOAD,
             Self::ChessComGameUnavailable { .. } => keys::ERR_CHESSCOM_GAME_FETCH,
             Self::ChessComGameInvalid { .. } => keys::ERR_CHESSCOM_GAME_INVALID,
             Self::ChessComGameDecode { .. } => keys::ERR_CHESSCOM_GAME_INVALID,
@@ -263,6 +290,20 @@ impl OnlineError {
             Self::InvalidUrl { url } | Self::UnsupportedImportUrl { url } => {
                 Message::new(key).with("url", url.clone())
             }
+            Self::LichessExplorerUnavailable {
+                status,
+                status_text,
+                ..
+            } => Message::new(key)
+                .with("status", status.to_string())
+                .with("statusText", status_text.clone()),
+            Self::LichessGameLoad {
+                game_id,
+                status_text,
+            } => Message::new(key)
+                .with("gameId", game_id.clone())
+                .with("statusText", status_text.clone()),
+            Self::ChessComGameFetchFailed { url } => Message::new(key).with("url", url.clone()),
             Self::LichessAccountUnavailable { username, .. } => Message::new(key)
                 .with("username", username.clone().unwrap_or_default())
                 .with("website", "lichess.org"),

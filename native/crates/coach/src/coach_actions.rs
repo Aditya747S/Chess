@@ -90,7 +90,7 @@ impl OverlayMessage {
                 if message.key == "Coach.Plans.Heuristic" {
                     if let Some(hint) = hint {
                         return Message::new("Coach.Plans.Heuristic")
-                            .param("reason", hint.reason.render(translate))
+                            .param("reason", hint.render(translate))
                             .render(translate);
                     }
                 }
@@ -143,7 +143,7 @@ impl ActionMessage {
                 if message.key == "Coach.Plans.Heuristic" {
                     if let Some(hint) = hint {
                         return Message::new("Coach.Plans.Heuristic")
-                            .param("reason", hint.reason.render(translate))
+                            .param("reason", hint.render(translate))
                             .render(translate);
                     }
                 }

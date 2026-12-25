@@ -5,19 +5,13 @@
 //! message enums, never as hardcoded prose.
 
 use chess_core::shakmaty::attacks::{bishop_attacks, knight_attacks, rook_attacks};
-use chess_core::{
-    Board, Color, CoreError, GamePosition, Move, Role, Square, Variant,
-};
+use chess_core::{Color, GamePosition, Move, Role, Square};
 use serde::{Deserialize, Serialize};
 
-use crate::engines::{
-    is_antichess_variant, parse_position, rules_from_variant,
-};
+use crate::engines::{is_antichess_variant, parse_position};
 use crate::i18n::Message;
-use crate::model::{color_serde, role_serde, BoardShape, EngineLine, ShapePiece};
-use crate::score::{
-    format_score, get_cp_loss, get_win_chance, normalize_score, ScoreValue,
-};
+use crate::model::{color_serde, role_serde, BoardShape, EngineLine};
+use crate::score::{get_cp_loss, get_win_chance, normalize_score, ScoreValue};
 
 pub const COACH_SETTINGS_KEY: &str = "coach-settings-v1";
 
@@ -1125,7 +1119,7 @@ impl PlansOverlay {
         if self.message.key == "Coach.Plans.Heuristic" {
             if let Some(hint) = &self.hint {
                 return Message::new("Coach.Plans.Heuristic")
-                    .param("reason", hint.reason.render(translate))
+                    .param("reason", hint.render(translate))
                     .render(translate);
             }
         }

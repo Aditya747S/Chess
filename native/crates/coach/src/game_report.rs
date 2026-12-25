@@ -9,11 +9,10 @@
 use chess_core::{Color, GameTree};
 use serde::{Deserialize, Serialize};
 
-use crate::annotation_compat::{node_clock, node_elapsed, node_score, QualityAnnotations};
+use crate::annotation_compat::{node_score, QualityAnnotations};
 use crate::lucas::{
     analysis_indices, classify_gap, cp_to_wdl, elo_factor, eval_info, evaluate_dif, index_level,
-    lucas_accuracy, move_elo, position_phase, AnalysisIndices, EvalInfo, GamePhase, IndexLevel,
-    MoveClass,
+    lucas_accuracy, move_elo, position_phase, AnalysisIndices, GamePhase, IndexLevel, MoveClass,
 };
 use crate::model::EngineLine;
 use crate::score::{
@@ -379,7 +378,7 @@ impl SideElo {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 struct IndexSum {
     count: u32,
     values: AnalysisIndices,

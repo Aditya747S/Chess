@@ -33,7 +33,7 @@ use crate::widgets::policy::{
 };
 use crate::widgets::state::{
     ControlState, KeyModifiers, ValidationIssue, edit_key_allowed, enforce_max_chars,
-    filter_labels_into, parse_hex_color, select_key_allowed, step_number,
+    filter_labels_into, navigate_selection, parse_hex_color, select_key_allowed, step_number,
 };
 
 use super::{
@@ -1324,6 +1324,11 @@ impl NumberInput {
         self
     }
 
+    pub fn read_only(mut self, read_only: bool) -> Self {
+        self.flags = self.flags.read_only(read_only);
+        self
+    }
+
     pub fn tooltips(
         self,
         decrement: impl Into<SharedString>,
@@ -1345,21 +1350,12 @@ impl RenderOnce for NumberInput {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let token = self.tokens;
         let metrics = self.metrics;
-        let current = self
-            .state
-            .read(cx)
-            .value()
-            .trim()
-            .parse::<f64>()
-            .ok()
-            .filter(|value| value.is_finite())
-            .map(|value| {
-                crate::widgets::state::clamp_number(value, self.spec.min, self.spec.max)
-            })
+        let raw = self.state.read(cx).value().to_string();
+        let current = parse_number_input(&raw, self.spec.min, self.spec.max, None)
             .unwrap_or_else(|| self.spec.min.unwrap_or(0.0).max(0.0));
         let down = step_number(current, self.spec.step, -1, self.spec.min, self.spec.max);
         let up = step_number(current, self.spec.step, 1, self.spec.min, self.spec.max);
-        let interactive = self.flags.interactive();
+        let editable = self.flags.editable();
         let state = self.state.clone();
         let make_step = |next: f64| {
             let state = state.clone();
@@ -1381,6 +1377,7 @@ impl RenderOnce for NumberInput {
             .id(child_id(&self.id, "input"))
             .monospace(self.monospace)
             .disabled(self.flags.disabled)
+            .read_only(self.flags.read_only)
             .invalid(self.flags.invalid);
         if let Some(label) = self.label.clone() {
             input = input.label(label);
@@ -1394,7 +1391,7 @@ impl RenderOnce for NumberInput {
                 div().flex_none().child(
                     button(child_id(&self.id, "down"), "−", ButtonVariant::Default, &token, &metrics)
                         .size(ControlSize::Default)
-                        .disabled(!interactive || (down - current).abs() < f64::EPSILON)
+                        .disabled(!editable || (down - current).abs() < f64::EPSILON)
                         .tooltip(self.tooltips.0.clone().unwrap_or_else(|| "−".into()))
                         .on_click(down_click),
                 ),
@@ -1403,7 +1400,7 @@ impl RenderOnce for NumberInput {
                 div().flex_none().child(
                     button(child_id(&self.id, "up"), "+", ButtonVariant::Default, &token, &metrics)
                         .size(ControlSize::Default)
-                        .disabled(!interactive || (up - current).abs() < f64::EPSILON)
+                        .disabled(!editable || (up - current).abs() < f64::EPSILON)
                         .tooltip(self.tooltips.1.clone().unwrap_or_else(|| "+".into()))
                         .on_click(up_click),
                 ),
@@ -1772,6 +1769,7 @@ impl RenderOnce for Switch {
             .read(cx)
             .clone();
         let (track_w, track_h, thumb) = switch_geometry(&metrics);
+        let thumb_id = child_id(&id, if checked { "thumb-on" } else { "thumb-off" });
         let state = ControlState::new().disabled(disabled);
         let track_bg = if disabled {
             tokens.disabled
@@ -1802,14 +1800,22 @@ impl RenderOnce for Switch {
                         div()
                             .absolute()
                             .top(px((track_h - thumb) * 0.5))
-                            .left(if checked {
-                                px(track_w - thumb - (track_h - thumb) * 0.5)
-                            } else {
-                                px((track_h - thumb) * 0.5)
-                            })
                             .size(px(thumb))
                             .rounded_full()
-                            .bg(color_rgba(tokens.surface)),
+                            .bg(color_rgba(tokens.surface))
+                            .with_animation(
+                                thumb_id,
+                                Animation::new(Duration::from_millis(
+                                    SWITCH_THUMB_TRANSITION_MS as u64,
+                                ))
+                                .with_easing(gpui::ease_out_quint()),
+                                move |el, delta| {
+                                    let left = switch_thumb_left(
+                                        checked, delta, track_w, track_h, thumb,
+                                    );
+                                    el.left(px(left))
+                                },
+                            ),
                     ),
             )
             .child(
@@ -1947,15 +1953,27 @@ impl<V: Copy + PartialEq + 'static> RenderOnce for RadioGroup<V> {
         let label = field_label(Some(&self.id), self.label, None, false, &token, &metrics);
         let mark = checkbox_size(&metrics);
         let dot = mark * 0.45;
+        let option_count = self.options.len();
+        let values: Rc<[V]> = self
+            .options
+            .iter()
+            .map(|choice| choice.value)
+            .collect::<Vec<_>>()
+            .into();
+        let handles: Rc<[gpui::FocusHandle]> = (0..option_count)
+            .map(|index| {
+                let option_id = child_id(&self.id, format!("radio-{index}"));
+                window
+                    .use_keyed_state(option_id, cx, |_, cx| cx.focus_handle().tab_stop(true))
+                    .read(cx)
+                    .clone()
+            })
+            .collect::<Vec<_>>()
+            .into();
         let mut group = v_flex().w_full().min_w_0().gap(px(metrics.spacing.sm));
         for (index, choice) in self.options.iter().enumerate() {
             let option_id = child_id(&self.id, format!("radio-{index}"));
-            let focus = window
-                .use_keyed_state(option_id.clone(), cx, |_, cx| {
-                    cx.focus_handle().tab_stop(true)
-                })
-                .read(cx)
-                .clone();
+            let focus = handles[index].clone();
             let selected = self.selected.is_some_and(|value| value == choice.value);
             let disabled = self.disabled || choice.disabled;
             let on_select = self.on_select.clone();
@@ -2032,13 +2050,29 @@ impl<V: Copy + PartialEq + 'static> RenderOnce for RadioGroup<V> {
                             handler(value, window, cx);
                         }
                     });
+                let handles_for_keys = handles.clone();
                 option = option.on_key_down(move |event, window, cx| {
                     let key = event.keystroke.key.as_str();
                     if (key == "space" || key == "enter")
                         && !event.keystroke.modifiers.modified()
-                        && let Some(handler) = &on_select
                     {
-                        handler(value, window, cx);
+                        if let Some(handler) = &on_select {
+                            handler(value, window, cx);
+                        }
+                        cx.stop_propagation();
+                        return;
+                    }
+                    if let Some(next) = navigate_selection(Some(index), key, option_count, true)
+                        && next != index
+                    {
+                        if let Some(handle) = handles_for_keys.get(next) {
+                            handle.focus(window, cx);
+                        }
+                        if let Some(handler) = &on_select {
+                            if let Some(next_value) = values.get(next) {
+                                handler(*next_value, window, cx);
+                            }
+                        }
                         cx.stop_propagation();
                     }
                 });
@@ -2105,6 +2139,23 @@ impl<V: Copy + PartialEq + 'static> RenderOnce for SegmentedControl<V> {
         let metrics = self.metrics;
         let label = field_label(Some(&self.id), self.label, None, false, &token, &metrics);
         let sizing = button_sizing(ControlSize::Compact, &metrics);
+        let option_count = self.options.len();
+        let values: Rc<[V]> = self
+            .options
+            .iter()
+            .map(|choice| choice.value)
+            .collect::<Vec<_>>()
+            .into();
+        let handles: Rc<[gpui::FocusHandle]> = (0..option_count)
+            .map(|index| {
+                let option_id = child_id(&self.id, format!("segment-{index}"));
+                window
+                    .use_keyed_state(option_id, cx, |_, cx| cx.focus_handle().tab_stop(true))
+                    .read(cx)
+                    .clone()
+            })
+            .collect::<Vec<_>>()
+            .into();
         let mut track = h_flex()
             .w_full()
             .min_w_0()
@@ -2116,12 +2167,7 @@ impl<V: Copy + PartialEq + 'static> RenderOnce for SegmentedControl<V> {
             .bg(color_rgba(token.surface_subtle));
         for (index, choice) in self.options.iter().enumerate() {
             let option_id = child_id(&self.id, format!("segment-{index}"));
-            let focus = window
-                .use_keyed_state(option_id.clone(), cx, |_, cx| {
-                    cx.focus_handle().tab_stop(true)
-                })
-                .read(cx)
-                .clone();
+            let focus = handles[index].clone();
             let selected = choice.value == self.selected;
             let disabled = self.disabled || choice.disabled;
             let bg = if selected {
@@ -2178,6 +2224,8 @@ impl<V: Copy + PartialEq + 'static> RenderOnce for SegmentedControl<V> {
                 let hover_bg = color_rgba(token.hover);
                 segment = segment.cursor_pointer().hover(move |style| style.bg(hover_bg));
                 let click = on_select.clone();
+                let handles_for_keys = handles.clone();
+                let values_for_keys = values.clone();
                 segment = segment
                     .on_mouse_down(MouseButton::Left, |_, window, _| {
                         window.prevent_default()
@@ -2191,9 +2239,25 @@ impl<V: Copy + PartialEq + 'static> RenderOnce for SegmentedControl<V> {
                         let key = event.keystroke.key.as_str();
                         if (key == "space" || key == "enter")
                             && !event.keystroke.modifiers.modified()
-                            && let Some(handler) = &on_select
                         {
-                            handler(value, window, cx);
+                            if let Some(handler) = &on_select {
+                                handler(value, window, cx);
+                            }
+                            cx.stop_propagation();
+                            return;
+                        }
+                        if let Some(next) =
+                            navigate_selection(Some(index), key, option_count, true)
+                            && next != index
+                        {
+                            if let Some(handle) = handles_for_keys.get(next) {
+                                handle.focus(window, cx);
+                            }
+                            if let Some(handler) = &on_select
+                                && let Some(next_value) = values_for_keys.get(next)
+                            {
+                                handler(*next_value, window, cx);
+                            }
                             cx.stop_propagation();
                         }
                     });
@@ -2459,8 +2523,11 @@ pub struct ColorInput {
     label: Option<SharedString>,
     tooltip: Option<SharedString>,
     flags: ControlState,
+    swatches: Vec<AeroColor>,
+    swatches_per_row: usize,
     tokens: ThemeTokens,
     metrics: LayoutMetrics,
+    on_change: Option<ValueHandler<AeroColor>>,
 }
 
 pub fn color_input(
@@ -2474,8 +2541,11 @@ pub fn color_input(
         label: None,
         tooltip: None,
         flags: ControlState::new(),
+        swatches: Vec::new(),
+        swatches_per_row: 6,
         tokens: *tokens,
         metrics: *metrics,
+        on_change: None,
     }
 }
 
@@ -2499,6 +2569,26 @@ impl ColorInput {
         self.flags = self.flags.disabled(disabled);
         self
     }
+
+    pub fn read_only(mut self, read_only: bool) -> Self {
+        self.flags = self.flags.read_only(read_only);
+        self
+    }
+
+    pub fn swatches(
+        mut self,
+        swatches: impl IntoIterator<Item = AeroColor>,
+        per_row: usize,
+    ) -> Self {
+        self.swatches = swatches.into_iter().collect();
+        self.swatches_per_row = per_row.max(1);
+        self
+    }
+
+    pub fn on_change(mut self, handler: impl Fn(AeroColor, &mut Window, &mut App) + 'static) -> Self {
+        self.on_change = Some(Rc::new(handler));
+        self
+    }
 }
 
 impl RenderOnce for ColorInput {
@@ -2507,9 +2597,10 @@ impl RenderOnce for ColorInput {
         let metrics = self.metrics;
         let text = self.state.read(cx).value().to_string();
         let trimmed = text.trim();
-        let parsed = parse_hex_color(trimmed).ok();
-        let invalid = !trimmed.is_empty() && parsed.is_none();
-        let swatch_color = parsed.unwrap_or(token.surface_subtle);
+        let normalized = normalize_hex_strict(trimmed);
+        let invalid = !trimmed.is_empty() && normalized.is_none();
+        let swatch_color = normalized.unwrap_or(token.surface_subtle);
+        let id = fallback_id(self.id.clone(), "aero-color-input");
         let label = field_label(
             self.id.as_ref(),
             self.label,
@@ -2520,7 +2611,8 @@ impl RenderOnce for ColorInput {
         );
         let _ = window;
         let swatch_side = button_sizing(ControlSize::Compact, &metrics).height;
-        v_flex()
+        let mut root = v_flex()
+            .id(id.clone())
             .w_full()
             .min_w_0()
             .gap(px(metrics.spacing.xs))
@@ -2546,12 +2638,45 @@ impl RenderOnce for ColorInput {
                     .child(
                         div().flex_1().min_w_0().child(
                             text_field(&self.state, &token, &metrics)
+                                .id(child_id(&id, "text"))
                                 .monospace()
                                 .invalid(invalid)
-                                .disabled(self.flags.disabled),
+                                .disabled(self.flags.disabled)
+                                .read_only(self.flags.read_only),
                         ),
                     ),
-            )
+            );
+        if !self.swatches.is_empty() {
+            let per_row = self.swatches_per_row.max(1) as f32;
+            let mut grid = h_flex()
+                .w_full()
+                .min_w_0()
+                .flex_wrap()
+                .gap(px(metrics.spacing.xs));
+            for (index, color) in self.swatches.iter().copied().enumerate() {
+                let selected = normalized == Some(color);
+                let state = self.state.clone();
+                let handler = self.on_change.clone();
+                grid = grid.child(
+                    div().w(relative(1.0 / per_row)).min_w_0().child(
+                        color_swatch(child_id(&id, format!("swatch-{index}")), color, &token, &metrics)
+                            .selected(selected)
+                            .disabled(self.flags.disabled || self.flags.read_only)
+                            .on_click(move |window, cx| {
+                                let hex = color.to_hex();
+                                state.update(cx, |state, cx| {
+                                    state.set_value(SharedString::from(hex.clone()), window, cx);
+                                });
+                                if let Some(handler) = &handler {
+                                    handler(color, window, cx);
+                                }
+                            }),
+                    ),
+                );
+            }
+            root = root.child(grid);
+        }
+        root
     }
 }
 
@@ -2600,6 +2725,11 @@ impl DurationInput {
         self
     }
 
+    pub fn read_only(mut self, read_only: bool) -> Self {
+        self.flags = self.flags.read_only(read_only);
+        self
+    }
+
     /// Parses the current input in its selected unit into exact milliseconds.
     pub fn value_ms(&self, cx: &App) -> Result<u64, ValidationIssue> {
         let text = self.value_state.read(cx).value().to_string();
@@ -2617,9 +2747,11 @@ impl RenderOnce for DurationInput {
     fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
         let token = self.tokens;
         let metrics = self.metrics;
+        let guard_id = fallback_id(self.id.clone(), "aero-duration-input");
         let label = field_label(self.id.as_ref(), self.label, None, false, &token, &metrics);
         let unit_width = metrics.typography.rem_px(6.0);
         v_flex()
+            .id(guard_id.clone())
             .w_full()
             .min_w_0()
             .gap(px(metrics.spacing.xs))
@@ -2632,14 +2764,18 @@ impl RenderOnce for DurationInput {
                     .child(
                         div().flex_1().min_w_0().child(
                             text_field(&self.value_state, &token, &metrics)
+                                .id(child_id(&guard_id, "value"))
                                 .monospace()
-                                .disabled(self.flags.disabled),
+                                .disabled(self.flags.disabled)
+                                .read_only(self.flags.read_only),
                         ),
                     )
                     .child(
                         div().flex_none().w(px(unit_width)).child(
                             select_field(&self.unit_state, &token, &metrics)
-                                .disabled(self.flags.disabled),
+                                .id(child_id(&guard_id, "unit"))
+                                .disabled(self.flags.disabled)
+                                .read_only(self.flags.read_only),
                         ),
                     ),
             )
@@ -2817,16 +2953,29 @@ impl RenderOnce for Chip {
     }
 }
 
-/// Adaptive determinate progress bar (fraction clamped to `0..=1`).
+/// Adaptive determinate progress bar (fraction clamped to `0..=1`), with
+/// optional Mantine animated/striped highlight and 100ms width transition.
 pub fn progress_bar(
     fraction: f32,
     tone: Tone,
     tokens: &ThemeTokens,
     metrics: &LayoutMetrics,
 ) -> Div {
+    progress_bar_animated(fraction, tone, false, false, tokens, metrics)
+}
+
+/// Progress bar variant matching Mantine `animated`/`striped` options.
+pub fn progress_bar_animated(
+    fraction: f32,
+    tone: Tone,
+    animated: bool,
+    striped: bool,
+    tokens: &ThemeTokens,
+    metrics: &LayoutMetrics,
+) -> Div {
     let height = metrics.spacing.sm;
     let fill = progress_fraction(fraction);
-    div()
+    let mut bar = div()
         .w_full()
         .h(px(height))
         .flex_none()
@@ -2834,9 +2983,59 @@ pub fn progress_bar(
         .bg(color_rgba(tokens.border_subtle))
         .child(
             div()
+                .relative()
                 .h_full()
                 .w(relative(fill))
                 .rounded(px(metrics.radii.xs))
-                .bg(color_rgba(tone_solid(tokens, tone))),
+                .bg(color_rgba(tone_solid(tokens, tone)))
+                .when(animated || striped, |fill_el| {
+                    fill_el.child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .w(relative(0.22))
+                            .rounded(px(metrics.radii.xs))
+                            .bg(color_rgba(tokens.on_accent.with_alpha(0.18)))
+                            .with_animation(
+                                "aero-progress-stripe",
+                                Animation::new(Duration::from_millis(PROGRESS_ANIMATION_MS as u64))
+                                    .repeat(),
+                                |el, delta| el.left(relative(delta * 1.1 - 0.1)),
+                            ),
+                    )
+                }),
+        );
+    bar
+}
+
+/// Indeterminate sliding busy bar matching Fast/v0.3.3 `busy_bar` for work of
+/// unknown length.
+pub fn busy_bar(
+    id: impl Into<ElementId>,
+    tone: Tone,
+    tokens: &ThemeTokens,
+    metrics: &LayoutMetrics,
+) -> Div {
+    let height = (metrics.spacing.xxs * 1.5).max(2.0);
+    div()
+        .relative()
+        .w_full()
+        .h(px(height))
+        .flex_none()
+        .overflow_hidden()
+        .bg(color_rgba(tokens.border_subtle))
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .h_full()
+                .w(relative(0.3))
+                .bg(color_rgba(tone_solid(tokens, tone)))
+                .with_animation(
+                    id,
+                    Animation::new(Duration::from_millis(1200)).repeat(),
+                    |bar, delta| bar.left(relative(busy_segment_left(delta))),
+                ),
         )
 }

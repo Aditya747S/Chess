@@ -2,7 +2,7 @@
 //! v0.3.3 `src/utils/lucasAnalysis.ts` (and `AnalysisEval.py`/`AnalysisWDL.py`/
 //! `AnalysisIndexes.py`).
 
-use chess_core::{Color, GamePosition, Role, Variant};
+use chess_core::{GamePosition, Role, Variant};
 use serde::{Deserialize, Serialize};
 
 use crate::score::{score_to_cp, ScoreValue};
@@ -326,7 +326,7 @@ const WDL_BS: [f64; 4] = [83.86794042, -136.06112997, 69.98820887, 47.62901433];
 
 fn win_rate_params(fen: &str) -> (f64, f64) {
     let placement = fen.trim().split(' ').next().unwrap_or("");
-    let mut material = 0.0;
+    let mut material: f64 = 0.0;
     for ch in placement.chars() {
         material += match ch.to_ascii_lowercase() {
             'p' => 1.0,
@@ -451,7 +451,7 @@ fn guard(value: f64) -> f64 {
 fn distinct_destination_count(position: &GamePosition) -> usize {
     let mut seen = std::collections::BTreeSet::new();
     for mv in position.legal_moves() {
-        if matches!(mv, shakmaty::Move::Put { .. }) {
+        if matches!(mv, chess_core::Move::Put { .. }) {
             continue;
         }
         seen.insert((mv.from(), mv.to()));
@@ -498,8 +498,8 @@ pub fn analysis_indices(fen: &str, is_white: bool, lines: &[ScoreValue]) -> Anal
     let eval_cp = base * if is_white { 1.0 } else { -1.0 };
 
     let mut gmo34 = 0.0;
-    let mut gmo68 = 0.0;
-    let mut gmo100 = 0.0;
+    let mut gmo68: f64 = 0.0;
+    let mut gmo100: f64 = 0.0;
     for score in lines {
         let diff = (f64::from(score_to_cp(*score)) - base).abs();
         if diff < 34.0 {

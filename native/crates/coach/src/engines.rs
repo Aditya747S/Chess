@@ -299,7 +299,7 @@ pub fn find_kibitzer_engine(
     if let Some(engine) = compatible.iter().find(|engine| idle(engine) && engine.local) {
         return Some(pick(*engine, false));
     }
-    if let Some(engine) = compatible.iter().find(idle) {
+    if let Some(engine) = compatible.iter().find(|engine| idle(engine)) {
         return Some(pick(*engine, false));
     }
     if let Some(engine) = compatible

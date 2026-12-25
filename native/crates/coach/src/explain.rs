@@ -14,8 +14,7 @@ use chess_core::{Color, CoreError, GamePosition, Variant};
 use serde::{Deserialize, Serialize};
 
 use crate::coach::{
-    classify_move_quality, describe_move, list_move_descriptors, list_all_legal_moves,
-    MoveQuality, MoveReason,
+    classify_move_quality, list_move_descriptors, MoveQuality, MoveReason,
 };
 use crate::engines::{
     dry_run_options, is_chess960_variant, parse_position, rules_from_variant, uci_variant_option_value,
