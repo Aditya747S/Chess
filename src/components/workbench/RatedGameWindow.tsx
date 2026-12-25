@@ -130,6 +130,12 @@ export function RatedGameWindow({
 
   const boardSlotRef = useRef<HTMLDivElement | null>(null);
   const boardAreaRef = useRef<HTMLDivElement | null>(null);
+  // Teardowns are serialized: a new game must not start before the previous
+  // game's abort + engine-scope kill has finished, or the kill would hit the new engine.
+  const teardownRef = useRef<Promise<void>>(Promise.resolve());
+  // Each game owns its engine scope (its game id), so stopping one game never
+  // kills the engine of another game that is still running.
+  const generationRef = useRef(0);
   const [boardSize, setBoardSize] = useState<number>(520);
 
   const selectedEngine = useMemo(
@@ -155,9 +161,14 @@ export function RatedGameWindow({
   }, [opened, collapsed, variantKey]);
 
   const abortBackendGame = useCallback((id: string | null) => {
-    if (IS_TAURI && id) {
-      void commands.abortGame(id).catch(() => {});
-    }
+    const next = teardownRef.current.then(async () => {
+      if (!IS_TAURI || !id) return;
+      await commands.abortGame(id).catch(() => {});
+      // Each game owns its engine scope; release only this game's process.
+      await commands.killEngines(id).catch(() => {});
+    });
+    teardownRef.current = next;
+    return next;
   }, []);
 
   const [pos] = useMemo(() => positionFromFen(fen, variantKey), [fen, variantKey]);
@@ -246,11 +257,27 @@ export function RatedGameWindow({
         initialFen: startFen,
         variant: headerName(variantInfo(variant)),
         openingBook: null,
-        // Rated games are their own engine scope so they never fight a tab game for the process.
-        tab: "rated-game",
+        // Each game gets its own engine scope so simultaneous games stay independent.
+        tab: newId,
       };
 
+      const generation = generationRef.current;
+      // Never start before the previous game's engine scope is torn down.
+      await teardownRef.current;
+      if (generation !== generationRef.current) return;
+
       const res = await commands.startGame(newId, config);
+      if (generation !== generationRef.current) {
+        if (res.status === "ok") {
+          // Abort only stops the game; the engine process it registered must
+          // also be released, after the abort settles.
+          void commands
+            .abortGame(newId)
+            .catch(() => {})
+            .finally(() => commands.killEngines(newId).catch(() => {}));
+        }
+        return;
+      }
       if (res.status === "ok") {
         setGameId(newId);
         setRunning(true);
@@ -282,7 +309,8 @@ export function RatedGameWindow({
       nextOpponentId = opponentId,
       nextVariant: VariantKey = variantKey,
     ) => {
-      abortBackendGame(gameId);
+      generationRef.current += 1;
+      void abortBackendGame(gameId);
       const startFen = startFenForVariant(nextVariant);
       setGameId(null);
       setVariantKey(nextVariant);
@@ -325,14 +353,14 @@ export function RatedGameWindow({
   );
 
   useEffect(() => {
+    // Invalidate any in-flight start and serialize the teardown behind it.
+    generationRef.current += 1;
+    void abortBackendGame(gameId);
+    setGameId(null);
     if (!opened) {
-      abortBackendGame(gameId);
-      setGameId(null);
       setSetupOpen(false);
       return;
     }
-    abortBackendGame(gameId);
-    setGameId(null);
     setDraftOpponentId(opponentId);
     setDraftVariantKey(variantKey);
     setDraftSide(playerSide);
@@ -424,7 +452,7 @@ export function RatedGameWindow({
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
-        abortBackendGame(gameId);
+        void abortBackendGame(gameId);
         onClose();
       }
     };
@@ -606,7 +634,7 @@ export function RatedGameWindow({
       <Modal
         opened
         onClose={() => {
-          abortBackendGame(gameId);
+          void abortBackendGame(gameId);
           setSetupOpen(false);
           onClose();
         }}
@@ -732,7 +760,7 @@ export function RatedGameWindow({
             <Button
               variant="default"
               onClick={() => {
-                abortBackendGame(gameId);
+                void abortBackendGame(gameId);
                 setSetupOpen(false);
                 onClose();
               }}
@@ -782,7 +810,7 @@ export function RatedGameWindow({
             type="button"
             className={classes.ribbonStyleBtn}
             onClick={() => {
-              abortBackendGame(gameId);
+              void abortBackendGame(gameId);
               onClose();
             }}
             title={t("RatedGame.CloseHint")}
@@ -800,7 +828,7 @@ export function RatedGameWindow({
                 type="button"
                 className={classes.ribbonBig}
                 onClick={() => {
-                  abortBackendGame(gameId);
+                  void abortBackendGame(gameId);
                   setGameId(null);
                   setDraftOpponentId(opponentId);
                   setDraftVariantKey(variantKey);
@@ -908,7 +936,7 @@ export function RatedGameWindow({
                 type="button"
                 className={classes.ribbonBig}
                 onClick={() => {
-                  abortBackendGame(gameId);
+                  void abortBackendGame(gameId);
                   onClose();
                 }}
               >

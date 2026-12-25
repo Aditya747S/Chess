@@ -307,14 +307,19 @@ impl BaseEngine {
     pub async fn quit(&mut self) -> Result<(), Error> {
         self.send("quit").await
     }
+
+    /// Force-terminates the child even if it ignores `quit`, and releases its pid.
+    pub fn kill(&mut self) {
+        if let Some(pid) = self.pid.take() {
+            unregister_engine(pid);
+        }
+        let _ = self.child.start_kill();
+    }
 }
 
 impl Drop for BaseEngine {
     fn drop(&mut self) {
-        if let Some(pid) = self.pid {
-            unregister_engine(pid);
-        }
-        let _ = self.child.start_kill();
+        self.kill();
     }
 }
 

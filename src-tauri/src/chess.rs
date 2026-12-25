@@ -212,9 +212,14 @@ impl EngineProcess {
     }
 
     async fn kill(&mut self) -> Result<(), Error> {
-        self.base.quit().await?;
+        let result = self.base.quit().await;
+        // Do not rely on the engine honoring `quit` while busy.
+        self.base.kill();
         self.running = false;
-        Ok(())
+        self.pondering = false;
+        self.game_owner = None;
+        self.deferred_game = None;
+        result
     }
 
     pub(crate) fn get_logs(&self) -> Vec<EngineLog> {

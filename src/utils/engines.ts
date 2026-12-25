@@ -172,14 +172,20 @@ export function useDefaultEngines(os: Platform | undefined, opened: boolean) {
             if (!data.ok) {
                 return withFairy([]);
             }
-            const list = (await data.json()).filter(
-                (e: { os: Platform; bmi2: boolean; downloadLink?: string; arch?: string }) => {
-                    if (e.os !== os) return false;
-                    if (e.arch && cpuArch && e.arch !== cpuArch) return false;
-                    if (!isArm && e.bmi2 !== bmi2) return false;
-                    return !(e.downloadLink && UNAVAILABLE_ENGINE_LINKS.has(e.downloadLink));
-                },
-            ) as LocalEngine[];
+            const list = (
+                (await data.json()).filter(
+                    (e: { os: Platform; bmi2: boolean; downloadLink?: string; arch?: string }) => {
+                        if (e.os !== os) return false;
+                        if (e.arch && cpuArch && e.arch !== cpuArch) return false;
+                        if (!isArm && e.bmi2 !== bmi2) return false;
+                        return !(e.downloadLink && UNAVAILABLE_ENGINE_LINKS.has(e.downloadLink));
+                    },
+                ) as LocalEngine[]
+            ).map((e) => ({
+                ...e,
+                type: "local" as const,
+                id: typeof e.id === "string" && e.id ? e.id : crypto.randomUUID(),
+            }));
             return withFairy(list);
         } catch {
             return withFairy([]);

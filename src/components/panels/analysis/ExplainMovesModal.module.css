@@ -187,6 +187,19 @@
   font-size: 12px;
 }
 
+.pinnedReason {
+  flex-basis: 100%;
+  color: var(--ui-ink-muted);
+  font-size: 12px;
+}
+
+.pinnedTags {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
 .pinnedPv {
   flex-basis: 100%;
   font-family: var(--ui-mono);

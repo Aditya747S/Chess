@@ -48,7 +48,6 @@ import {
   gameCommandAtom,
   gameSetupRequestAtom,
   insertPvRequestAtom,
-  kibitzerNeededAtom,
   lastActionAtom,
   pendingGameStartAtom,
   showGameSetupDockAtom,
@@ -62,7 +61,6 @@ import { speedFromSeconds } from "@/utils/datasetAnalysis";
 import { getDefaultEngine } from "@/utils/defaultEngines";
 import { useDocumentDir } from "@/utils/directories";
 import { saveToFile } from "@/utils/tabs";
-import { findCompatibleKibitzers, findDefaultKibitzer } from "@/utils/kibitzers";
 import { type LocalEngine, engineSupportsVariant } from "@/utils/engines";
 import {
   advanceTournamentRun,
@@ -257,7 +255,6 @@ function BoardGame() {
   const [pendingGameStart, setPendingGameStart] = useAtom(pendingGameStartAtom);
   const [tournamentRun, setTournamentRun] = useAtom(engineTournamentRunAtom);
   const engines = useAtomValue(enginesAtom);
-  const kibitzersNeeded = useAtomValue(kibitzerNeededAtom);
   const fullscreenBoardMode = useAtomValue(fullscreenBoardModeAtom);
   const showGameSetupDock = useAtomValue(showGameSetupDockAtom);
   const showMoveControlsDock = useAtomValue(showMoveControlsDockAtom);
@@ -621,29 +618,17 @@ function BoardGame() {
     );
     if (playedEngines.length > 0 && activeTab) {
       const playedIds = new Set(playedEngines.map((engine) => engine.id));
-      const currentEngines = engines ?? [];
-      const fallbackKibitzer =
-        kibitzersNeeded &&
-        findCompatibleKibitzers(currentEngines, playedIds, activeVariant).length === 0
-          ? findDefaultKibitzer(currentEngines, playedIds, activeVariant ?? null, defaultEngines)
-          : null;
 
       jotaiStore.set(enginesAtom, async (prev) => {
         const list = await prev;
         const missing = playedEngines.filter((engine) => !list.some((e) => e.id === engine.id));
-        return [...list, ...missing].map((engine) => {
-          if (playedIds.has(engine.id)) return { ...engine, loaded: true };
-          if (fallbackKibitzer && engine.id === fallbackKibitzer.id) {
-            return { ...engine, loaded: true };
-          }
-          return engine;
-        });
+        return [...list, ...missing].map((engine) =>
+          playedIds.has(engine.id) ? { ...engine, loaded: true } : engine,
+        );
       });
 
-      const enabledEngines = fallbackKibitzer
-        ? [...playedEngines, fallbackKibitzer]
-        : playedEngines;
-      for (const engine of enabledEngines) {
+      // Kibitzers are resolved and started on demand by the coach/eval gate.
+      for (const engine of playedEngines) {
         jotaiStore.set(
           tabEngineSettingsFamily({
             tab: activeTab,
@@ -1087,8 +1072,13 @@ function BoardGame() {
   }
 
   async function handleAbort() {
-    if (!gameId) return;
-    await commands.abortGame(gameId);
+    if (gameId) {
+      await commands.abortGame(gameId).catch(() => {});
+    }
+    if (IS_TAURI && activeTab) {
+      // Stopping a game owns no leftovers: release every engine scoped to its tab.
+      await commands.killEngines(activeTab).catch(() => {});
+    }
     if (tournamentRun?.tabId === activeTab) {
       setTournamentRun(null);
       setLastAction("Tournament stopped");
@@ -1131,6 +1121,8 @@ function BoardGame() {
     } else if (command === "resign" && gameState === "playing" && gameId) {
       if (isEngineVsEngine) void handleAbort();
       else void handleResign();
+    } else if (command === "stop") {
+      void handleAbort();
     }
   }, [gameCommand, setGameCommand]);
 

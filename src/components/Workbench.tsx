@@ -82,6 +82,7 @@ import {
   currentAnalysisTabAtom,
   currentDbTabAtom,
   currentEvalOpenAtom,
+  currentReportModalOpenAtom,
   currentTabAtom,
   currentTabSelectedAtom,
   currentThreatAtom,
@@ -833,6 +834,7 @@ function Ribbon({
 
   const setCurrentTabSelected = useSetAtom(currentTabSelectedAtom);
   const setCurrentAnalysisTab = useSetAtom(currentAnalysisTabAtom);
+  const setReportModalOpen = useSetAtom(currentReportModalOpenAtom);
   const setCurrentDbTab = useSetAtom(currentDbTabAtom);
   const [storedEngines, setEngines] = useAtom(enginesAtom);
   const engines = storedEngines ?? [];
@@ -1896,7 +1898,11 @@ function Ribbon({
               label: t("Workbench.FullAnalysis"),
               icon: IconFileText,
               customIcon: FiPlayCircle,
-              onClick: hotspot(keyMap.GENERATE_REPORT.keys, "Generate Report"),
+              onClick: report("Generate Report", () => {
+                if (!activeTabId) return;
+                setCurrentAnalysisTab("report");
+                setReportModalOpen(true);
+              }),
             },
             {
               label: t("Workbench.ExplainMoves"),
@@ -3374,10 +3380,10 @@ function Workbench({
                   const reportIds = store.get(runningReportIdsAtom);
                   await Promise.allSettled(reportIds.map((id) => commands.cancelAnalysis(id)));
                   const allTabs = store.get(tabsAtom);
-                  await Promise.allSettled(allTabs.map((tab) => commands.killEngines(tab.value)));
                   if (tournamentRun?.activeGameId) {
                     await commands.abortGame(tournamentRun.activeGameId).catch(() => {});
                   }
+                  await Promise.allSettled(allTabs.map((tab) => commands.killEngines(tab.value)));
                   await exit(0);
                 })();
               }}

@@ -13,7 +13,8 @@ import {
 import { useAtomValue, useSetAtom } from "jotai";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { currentGameIdAtom, currentPlayersAtom, enginesAtom } from "@/state/atoms";
+import { commands } from "@/bindings";
+import { activeTabAtom, currentGameIdAtom, currentPlayersAtom, enginesAtom } from "@/state/atoms";
 import { eloFlavourSelectedAtom, eloFlavoursAtom, eloRangesAtom } from "@/state/eloFlavours";
 import { keyMapAtom } from "@/state/keybinds";
 import { tutorProgressAtom, tutorSummaryAtom } from "@/state/tutor";
@@ -33,6 +34,8 @@ import { variantInfo } from "@/utils/variants";
 import { GmTrainingWindow } from "./GmTrainingWindow";
 import classes from "../Workbench.module.css";
 
+const IS_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
 function formatClock(seconds: number | null | undefined): string {
   if (seconds == null) return "--:--";
   const whole = Math.max(0, Math.floor(seconds));
@@ -46,6 +49,7 @@ export function CompetitionRibbon() {
   const clocks = useAtomValue(workbenchLiveClocksAtom);
   const keyMap = useAtomValue(keyMapAtom);
   const gameId = useAtomValue(currentGameIdAtom);
+  const activeTab = useAtomValue(activeTabAtom);
   const run = useAtomValue(engineTournamentRunAtom);
   const context = useAtomValue(calculationContextAtom);
   const setGameCommand = useSetAtom(gameCommandAtom);
@@ -58,6 +62,7 @@ export function CompetitionRibbon() {
   const eloRanges = useAtomValue(eloRangesAtom);
   const [standingsOpen, setStandingsOpen] = useState(false);
   const [gmOpen, setGmOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
 
   if (!mode) return null;
 
@@ -87,10 +92,25 @@ export function CompetitionRibbon() {
   const variantLabel = variantInfo(current?.rule.variant ?? context.variant).label;
 
   const stop = () => {
+    if (run) {
+      const { tabId, activeGameId } = run;
+      setTournamentRun(null);
+      if (IS_TAURI) {
+        void commands
+          .abortGame(activeGameId)
+          .catch(() => {})
+          .then(() => commands.killEngines(tabId))
+          .catch(() => {});
+      }
+      // The tournament tab may be hidden; when visible, update the board too.
+      if (activeTab === tabId) {
+        setGameCommand({ id: Date.now() + Math.random(), command: "stop" });
+      }
+      return;
+    }
     if (gameId) {
       setGameCommand({ id: Date.now() + Math.random(), command: "resign" });
     }
-    setTournamentRun(null);
   };
 
   const nav = (combo: string) => () => dispatchHotkey(combo);
@@ -99,7 +119,16 @@ export function CompetitionRibbon() {
     <>
       <section className={classes.ribbon} aria-label={t("Competition.Ribbon")}>
         <div className={classes.ribbonTabs}>
-          <button type="button" className={classes.ribbonTab} data-active="true">
+          <button
+            type="button"
+            className={classes.ribbonTab}
+            data-active="true"
+            onClick={() => {
+              if (collapsed) setCollapsed(false);
+            }}
+            onDoubleClick={() => setCollapsed((v) => !v)}
+            title={t("RatedGame.Ribbon.ToggleCollapsed")}
+          >
             {mode === "tournament"
               ? t("Competition.EngineTournament")
               : t("Competition.EngineMatch")}
@@ -118,6 +147,7 @@ export function CompetitionRibbon() {
           </button>
         </div>
 
+        {!collapsed && (
         <div className={classes.ribbonPanel}>
           <div className={classes.ribbonGroup}>
             <div className={classes.ribbonGroupBody}>
@@ -262,7 +292,7 @@ export function CompetitionRibbon() {
             </div>
           )}
 
-          {tutorRivals.length > 0 && (
+          {mode === "tournament" && tutorRivals.length > 0 && (
             <div className={classes.ribbonGroup}>
               <div className={classes.ribbonGroupBody}>
                 <Group gap="xs" px="xs" wrap="nowrap">
@@ -293,6 +323,7 @@ export function CompetitionRibbon() {
             </div>
           )}
 
+          {mode === "tournament" && (
           <div className={classes.ribbonGroup}>
             <div className={classes.ribbonGroupBody}>
               <Group gap="xs" px="xs" wrap="nowrap">
@@ -325,7 +356,9 @@ export function CompetitionRibbon() {
             </div>
             <div className={classes.ribbonGroupLabel}>{t("EloFlavours.RibbonLabel", "Rating")}</div>
           </div>
+          )}
 
+          {mode === "tournament" && (
           <div className={classes.ribbonGroup}>
             <div className={classes.ribbonGroupBody}>
               <button type="button" className={classes.ribbonBig} onClick={() => setGmOpen(true)}>
@@ -339,7 +372,9 @@ export function CompetitionRibbon() {
             </div>
             <div className={classes.ribbonGroupLabel}>{t("Gm.CoachGroup", "Coach")}</div>
           </div>
+          )}
         </div>
+        )}
       </section>
       <GmTrainingWindow opened={gmOpen} onClose={() => setGmOpen(false)} />
       <Modal

@@ -326,8 +326,10 @@ export function AssistedCalculationWindow({
       searchGeneration.current++;
       const state = live.current;
       if (!startedEngine) return;
-      if (state.gameState === "playing") {
-        // Hand the shared engine session back to the game position.
+      const sameTab = state.engineTab === startedTab;
+      if (sameTab && state.gameState === "playing" && state.kibitzerNeeded) {
+        // Hand the shared engine session back to the game position while
+        // another coach feature still needs it in this tab.
         const generation = ++searchGeneration.current;
         void getBestMoves(
           startedEngine,
@@ -346,9 +348,10 @@ export function AssistedCalculationWindow({
           .catch(() => {});
         return;
       }
-      // Another coach feature, an analysis engine or Explain Moves still needs it.
-      if (state.kibitzerNeeded || state.enabled || state.isExplainOwned) return;
-      if (state.isPlayingEngine) return;
+      // Another coach feature, an analysis engine or Explain Moves still owns it.
+      if (state.enabled || state.isExplainOwned || state.isPlayingEngine) return;
+      if (sameTab && state.kibitzerNeeded) return;
+      // Never leave an on-demand kibitzer running in a hidden or closed tab.
       void killEngine(startedEngine, startedTab).catch(() => {});
     };
   }, [opened, engineTab, variantEngine]);

@@ -72,6 +72,18 @@ describe("findDefaultKibitzer", () => {
     ]);
   });
 
+  test("prefers the configured default kibitzer over another loaded engine", () => {
+    const engines = [
+      { ...engine("sf"), loaded: true },
+      { ...engine("fairy", true), loaded: true },
+    ];
+    expect(
+      findKibitzerEngines(engines, new Set(), "Standard", {
+        standard: { long: "fairy" },
+      }).map((item) => item.id),
+    ).toEqual(["fairy"]);
+  });
+
   test("reuses the playing binary as a separate kibitzer process", () => {
     const engines = [{ ...engine("sf"), loaded: true }];
     const [kibitzer] = findKibitzerEngines(engines, new Set(["sf"]), "Standard");

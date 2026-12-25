@@ -1,55 +1,82 @@
 import {
   Badge,
   Button,
+  Checkbox,
   Group,
   Paper,
   Progress,
   ScrollArea,
+  SegmentedControl,
   SimpleGrid,
   Stack,
   Table,
+  Tabs,
   Text,
-  UnstyledButton,
 } from "@mantine/core";
 import { IconFileExport, IconRefresh, IconZoomCheck } from "@tabler/icons-react";
 import { save } from "@tauri-apps/plugin-dialog";
 import { writeTextFile } from "@tauri-apps/plugin-fs";
-import equal from "fast-deep-equal";
 import { useAtomValue, useSetAtom } from "jotai";
-import { memo, useCallback, useContext, useMemo } from "react";
+import { memo, useCallback, useContext, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import {
+  Bar,
+  CartesianGrid,
+  ComposedChart,
+  Line,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+import type { CategoricalChartFunc } from "recharts/types/chart/types";
 import { useStore } from "zustand";
 import EvalChart from "@/components/common/EvalChart";
 import { TreeStateContext } from "@/components/common/TreeStateContext";
 import { activeTabAtom, currentReportModalOpenAtom } from "@/state/atoms";
 import { reportLinesFamily } from "@/state/report";
-import { annotateGame, type AnnotatedMove, type MoveClassification } from "@/utils/annotatedPgn";
-import { ANNOTATION_INFO, isBasicAnnotation } from "@/utils/annotation";
+import { annotateGame } from "@/utils/annotatedPgn";
+import { ANNOTATION_INFO } from "@/utils/annotation";
 import { getGameStats, getMainLine } from "@/utils/chess";
+import {
+  buildGameAnalysisReport,
+  summarizeMoves,
+  type GameReportMove,
+  type GraphPoint,
+  type SummaryGroup,
+} from "@/utils/gameAnalysisReport";
 import { formatScore } from "@/utils/score";
 import type { TreeNode } from "@/utils/treeReducer";
 import classes from "./GameReport.module.css";
 
-const CLASSIFICATION_SYMBOL: Record<MoveClassification, string> = {
+const GROUP_SYMBOL: Record<SummaryGroup, string> = {
   brilliant: "!!",
-  good: "!",
-  inaccuracy: "?!",
+  great: "!",
+  best: "",
+  interesting: "!?",
+  playable: "",
+  dubious: "?!",
   mistake: "?",
   blunder: "??",
-  best: "",
-  ok: "",
-  unrated: "",
+  notAnalyzed: "",
 };
 
-const CLASSIFICATION_COLOR: Record<MoveClassification, string> = {
+const GROUP_COLOR: Record<SummaryGroup, string> = {
   brilliant: "cyan",
-  good: "teal",
-  inaccuracy: "lime",
+  great: "teal",
+  best: "gray",
+  interesting: "blue",
+  playable: "gray",
+  dubious: "lime",
   mistake: "orange",
   blunder: "red",
-  best: "gray",
-  ok: "gray",
-  unrated: "gray",
+  notAnalyzed: "gray",
+};
+
+const PHASE_ICON: Record<string, string> = {
+  opening: "📖",
+  middlegame: "⚡",
+  endgame: "🎯",
 };
 
 const IS_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -64,6 +91,10 @@ export function useGameReport() {
 
   const stats = useMemo(() => getGameStats(root), [root]);
   const mainLine = useMemo(() => getMainLine(root, variant), [root, variant]);
+  const report = useMemo(
+    () => buildGameAnalysisReport(root, variant, reportLines),
+    [root, variant, reportLines],
+  );
 
   const annotated = useMemo(() => {
     const nodes: TreeNode[] = [];
@@ -108,141 +139,18 @@ export function useGameReport() {
     [annotated.moves],
   );
 
-  return { activeTab, store, root, headers, variant, stats, annotated, annotatedMoves };
+  return {
+    activeTab,
+    store,
+    root,
+    headers,
+    variant,
+    stats,
+    report,
+    annotated,
+    annotatedMoves,
+  };
 }
-
-function AnnotationRow({ move, onJump }: { move: AnnotatedMove; onJump: (ply: number) => void }) {
-  const symbol = CLASSIFICATION_SYMBOL[move.classification];
-  return (
-    <UnstyledButton
-      className={classes.annotationRow}
-      aria-label={`${move.moveNumber}${move.color === "white" ? "." : "..."} ${move.san}`}
-      onClick={() => onJump(move.index)}
-    >
-      <Group gap={6} wrap="nowrap">
-        <Text size="xs" c="dimmed" w={30} ta="right" style={{ flexShrink: 0 }}>
-          {move.moveNumber}
-          {move.color === "white" ? "." : "…"}
-        </Text>
-        <Text size="xs" fw={600} w={48} style={{ flexShrink: 0 }}>
-          {move.san}
-        </Text>
-        {symbol && (
-          <Badge size="xs" variant="light" color={CLASSIFICATION_COLOR[move.classification]} px={4}>
-            {symbol}
-          </Badge>
-        )}
-        {move.evalAfter && (
-          <Text size="xs" c="dimmed">
-            {formatScore(move.evalAfter)}
-          </Text>
-        )}
-        {move.cpLoss !== null && move.cpLoss >= 50 && (
-          <Text size="xs" c={move.cpLoss >= 100 ? "red" : "orange"}>
-            -{(move.cpLoss / 100).toFixed(2)}
-          </Text>
-        )}
-        {move.critical && (
-          <Badge size="xs" variant="light" color="orange" px={4}>
-            ≥150
-          </Badge>
-        )}
-      </Group>
-    </UnstyledButton>
-  );
-}
-
-type Stats = ReturnType<typeof getGameStats>;
-
-const GameStats = memo(
-  function GameStats({ whiteAnnotations, blackAnnotations }: Stats) {
-    const { t } = useTranslation();
-    const store = useContext(TreeStateContext)!;
-    const goToAnnotation = useStore(store, (s) => s.goToAnnotation);
-
-    return (
-      <Paper withBorder px="xs" py={4}>
-        <Table verticalSpacing={3} horizontalSpacing={4}>
-          <Table.Thead>
-            <Table.Tr>
-              <Table.Th>{t("Board.Analysis.MoveQuality")}</Table.Th>
-              <Table.Th ta="center" w="23%">
-                {t("Common.WHITE")}
-              </Table.Th>
-              <Table.Th ta="center" w="23%">
-                {t("Common.BLACK")}
-              </Table.Th>
-            </Table.Tr>
-          </Table.Thead>
-          <Table.Tbody>
-            {Object.keys(ANNOTATION_INFO)
-              .filter(isBasicAnnotation)
-              .map((annotation) => {
-                const { name, color, translationKey } = ANNOTATION_INFO[annotation];
-                const label = translationKey ? t(`Annotate.${translationKey}`) : name;
-                const active = whiteAnnotations[annotation] + blackAnnotations[annotation] > 0;
-                return (
-                  <Table.Tr key={annotation}>
-                    <Table.Th scope="row">
-                      <Group gap="xs" wrap="nowrap">
-                        <Badge
-                          variant="light"
-                          color={active ? color : "gray"}
-                          w={32}
-                          px={0}
-                          style={{ flexShrink: 0 }}
-                        >
-                          {annotation}
-                        </Badge>
-                        <Text
-                          size="sm"
-                          c={active ? undefined : "dimmed"}
-                          style={{ overflowWrap: "anywhere" }}
-                        >
-                          {label}
-                        </Text>
-                      </Group>
-                    </Table.Th>
-                    {(["white", "black"] as const).map((side) => {
-                      const count = (side === "white" ? whiteAnnotations : blackAnnotations)[
-                        annotation
-                      ];
-                      const player = side === "white" ? t("Common.WHITE") : t("Common.BLACK");
-                      return (
-                        <Table.Td key={side} ta="center">
-                          {count ? (
-                            <Button
-                              size="xs"
-                              variant="light"
-                              color={color}
-                              fullWidth
-                              px={0}
-                              c="var(--mantine-color-text)"
-                              aria-label={`${player}, ${label}, ${count}`}
-                              onClick={() => goToAnnotation(annotation, side)}
-                            >
-                              {count}
-                            </Button>
-                          ) : (
-                            <Text size="sm" c="dimmed" lh="1.875rem">
-                              0
-                            </Text>
-                          )}
-                        </Table.Td>
-                      );
-                    })}
-                  </Table.Tr>
-                );
-              })}
-          </Table.Tbody>
-        </Table>
-      </Paper>
-    );
-  },
-  (prev, next) =>
-    equal(prev.whiteAnnotations, next.whiteAnnotations) &&
-    equal(prev.blackAnnotations, next.blackAnnotations),
-);
 
 export function AccuracyCard({
   side,
@@ -302,19 +210,155 @@ export function AccuracyCard({
   );
 }
 
+function phaseLabel(phase: string): string {
+  return phase === "opening" ? "Opening" : phase === "middlegame" ? "Middlegame" : "Endgame";
+}
+
+function formatIndexValue(row: { unit: string }, value: number, label?: string): string {
+  if (row.unit === "pws") return `${value.toFixed(2)} pws`;
+  const pct = `${value.toFixed(2)}%`;
+  return label ? `${pct} (${label})` : pct;
+}
+
+function MovesTable({
+  moves,
+  onJump,
+}: {
+  moves: GameReportMove[];
+  onJump: (ply: number) => void;
+}) {
+  return (
+    <Table.ScrollContainer minWidth={860}>
+      <Table striped highlightOnHover verticalSpacing={4} horizontalSpacing={6}>
+        <Table.Thead>
+          <Table.Tr>
+            <Table.Th>N.</Table.Th>
+            <Table.Th>Phase</Table.Th>
+            <Table.Th>Move</Table.Th>
+            <Table.Th>Best move</Table.Th>
+            <Table.Th>Difference</Table.Th>
+            <Table.Th>Time</Table.Th>
+            <Table.Th>Accuracy</Table.Th>
+            <Table.Th>Elo</Table.Th>
+            <Table.Th>Win / Draw / Loss</Table.Th>
+          </Table.Tr>
+        </Table.Thead>
+        <Table.Tbody>
+          {moves.map((move) => {
+            const symbol = GROUP_SYMBOL[move.group];
+            return (
+              <Table.Tr
+                key={move.index}
+                style={{ cursor: "pointer" }}
+                onClick={() => onJump(move.index)}
+              >
+                <Table.Td>
+                  <Text size="xs" c="dimmed">
+                    {move.moveNumber}
+                    {move.color === "white" ? "." : "…"}
+                  </Text>
+                </Table.Td>
+                <Table.Td>
+                  <span title={phaseLabel(move.phase)}>{PHASE_ICON[move.phase]}</span>
+                </Table.Td>
+                <Table.Td>
+                  <Group gap={5} wrap="nowrap">
+                    <Text size="xs" fw={600}>
+                      {move.san}
+                    </Text>
+                    {symbol && (
+                      <Badge size="xs" variant="light" color={GROUP_COLOR[move.group]} px={4}>
+                        {symbol}
+                      </Badge>
+                    )}
+                    {move.evalAfter && (
+                      <Text size="xs" c="dimmed">
+                        {formatScore(move.evalAfter)}
+                      </Text>
+                    )}
+                  </Group>
+                </Table.Td>
+                <Table.Td>
+                  <Text size="xs" c="dimmed">
+                    {move.bestSan ?? "—"}
+                  </Text>
+                </Table.Td>
+                <Table.Td>
+                  <Text size="xs" c={move.diffCp && move.diffCp >= 100 ? "red" : "dimmed"}>
+                    {move.diffText || "—"}
+                  </Text>
+                </Table.Td>
+                <Table.Td>
+                  <Text size="xs" c="dimmed">
+                    {move.timeSeconds != null ? `${move.timeSeconds.toFixed(1)}s` : "—"}
+                  </Text>
+                </Table.Td>
+                <Table.Td>
+                  <Text size="xs">{move.accuracy != null ? `${move.accuracy.toFixed(0)}%` : "—"}</Text>
+                </Table.Td>
+                <Table.Td>
+                  <Text size="xs">{move.elo != null ? Math.round(move.elo) : "—"}</Text>
+                </Table.Td>
+                <Table.Td>
+                  <Text size="xs" c="dimmed">
+                    {move.wdl
+                      ? `${(move.wdl[0] / 10).toFixed(1)} / ${(move.wdl[1] / 10).toFixed(1)} / ${(move.wdl[2] / 10).toFixed(1)}`
+                      : "—"}
+                  </Text>
+                </Table.Td>
+              </Table.Tr>
+            );
+          })}
+        </Table.Tbody>
+      </Table>
+    </Table.ScrollContainer>
+  );
+}
+
+function GraphTooltip({
+  active,
+  payload,
+}: {
+  active?: boolean;
+  payload?: { payload?: GraphPoint }[];
+}) {
+  if (!active || !payload?.length) return null;
+  const point = payload[0]?.payload;
+  if (!point) return null;
+  return (
+    <Paper shadow="sm" p="xs" withBorder>
+      <Text size="xs" fw={600}>
+        {point.label}
+      </Text>
+      {point.whiteEvalPawns != null && (
+        <Text size="xs">Eval: {point.whiteEvalPawns >= 0 ? "+" : ""}{point.whiteEvalPawns.toFixed(2)}</Text>
+      )}
+      <Text size="xs">Accuracy: {point.accuracy != null ? `${point.accuracy.toFixed(0)}%` : "—"}</Text>
+      <Text size="xs">Elo: {point.elo != null ? Math.round(point.elo) : "—"}</Text>
+      {point.diffText && <Text size="xs">Loss: {point.diffText}</Text>}
+    </Paper>
+  );
+}
+
 function GameReport() {
   const { t } = useTranslation();
-  const { store, headers, stats, annotated, annotatedMoves } = useGameReport();
+  const { store, headers, stats, report, annotated, annotatedMoves } = useGameReport();
   const setReportingMode = useSetAtom(currentReportModalOpenAtom);
   const inProgress = useStore(store, (s) => s.report.inProgress);
   const goToMove = useStore(store, (s) => s.goToMove);
+  const [reportTab, setReportTab] = useState("moves");
+  const [sideFilter, setSideFilter] = useState<"all" | "white" | "black">("all");
+  const [phaseFilter, setPhaseFilter] = useState<"all" | "opening" | "middlegame" | "endgame">("all");
+  const [summaryPhase, setSummaryPhase] = useState<"all" | "opening" | "middlegame" | "endgame">("all");
+  const [graphMode, setGraphMode] = useState<"values" | "elo">("values");
+  const [showLost, setShowLost] = useState(true);
 
   const hasMoves = stats.totalMoves > 0;
   const hasScores = stats.evaluatedMoves > 0;
   const hasAnnotations =
     Object.values(stats.whiteAnnotations).some(Boolean) ||
     Object.values(stats.blackAnnotations).some(Boolean);
-  const hasData = hasScores || hasAnnotations;
+  const hasData = hasScores || hasAnnotations || report.analyzedTotal > 0;
   const action =
     hasScores && stats.evaluatedMoves === stats.totalMoves
       ? t("Board.Analysis.Regenerate")
@@ -339,6 +383,47 @@ function GameReport() {
     if (!file) return;
     await writeTextFile(file, content);
   }, [annotated.pgn, t]);
+
+  const filteredMoves = useMemo(
+    () =>
+      report.moves.filter(
+        (move) =>
+          (sideFilter === "all" || move.color === sideFilter) &&
+          (phaseFilter === "all" || move.phase === phaseFilter),
+      ),
+    [report.moves, sideFilter, phaseFilter],
+  );
+  const summaryMoves = useMemo(
+    () => report.moves.filter((move) => summaryPhase === "all" || move.phase === summaryPhase),
+    [report.moves, summaryPhase],
+  );
+  const summaryRows = useMemo(() => summarizeMoves(summaryMoves), [summaryMoves]);
+  const summaryCounts = useMemo(() => {
+    const counts = {
+      white: summaryMoves.filter((move) => move.color === "white").length,
+      black: summaryMoves.filter((move) => move.color === "black").length,
+      analyzedWhite: summaryMoves.filter((move) => move.isAnalyzed && move.color === "white").length,
+      analyzedBlack: summaryMoves.filter((move) => move.isAnalyzed && move.color === "black").length,
+    };
+    return counts;
+  }, [summaryMoves]);
+
+  const graphData = useMemo(
+    () =>
+      report.graph.map((point) => ({
+        ...point,
+        whiteEval: point.color === "white" ? point.whiteEvalPawns : null,
+        blackEval: point.color === "black" ? point.whiteEvalPawns : null,
+        whiteElo: point.color === "white" ? point.eloAvg : null,
+        blackElo: point.color === "black" ? point.eloAvg : null,
+      })),
+    [report.graph],
+  );
+
+  const onGraphClick: CategoricalChartFunc = (event) => {
+    const match = graphData.find((point) => point.label === event.activeLabel);
+    if (match) goToMove(Array(match.index + 1).fill(0));
+  };
 
   if (!hasData) {
     return (
@@ -418,57 +503,266 @@ function GameReport() {
             />
           )}
 
-          <div className={classes.grid} data-single={!hasScores || undefined}>
-            <Stack gap="sm" className={classes.column}>
-              {hasScores && (
-                <SimpleGrid cols={2} spacing="xs">
-                  <AccuracyCard side="white" accuracy={stats.whiteAccuracy} cpl={stats.whiteCPL} />
-                  <AccuracyCard side="black" accuracy={stats.blackAccuracy} cpl={stats.blackCPL} />
-                </SimpleGrid>
-              )}
-              {hasScores && (
-                <Paper withBorder p="sm">
-                  <EvalChart isAnalysing={inProgress} />
-                </Paper>
-              )}
-              <GameStats {...stats} />
-            </Stack>
+          {hasScores && (
+            <SimpleGrid cols={2} spacing="xs">
+              <AccuracyCard side="white" accuracy={stats.whiteAccuracy} cpl={stats.whiteCPL} />
+              <AccuracyCard side="black" accuracy={stats.blackAccuracy} cpl={stats.blackCPL} />
+            </SimpleGrid>
+          )}
 
-            {hasScores && (
-              <Paper withBorder p="xs" className={classes.column}>
-                <Group justify="space-between" gap="xs" wrap="wrap">
-                  <Group gap={6}>
-                    <Text size="sm" fw={600}>
-                      {t("Workbench.Annotations")}
-                    </Text>
-                    <Badge size="sm" variant="light">
-                      {annotatedMoves.length}
-                    </Badge>
-                  </Group>
-                  {annotated.criticalMoves.length > 0 && (
-                    <Badge size="sm" variant="light" color="orange">
-                      ≥150 × {annotated.criticalMoves.length}
-                    </Badge>
+          <Tabs value={reportTab} onChange={(value) => setReportTab(value ?? "moves")}>
+            <Tabs.List>
+              <Tabs.Tab value="moves">Moves</Tabs.Tab>
+              <Tabs.Tab value="summary">Summary</Tabs.Tab>
+              <Tabs.Tab value="indexes">Indexes</Tabs.Tab>
+              <Tabs.Tab value="elo">Elo</Tabs.Tab>
+              <Tabs.Tab value="graph">Graph</Tabs.Tab>
+            </Tabs.List>
+
+            <Tabs.Panel value="moves" pt="xs">
+              <Stack gap="xs">
+                <Group gap="xs" wrap="wrap">
+                  <SegmentedControl
+                    size="xs"
+                    value={sideFilter}
+                    onChange={(value) => setSideFilter(value as "all" | "white" | "black")}
+                    data={[
+                      { label: "All moves", value: "all" },
+                      { label: "White", value: "white" },
+                      { label: "Black", value: "black" },
+                    ]}
+                  />
+                  <SegmentedControl
+                    size="xs"
+                    value={phaseFilter}
+                    onChange={(value) =>
+                      setPhaseFilter(value as "all" | "opening" | "middlegame" | "endgame")
+                    }
+                    data={[
+                      { label: "All", value: "all" },
+                      { label: "📖", value: "opening" },
+                      { label: "⚡", value: "middlegame" },
+                      { label: "🎯", value: "endgame" },
+                    ]}
+                  />
+                  <Text size="xs" c="dimmed">
+                    {annotatedMoves.length} annotated · {report.analyzedTotal}/{report.moves.length} analysed
+                  </Text>
+                </Group>
+                <MovesTable moves={filteredMoves} onJump={(ply) => goToMove(Array(ply + 1).fill(0))} />
+              </Stack>
+            </Tabs.Panel>
+
+            <Tabs.Panel value="summary" pt="xs">
+              <Stack gap="xs">
+                <SegmentedControl
+                  size="xs"
+                  value={summaryPhase}
+                  onChange={(value) =>
+                    setSummaryPhase(value as "all" | "opening" | "middlegame" | "endgame")
+                  }
+                  data={[
+                    { label: "All phases", value: "all" },
+                    { label: "Opening", value: "opening" },
+                    { label: "Middlegame", value: "middlegame" },
+                    { label: "Endgame", value: "endgame" },
+                  ]}
+                />
+                <Table.ScrollContainer minWidth={560}>
+                  <Table striped verticalSpacing={4} horizontalSpacing={6}>
+                    <Table.Thead>
+                      <Table.Tr>
+                        <Table.Th>Move quality</Table.Th>
+                        <Table.Th ta="center">White</Table.Th>
+                        <Table.Th ta="center">Black</Table.Th>
+                        <Table.Th ta="center">Total</Table.Th>
+                        <Table.Th ta="center">% White</Table.Th>
+                        <Table.Th ta="center">% Black</Table.Th>
+                        <Table.Th ta="center">% Total</Table.Th>
+                      </Table.Tr>
+                    </Table.Thead>
+                    <Table.Tbody>
+                      {summaryRows.map((row) => {
+                        const isNotAnalysed = row.key === "notAnalyzed";
+                        const whiteBase = isNotAnalysed ? summaryCounts.white : summaryCounts.analyzedWhite;
+                        const blackBase = isNotAnalysed ? summaryCounts.black : summaryCounts.analyzedBlack;
+                        const totalBase = whiteBase + blackBase;
+                        const pct = (value: number, base: number) =>
+                          base ? `${((value * 100) / base).toFixed(1)}%` : "—";
+                        return (
+                          <Table.Tr
+                            key={row.key}
+                            style={row.isGroup ? { fontWeight: 700 } : undefined}
+                          >
+                            <Table.Td>{row.label}</Table.Td>
+                            <Table.Td ta="center">{row.white}</Table.Td>
+                            <Table.Td ta="center">{row.black}</Table.Td>
+                            <Table.Td ta="center">{row.total}</Table.Td>
+                            <Table.Td ta="center">{pct(row.white, whiteBase)}</Table.Td>
+                            <Table.Td ta="center">{pct(row.black, blackBase)}</Table.Td>
+                            <Table.Td ta="center">{pct(row.total, totalBase)}</Table.Td>
+                          </Table.Tr>
+                        );
+                      })}
+                    </Table.Tbody>
+                  </Table>
+                </Table.ScrollContainer>
+              </Stack>
+            </Tabs.Panel>
+
+            <Tabs.Panel value="indexes" pt="xs">
+              <Table.ScrollContainer minWidth={720}>
+                <Table striped verticalSpacing={4} horizontalSpacing={6}>
+                  <Table.Thead>
+                    <Table.Tr>
+                      <Table.Th>Index</Table.Th>
+                      <Table.Th ta="center">White</Table.Th>
+                      <Table.Th ta="center">Black</Table.Th>
+                      <Table.Th ta="center">Total</Table.Th>
+                    </Table.Tr>
+                  </Table.Thead>
+                  <Table.Tbody>
+                    {report.indexes.map((row) => (
+                      <Table.Tr key={row.key}>
+                        <Table.Td>{row.label}</Table.Td>
+                        <Table.Td ta="center">
+                          {formatIndexValue(row, row.white, row.whiteLabel)}
+                        </Table.Td>
+                        <Table.Td ta="center">
+                          {formatIndexValue(row, row.black, row.blackLabel)}
+                        </Table.Td>
+                        <Table.Td ta="center">
+                          {formatIndexValue(row, row.total, row.totalLabel)}
+                        </Table.Td>
+                      </Table.Tr>
+                    ))}
+                  </Table.Tbody>
+                </Table>
+              </Table.ScrollContainer>
+            </Tabs.Panel>
+
+            <Tabs.Panel value="elo" pt="xs">
+              <Table.ScrollContainer minWidth={460}>
+                <Table striped verticalSpacing={4} horizontalSpacing={6}>
+                  <Table.Thead>
+                    <Table.Tr>
+                      <Table.Th>Elo performance</Table.Th>
+                      <Table.Th ta="center">White</Table.Th>
+                      <Table.Th ta="center">Black</Table.Th>
+                      <Table.Th ta="center">Total</Table.Th>
+                    </Table.Tr>
+                  </Table.Thead>
+                  <Table.Tbody>
+                    {report.eloRows.map((row) => (
+                      <Table.Tr key={row.label} style={row.label === "Elo performance" ? { fontWeight: 700 } : undefined}>
+                        <Table.Td>{row.label}</Table.Td>
+                        <Table.Td ta="center">{row.white || "—"}</Table.Td>
+                        <Table.Td ta="center">{row.black || "—"}</Table.Td>
+                        <Table.Td ta="center">{row.total || "—"}</Table.Td>
+                      </Table.Tr>
+                    ))}
+                  </Table.Tbody>
+                </Table>
+              </Table.ScrollContainer>
+            </Tabs.Panel>
+
+            <Tabs.Panel value="graph" pt="xs">
+              <Stack gap="sm">
+                <Group gap="sm">
+                  <SegmentedControl
+                    size="xs"
+                    value={graphMode}
+                    onChange={(value) => setGraphMode(value as "values" | "elo")}
+                    data={[
+                      { label: "Values", value: "values" },
+                      { label: "Elo average", value: "elo" },
+                    ]}
+                  />
+                  {graphMode === "values" && (
+                    <Checkbox
+                      size="xs"
+                      label="Show pawns lost"
+                      checked={showLost}
+                      onChange={(event) => setShowLost(event.currentTarget.checked)}
+                    />
                   )}
                 </Group>
-                {annotatedMoves.length > 0 ? (
-                  <Stack gap={2} mt="xs">
-                    {annotatedMoves.map((move) => (
-                      <AnnotationRow
-                        key={move.index}
-                        move={move}
-                        onJump={(ply) => goToMove(Array(ply + 1).fill(0))}
-                      />
-                    ))}
-                  </Stack>
-                ) : (
-                  <Text size="xs" c="dimmed" mt="xs">
-                    {t("Board.Analysis.NoAnnotatedMoves")}
-                  </Text>
+                <Paper withBorder p="xs">
+                  <ResponsiveContainer width="100%" height={280}>
+                    <ComposedChart data={graphData} onClick={onGraphClick} style={{ cursor: "pointer" }}>
+                      <CartesianGrid strokeDasharray="3 3" />
+                      <XAxis dataKey="label" tick={{ fontSize: 10 }} interval="preserveStartEnd" />
+                      {graphMode === "values" ? (
+                        <YAxis yAxisId="main" tick={{ fontSize: 10 }} domain={["auto", "auto"]} />
+                      ) : (
+                        <YAxis yAxisId="main" tick={{ fontSize: 10 }} domain={[0, 3600]} />
+                      )}
+                      {graphMode === "values" && showLost && (
+                        <YAxis yAxisId="lost" orientation="right" hide domain={[0, "auto"]} />
+                      )}
+                      <Tooltip content={<GraphTooltip />} />
+                      {graphMode === "values" ? (
+                        <>
+                          <Line
+                            yAxisId="main"
+                            type="monotone"
+                            dataKey="whiteEval"
+                            stroke="#2563a8"
+                            strokeWidth={2}
+                            dot={{ r: 3 }}
+                            connectNulls
+                          />
+                          <Line
+                            yAxisId="main"
+                            type="monotone"
+                            dataKey="blackEval"
+                            stroke="#d97706"
+                            strokeWidth={2}
+                            dot={{ r: 3 }}
+                            connectNulls
+                          />
+                          {showLost && (
+                            <Bar
+                              yAxisId="lost"
+                              dataKey="lostPawns"
+                              fill="rgba(220, 38, 38, 0.25)"
+                              isAnimationActive={false}
+                            />
+                          )}
+                        </>
+                      ) : (
+                        <>
+                          <Line
+                            yAxisId="main"
+                            type="monotone"
+                            dataKey="whiteElo"
+                            stroke="#2563a8"
+                            strokeWidth={2}
+                            dot={{ r: 3 }}
+                            connectNulls
+                          />
+                          <Line
+                            yAxisId="main"
+                            type="monotone"
+                            dataKey="blackElo"
+                            stroke="#d97706"
+                            strokeWidth={2}
+                            dot={{ r: 3 }}
+                            connectNulls
+                          />
+                        </>
+                      )}
+                    </ComposedChart>
+                  </ResponsiveContainer>
+                </Paper>
+                {hasScores && (
+                  <Paper withBorder p="sm">
+                    <EvalChart isAnalysing={inProgress} />
+                  </Paper>
                 )}
-              </Paper>
-            )}
-          </div>
+              </Stack>
+            </Tabs.Panel>
+          </Tabs>
         </Stack>
       </div>
     </ScrollArea>

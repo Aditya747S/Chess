@@ -88,6 +88,81 @@ export function classifyGap(dif: number): MoveClass {
   return null;
 }
 
+/** Util.calculate_accuracy: Lichess-style accuracy using Lucas' win-rate curve. */
+export function lucasAccuracy(best: EvalInfo, played: EvalInfo): number {
+  if (played.cp >= best.cp) return 100;
+  const winPercent = (cp: number) => {
+    const clamped = Math.max(-10000, Math.min(10000, cp));
+    return 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * clamped)) - 1);
+  };
+  const diff = Math.max(0, winPercent(best.cp) - winPercent(played.cp));
+  const accuracy = 103.1668 * Math.exp(-0.04354 * diff) - 3.1669;
+  return Math.round(Math.max(0, Math.min(100, accuracy)) * 100) / 100;
+}
+
+/** AnalysisIndexes.lb_levels: Lucas' qualitative labels for index values. */
+export function indexLevel(value: number): string {
+  if (value < 0) return "Extremely low";
+  if (value < 5) return "Very low";
+  if (value < 15) return "Low";
+  if (value < 35) return "Moderate";
+  if (value < 55) return "High";
+  if (value < 85) return "Very high";
+  return "Extreme";
+}
+
+export type GamePhase = "opening" | "middlegame" | "endgame";
+
+const PHASE_PIECE_VALUES: Record<string, number> = { N: 1, B: 1, R: 2, Q: 4, n: 1, b: 1, r: 2, q: 4 };
+
+function fenBoard(fen: string): Map<string, string> {
+  const board = new Map<string, string>();
+  const placement = fen.trim().split(/\s+/)[0] ?? "";
+  const ranks = placement.split("/");
+  for (let rank = 0; rank < 8; rank++) {
+    let file = 0;
+    for (const token of ranks[rank] ?? "") {
+      if (/\d/.test(token)) {
+        file += Number(token);
+      } else {
+        board.set(`${"abcdefgh"[file]}${8 - rank}`, token);
+        file += 1;
+      }
+    }
+  }
+  return board;
+}
+
+/** Position.phase(): estimate the game phase from remaining material and development. */
+export function positionPhase(fen: string): GamePhase {
+  const [placement = "", , castles = "-"] = fen.trim().split(/\s+/);
+  const board = fenBoard(placement);
+  let npm = 0;
+  for (const piece of board.values()) npm += PHASE_PIECE_VALUES[piece] ?? 0;
+  if (npm < 10) return "endgame";
+
+  const isHomeMinor = (square: string, pieces: string) => {
+    const piece = board.get(square);
+    return Boolean(piece && pieces.includes(piece));
+  };
+  let whiteDeveloped = 0;
+  for (const square of ["b1", "c1", "f1", "g1"]) {
+    if (!isHomeMinor(square, "NB")) whiteDeveloped += 1;
+  }
+  let blackDeveloped = 0;
+  for (const square of ["b8", "c8", "f8", "g8"]) {
+    if (!isHomeMinor(square, "nb")) blackDeveloped += 1;
+  }
+  if (whiteDeveloped >= 3 && blackDeveloped >= 3) return "middlegame";
+  if (!castles.includes("K") && !castles.includes("Q") && whiteDeveloped === 4) {
+    return "middlegame";
+  }
+  if (!castles.includes("k") && !castles.includes("q") && blackDeveloped === 4) {
+    return "middlegame";
+  }
+  return npm >= 20 ? "opening" : "middlegame";
+}
+
 /** AnalysisEval.elo: the Elo a move was played at. */
 export function moveElo(dif: number): number {
   const blunder2 = EVAL_BLUNDER * 1.5;

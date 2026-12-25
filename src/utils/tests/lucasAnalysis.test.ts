@@ -6,7 +6,10 @@ import {
   eloFactor,
   evalInfo,
   evaluateDif,
+  indexLevel,
+  lucasAccuracy,
   moveElo,
+  positionPhase,
 } from "@/utils/lucasAnalysis";
 
 const cp = (value: number) => ({ type: "cp" as const, value });
@@ -56,6 +59,25 @@ describe("position-based WDL", () => {
       expect(win).toBeGreaterThanOrEqual(0);
       expect(loss).toBeGreaterThanOrEqual(0);
     }
+  });
+});
+
+describe("Lucas report helpers", () => {
+  test("detects game phases from material and development", () => {
+    expect(positionPhase(START)).toBe("opening");
+    expect(positionPhase("8/8/8/4k3/8/8/4P3/4K3 w - - 0 1")).toBe("endgame");
+    expect(positionPhase("r1bqk2r/pppp1ppp/2n2n2/2b1p3/2B1P3/2N2N2/PPPP1PPP/R1BQK2R w KQkq - 4 4")).toBe(
+      "middlegame",
+    );
+  });
+
+  test("computes Lucas accuracy and qualitative index labels", () => {
+    expect(lucasAccuracy(evalInfo(cp(100)), evalInfo(cp(100)))).toBe(100);
+    expect(lucasAccuracy(evalInfo(cp(100)), evalInfo(cp(-300)))).toBeLessThan(50);
+    expect(indexLevel(-1)).toBe("Extremely low");
+    expect(indexLevel(0)).toBe("Very low");
+    expect(indexLevel(20)).toBe("Moderate");
+    expect(indexLevel(90)).toBe("Extreme");
   });
 });
 

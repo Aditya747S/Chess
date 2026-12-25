@@ -2,7 +2,7 @@ import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { createStore, Provider } from "jotai";
 import { afterEach, expect, test, vi } from "vitest";
-import type { BestMoves } from "@/bindings";
+import type { BestMoves, BestMovesPayload } from "@/bindings";
 import { ExplainMovesModal } from "@/components/panels/analysis/ExplainMovesModal";
 import { activeTabAtom, engineMovesFamily } from "@/state/atoms";
 import { explainMovesEngineIdAtom, explainMovesOpenAtom } from "@/state/workbench";
@@ -10,7 +10,7 @@ import { positionFromFen } from "@/utils/chessops";
 import { describeMove, listAllLegalMoves } from "@/utils/coach";
 import { headerName, VARIANTS } from "@/utils/variants";
 
-const { engine, engine2, getBestMovesMock } = vi.hoisted(() => ({
+const { engine, engine2, getBestMovesMock, bestMovesListeners } = vi.hoisted(() => ({
   engine: {
     type: "local",
     id: "engine-1",
@@ -30,6 +30,7 @@ const { engine, engine2, getBestMovesMock } = vi.hoisted(() => ({
     settings: [],
   },
   getBestMovesMock: vi.fn(),
+  bestMovesListeners: [] as ((event: { payload: BestMovesPayload }) => void)[],
 }));
 getBestMovesMock.mockResolvedValue(null);
 
@@ -40,7 +41,22 @@ const { stopEngineMock, killEngineMock } = vi.hoisted(() => ({
 
 vi.mock("@/bindings", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/bindings")>();
-  return { ...actual, commands: { ...actual.commands, stopEngine: stopEngineMock } };
+  return {
+    ...actual,
+    commands: { ...actual.commands, stopEngine: stopEngineMock },
+    events: {
+      ...actual.events,
+      bestMovesPayload: {
+        listen: async (handler: (event: { payload: BestMovesPayload }) => void) => {
+          bestMovesListeners.push(handler);
+          return () => {
+            const index = bestMovesListeners.indexOf(handler);
+            if (index >= 0) bestMovesListeners.splice(index, 1);
+          };
+        },
+      },
+    },
+  };
 });
 
 vi.mock("@/utils/engines", async (importOriginal) => {
@@ -122,7 +138,12 @@ afterEach(async () => {
   getBestMovesMock.mockClear();
   stopEngineMock.mockClear();
   killEngineMock.mockClear();
+  bestMovesListeners.length = 0;
 });
+
+function emitBestMoves(payload: BestMovesPayload) {
+  for (const listener of [...bestMovesListeners]) listener({ payload });
+}
 
 const START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 const AFTER_E4_FEN = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1";
@@ -276,6 +297,56 @@ test("reopening keeps driving every active engine at full MultiPV", async () => 
         { name: "MultiPV", value: "20" },
       ],
     },
+  );
+});
+
+test("explains the selected move and restores the live explain search", async () => {
+  await render(START_FEN, `${START_FEN}:`, [line("e2e4", "e4", 30)]);
+  const moveSelect = container.querySelectorAll("select")[1] as HTMLSelectElement;
+  const a3 = [...moveSelect.options].find((option) => option.textContent === "a3");
+  expect(a3).toBeTruthy();
+  getBestMovesMock.mockClear();
+
+  act(() => {
+    moveSelect.value = a3!.value;
+    moveSelect.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await flush();
+
+  expect(getBestMovesMock).toHaveBeenCalledWith(
+    engine,
+    "tab-1",
+    { t: "Time", c: 2000 },
+    expect.objectContaining({
+      fen: START_FEN,
+      moves: ["a2a3"],
+    }),
+  );
+
+  emitBestMoves({
+    engine: engine.id,
+    tab: "tab-1",
+    fen: START_FEN,
+    moves: ["a2a3"],
+    progress: 100,
+    bestLines: [line("e7e5", "e5", -150)],
+  });
+  await flush();
+  await flush();
+
+  expect(container.textContent).toContain("a3");
+  expect(container.textContent).toContain("-1.50");
+  expect(container.textContent).toContain("Moves pawn to a3");
+  expect(container.textContent).toContain("e5");
+  expect(getBestMovesMock).toHaveBeenLastCalledWith(
+    engine,
+    "tab-1",
+    { t: "Time", c: 2000 },
+    expect.objectContaining({
+      fen: START_FEN,
+      moves: [],
+      extraOptions: expect.arrayContaining([{ name: "MultiPV", value: "20" }]),
+    }),
   );
 });
 

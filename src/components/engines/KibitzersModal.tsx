@@ -22,13 +22,12 @@ import {
   IconTrash,
 } from "@tabler/icons-react";
 import { useAtom, useAtomValue, getDefaultStore } from "jotai";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import LocalImage from "@/components/common/LocalImage";
 import EngineSettingsForm, { type Settings } from "@/components/panels/analysis/EngineSettingsForm";
 import {
   activeTabAtom,
-  currentGameStateAtom,
   currentTabAtom,
   enginesAtom,
   kibitzerEnginesFamily,
@@ -175,11 +174,8 @@ export function KibitzersModal({ opened, onClose }: { opened: boolean; onClose: 
   const defaultMatrix = useAtomValue(resolvedKibitzerMatrixAtom);
   const activeTab = useAtomValue(activeTabAtom);
   const currentTab = useAtomValue(currentTabAtom);
-  const gameState = useAtomValue(currentGameStateAtom);
-  const kibitzerRunsHere = currentTab?.type === "play" && gameState === "playing";
   const jotaiStore = getDefaultStore();
   const variant = context.variant;
-  const [defaultDismissed, setDefaultDismissed] = useState(false);
 
   function setEngineEnabled(engine: Engine, enabled: boolean) {
     if (!activeTab || currentTab?.type !== "play") return;
@@ -193,10 +189,6 @@ export function KibitzersModal({ opened, onClose }: { opened: boolean; onClose: 
       (prev) => ({ ...prev, enabled }),
     );
   }
-
-  useEffect(() => {
-    if (!opened) setDefaultDismissed(false);
-  }, [opened]);
 
   const kibitzers = useMemo(
     () => (engines ?? []).filter((engine) => engine.loaded && !playingIds.has(engine.id)),
@@ -214,46 +206,6 @@ export function KibitzersModal({ opened, onClose }: { opened: boolean; onClose: 
     [defaultMatrix, engines, playingIds, variant],
   );
 
-  // When nothing is selected, keep the default engine running as kibitzer.
-  useEffect(() => {
-    if (
-      !opened ||
-      !kibitzerRunsHere ||
-      defaultDismissed ||
-      compatibleKibitzers.length > 0 ||
-      !fallbackKibitzer ||
-      fallbackKibitzer.loaded
-    ) {
-      return;
-    }
-    void setEngines(async (prev) =>
-      (await prev).map((engine) =>
-        engine.id === fallbackKibitzer.id ? { ...engine, loaded: true } : engine,
-      ),
-    );
-    if (activeTab) {
-      jotaiStore.set(
-        tabEngineSettingsFamily({
-          tab: activeTab,
-          engineId: fallbackKibitzer.id,
-          defaultSettings:
-            fallbackKibitzer.type === "local" ? (fallbackKibitzer.settings ?? []) : undefined,
-          defaultGo: fallbackKibitzer.go ?? undefined,
-        }),
-        (prev) => ({ ...prev, enabled: true }),
-      );
-    }
-  }, [
-    opened,
-    kibitzerRunsHere,
-    defaultDismissed,
-    compatibleKibitzers.length,
-    fallbackKibitzer,
-    setEngines,
-    activeTab,
-    jotaiStore,
-  ]);
-
   function toggleKibitzer(engine: Engine) {
     if (!engineSupportsVariant(engine, variant)) return;
     const enabled = !engine.loaded;
@@ -264,7 +216,6 @@ export function KibitzersModal({ opened, onClose }: { opened: boolean; onClose: 
   }
 
   function removeAllKibitzers() {
-    setDefaultDismissed(true);
     for (const engine of kibitzers) setEngineEnabled(engine, false);
     void setEngines(async (prev) =>
       (await prev).map((engine) =>

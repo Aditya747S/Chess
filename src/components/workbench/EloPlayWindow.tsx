@@ -254,8 +254,9 @@ export function EloPlayWindow({
   const eloRecordedRef = useRef(false);
 
   const boardAreaRef = useRef<HTMLDivElement | null>(null);
-  // Teardowns are serialized: a fast reopen must not let the old game's
-  // killEngines("rated-game") reach the new game's engine.
+  // Teardowns are serialized so a new game never starts before the previous
+  // game's abort finishes. Each game keeps its own engine scope (its game id),
+  // so cleaning up one game can never kill another running game's engine.
   const teardownRef = useRef<Promise<void>>(Promise.resolve());
   const generationRef = useRef(0);
   const mountedRef = useRef(true);
@@ -277,12 +278,10 @@ export function EloPlayWindow({
   const hintsLeft = remainingHints(tutorGrade, hintsUsed);
 
   const abortBackendGame = useCallback(async (id: string | null) => {
-    if (!IS_TAURI) return;
-    if (id) {
-      await commands.abortGame(id).catch(() => {});
-    }
-    // Rated games have their own engine scope; release it with the game.
-    await commands.killEngines("rated-game").catch(() => {});
+    if (!IS_TAURI || !id) return;
+    await commands.abortGame(id).catch(() => {});
+    // Each game owns its engine scope, so only its own process is released.
+    await commands.killEngines(id).catch(() => {});
   }, []);
 
   const queueAbort = useCallback(
@@ -413,8 +412,8 @@ export function EloPlayWindow({
         initialFen: startFen,
         variant: headerName(variantInfo(variant)),
         openingBook: null,
-        // Rated games are their own engine scope so they never fight a tab game for the process.
-        tab: "rated-game",
+        // Each game gets its own engine scope so simultaneous games stay independent.
+        tab: newId,
       };
 
       // Never start before the previous game's engine scope is torn down.
@@ -429,7 +428,7 @@ export function EloPlayWindow({
           void commands
             .abortGame(newId)
             .catch(() => {})
-            .finally(() => commands.killEngines("rated-game").catch(() => {}));
+            .finally(() => commands.killEngines(newId).catch(() => {}));
         }
         return;
       }
@@ -660,7 +659,7 @@ export function EloPlayWindow({
     const unlisten = events.bestMovesPayload.listen(({ payload }) => {
       // A reset or mode switch invalidates every in-flight evaluation.
       if (generation !== generationRef.current) return;
-      if (payload.tab !== "rated-game") return;
+      if (payload.tab !== gameId) return;
       if (engineId && payload.engine !== engineId) return;
       const line = payload.bestLines[0];
       if (!line) return;

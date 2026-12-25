@@ -31,7 +31,7 @@ import type { CustomPieceSet } from "@/utils/customPieceSets";
 import type { DefaultEngineMatrix } from "@/utils/defaultEngines";
 import type { SuccessDatabaseInfo } from "@/utils/db";
 import { type Engine, type EngineSettings, engineSchema, engineSupportsVariant } from "@/utils/engines";
-import { findKibitzerEngines } from "@/utils/kibitzers";
+import { asKibitzerInstance, findDefaultKibitzer, findKibitzerEngines } from "@/utils/kibitzers";
 import { filterEnginesByGpu, gpuCapabilityAtom } from "@/utils/gpuEngines";
 import {
   type LichessGamesOptions,
@@ -786,7 +786,19 @@ export const primaryKibitzerFamily = atomFamily(
           ).enabled,
       );
       const compatible = active.filter((engine) => engineSupportsVariant(engine, variant));
-      return compatible.find((engine) => engine.type === "local") ?? compatible[0] ?? null;
+      const runningLocal = compatible.find((engine) => engine.type === "local");
+      if (runningLocal) return runningLocal;
+      // No local analysis engine is running in this tab: resolve the configured
+      // default kibitzer so on-demand tools (assisted calculation, coach) can
+      // start it for this tab only.
+      const fallback = findDefaultKibitzer(
+        engines,
+        new Set(),
+        variant,
+        get(resolvedKibitzerMatrixAtom),
+      );
+      if (fallback) return fallback.loaded ? fallback : asKibitzerInstance(fallback);
+      return compatible[0] ?? null;
     }),
   (a, b) => a === b,
 );

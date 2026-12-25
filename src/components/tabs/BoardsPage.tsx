@@ -1,13 +1,7 @@
 import { DragDropContext, Draggable, Droppable } from "@hello-pangea/dnd";
 import { ActionIcon, Box, Button, Divider, Group, Modal, ScrollArea, Stack, Tabs, Text } from "@mantine/core";
 import { useElementSize, useHotkeys } from "@mantine/hooks";
-import {
-  IconArrowBarToLeft,
-  IconArrowBarToRight,
-  IconMinus,
-  IconPlus,
-  IconX,
-} from "@tabler/icons-react";
+import { IconPlus, IconX } from "@tabler/icons-react";
 import { getDefaultStore, useAtom, useAtomValue, useSetAtom } from "jotai";
 import { startTransition, useCallback, useContext, useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
@@ -28,7 +22,7 @@ import {
 } from "@/state/atoms";
 import { createDebouncedSessionStorage } from "@/state/store/debouncedStorage";
 import { createTreeStore } from "@/state/store/tree";
-import { pendingReportCloseTabsAtom, reportMinimizedFamily, reportOpenFamily, runningReportIdsAtom } from "@/state/report";
+import { pendingReportCloseTabsAtom, runningReportIdsAtom } from "@/state/report";
 import { getMaterialDiff } from "@/utils/chess";
 import type { Engine } from "@/utils/engines";
 import {
@@ -41,16 +35,13 @@ import {
   fullscreenBoardModeAtom,
   clockStyleAtom,
   pendingCloseTabsAtom,
-  reportDockSideAtom,
   workbenchActiveEngineAtom,
 } from "@/state/workbench";
-import { placeReportBesideBoard } from "@/utils/reportLayout";
 import { createTab, genID, type Tab } from "@/utils/tabs";
 import { useTabClose } from "@/utils/tabClose";
 import type { TreeState } from "@/utils/treeReducer";
 import BoardAnalysis from "../boards/BoardAnalysis";
 import BoardGame from "../boards/BoardGame";
-import GameReport from "../panels/analysis/GameReport";
 import GameReportHost from "../panels/analysis/GameReportHost";
 import { PositionSetupGuard } from "../boards/PositionSetupGuard";
 import ShowMaterial from "../common/ShowMaterial";
@@ -92,8 +83,7 @@ type ViewId =
   | "material"
   | "evalChart"
   | "evalBarWhite"
-  | "evalBarBlack"
-  | "report";
+  | "evalBarBlack";
 const EMPTY_ENGINES: Engine[] = [];
 
 function hasView(node: MosaicNode<ViewId> | null, id: ViewId): boolean {
@@ -218,7 +208,6 @@ function completeVisibleLayout(
   node: MosaicNode<ViewId> | null,
   visiblePanels: ViewId[],
   verticalClock: boolean,
-  reportSide: "left" | "right",
 ): MosaicNode<ViewId> {
   // Preserve the user's dragged/resized clock position if it is already placed in the layout.
   const keepExistingClock =
@@ -229,14 +218,10 @@ function completeVisibleLayout(
       : visiblePanels;
   let layout = filterViews(node, new Set(["left", ...layoutPanels])) ?? "left";
   for (const id of layoutPanels) {
-    if (id === "report") continue;
     if (!hasView(layout, id)) layout = addBesideBoard(layout, id);
   }
   if (verticalClock && !keepExistingClock && visiblePanels.includes("clocks")) {
     layout = addNarrowClockBesideBoard(layout);
-  }
-  if (layoutPanels.includes("report") && !hasView(layout, "report")) {
-    layout = placeReportBesideBoard(layout, reportSide, "left", "report");
   }
   return layout;
 }
@@ -249,33 +234,6 @@ function addNarrowClockBesideBoard(node: MosaicNode<ViewId>): MosaicNode<ViewId>
   if (hasView(node.second, "left"))
     return { ...node, second: addNarrowClockBesideBoard(node.second) };
   return node;
-}
-
-function DockAction({
-  label,
-  onClick,
-  children,
-}: {
-  label: string;
-  onClick: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <ActionIcon
-      className={classes.panelClose}
-      size={22}
-      variant="subtle"
-      aria-label={label}
-      title={label}
-      onMouseDown={(event) => event.stopPropagation()}
-      onClick={(event) => {
-        event.stopPropagation();
-        onClick();
-      }}
-    >
-      {children}
-    </ActionIcon>
-  );
 }
 
 function DockWindow({
@@ -753,11 +711,6 @@ function TabSwitch({ tab }: { tab: Tab }) {
   const [showAnalysisBoard, setShowAnalysisBoard] = useAtom(analysisBoardOpenAtom);
   const [showExplainMoves, setShowExplainMoves] = useAtom(explainMovesOpenAtom);
   const [editingMode, setEditingMode] = useAtom(currentBoardEditingAtom);
-  const [reportSide, setReportSide] = useAtom(reportDockSideAtom);
-  const reportOpen = useAtomValue(reportOpenFamily(tab.value));
-  const reportMinimized = useAtomValue(reportMinimizedFamily(tab.value));
-  const setReportOpen = useSetAtom(reportOpenFamily(tab.value));
-  const setReportMinimized = useSetAtom(reportMinimizedFamily(tab.value));
   const clockStyle = useAtomValue(clockStyleAtom);
   const fullscreenBoardMode = useAtomValue(fullscreenBoardModeAtom);
   const players = useAtomValue(currentPlayersAtom);
@@ -828,9 +781,6 @@ function TabSwitch({ tab }: { tab: Tab }) {
       panels.push("evalBarWhite");
       if (evalSources.length > 1) panels.push("evalBarBlack");
     }
-    if ((tab.type === "analysis" || tab.type === "play") && reportOpen && !reportMinimized) {
-      panels.push("report");
-    }
     return panels;
   }, [
     fullscreenBoardMode,
@@ -845,8 +795,6 @@ function TabSwitch({ tab }: { tab: Tab }) {
     editingMode,
     evalSources.length,
     tab.type,
-    reportOpen,
-    reportMinimized,
   ]);
   const visibleLayoutNode = useMemo(
     () =>
@@ -854,9 +802,8 @@ function TabSwitch({ tab }: { tab: Tab }) {
         currentLayoutNode,
         visiblePanels,
         fullscreenBoardMode || (clockStyle === "vertical" && showClocks),
-        reportSide,
       ),
-    [currentLayoutNode, visiblePanels, clockStyle, showClocks, fullscreenBoardMode, reportSide],
+    [currentLayoutNode, visiblePanels, clockStyle, showClocks, fullscreenBoardMode],
   );
 
   const handleLayoutChange = useCallback(
@@ -876,25 +823,6 @@ function TabSwitch({ tab }: { tab: Tab }) {
       setFullscreenWindowsState,
       setWindowsState,
     ],
-  );
-
-  const closeReport = useCallback(() => {
-    setReportMinimized(false);
-    setReportOpen(false);
-  }, [setReportMinimized, setReportOpen]);
-
-  const minimizeReport = useCallback(() => {
-    setReportMinimized(true);
-  }, [setReportMinimized]);
-
-  const dockReport = useCallback(
-    (side: "left" | "right") => {
-      setReportSide(side);
-      const allowed = new Set<ViewId>(["left", ...visiblePanels.filter((id) => id !== "report")]);
-      const base = filterViews(currentLayoutNode, allowed) ?? "left";
-      handleLayoutChange(placeReportBesideBoard(base, side, "left", "report"));
-    },
-    [currentLayoutNode, handleLayoutChange, setReportSide, visiblePanels],
   );
 
   const topRightTitle = match(tab.type)
@@ -983,36 +911,6 @@ function TabSwitch({ tab }: { tab: Tab }) {
           </DockWindow>
         );
       }
-      if (id === "report") {
-        return (
-          <DockWindow
-            title={t("Board.Analysis.GameReport")}
-            path={path}
-            onClose={closeReport}
-            actions={
-              <>
-                <DockAction
-                  label={t("Board.Analysis.DockReportLeft")}
-                  onClick={() => dockReport("left")}
-                >
-                  <IconArrowBarToLeft size={14} />
-                </DockAction>
-                <DockAction
-                  label={t("Board.Analysis.DockReportRight")}
-                  onClick={() => dockReport("right")}
-                >
-                  <IconArrowBarToRight size={14} />
-                </DockAction>
-                <DockAction label={t("Common.Minimize")} onClick={minimizeReport}>
-                  <IconMinus size={14} />
-                </DockAction>
-              </>
-            }
-          >
-            <GameReport />
-          </DockWindow>
-        );
-      }
       if (id === "topRight") {
         return (
           <DockWindow title={topRightTitle} path={path} onClose={() => setShowGameSetup(false)}>
@@ -1081,9 +979,6 @@ function TabSwitch({ tab }: { tab: Tab }) {
       setShowEvalPanel,
       evalSources,
       setShowEvalBar,
-      closeReport,
-      dockReport,
-      minimizeReport,
     ],
   );
 

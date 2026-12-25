@@ -65,21 +65,28 @@ export function findKibitzerEngines(
   variant: string | null | undefined,
   matrix?: DefaultEngineMatrix,
 ): Engine[] {
+  // The configured default wins, including a second process of a playing binary.
+  const configured = matrix ? findDefaultKibitzer(engines, new Set(), variant, matrix) : null;
+  if (configured) {
+    return [
+      configured.loaded && !playingIds.has(configured.id)
+        ? configured
+        : asKibitzerInstance(configured),
+    ];
+  }
+
   const compatible = engines.filter(
     (engine) => engine.loaded && engineSupportsVariant(engine, variant),
   );
   const idle = compatible.filter((engine) => !playingIds.has(engine.id));
+  const idleLocal = idle.find((engine) => engine.type === "local");
+  if (idleLocal) return [idleLocal];
   if (idle.length > 0) return [idle[0]];
 
-  const fallback = matrix ? findDefaultKibitzer(engines, new Set(), variant, matrix) : null;
-  if (fallback) {
-    return [
-      fallback.loaded && !playingIds.has(fallback.id)
-        ? fallback
-        : asKibitzerInstance(fallback),
-    ];
-  }
-
+  const playingLocal = compatible.find(
+    (engine) => engine.type === "local" && playingIds.has(engine.id),
+  );
+  if (playingLocal) return [asKibitzerInstance(playingLocal)];
   const playing = compatible.find((engine) => playingIds.has(engine.id));
   return playing ? [asKibitzerInstance(playing)] : [];
 }

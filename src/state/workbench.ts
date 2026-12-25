@@ -139,7 +139,7 @@ export const gameSetupRequestAtom = atom<{
 } | null>(null);
 export const gameCommandAtom = atom<{
   id: number;
-  command: "resign" | "offer-draw" | "analyze" | "logs" | "new-game";
+  command: "resign" | "offer-draw" | "analyze" | "logs" | "new-game" | "stop";
 } | null>(null);
 
 /**

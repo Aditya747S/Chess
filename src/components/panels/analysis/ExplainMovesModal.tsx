@@ -5,8 +5,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   commands,
+  events,
   type BestMoves,
+  type BestMovesPayload,
   type EngineOption,
+  type EngineOptions,
   type GoMode,
   type ScoreValue,
 } from "@/bindings";
@@ -110,6 +113,103 @@ const GROUP_ORDER: MoveQuality[] = [
 const EMPTY_MOVES: string[] = [];
 /** Sentinel so the "none" choice is an explicit option in the move Select. */
 const EXPLAIN_NONE = "__none__";
+const EXPLAIN_GO_MODE: GoMode = { t: "Time", c: 2000 };
+const EXPLAIN_SEARCH_TIMEOUT_MS = 8000;
+
+interface PinnedResult {
+  move: string;
+  score: ScoreValue | null;
+  best: ScoreValue | null;
+  pv: string;
+  reason: string;
+  tags: string[];
+  quality: MoveQuality | null;
+  pending: boolean;
+}
+
+type EngineSetting = { name: string; value: string | number | boolean | null };
+
+function explainOptionsFor(
+  settings: EngineSetting[] | null | undefined,
+  variant: string | null | undefined,
+  maxPv: number,
+): EngineOption[] {
+  const baseOptions: EngineOption[] = (settings ?? [])
+    .filter((s) => s.name.toLowerCase() !== "uci_variant")
+    .map((s) => ({ name: s.name, value: s.value?.toString() ?? "" }));
+  const rules = rulesFromVariant(variant);
+  const variantOptions: EngineOption[] =
+    rules === "chess" ? [] : [{ name: "UCI_Variant", value: rules }];
+  return [
+    ...baseOptions.filter(
+      (o) => !["multipv", "threads", "hash"].includes(o.name.toLowerCase()),
+    ),
+    ...variantOptions,
+    // Explanations are short: one core and a small table are plenty.
+    { name: "Threads", value: "1" },
+    { name: "Hash", value: "64" },
+    { name: "MultiPV", value: String(maxPv) },
+  ];
+}
+
+/**
+ * `get_best_moves` triggers a search and returns before it finishes; finished
+ * lines arrive as `bestMovesPayload` events. Wait for the matching payload.
+ */
+function searchForLines(
+  engine: LocalEngine,
+  tab: string,
+  options: EngineOptions,
+  signal?: AbortSignal,
+): Promise<BestMoves[] | null> {
+  if (signal?.aborted) return Promise.resolve(null);
+  const matches = (payload: BestMovesPayload) =>
+    payload.engine === engine.id &&
+    payload.tab === tab &&
+    payload.fen === options.fen &&
+    payload.moves.length === options.moves.length &&
+    payload.moves.every((move, index) => move === options.moves[index]);
+
+  return new Promise((resolve) => {
+    let settled = false;
+    let latest: BestMoves[] | null = null;
+    let unlisten: (() => void) | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const finish = (lines: BestMoves[] | null) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      unlisten?.();
+      resolve(lines);
+    };
+    const onAbort = () => finish(null);
+    signal?.addEventListener("abort", onAbort, { once: true });
+    timer = setTimeout(() => finish(latest), EXPLAIN_SEARCH_TIMEOUT_MS);
+
+    void (async () => {
+      try {
+        const stop = await events.bestMovesPayload.listen(({ payload }) => {
+          if (!matches(payload)) return;
+          if (payload.bestLines.length > 0) latest = payload.bestLines;
+          if (payload.progress >= 100) {
+            finish(payload.bestLines.length > 0 ? payload.bestLines : latest);
+          }
+        });
+        if (settled) {
+          stop();
+          return;
+        }
+        unlisten = stop;
+        const immediate = await getBestMoves(engine, tab, EXPLAIN_GO_MODE, options);
+        if (immediate && immediate[1].length > 0) finish(immediate[1]);
+      } catch {
+        finish(latest);
+      }
+    })();
+  });
+}
 
 function groupRows(
   rows: DisplayMoveRow[],
@@ -226,12 +326,8 @@ export function ExplainMovesModal({
     return Number.isFinite(stored) && stored >= 1 ? Math.min(64, stored) : 20;
   });
   const [pinnedUci, setPinnedUci] = useState<string | null>(null);
-  const [pinnedResult, setPinnedResult] = useState<{
-    move: string;
-    score: ScoreValue | null;
-    best: ScoreValue | null;
-    pv: string;
-  } | null>(null);
+  const [pinnedResult, setPinnedResult] = useState<PinnedResult | null>(null);
+  const pinnedSeqRef = useRef(0);
   const updateExplainLimit = (value: number) => {
     const next = Math.max(1, Math.min(64, Math.round(value) || 20));
     setExplainLimit(next);
@@ -239,15 +335,13 @@ export function ExplainMovesModal({
   };
 
   useEffect(() => {
-    if (!opened) {
-      setCoachShapes([]);
-      setHoveredUci(null);
-      return;
-    }
+    pinnedSeqRef.current++;
+    setPinnedUci(null);
+    setPinnedResult(null);
+    setFilterQuality("all");
     setCoachShapes([]);
     setHoveredUci(null);
-    setFilterQuality("all");
-  }, [opened, fen, setCoachShapes]);
+  }, [opened, fen, variant, setCoachShapes]);
 
   const [pos] = useMemo(() => positionFromFen(fen, variant), [fen, variant]);
 
@@ -269,6 +363,10 @@ export function ExplainMovesModal({
   // setoption/go commands, or MultiPV ends up on the wrong value.
   const requestSeqRef = useRef(0);
   const queueRef = useRef<Promise<void>>(Promise.resolve());
+  // Latest explain search options, so a pinned analysis can restore the live
+  // MultiPV search after its reply search finishes.
+  const mainExplainRef = useRef<{ tab: string; engineId: string; options: EngineOption[] } | null>(null);
+  const liveBestScoreRef = useRef<ScoreValue | null>(null);
   // Latest game ownership, so a queued restore never restarts an engine the
   // game has already released.
   const playingIdsRef = useRef(playingIds);
@@ -389,16 +487,8 @@ export function ExplainMovesModal({
       // The reader only completes a set when all requested lines arrive, so
       // never ask for more than the engine can produce.
       const maxPv = Math.max(1, Math.min(engineMax, legalMoveCount, explainLimit));
-      const explainOptions: EngineOption[] = [
-        ...baseOptions.filter(
-          (o) => !["multipv", "threads", "hash"].includes(o.name.toLowerCase()),
-        ),
-        ...variantOptions,
-        // Explanations are short: one core and a small table are plenty.
-        { name: "Threads", value: "1" },
-        { name: "Hash", value: "64" },
-        { name: "MultiPV", value: String(maxPv) },
-      ];
+      const explainOptions = explainOptionsFor(settings.settings, variant, maxPv);
+      mainExplainRef.current = { tab, engineId: engine.id, options: explainOptions };
 
       const entry: RestoreEntry = {
         engine,
@@ -422,41 +512,11 @@ export function ExplainMovesModal({
         if (!isCurrent()) return;
         overrideRef.current = new Map([[engine.id, entry]]);
 
-        const explainedResult = await getBestMoves(engine, tab, { t: "Time", c: 2000 } as GoMode, {
+        await getBestMoves(engine, tab, EXPLAIN_GO_MODE, {
           fen: searchFenValue,
           moves: resolvedSearchMoves,
           extraOptions: explainOptions,
-        });
-        if (!isCurrent()) return;
-        const explained = explainedResult?.[1] ?? [];
-        if (!pinnedUci) {
-          setPinnedResult(null);
-          return;
-        }
-        // Value of the move the user is considering: search the position
-        // after it and flip the score to the user's point of view.
-        const replyResult = await getBestMoves(engine, tab, { t: "Time", c: 2000 } as GoMode, {
-          fen: searchFenValue,
-          moves: [...resolvedSearchMoves, pinnedUci],
-          extraOptions: [
-            ...explainOptions.filter((option) => option.name.toLowerCase() !== "multipv"),
-            { name: "MultiPV", value: "1" },
-          ],
-        });
-        if (!isCurrent()) return;
-        const reply = replyResult?.[1] ?? [];
-        const score = reply[0]?.score.value ?? null;
-        setPinnedResult({
-          move: descriptors.find((desc) => desc.uci === pinnedUci)?.san ?? pinnedUci,
-          score:
-            score === null
-              ? null
-              : score.type === "cp"
-                ? { type: "cp", value: -score.value }
-                : { type: "mate", value: -score.value },
-          best: explained[0]?.score.value ?? null,
-          pv: reply[0]?.sanMoves.join(" ") ?? "",
-        });
+        }).catch(() => {});
       });
     })();
   }, [
@@ -472,8 +532,6 @@ export function ExplainMovesModal({
     variant,
     legalMoveCount,
     explainLimit,
-    pinnedUci,
-    descriptors,
     enqueueEngineRequest,
     restoreEngine,
     setExplainOwner,
@@ -488,6 +546,10 @@ export function ExplainMovesModal({
   useEffect(() => () => restoreEngine(), [restoreEngine]);
 
   const linesKey = engineKey ?? `${searchFenValue}:${resolvedSearchMoves.join(",")}`;
+  liveBestScoreRef.current =
+    engineMoves.get(linesKey)?.[0]?.score.value ??
+    engineMoves.get(`${fen}:`)?.[0]?.score.value ??
+    null;
 
   const rows = useMemo<DisplayMoveRow[]>(() => {
     if (!pos) return [];
@@ -518,6 +580,97 @@ export function ExplainMovesModal({
       };
     });
   }, [pos, engineMoves, linesKey, fen, descriptorByUci, t]);
+
+  // Explain the move chosen in the dropdown by searching the position after it.
+  // The queue is shared with the live explain search, and after the reply
+  // search finishes the live MultiPV search is restarted.
+  useEffect(() => {
+    if (!opened || positionSetupActive || !pinnedUci) {
+      setPinnedResult(null);
+      return;
+    }
+    const engine = selectedEngine;
+    const tab = activeTab;
+    if (!engine || !tab || !pos) return;
+
+    const descriptor = descriptorByUci.get(pinnedUci) ?? null;
+    const seq = ++pinnedSeqRef.current;
+    const controller = new AbortController();
+    const isCurrent = () => seq === pinnedSeqRef.current && openedRef.current && aliveRef.current;
+    setPinnedResult({
+      move: descriptor?.san ?? pinnedUci,
+      score: null,
+      best: null,
+      pv: "",
+      reason: descriptor?.reason ?? "",
+      tags: descriptor?.tags ?? [],
+      quality: null,
+      pending: true,
+    });
+
+    const replyOptions = explainOptionsFor(engineSettings.settings, variant, 1);
+    const replyFen = searchFenValue;
+    const replyMoves = [...resolvedSearchMoves, pinnedUci];
+    const moveTurn = pos.turn;
+
+    enqueueEngineRequest(async () => {
+      if (!isCurrent()) return;
+      const reply = await searchForLines(
+        engine,
+        tab,
+        { fen: replyFen, moves: replyMoves, extraOptions: replyOptions },
+        controller.signal,
+      );
+      if (!isCurrent()) return;
+
+      const rawScore = reply?.[0]?.score.value ?? null;
+      const rawBest = liveBestScoreRef.current;
+      const toMoverPov = (score: ScoreValue): ScoreValue =>
+        moveTurn === "black" ? { type: score.type, value: -score.value } : score;
+      const quality =
+        rawScore && rawBest
+          ? classifyMoveQuality(rawScore, rawBest, moveTurn, descriptor ?? undefined)
+          : null;
+
+      setPinnedResult({
+        move: descriptor?.san ?? pinnedUci,
+        score: rawScore ? toMoverPov(rawScore) : null,
+        best: rawBest ? toMoverPov(rawBest) : null,
+        pv: reply?.[0]?.sanMoves.join(" ") ?? "",
+        reason: descriptor?.reason ?? "",
+        tags: descriptor?.tags ?? [],
+        quality,
+        pending: false,
+      });
+
+      const mainExplain = mainExplainRef.current;
+      if (mainExplain && mainExplain.tab === tab && mainExplain.engineId === engine.id) {
+        await getBestMoves(engine, tab, EXPLAIN_GO_MODE, {
+          fen: searchFenValue,
+          moves: resolvedSearchMoves,
+          extraOptions: mainExplain.options,
+        }).catch(() => {});
+      }
+    });
+
+    return () => {
+      controller.abort();
+      if (pinnedSeqRef.current === seq) pinnedSeqRef.current++;
+    };
+  }, [
+    opened,
+    positionSetupActive,
+    pinnedUci,
+    selectedEngine,
+    activeTab,
+    pos,
+    descriptorByUci,
+    engineSettings.settings,
+    variant,
+    searchFenValue,
+    resolvedSearchMoves,
+    enqueueEngineRequest,
+  ]);
 
   const hasEngineData = rows.length > 0;
   const grouped = useMemo(() => groupRows(rows, filterQuality), [rows, filterQuality]);
@@ -736,13 +889,51 @@ export function ExplainMovesModal({
 
         {pinnedResult && (
           <div className={classes.pinnedResult}>
+            {pinnedResult.quality && (
+              <span
+                className={`${classes.qualityDot} ${QUALITY_META[pinnedResult.quality].dotClass}`}
+                aria-hidden="true"
+              />
+            )}
             <span className={classes.pinnedMove}>{pinnedResult.move}</span>
-            <span className={classes.pinnedScore}>
-              {pinnedResult.score ? formatScore(pinnedResult.score) : "—"}
-            </span>
-            {pinnedResult.best && (
-              <span className={classes.pinnedMeta}>
-                {t("ExplainMoves.BestIs")} {formatScore(pinnedResult.best)}
+            {pinnedResult.pending ? (
+              <span className={classes.pinnedMeta}>…</span>
+            ) : (
+              <>
+                <span className={classes.pinnedScore}>
+                  {pinnedResult.score ? formatScore(pinnedResult.score) : "—"}
+                </span>
+                {pinnedResult.quality && (
+                  <span className={classes.pinnedMeta}>
+                    {t(QUALITY_META[pinnedResult.quality].labelKey)}
+                  </span>
+                )}
+                {pinnedResult.best && (
+                  <span className={classes.pinnedMeta}>
+                    {t("ExplainMoves.BestIs")} {formatScore(pinnedResult.best)}
+                  </span>
+                )}
+              </>
+            )}
+            {pinnedResult.reason && (
+              <span className={classes.pinnedReason}>{pinnedResult.reason}</span>
+            )}
+            {pinnedResult.tags.length > 0 && (
+              <span className={classes.pinnedTags}>
+                {pinnedResult.tags.map((tag) => (
+                  <span
+                    key={tag}
+                    className={`${classes.tag} ${
+                      tag === "hanging"
+                        ? classes.tagDanger
+                        : tag === "checkmate" || tag === "fork"
+                          ? classes.tagPositive
+                          : ""
+                    }`}
+                  >
+                    {tag}
+                  </span>
+                ))}
               </span>
             )}
             {pinnedResult.pv && <span className={classes.pinnedPv}>{pinnedResult.pv}</span>}

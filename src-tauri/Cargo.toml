@@ -1,6 +1,6 @@
 [package]
 name = "chess"
-version = "0.3.2"
+version = "0.3.3"
 description = "Chess - a desktop chess workbench for analysis, play, databases, and training"
 authors = ["Aditya Sharma"]
 license = "GPL-3.0-only"
@@ -15,7 +15,12 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 candle-core = "0.11.0"
 candle-nn = "0.11.0"
-image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "bmp"] }
+image = { version = "0.25.10", default-features = false, features = [
+  "png",
+  "jpeg",
+  "webp",
+  "bmp",
+] }
 serde_json = "1.0"
 serde = { version = "1.0", features = ["derive"] }
 tauri = { version = "2.12.4", features = ["protocol-asset"] }
@@ -59,7 +64,9 @@ nonzero_ext = "0.3.0"
 specta-typescript = "0.0.9"
 tauri-plugin-http = "2.8.3"
 tauri-plugin-fs = "2.7.1"
-tauri-plugin-dialog = { version = "2.8.4", default-features = false, features = ["xdg-portal"] }
+tauri-plugin-dialog = { version = "2.8.4", default-features = false, features = [
+  "xdg-portal",
+] }
 tauri-plugin-os = "2.4.0"
 tauri-plugin-cli = "2.5.0"
 tauri-plugin-updater = "2.14.1"
