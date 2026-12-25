@@ -13,9 +13,7 @@ use chess_core::{
 use pgn_reader::{RawTag, Reader, SanPlus, Skip, Visitor};
 use serde::{Deserialize, Serialize};
 use shakmaty::fen::Fen;
-use shakmaty::san::San;
 use shakmaty::FromSetup;
-use shakmaty::uci::UciMove;
 
 use crate::error::{Result as ToolsResult, ToolsError};
 
@@ -24,7 +22,6 @@ use super::zobrist::RANDOM;
 /// Polyglot book entry: 64-bit Zobrist key as 16 lowercase hex digits
 /// (big-endian), 16-bit move, weight and 32-bit learn value.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PolyglotEntry {
     pub key: String,
     #[serde(rename = "move")]
@@ -33,7 +30,7 @@ pub struct PolyglotEntry {
     pub learn: u32,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BuildBookOptions {
     pub min_games: Option<u32>,
@@ -405,7 +402,7 @@ impl Visitor for BookCollector {
         tags: &mut Self::Tags,
         key: &[u8],
         value: RawTag<'_>,
-    ) -> ControlFlow<Self::Output, Self::Tags> {
+    ) -> ControlFlow<Self::Output> {
         tags.insert(
             String::from_utf8_lossy(key).into_owned(),
             value.decode_utf8_lossy().into_owned(),
@@ -424,7 +421,7 @@ impl Visitor for BookCollector {
         &mut self,
         movetext: &mut Self::Movetext,
         san: SanPlus,
-    ) -> ControlFlow<Self::Output, Self::Movetext> {
+    ) -> ControlFlow<Self::Output> {
         movetext.sans.push(san);
         ControlFlow::Continue(())
     }
