@@ -229,6 +229,43 @@ pub struct FloatingPlacement {
     pub y: f32,
 }
 
+/// Mantine `Modal` size tokens (xs..xl rem values).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DialogSize {
+    Xs,
+    Sm,
+    #[default]
+    Md,
+    Lg,
+    Xl,
+}
+
+impl DialogSize {
+    pub const fn rem(self) -> f32 {
+        match self {
+            Self::Xs => 20.0,
+            Self::Sm => 23.75,
+            Self::Md => 27.5,
+            Self::Lg => 38.75,
+            Self::Xl => 48.75,
+        }
+    }
+
+    pub fn max_width_px(self, metrics: &LayoutMetrics) -> f32 {
+        metrics.typography.rem_px(self.rem())
+    }
+}
+
+/// Modal/dialog spread widths for viewport percentages (5vw Mantine x-offset).
+pub fn modal_content_max_width(
+    size: DialogSize,
+    metrics: &LayoutMetrics,
+    viewport_width: f32,
+) -> f32 {
+    let x_offset = viewport_width * 0.05;
+    size.max_width_px(metrics).min((viewport_width - 2.0 * x_offset).max(0.0))
+}
+
 /// Context-menu placement matching `mantine-contextmenu`: clamps inside the
 /// viewport with `spacing.md` gap, flips x under RTL.
 pub fn place_context_menu(
@@ -519,5 +556,10 @@ mod tests {
         assert_eq!(parse_number_input("1,5", Some(0.0), Some(10.0), None), Some(1.5));
         assert_eq!(parse_number_input("999", Some(0.0), Some(100.0), Some(10.0)), Some(100.0));
         assert_eq!(parse_number_input("abc", None, None, None), None);
+        let metrics = LayoutMetrics::from_scale(crate::typography::FontScale::new(100));
+        assert_eq!(DialogSize::Xs.rem(), 20.0);
+        assert_eq!(DialogSize::Xl.rem(), 48.75);
+        assert_eq!(DialogSize::Md.max_width_px(&metrics), 550.0);
+        assert!(modal_content_max_width(DialogSize::Xl, &metrics, 1000.0) < DialogSize::Xl.max_width_px(&metrics));
     }
 }

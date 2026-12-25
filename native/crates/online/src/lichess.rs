@@ -143,7 +143,7 @@ pub struct LichessCounts {
 }
 
 /// All account fields preserved from v0.3.3 `LichessAccount`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LichessAccount {
     #[serde(default)]
@@ -472,9 +472,7 @@ pub struct BestScore {
     pub wdl: Option<[u32; 3]>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BestMoves {
+pub struct NormalizedBestMoves;
     pub score: BestScore,
     #[serde(default)]
     pub nodes: u64,
@@ -669,11 +667,13 @@ pub async fn get_cloud_best_moves(
     let variant = variant_name
         .as_deref()
         .and_then(chess_core::Variant::from_name);
-    let mut pos = match variant {
+    let Some(mut pos) = (match variant {
         Some(variant) => chess_core::GamePosition::from_fen_variant(fen, variant),
         None => chess_core::GamePosition::from_fen(fen),
-    }
-    .ok()?;
+    })
+    .ok() else {
+        return Ok(None);
+    };
     for uci in moves {
         if pos.parse_uci(uci).is_err() {
             return Ok(None);

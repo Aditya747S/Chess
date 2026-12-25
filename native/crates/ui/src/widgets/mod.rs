@@ -49,10 +49,11 @@ pub use icon::{
     is_ribbon_icon, ribbon_asset_path, tabler_asset_path,
 };
 pub use overlay::{
-    FloatingPlacement, OverlayLayer, RangeValue, TooltipConfig, TooltipPlacement, TooltipTheme,
-    WidgetDirection, Z_APP, Z_CONTEXT_MENU, Z_MAX, Z_MODAL, Z_OVERLAY, Z_POPOVER,
-    component_shadow, menu_navigation, normalize_range, parse_number_input, place_context_menu,
-    place_popover, shadow_layers, slider_mark_fraction, tooltip_theme,
+    DialogSize, FloatingPlacement, OverlayLayer, RangeValue, TooltipConfig, TooltipPlacement,
+    TooltipTheme, WidgetDirection, Z_APP, Z_CONTEXT_MENU, Z_MAX, Z_MODAL, Z_OVERLAY, Z_POPOVER,
+    component_shadow, menu_navigation, modal_content_max_width, normalize_range,
+    parse_number_input, place_context_menu, place_popover, shadow_layers, slider_mark_fraction,
+    tooltip_theme,
 };
 pub use policy::{
     ButtonVariant, ControlSize, ControlSizing, FittedLabel, GapToken, StackDirection, Tone,
