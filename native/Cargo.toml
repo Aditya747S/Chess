@@ -18,19 +18,16 @@ members = [
 version = "0.4.0"
 edition = "2024"
 license = "GPL-3.0-only"
-repository = "https://github.com/Aditya747S/Chess"
 
 [workspace.dependencies]
 anyhow = "1"
 chess_core = { path = "crates/chess_core" }
 log = "0.4"
-mimalloc = "0.1.52"
 pgn-reader = "0.29"
 rusqlite = { version = "0.41", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 shakmaty = { version = "0.30", features = ["variant"] }
-smol = "2"
 tempfile = "3"
 thiserror = "2"
 trainer = { path = "crates/trainer" }

@@ -7,7 +7,9 @@
 //! pure and always available; the libgtb calls live behind the `gaviota`
 //! feature (gaviota-sys 0.1.28).
 
+#[cfg(feature = "gaviota")]
 use std::path::Path;
+#[cfg(feature = "gaviota")]
 use std::sync::Mutex;
 
 use chess_core::{CastlingMode, Chess, Color, EnPassantMode, Role};

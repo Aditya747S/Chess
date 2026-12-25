@@ -1,22 +1,33 @@
 //! Utility tools ported from v0.3.3 `src/utils/{tournament,polyglot,sound,
 //! updater,htmlEntities,timeControl}.ts`.
 
+pub mod assets;
+pub mod error;
 pub mod gaviota;
+pub mod html_entities;
+pub mod opening;
 pub mod simulation;
 pub mod simulation_runner;
+pub mod sound;
 pub mod vision;
 
 use serde::{Deserialize, Serialize};
 
-pub use gaviota::{GaviotaProbe, count_gaviota_files, has_gaviota_tables};
+pub use error::{Result, ToolsError};
+pub use gaviota::{
+    GaviotaProbe, ParsedTbPosition, TbPosition, parse_tb_position, probe_position_with,
+    role_to_tb, tb_from_chess,
+};
+#[cfg(feature = "gaviota")]
+pub use gaviota::probe_gaviota;
 pub use simulation::{
     PiecePath, SimulationAggregator, SimulationConfig, SimulationEngineOption,
     SimulationFirstMove, SimulationOutcome, SimulationResult, SimulationUpdateEvent,
 };
 pub use simulation_runner::run_simulation_with_policy;
 pub use vision::{
-    VISION_WEIGHTS_EXTENSIONS, VisionError, VisionRecognitionResult, resolve_vision_weights,
-    validate_vision_request,
+    MAX_IMAGE_ALLOC, MAX_IMAGE_DIMENSION, MODEL_FILE_NAME, RgbImageBuffer, SIZE, SYMBOLS,
+    fen_from_logits, imported_fen, model_path, placement, preprocess, resize_normalize,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
