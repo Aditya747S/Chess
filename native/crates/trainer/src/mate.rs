@@ -40,8 +40,7 @@ pub struct Mate15Stats {
     pub total_ms: u64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Mate15Session {
     pub records: Arc<[Mate15Record]>,
     pub index: usize,
@@ -273,8 +272,6 @@ mod tests {
         assert_eq!(after_key.phase, Mate15Phase::Answer);
         let defense = after_key.defense.clone().unwrap();
         assert_eq!(after_key.answer.as_deref(), response_for(&records[0], &defense));
-        let mut wrong = after_key.clone();
-        wrong.phase = Mate15Phase::Answer;
         let legal: Vec<String> = GamePosition::from_fen(&after_key.fen)
             .unwrap()
             .legal_moves()

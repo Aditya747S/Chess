@@ -953,6 +953,25 @@ fn replay_to_move(puzzle: &Puzzle, move_count: usize) -> Option<(GamePosition, V
     Some((position, moves))
 }
 
+/// Case-insensitive match against installed puzzle database titles, ignoring
+/// a `.duckdb` or `.db3` suffix on either side (from `puzzles.ts`).
+pub fn normalize_puzzle_database_title(title: &str) -> String {
+    let lower = title.trim().to_lowercase();
+    for suffix in [".duckdb", ".db3"] {
+        if let Some(stripped) = lower.strip_suffix(suffix) {
+            return stripped.to_owned();
+        }
+    }
+    lower
+}
+
+pub fn is_puzzle_database_installed(titles: &[String], title: &str) -> bool {
+    let wanted = normalize_puzzle_database_title(title);
+    titles
+        .iter()
+        .any(|candidate| normalize_puzzle_database_title(candidate) == wanted)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1238,4 +1257,17 @@ mod tests {
         };
         assert!(settled.after(1800.0, 80.0, true).deviation >= MIN_DEVIATION);
     }
+    #[test]
+    fn puzzle_database_installed_matches_extensions_case_insensitively() {
+        let titles = vec![
+            "Lichess Puzzles 2026.duckdb".to_owned(),
+            "Lichess Puzzles 2027".to_owned(),
+        ];
+        assert!(is_puzzle_database_installed(&titles, "Lichess Puzzles 2026"));
+        assert!(is_puzzle_database_installed(&titles, "Lichess Puzzles 2027.DUCKDB"));
+        assert!(is_puzzle_database_installed(&titles, "lichess puzzles 2027.db3"));
+        assert!(!is_puzzle_database_installed(&titles, "Other"));
+        assert!(is_puzzle_database_installed(&[], "Lichess") == false);
+    }
+
 }
