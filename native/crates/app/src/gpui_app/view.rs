@@ -2176,7 +2176,7 @@ impl ShellView {
                     .gap(px(metrics.spacing.sm));
                 for item in group.items.iter() {
                     let label = ui::i18n::t(item.label_key).to_owned();
-                    let factor = metrics.factor();
+                    let factor = metrics.typography.scale.factor();
                     let min_width = 74.0 * factor;
                     let max_width = 108.0 * factor;
                     let icon_size = 30.0 * factor;
@@ -2585,8 +2585,8 @@ impl ShellView {
         let close_hover = gpui::rgba(0xe811_23ff);
         let ctrl_hover = rgba(tokens.hover);
         let ctrl_border = rgba(tokens.border_subtle);
-        let ctrl_w = px(30.0 * metrics.factor());
-        let ctrl_h = px(26.0 * metrics.factor());
+        let ctrl_w = px(30.0 * metrics.typography.scale.factor());
+        let ctrl_h = px(26.0 * metrics.typography.scale.factor());
         let controls = gpui_ui::h_flex()
             .flex_none()
             .items_center()
@@ -2743,14 +2743,14 @@ impl ShellView {
             );
 
         let (margin_x, margin_y) = if self.chrome.page_maximized {
-            (8.0 * metrics.factor(), 8.0 * metrics.factor())
+            (8.0 * metrics.typography.scale.factor(), 8.0 * metrics.typography.scale.factor())
         } else if viewport_w <= 900.0 {
-            (6.0 * metrics.factor(), 6.0 * metrics.factor())
+            (6.0 * metrics.typography.scale.factor(), 6.0 * metrics.typography.scale.factor())
         } else {
-            (24.0 * metrics.factor(), 20.0 * metrics.factor())
+            (24.0 * metrics.typography.scale.factor(), 20.0 * metrics.typography.scale.factor())
         };
-        let max_width = 1080.0 * metrics.factor();
-        let max_height = 740.0 * metrics.factor();
+        let max_width = 1080.0 * metrics.typography.scale.factor();
+        let max_height = 740.0 * metrics.typography.scale.factor();
         let width = (viewport_w - margin_x * 2.0).max(0.0).min(max_width);
         let height = (viewport_h - margin_y * 2.0).max(0.0).min(max_height);
 
@@ -3708,10 +3708,10 @@ impl ShellView {
                 OpenMenu::Main => positioned.left(px(metrics.spacing.lg)),
                 OpenMenu::Customize => positioned.left(px(metrics.controls.title_bar_height() * 5.2)),
                 OpenMenu::OpenTabs => {
-                    positioned.right(px(metrics.spacing.lg + 130.0 * metrics.factor()))
+                    positioned.right(px(metrics.spacing.lg + 130.0 * metrics.typography.scale.factor()))
                 }
                 OpenMenu::Style => {
-                    positioned.right(px(metrics.spacing.lg + 54.0 * metrics.factor()))
+                    positioned.right(px(metrics.spacing.lg + 54.0 * metrics.typography.scale.factor()))
                 }
             };
             let dismiss_left = shared.clone();
@@ -4057,7 +4057,7 @@ impl ShellView {
             .right(px(metrics.spacing.page))
             .bottom(px(bottom))
             .gap(px(metrics.spacing.sm))
-            .w(px(320.0 * metrics.factor()));
+            .w(px(320.0 * metrics.typography.scale.factor()));
         let notifications: Vec<ShellNotification> =
             self.chrome.notifications.iter().cloned().collect();
         let hover_bg = rgba(tokens.hover);
@@ -4070,8 +4070,8 @@ impl ShellView {
             let dismiss = gpui_ui::h_flex()
                 .id(("notification-dismiss", notification.id as usize))
                 .flex_none()
-                .w(px(22.0 * metrics.factor()))
-                .h(px(22.0 * metrics.factor()))
+                .w(px(22.0 * metrics.typography.scale.factor()))
+                .h(px(22.0 * metrics.typography.scale.factor()))
                 .items_center()
                 .justify_center()
                 .rounded(px(tokens.radii.sm))
@@ -4095,10 +4095,10 @@ impl ShellView {
                     .occlude()
                     .w_full()
                     .items_stretch()
-                    .gap(px(12.0 * metrics.factor()))
-                    .py(px(10.0 * metrics.factor()))
-                    .pl(px(8.0 * metrics.factor()))
-                    .pr(px(10.0 * metrics.factor()))
+                    .gap(px(12.0 * metrics.typography.scale.factor()))
+                    .py(px(10.0 * metrics.typography.scale.factor()))
+                    .pl(px(8.0 * metrics.typography.scale.factor()))
+                    .pr(px(10.0 * metrics.typography.scale.factor()))
                     .rounded(px(tokens.radii.md))
                     .bg_aero(tokens.surface)
                     .border_1()
@@ -4106,7 +4106,7 @@ impl ShellView {
                     .child(
                         div()
                             .flex_none()
-                            .w(px(5.0 * metrics.factor()))
+                            .w(px(5.0 * metrics.typography.scale.factor()))
                             .rounded(px(tokens.radii.sm))
                             .bg_aero(accent),
                     )
@@ -4115,7 +4115,7 @@ impl ShellView {
                             .flex_1()
                             .min_w_0()
                             .justify_center()
-                            .gap(px(2.0 * metrics.factor()))
+                            .gap(px(2.0 * metrics.typography.scale.factor()))
                             .child(
                                 text_el(
                                     ui::i18n::t(notification.title_key),
@@ -4274,8 +4274,8 @@ impl ShellView {
                     "analyze-dataset" => {
                         let data = super::screens::aux_windows::AuxWindowData::default();
                         super::screens::aux_windows::render_aux_window_with_data(
-                            super::AuxWindowKind::DatasetAnalysis,
-                            ui::i18n::t("DatasetAnalysis.Title").to_owned(),
+                            &super::AuxWindowKind::DatasetAnalysis,
+                            ui::i18n::t("DatasetAnalysis.Title"),
                             &data,
                             tokens,
                             metrics,

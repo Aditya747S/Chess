@@ -989,9 +989,9 @@ pub fn render_mosaic(
             );
         let float_body = render_mosaic_leaf(
             pane,
-            mode,
             node,
             &[pane],
+            mode,
             board_model,
             board_view,
             tokens,
@@ -1473,13 +1473,12 @@ fn render_mosaic_leaf(
                 }
                 if let Some(primary) = state.analysis.engines.first_mut() {
                     primary.running = board_model.engine_running;
-                    primary.depth = board_model.depth;
-                    primary.nodes = board_model.nodes;
-                    primary.nps = board_model.nps;
+                    let top = board_model.pv_lines.first();
+                    primary.depth = top.map_or(0, |l| l.depth);
+                    primary.nodes = top.and_then(|l| l.nodes).unwrap_or(0);
+                    primary.nps = top.and_then(|l| l.nps).unwrap_or(0);
                     primary.pv_lines = board_model.pv_lines.clone();
-                    primary.wdl = board_model
-                        .pv_lines
-                        .first()
+                    primary.wdl = top
                         .and_then(|l| {
                             l.wdl.map(|w| [w.win as i32, w.draw as i32, w.loss as i32])
                         });
