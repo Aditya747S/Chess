@@ -445,12 +445,12 @@ pub fn parse_number_input(
     }
     let value = crate::widgets::state::clamp_number(value, min, max);
     match step.filter(|step| step.is_finite() && *step > 0.0) {
-        Some(step) => crate::widgets::state::snap_to_step(
+        Some(step) => Some(crate::widgets::state::snap_to_step(
             value,
             min.unwrap_or(0.0),
             step,
             max.unwrap_or(value),
-        ),
+        )),
         None => Some(value),
     }
 }

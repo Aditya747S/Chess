@@ -139,7 +139,7 @@ pub fn parse_lkop(text: &str) -> Vec<PolyglotEntry> {
                     id,
                     PolyglotEntry {
                         key,
-                        move: raw,
+                        r#move: raw,
                         weight: 1,
                         learn: 0,
                     },
@@ -278,10 +278,10 @@ pub fn book_moves_for_position(pos: &Chess, entries: &[PolyglotEntry]) -> Vec<Bo
         if entry.key != key {
             continue;
         }
-        let Some(decoded) = decode_polyglot_move(pos, entry.move) else {
+        let Some(decoded) = decode_polyglot_move(pos, entry.r#move) else {
             continue;
         };
-        let Some(chess_move) = decode_polyglot_move_to_chess(pos, entry.move) else {
+        let Some(chess_move) = decode_polyglot_move_to_chess(pos, entry.r#move) else {
             continue;
         };
         if !pos.is_legal(chess_move) {
@@ -347,7 +347,7 @@ mod tests {
     fn entry(key: &str, mv: u16, weight: u32) -> PolyglotEntry {
         PolyglotEntry {
             key: key.to_owned(),
-            move: mv,
+            r#move: mv,
             weight,
             learn: 0,
         }
@@ -428,8 +428,8 @@ mod tests {
         let e4 = (12 << 6) | 28;
         let d4 = (11 << 6) | 27;
         let at_start: Vec<_> = entries.iter().filter(|e| e.key == START_KEY).collect();
-        assert_eq!(at_start.iter().find(|e| e.move == e4).unwrap().weight, 2);
-        assert_eq!(at_start.iter().find(|e| e.move == d4).unwrap().weight, 1);
+        assert_eq!(at_start.iter().find(|e| e.r#move == e4).unwrap().weight, 2);
+        assert_eq!(at_start.iter().find(|e| e.r#move == d4).unwrap().weight, 1);
 
         let pos_after_two = {
             let mut pos = Chess::default();
@@ -453,7 +453,7 @@ mod tests {
         let three = parse_lkop(&line("e2e4 e7e5 g1f3"));
         assert!(three
             .iter()
-            .any(|e| e.key == polyglot_key(&pos_after_two) && e.move == nf3));
+            .any(|e| e.key == polyglot_key(&pos_after_two) && e.r#move == nf3));
 
         assert!(parse_lkop("").is_empty());
         assert!(parse_lkop("no separators").is_empty());

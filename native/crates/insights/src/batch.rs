@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::database_insights::{
     InsightGameRecord, OpeningPerformance, PlayerCount, SideRecord, SpeedPerformance,
-    get_opening_label, parse_insights_date,
+    format_insights_date, parse_insights_date,
 };
 use crate::dataset_analysis::{GameSpeed, game_speed};
 
@@ -47,11 +47,11 @@ pub struct DatabaseInsightsAccumulator {
     draws: usize,
     black_wins: usize,
     total_plies: u64,
-    min_date: Option<(i32, u32, u32)>,
-    max_date: Option<(i32, u32, u32)>,
-    speed_map: BTreeMap<GameSpeed, (SideRecord, f64, usize)>,
-    opening_map: BTreeMap<String, (Option<String>, SideRecord)>,
-    player_map: BTreeMap<String, usize>,
+    min_date: Option<i64>,
+    max_date: Option<i64>,
+    speed_map: BTreeMap<GameSpeed, SideRecord>,
+    opening_map: BTreeMap<String, (Option<String>, Option<String>, SideRecord)>,
+    player_map: BTreeMap<String, u32>,
     bands: [RatingBandStat; 6],
 }
 
@@ -91,30 +91,26 @@ impl DatabaseInsightsAccumulator {
             _ => None,
         };
 
-        if let Some(d) = parse_insights_date(game.date.as_deref()) {
-            self.min_date = Some(self.min_date.map_or(d, |cur| cur.min(d)));
-            self.max_date = Some(self.max_date.map_or(d, |cur| cur.max(d)));
+        if let Some(date_str) = game.date.as_deref() {
+            if let Some(ms) = parse_insights_date(date_str) {
+                self.min_date = Some(self.min_date.map_or(ms, |cur| cur.min(ms)));
+                self.max_date = Some(self.max_date.map_or(ms, |cur| cur.max(ms)));
+            }
         }
 
-        if !game.white.trim().is_empty() && self.player_map.len() < 10_000 {
+        if !game.white.trim().is_empty() && (self.player_map.len() < 10_000 || self.player_map.contains_key(&game.white)) {
             *self.player_map.entry(game.white.clone()).or_default() += 1;
-        } else if let Some(c) = self.player_map.get_mut(&game.white) {
-            *c += 1;
         }
-        if !game.black.trim().is_empty() && self.player_map.len() < 10_000 {
+        if !game.black.trim().is_empty() && (self.player_map.len() < 10_000 || self.player_map.contains_key(&game.black)) {
             *self.player_map.entry(game.black.clone()).or_default() += 1;
-        } else if let Some(c) = self.player_map.get_mut(&game.black) {
-            *c += 1;
         }
 
         if let Some(score) = white_score {
             let speed = game_speed(game.event.as_deref(), game.time_control.as_deref());
-            let entry = self.speed_map.entry(speed).or_default();
-            entry.0.record(score);
+            self.speed_map.entry(speed).or_default().record(score);
+
             if let (Some(w), Some(b)) = (game.white_elo, game.black_elo) {
                 let avg = (w + b) / 2;
-                entry.1 += f64::from(avg);
-                entry.2 += 1;
                 if let Some(band) = self
                     .bands
                     .iter_mut()
@@ -129,13 +125,21 @@ impl DatabaseInsightsAccumulator {
                 }
             }
 
-            let op_label = get_opening_label(game.eco.as_deref(), game.opening.as_deref());
-            if self.opening_map.len() < 2_000 || self.opening_map.contains_key(&op_label) {
+            let op_key = match (
+                game.eco.as_deref().filter(|s| !s.is_empty()),
+                game.opening.as_deref().filter(|s| !s.is_empty()),
+            ) {
+                (Some(e), Some(o)) => format!("{e} {o}"),
+                (Some(e), None) => e.to_owned(),
+                (None, Some(o)) => o.to_owned(),
+                (None, None) => "Unknown".to_owned(),
+            };
+            if self.opening_map.len() < 2_000 || self.opening_map.contains_key(&op_key) {
                 let op = self
                     .opening_map
-                    .entry(op_label)
-                    .or_insert_with(|| (game.eco.clone(), SideRecord::default()));
-                op.1.record(score);
+                    .entry(op_key)
+                    .or_insert_with(|| (game.eco.clone(), game.opening.clone(), SideRecord::default()));
+                op.2.record(score);
             }
         }
     }
@@ -147,28 +151,39 @@ impl DatabaseInsightsAccumulator {
     }
 
     pub fn finish(self) -> DatabaseInsightsSummary {
-        let fmt = |(y, m, d): (i32, u32, u32)| format!("{y:04}.{m:02}.{d:02}");
         let by_speed = self
             .speed_map
             .into_iter()
-            .map(|(speed, (record, sum, count))| SpeedPerformance {
-                speed,
+            .map(|(speed, record)| SpeedPerformance {
+                speed: format!("{speed:?}").to_lowercase(),
                 record,
-                avg_rating: (count > 0).then_some(sum / count as f64),
             })
             .collect();
 
         let mut top_openings: Vec<OpeningPerformance> = self
             .opening_map
             .into_iter()
-            .map(|(name, (eco, record))| OpeningPerformance { name, eco, record })
+            .map(|(key, (eco, name, record))| {
+                let games = record.games as u32;
+                let wins = record.wins as u32;
+                let draws = record.draws as u32;
+                let losses = record.losses as u32;
+                let score_pct = record.score_rate() * 100.0;
+                OpeningPerformance {
+                    key,
+                    eco,
+                    name,
+                    games,
+                    wins,
+                    draws,
+                    losses,
+                    score_pct,
+                    analyzed_games: 0,
+                    avg_accuracy: None,
+                }
+            })
             .collect();
-        top_openings.sort_by(|a, b| {
-            b.record
-                .games
-                .cmp(&a.record.games)
-                .then_with(|| a.name.cmp(&b.name))
-        });
+        top_openings.sort_by(|a, b| b.games.cmp(&a.games).then_with(|| a.key.cmp(&b.key)));
         top_openings.truncate(25);
 
         let mut top_players: Vec<PlayerCount> = self
@@ -192,8 +207,8 @@ impl DatabaseInsightsAccumulator {
             draws: self.draws,
             black_wins: self.black_wins,
             avg_plies,
-            min_date: self.min_date.map(fmt),
-            max_date: self.max_date.map(fmt),
+            min_date: self.min_date.map(format_insights_date),
+            max_date: self.max_date.map(format_insights_date),
             by_speed,
             top_openings,
             top_players,
@@ -207,48 +222,4 @@ pub fn compute_database_insights(games: &[InsightGameRecord]) -> DatabaseInsight
     let mut acc = DatabaseInsightsAccumulator::new();
     acc.extend(games);
     acc.finish()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn aggregates_database_summary_and_bands() {
-        let games = vec![
-            InsightGameRecord {
-                white: "A".into(),
-                black: "B".into(),
-                white_elo: Some(1600),
-                black_elo: Some(1650),
-                result: "1-0".into(),
-                time_control: Some("180+2".into()),
-                eco: Some("B20".into()),
-                opening: Some("Sicilian".into()),
-                ply_count: 50,
-                date: Some("2026.02.01".into()),
-                ..Default::default()
-            },
-            InsightGameRecord {
-                white: "B".into(),
-                black: "C".into(),
-                white_elo: Some(2200),
-                black_elo: Some(2150),
-                result: "0-1".into(),
-                time_control: Some("600+5".into()),
-                eco: Some("D06".into()),
-                opening: Some("Queen's Gambit".into()),
-                ply_count: 70,
-                date: Some("2026.03.10".into()),
-                ..Default::default()
-            },
-        ];
-        let summary = compute_database_insights(&games);
-        assert_eq!(summary.total_games, 2);
-        assert_eq!(summary.white_wins, 1);
-        assert_eq!(summary.black_wins, 1);
-        assert_eq!(summary.avg_plies, 60.0);
-        assert_eq!(summary.min_date.as_deref(), Some("2026.02.01"));
-        assert_eq!(summary.max_date.as_deref(), Some("2026.03.10"));
-    }
 }

@@ -711,7 +711,7 @@ pub fn try_polyglot_book_move(
     }
     let mut legal_moves: Vec<(String, u32)> = Vec::new();
     for entry in entries {
-        let Some(mv) = decode_polyglot_move_to_chess(&pos, entry.move) else {
+        let Some(mv) = decode_polyglot_move_to_chess(&pos, entry.r#move) else {
             continue;
         };
         if !pos.is_legal(mv) {

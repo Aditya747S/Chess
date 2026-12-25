@@ -24,9 +24,11 @@ use super::zobrist::RANDOM;
 /// Polyglot book entry: 64-bit Zobrist key as 16 lowercase hex digits
 /// (big-endian), 16-bit move, weight and 32-bit learn value.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PolyglotEntry {
     pub key: String,
-    pub move: u16,
+    #[serde(rename = "move")]
+    pub r#move: u16,
     pub weight: u32,
     pub learn: u32,
 }
@@ -271,7 +273,7 @@ pub fn read_polyglot_book(data: &[u8]) -> ToolsResult<Vec<PolyglotEntry>> {
     while offset < data.len() {
         entries.push(PolyglotEntry {
             key: key_from_bytes(data, offset),
-            move: u16::from_be_bytes([data[offset + 8], data[offset + 9]]),
+            r#move: u16::from_be_bytes([data[offset + 8], data[offset + 9]]),
             weight: u16::from_be_bytes([data[offset + 10], data[offset + 11]]) as u32,
             learn: u32::from_be_bytes([
                 data[offset + 12],
@@ -289,7 +291,7 @@ fn compare_entries(a: &PolyglotEntry, b: &PolyglotEntry) -> std::cmp::Ordering {
     a.key
         .cmp(&b.key)
         .then_with(|| b.weight.cmp(&a.weight))
-        .then_with(|| a.move.cmp(&b.move))
+        .then_with(|| a.r#move.cmp(&b.r#move))
 }
 
 fn write_key(key: &str, out: &mut [u8]) {
@@ -312,7 +314,7 @@ pub fn write_polyglot_book(entries: &[PolyglotEntry]) -> Vec<u8> {
         let mut key_bytes = [0u8; 8];
         write_key(&entry.key, &mut key_bytes);
         bytes.extend_from_slice(&key_bytes);
-        bytes.extend_from_slice(&entry.move.to_be_bytes());
+        bytes.extend_from_slice(&entry.r#move.to_be_bytes());
         let weight = (entry.weight as f64).round().clamp(0.0, 65535.0) as u16;
         bytes.extend_from_slice(&weight.to_be_bytes());
         bytes.extend_from_slice(&entry.learn.to_be_bytes());
@@ -324,7 +326,7 @@ pub fn write_polyglot_book(entries: &[PolyglotEntry]) -> Vec<u8> {
 pub fn dedupe_entries(entries: &[PolyglotEntry]) -> Vec<PolyglotEntry> {
     let mut merged: HashMap<String, PolyglotEntry> = HashMap::new();
     for entry in entries {
-        let id = format!("{}:{}", entry.key, entry.move);
+        let id = format!("{}:{}", entry.key, entry.r#move);
         if let Some(current) = merged.get_mut(&id) {
             current.weight = current.weight.saturating_add(entry.weight);
         } else {
@@ -569,7 +571,7 @@ pub fn build_book(pgns: &[String], options: &BuildBookOptions) -> BuiltBook {
         }
         entries.push(PolyglotEntry {
             key,
-            move: mv,
+            r#move: mv,
             weight: if uniform { 1 } else { count },
             learn: 0,
         });
@@ -624,7 +626,7 @@ pub fn book_to_pgn(
         sorted.sort_by(|a, b| b.weight.cmp(&a.weight));
         let mut sans: Vec<String> = Vec::new();
         for entry in &sorted {
-            if let Some(mv) = decode_polyglot_move_to_chess(&pos, entry.move)
+            if let Some(mv) = decode_polyglot_move_to_chess(&pos, entry.r#move)
                 && pos.is_legal(mv)
             {
                 sans.push(SanPlus::from_move(pos.clone(), mv).to_string());
@@ -665,7 +667,7 @@ mod tests {
     fn entry(key: &str, mv: u16, weight: u32) -> PolyglotEntry {
         PolyglotEntry {
             key: key.to_owned(),
-            move: mv,
+            r#move: mv,
             weight,
             learn: 0,
         }
@@ -765,7 +767,7 @@ mod tests {
             read_polyglot_book(&fixture).unwrap(),
             vec![PolyglotEntry {
                 key: START_KEY.into(),
-                move: E4,
+                r#move: E4,
                 weight: 100,
                 learn: 7
             }]
@@ -805,8 +807,8 @@ mod tests {
         let pgns = games();
         let book = build_book(&pgns, &BuildBookOptions::default());
         let start: Vec<_> = book.entries.iter().filter(|e| e.key == START_KEY).collect();
-        assert_eq!(start.iter().find(|e| e.move == E4).unwrap().weight, 2);
-        assert_eq!(start.iter().find(|e| e.move == D4).unwrap().weight, 1);
+        assert_eq!(start.iter().find(|e| e.r#move == E4).unwrap().weight, 2);
+        assert_eq!(start.iter().find(|e| e.r#move == D4).unwrap().weight, 1);
         assert_eq!(book.games, 3);
         assert!(book.positions.get(START_KEY).unwrap().contains("rnbqkbnr"));
 
@@ -821,7 +823,7 @@ mod tests {
             .entries
             .iter()
             .filter(|e| e.key == START_KEY)
-            .map(|e| e.move)
+            .map(|e| e.r#move)
             .collect();
         assert_eq!(start, vec![E4]);
 
@@ -869,12 +871,12 @@ mod tests {
         let merged = merge_books(&[a.clone(), b.clone()], false);
         let start_e4 = merged
             .iter()
-            .find(|e| e.key == START_KEY && e.move == E4)
+            .find(|e| e.key == START_KEY && e.r#move == E4)
             .unwrap();
         assert_eq!(start_e4.weight, 5);
         let start_d4 = merged
             .iter()
-            .find(|e| e.key == START_KEY && e.move == D4)
+            .find(|e| e.key == START_KEY && e.r#move == D4)
             .unwrap();
         assert_eq!(start_d4.weight, 1);
         assert_eq!(
@@ -902,7 +904,7 @@ mod tests {
         assert_eq!(book.skipped_games, 3);
         let start: Vec<_> = book.entries.iter().filter(|e| e.key == START_KEY).collect();
         assert_eq!(start.len(), 1);
-        assert_eq!(start[0].move, E4);
+        assert_eq!(start[0].r#move, E4);
     }
 
     #[test]
