@@ -9,7 +9,12 @@
 //!
 //! See `widgets/README.md` for API, token use, adaptive rules and known gaps.
 
+pub mod animation;
+pub mod color;
+pub mod date;
 pub mod duration;
+pub mod icon;
+pub mod overlay;
 pub mod policy;
 pub mod state;
 pub mod table;
@@ -18,8 +23,36 @@ pub mod virtual_list;
 #[cfg(feature = "gpui-ui")]
 pub mod gpui;
 
+pub use animation::{
+    BUTTON_TRANSITION_MS, CHECKBOX_TRANSITION_MS, CONTEXT_MENU_TRANSITION_MS,
+    CONTEXT_SUBMENU_DELAY_MS, MODAL_TRANSITION_MS, NOTIFICATION_LIMIT, POPOVER_TRANSITION_MS,
+    PROGRESS_TRANSITION_MS, RADIO_TRANSITION_MS, SEGMENTED_TRANSITION_MS,
+    SWITCH_THUMB_TRANSITION_MS, SWITCH_TRANSITION_MS, TOAST_AUTOCLOSE_MS, TOAST_TRANSITION_MS,
+    TOOLTIP_CLOSE_DELAY_MS, TOOLTIP_TRANSITION_MS, TransitionKind, TransitionSpec,
+    busy_segment_left, ease_out_back, ease_out_cubic, effective_duration_ms, fade_down,
+    fade_opacity, pop_scale, progress_phase, switch_thumb_left,
+};
+pub use color::{
+    Hsv, coord_color_for_square, hex_to_hsv, hsv_to_rgb, hsv_to_hex, is_light_color,
+    normalize_hex_strict, normalize_hex_string, relative_luminance, rgb_to_hsv,
+    swatch_check_color,
+};
+pub use date::{
+    CalendarKey, CalendarMonth, Date, DateFormat, DateInputError, Month, calendar_key_action,
+    clamp_date, date_allowed, days_in_month, is_leap_year, parse_date_input, parse_year,
+};
 pub use duration::{
     DurationUnit, format_duration, parse_duration_ms, time_seconds,
+};
+pub use icon::{
+    IconSource, IconSpec, RIBBON_ICON_NAMES, RIBBON_ICON_DIR, TABLER_ICON_DIR, icon_asset_path,
+    is_ribbon_icon, ribbon_asset_path, tabler_asset_path,
+};
+pub use overlay::{
+    FloatingPlacement, OverlayLayer, RangeValue, TooltipConfig, TooltipPlacement, TooltipTheme,
+    WidgetDirection, Z_APP, Z_CONTEXT_MENU, Z_MAX, Z_MODAL, Z_OVERLAY, Z_POPOVER,
+    component_shadow, menu_navigation, normalize_range, parse_number_input, place_context_menu,
+    place_popover, shadow_layers, slider_mark_fraction, tooltip_theme,
 };
 pub use policy::{
     ButtonVariant, ControlSize, ControlSizing, FittedLabel, GapToken, StackDirection, Tone,
@@ -28,10 +61,12 @@ pub use policy::{
     tab_sizing, textarea_height,
 };
 pub use state::{
-    AccordionState, ControlState, DialogKeyAction, MAX_TOASTS, TextRules, ToastQueue,
-    ValidationIssue, clamp_number, dialog_key_action, enforce_max_chars, filter_labels_into,
-    move_selection, navigate_selection, parse_hex_color, parse_number, slider_fraction,
-    slider_value, snap_to_step, step_number, validate_text,
+    AccordionState, ControlState, DialogKeyAction, KeyModifiers, MAX_TOASTS, NotificationHost,
+    TextRules, TimedToast, ToastOptions, ToastQueue, ValidationIssue, clamp_number,
+    dialog_key_action, edit_key_allowed, enforce_max_chars, filter_labels_into,
+    focus_cycle_next, move_selection, navigate_selection, parse_hex_color, parse_number,
+    pointer_allowed, select_key_allowed, slider_fraction, slider_value, snap_to_step,
+    step_number, toast_remaining_fraction, validate_text,
 };
 pub use table::{
     SortDirection, SortState, TableColumnSpec, column_policy, resolve_columns,

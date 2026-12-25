@@ -99,7 +99,7 @@ pub fn render_engines_list(
         let subtitle = entry
             .version
             .clone()
-            .or_else(|| entry.elo.map(|e| format!("{e} Elo")))
+            .or_else(|| entry.elo.map(|e| e.to_string()))
             .unwrap_or_else(|| entry.kind.clone());
         let name = if is_selected {
             format!("▸ {}", entry.name)
@@ -155,17 +155,17 @@ pub fn render_engine_detail(
         .overflow_hidden()
         .child(section_title(entry.name.clone(), tokens, scale))
         .child(badge(status_text, status_color, tokens, metrics, scale))
-        .child(mono_row(tokens, metrics, "ID", entry.id.clone(), scale))
-        .child(mono_row(tokens, metrics, "Type", entry.kind.clone(), scale));
+        .child(mono_row(tokens, metrics, t("Training.Id"), entry.id.clone(), scale))
+        .child(mono_row(tokens, metrics, t("Files.FileType"), entry.kind.clone(), scale));
 
     if let Some(version) = &entry.version {
-        detail = detail.child(mono_row(tokens, metrics, "Version", version.clone(), scale));
+        detail = detail.child(mono_row(tokens, metrics, t("Common.Version"), version.clone(), scale));
     }
     if let Some(path) = &entry.path {
-        detail = detail.child(mono_row(tokens, metrics, "Path", path.clone(), scale));
+        detail = detail.child(mono_row(tokens, metrics, t("Settings.Directories"), path.clone(), scale));
     }
     if let Some(url) = &entry.url {
-        detail = detail.child(mono_row(tokens, metrics, "URL", url.clone(), scale));
+        detail = detail.child(mono_row(tokens, metrics, t("Import.GameURL"), url.clone(), scale));
     }
     detail.child(muted(engines_json.display().to_string(), tokens, scale))
 }

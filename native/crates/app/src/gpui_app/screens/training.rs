@@ -34,28 +34,34 @@ pub fn render_training_hub(
         ));
 
     let modes: [(&str, &str); 10] = [
-        ("Home.PuzzleTraining", "trainer::puzzle + db::puzzle_db"),
-        ("Workbench.OpeningTraining", "trainer::opening_training + FSRS"),
-        ("PathTo2000.Title", "trainer::path_to_2000"),
-        ("Workbench.CalculationTraining", "coach::calculation"),
-        ("Workbench.AssistedCalculation", "coach::calculation"),
-        ("Gm.Title", "trainer::gm"),
-        ("Workbench.PlayElo", "trainer::elo"),
-        ("Home.Personal.Daily", "trainer::daily"),
-        ("Training.BoardVision", "trainer::vision"),
-        ("Resistance.Title", "trainer::resistance"),
+        ("Home.PuzzleTraining", "Home.Card.Puzzle.Desc"),
+        ("Workbench.OpeningTraining", "Workbench.OpeningTraining"),
+        ("PathTo2000.Title", "Training.Hub.PathDesc"),
+        ("Workbench.CalculationTraining", "Workbench.CalculationTraining"),
+        ("Workbench.AssistedCalculation", "Workbench.AssistedCalculation"),
+        ("Gm.Title", "Gm.Title"),
+        ("Workbench.PlayElo", "Workbench.PlayElo"),
+        ("Home.Personal.Daily", "Home.Personal.Daily"),
+        ("Training.BoardVision", "Training.BoardVision"),
+        ("Resistance.Title", "Resistance.Title"),
     ];
 
-    for (title_key, module_hint) in modes {
-        panel = panel.child(row(tokens, metrics, t(title_key), module_hint, scale));
+    for (title_key, detail_key) in modes {
+        panel = panel.child(row(
+            tokens,
+            metrics,
+            t(title_key),
+            t(detail_key),
+            scale,
+        ));
     }
 
     panel
         .child(mono_row(
             tokens,
             metrics,
-            "STS / Mate / Game-Derived",
-            "trainer::{sts, mate_course, game_derived}",
+            t("Workbench.TrainingHub"),
+            t("Training.StsTraining"),
             scale,
         ))
         .child(muted(t("Workbench.TrainingHub"), tokens, scale))

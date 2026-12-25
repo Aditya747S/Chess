@@ -4,8 +4,8 @@
 
 use std::collections::VecDeque;
 
-/// Maximum number of simultaneous toasts kept by [`ToastQueue`].
-pub const MAX_TOASTS: usize = 4;
+/// Maximum number of simultaneously displayed toasts (Mantine default `limit: 5`).
+pub const MAX_TOASTS: usize = 5;
 
 /// Interactive state flags shared by all controls.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -470,6 +470,346 @@ pub fn snap_to_step(value: f64, min: f64, step: f64, max: f64) -> f64 {
     clamp_number(min + steps * step, Some(min), Some(max))
 }
 
+/// Keyboard modifier flags mirrored from GPUI's `Modifiers` for pure tests.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct KeyModifiers {
+    pub control: bool,
+    pub alt: bool,
+    pub shift: bool,
+    /// `cmd` on macOS / Windows key; GPUI `modifiers.platform`.
+    pub platform: bool,
+}
+
+impl KeyModifiers {
+    pub const fn none() -> Self {
+        Self {
+            control: false,
+            alt: false,
+            shift: false,
+            platform: false,
+        }
+    }
+
+    pub const fn primary(self) -> bool {
+        self.control || self.platform
+    }
+
+    pub const fn modified(self) -> bool {
+        self.control || self.alt || self.shift || self.platform
+    }
+}
+
+/// Event-enforcement policy for wrapped text/select controls.
+/// `true` means the key may reach the component; `false` must be stopped in
+/// capture phase. Disabled blocks everything; read-only allows navigation and
+/// copy/select-all but blocks editing and paste/cut.
+pub fn edit_key_allowed(key: &str, modifiers: KeyModifiers, state: ControlState) -> bool {
+    if !state.focusable() {
+        return false;
+    }
+    if state.editable() {
+        return true;
+    }
+    let key = key.to_ascii_lowercase();
+    let navigation = matches!(
+        key.as_str(),
+        "arrowleft"
+            | "arrowright"
+            | "arrowup"
+            | "arrowdown"
+            | "home"
+            | "end"
+            | "pageup"
+            | "pagedown"
+            | "tab"
+            | "escape"
+            | "enter"
+            | "shift"
+            | "control"
+            | "alt"
+            | "platform"
+        );
+    if navigation {
+        return true;
+    }
+    if state.read_only
+        && !modifiers.alt
+        && !modifiers.shift
+        && modifiers.primary()
+        && matches!(key.as_str(), "c" | "a" | "insert")
+    {
+        return true;
+    }
+    false
+}
+
+/// Select/combobox read-only blocks value-changing keys/pointer while allowing
+/// Tab/Escape navigation; disabled blocks all keys.
+pub fn select_key_allowed(key: &str, state: ControlState) -> bool {
+    if !state.focusable() {
+        return false;
+    }
+    if state.editable() {
+        return true;
+    }
+    matches!(key.to_ascii_lowercase().as_str(), "tab" | "escape")
+}
+
+/// Pointer interaction enforcement for wrapped controls.
+/// Text/textarea read-only allows pointer positioning/selection; select/slider
+/// read-only and all disabled/loading controls block pointer editing.
+pub fn pointer_allowed(state: ControlState, allow_read_only_pointer: bool) -> bool {
+    if !state.focusable() || state.loading {
+        return false;
+    }
+    state.editable() || (state.read_only && allow_read_only_pointer)
+}
+
+/// Roving focus cycle (Tab / Shift+Tab) within a modal focus order.
+pub fn focus_cycle_next(
+    current: Option<usize>,
+    backwards: bool,
+    len: usize,
+    wrap: bool,
+) -> Option<usize> {
+    if len == 0 {
+        return None;
+    }
+    match current {
+        None => Some(if backwards { len - 1 } else { 0 }),
+        Some(index) => {
+            let index = index.min(len - 1);
+            if backwards {
+                if index == 0 {
+                    wrap.then_some(len - 1)
+                } else {
+                    Some(index - 1)
+                }
+            } else if index + 1 >= len {
+                wrap.then_some(0)
+            } else {
+                Some(index + 1)
+            }
+        }
+    }
+}
+
+/// Options for a timed notification/toast matching Mantine defaults and
+/// per-notification overrides (`autoClose`, `priority`, pause on hover).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ToastOptions {
+    pub auto_close_ms: Option<u32>,
+    pub priority: i32,
+}
+
+impl Default for ToastOptions {
+    fn default() -> Self {
+        Self {
+            auto_close_ms: Some(crate::widgets::animation::TOAST_AUTOCLOSE_MS),
+            priority: 0,
+        }
+    }
+}
+
+impl ToastOptions {
+    pub const fn persistent() -> Self {
+        Self {
+            auto_close_ms: None,
+            priority: 0,
+        }
+    }
+
+    pub const fn auto_close_ms(mut self, ms: u32) -> Self {
+        self.auto_close_ms = Some(ms);
+        self
+    }
+
+    pub const fn priority(mut self, priority: i32) -> Self {
+        self.priority = priority;
+        self
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TimedToast<T> {
+    pub id: u64,
+    pub sequence: u64,
+    pub payload: T,
+    pub auto_close_ms: Option<u32>,
+    pub remaining_ms: u32,
+    pub paused: bool,
+    pub priority: i32,
+}
+
+/// Bounded notification host with Mantine-compatible auto-close timers, pause
+/// on hover/focus, priority ordering and limit. `tick(dt)` returns the ids that
+/// expired this tick so the GPUI layer can dismiss them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NotificationHost<T> {
+    items: Vec<TimedToast<T>>,
+    capacity: usize,
+    next_id: u64,
+    next_sequence: u64,
+    default_auto_close_ms: Option<u32>,
+}
+
+impl<T> Default for NotificationHost<T> {
+    fn default() -> Self {
+        Self::new(MAX_TOASTS)
+    }
+}
+
+impl<T> NotificationHost<T> {
+    pub fn new(capacity: usize) -> Self {
+        let capacity = capacity.max(1);
+        Self {
+            items: Vec::with_capacity(capacity),
+            capacity,
+            next_id: 1,
+            next_sequence: 1,
+            default_auto_close_ms: Some(crate::widgets::animation::TOAST_AUTOCLOSE_MS),
+        }
+    }
+
+    /// Sets the host-level autoClose default (Mantine `<Notifications autoClose>`).
+    pub fn with_default_auto_close_ms(mut self, auto_close_ms: Option<u32>) -> Self {
+        self.default_auto_close_ms = auto_close_ms;
+        self
+    }
+
+    pub fn capacity(&self) -> usize {
+        self.capacity
+    }
+
+    pub fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    pub fn push(&mut self, payload: T) -> u64 {
+        self.push_with(payload, ToastOptions::default())
+    }
+
+    pub fn push_with(&mut self, payload: T, options: ToastOptions) -> u64 {
+        let id = self.next_id;
+        let sequence = self.next_sequence;
+        self.next_id = self.next_id.wrapping_add(1);
+        self.next_sequence = self.next_sequence.wrapping_add(1);
+        if self.items.len() >= self.capacity {
+            // Mantine keeps the first `limit` per position in priority order and
+            // queues overflow; bounded host drops the lowest-priority/oldest item.
+            let drop_index = self
+                .items
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, item)| (item.priority, item.sequence))
+                .map(|(index, _)| index)
+                .unwrap_or(0);
+            self.items.remove(drop_index);
+        }
+        let auto_close_ms = options.auto_close_ms.or(self.default_auto_close_ms);
+        self.items.push(TimedToast {
+            id,
+            sequence,
+            payload,
+            auto_close_ms,
+            remaining_ms: auto_close_ms.unwrap_or(0),
+            paused: false,
+            priority: options.priority,
+        });
+        id
+    }
+
+    pub fn dismiss(&mut self, id: u64) -> Option<T> {
+        let index = self.items.iter().position(|item| item.id == id)?;
+        Some(self.items.remove(index).payload)
+    }
+
+    pub fn pause(&mut self, id: u64) {
+        if let Some(item) = self.items.iter_mut().find(|item| item.id == id) {
+            item.paused = true;
+        }
+    }
+
+    pub fn resume(&mut self, id: u64) {
+        if let Some(item) = self.items.iter_mut().find(|item| item.id == id) {
+            item.paused = false;
+        }
+    }
+
+    pub fn pause_all(&mut self) {
+        for item in &mut self.items {
+            item.paused = true;
+        }
+    }
+
+    pub fn resume_all(&mut self) {
+        for item in &mut self.items {
+            item.paused = false;
+        }
+    }
+
+    pub fn set_paused(&mut self, id: u64, paused: bool) {
+        if paused {
+            self.pause(id);
+        } else {
+            self.resume(id);
+        }
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &TimedToast<T>> {
+        self.items.iter()
+    }
+
+    /// Items displayed in priority order (higher first, newer tie-break, matching
+    /// Mantine notifications sorting).
+    pub fn display_order(&self) -> Vec<u64> {
+        let mut ordered: Vec<&TimedToast<T>> = self.items.iter().collect();
+        ordered.sort_by(|a, b| {
+            b.priority
+                .cmp(&a.priority)
+                .then_with(|| b.sequence.cmp(&a.sequence))
+        });
+        ordered.into_iter().map(|item| item.id).collect()
+    }
+
+    /// Advances auto-close timers; paused/persistent notifications do not tick.
+    /// Returns ids whose timers expired during this tick (bounded to capacity).
+    pub fn tick(&mut self, delta_ms: u32) -> Vec<u64> {
+        let mut expired = Vec::new();
+        for item in &mut self.items {
+            if item.paused || item.auto_close_ms.is_none() {
+                continue;
+            }
+            if delta_ms >= item.remaining_ms {
+                item.remaining_ms = 0;
+                expired.push(item.id);
+            } else {
+                item.remaining_ms -= delta_ms;
+            }
+        }
+        for id in &expired {
+            self.items.retain(|item| item.id != *id);
+        }
+        expired
+    }
+
+    pub fn clear(&mut self) {
+        self.items.clear();
+    }
+}
+
+/// Progress fraction for a timed toast (`0.0` paused/none, 1.0 just pushed).
+pub fn toast_remaining_fraction<T>(item: &TimedToast<T>) -> f32 {
+    match item.auto_close_ms {
+        Some(total) if total > 0 => item.remaining_ms as f32 / total as f32,
+        _ => 0.0,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -594,6 +934,107 @@ mod tests {
         assert_eq!(enforce_max_chars("日本語ab", 3).as_ref(), "日本語");
         assert_eq!(enforce_max_chars("ab", 5).as_ref(), "ab");
         assert!(matches!(enforce_max_chars("ab", 5), std::borrow::Cow::Borrowed(_)));
+    }
+
+    #[test]
+    fn wrapped_control_key_and_pointer_enforcement() {
+        let idle = ControlState::new();
+        let read_only = ControlState::new().read_only(true);
+        let disabled = ControlState::new().disabled(true);
+        let loading = ControlState::new().loading(true);
+        let none = KeyModifiers::none();
+        let ctrl = KeyModifiers {
+            control: true,
+            ..KeyModifiers::none()
+        };
+        let shift_ctrl = KeyModifiers {
+            control: true,
+            shift: true,
+            ..KeyModifiers::none()
+        };
+
+        assert!(edit_key_allowed("a", none, idle));
+        assert!(!edit_key_allowed("a", none, read_only));
+        assert!(edit_key_allowed("arrowleft", none, read_only));
+        assert!(edit_key_allowed("tab", none, read_only));
+        assert!(edit_key_allowed("c", ctrl, read_only));
+        assert!(edit_key_allowed("a", ctrl, read_only));
+        assert!(!edit_key_allowed("c", shift_ctrl, read_only));
+        assert!(!edit_key_allowed("v", ctrl, read_only));
+        assert!(!edit_key_allowed("backspace", none, read_only));
+        assert!(!edit_key_allowed("a", none, disabled));
+        assert!(!edit_key_allowed("tab", none, disabled));
+        assert!(!edit_key_allowed("a", none, loading));
+
+        assert!(pointer_allowed(idle, true));
+        assert!(!pointer_allowed(disabled, true));
+        assert!(!pointer_allowed(loading, true));
+        assert!(pointer_allowed(read_only, true));
+        assert!(!pointer_allowed(read_only, false));
+        assert!(select_key_allowed("tab", read_only));
+        assert!(select_key_allowed("escape", read_only));
+        assert!(!select_key_allowed("arrowdown", read_only));
+        assert!(!select_key_allowed("enter", read_only));
+        assert!(!select_key_allowed("tab", disabled));
+    }
+
+    #[test]
+    fn focus_cycle_and_timed_notification_host() {
+        assert_eq!(focus_cycle_next(None, false, 3, true), Some(0));
+        assert_eq!(focus_cycle_next(None, true, 3, true), Some(2));
+        assert_eq!(focus_cycle_next(Some(0), true, 3, true), Some(2));
+        assert_eq!(focus_cycle_next(Some(2), false, 3, true), Some(0));
+        assert_eq!(focus_cycle_next(Some(2), false, 3, false), None);
+        assert_eq!(focus_cycle_next(None, false, 0, true), None);
+
+        let mut host: NotificationHost<&'static str> = NotificationHost::default();
+        assert_eq!(host.capacity(), crate::widgets::animation::NOTIFICATION_LIMIT);
+        let a = host.push("a");
+        let b = host.push_with("b", ToastOptions::default().priority(5));
+        let c = host.push_with("c", ToastOptions::persistent());
+        assert_eq!(host.len(), 3);
+        assert_eq!(host.display_order(), vec![b, c, a]);
+        host.pause(a);
+        host.tick(2000);
+        assert!(host.iter().any(|item| item.id == a));
+        host.resume(a);
+        let expired = host.tick(5000);
+        assert_eq!(expired, vec![a, b]);
+        assert_eq!(host.len(), 1);
+        assert!(host.iter().all(|item| item.id == c));
+        assert_eq!(host.dismiss(c), Some("c"));
+        assert!(host.is_empty());
+
+        // Bounded capacity keeps higher priority items.
+        let mut small: NotificationHost<i32> = NotificationHost::new(2);
+        small.push_with(1, ToastOptions::default().priority(10));
+        small.push_with(2, ToastOptions::default().priority(1));
+        small.push_with(3, ToastOptions::default().priority(5));
+        let values: Vec<i32> = small.iter().map(|item| item.payload).collect();
+        assert!(values.contains(&1));
+        assert!(values.contains(&3));
+        assert!(!values.contains(&2));
+
+        let mut host: NotificationHost<u32> = NotificationHost::default();
+        let id = host.push(1);
+        host.pause_all();
+        assert!(host.tick(100_000).is_empty());
+        host.resume_all();
+        let fraction = {
+            let item = host.iter().next().unwrap();
+            toast_remaining_fraction(item)
+        };
+        assert!((fraction - 1.0).abs() < 1e-3);
+        host.tick(1000);
+        let fraction = {
+            let item = host.iter().next().unwrap();
+            toast_remaining_fraction(item)
+        };
+        assert!(fraction < 1.0);
+        host.pause(id);
+        host.set_paused(id, false);
+        assert_eq!(host.tick(5000), vec![id]);
+        assert!(host.is_empty());
     }
 
     #[test]

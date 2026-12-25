@@ -115,15 +115,15 @@ pub fn render_files_list(
 
     for entry in entries.iter().take(40) {
         let tag = if entry.is_dir {
-            "dir".to_owned()
+            t("Files.FileType.Folder")
         } else if let Some(meta) = &entry.meta {
             if meta.kind.is_empty() {
-                "pgn".to_owned()
+                t("Common.PGNFile")
             } else {
                 meta.kind.clone()
             }
         } else {
-            format!("{} B", entry.size_bytes)
+            entry.size_bytes.to_string()
         };
         panel = panel.child(row(tokens, metrics, entry.name.clone(), tag, scale));
     }
@@ -153,14 +153,14 @@ pub fn render_files_detail(
     };
 
     let kind_label = if first.is_dir {
-        "directory".to_owned()
+        t("Files.FileType.Folder")
     } else {
         first
             .meta
             .as_ref()
             .map(|m| m.kind.clone())
             .filter(|k| !k.is_empty())
-            .unwrap_or_else(|| "file".to_owned())
+            .unwrap_or_else(|| t("Menu.File"))
     };
     card(tokens, metrics)
         .flex_1()
@@ -173,12 +173,16 @@ pub fn render_files_detail(
         .child(mono_row(
             tokens,
             metrics,
-            "Path",
+            t("Settings.Directories"),
             first.path.display().to_string(),
             scale,
         ))
         .child(muted(
-            format!("{} entries", entries.len()),
+            ui::i18n::t_with(
+                "PolyglotFactory.EntryCount",
+                &[("count", entries.len().to_string().as_str())],
+            )
+            .into_owned(),
             tokens,
             scale,
         ))

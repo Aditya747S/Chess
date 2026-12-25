@@ -23,14 +23,15 @@
 
 use std::collections::HashMap;
 
+use chess_core::{Color, GamePosition, Role, Variant};
 use serde::{Deserialize, Serialize};
-use shakmaty::{Color, Position, Role};
-use specta::Type;
 
-use crate::engine::GamePosition;
-use crate::insights::{parse_insight_game, InsightGameInput, InsightScore};
+use crate::insights::{parse_insight_game_parts, InsightScore};
 
 const DEFAULT_FEN: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+
+/// The formula files the frontend loads. Keep in sync with the TS list.
+pub const LUCAS_FORMULA_DIR: &str = "training/library/IntFiles/Formulas";
 
 /// The formula files the frontend loads. Keep in sync with the TS list.
 pub const LUCAS_FORMULAS: [&str; 9] = [
@@ -45,14 +46,14 @@ pub const LUCAS_FORMULAS: [&str; 9] = [
     "winprobability",
 ];
 
-#[derive(Debug, Clone, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LucasGameInput {
     pub fen: String,
     pub moves: String,
 }
 
-#[derive(Debug, Clone, Serialize, Type, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LucasMetric {
     pub name: String,
@@ -486,7 +487,7 @@ fn piece_value(role: Role) -> f64 {
 
 /// Lucas' `_compute_context_variables` (xgmo and xeval come from the analysis).
 fn position_context(pos: &GamePosition) -> Context {
-    let board = pos.as_position().board();
+    let board = pos.board();
     let mut total = 0.0;
     let mut white = 0.0;
     let mut black = 0.0;
@@ -516,7 +517,7 @@ fn position_context(pos: &GamePosition) -> Context {
     context.insert("xstm".into(), if is_white { 1.0 } else { -1.0 });
     context.insert(
         "xplm".into(),
-        (pos.as_position().fullmoves().get() as f64 - 1.0) * 2.0
+        (pos.fullmoves().get() as f64 - 1.0) * 2.0
             + if is_white { 0.0 } else { 1.0 },
     );
     context.insert("xshow".into(), if is_white { 0.01 } else { -0.01 });
@@ -617,17 +618,10 @@ pub fn compute_metrics(
         } else {
             game.fen.as_str()
         };
-        let Ok(mut pos) = GamePosition::parse_fen_with_variant(fen, shakmaty::variant::Variant::Chess)
-        else {
+        let Ok(mut pos) = GamePosition::from_fen_variant(fen, Variant::Standard) else {
             continue;
         };
-        let plies = parse_insight_game(InsightGameInput {
-            id: 0,
-            moves: game.moves.clone(),
-            fen: fen.to_string(),
-            variant: None,
-        })
-        .plies;
+        let plies = parse_insight_game_parts(0, &game.moves, fen, None).plies;
         for ply in plies {
             if pos.play_san(&ply.san).is_err() {
                 break;
@@ -684,8 +678,6 @@ pub fn compute_metrics(
         .collect()
 }
 
-#[tauri::command]
-#[specta::specta]
 pub async fn compute_lucas_metrics(
     games: Vec<LucasGameInput>,
     formulas: HashMap<String, String>,
@@ -695,10 +687,40 @@ pub async fn compute_lucas_metrics(
     compute_metrics(&games, &formulas)
 }
 
+
+/// Loads the shipped `.formula` files from a caller-supplied reader. Mirrors
+/// `loadLucasFormulas` in `src/utils/lucasFormulas.ts`: missing/failed/empty
+/// files simply yield fewer entries. The browser `fetch` call itself is a
+/// platform adapter; native callers read feature-package resources.
+pub fn load_lucas_formulas_with<F>(base_url: &str, mut read: F) -> HashMap<String, String>
+where
+    F: FnMut(&str) -> Option<String>,
+{
+    let root = base_url.trim_end_matches('/');
+    let mut formulas = HashMap::new();
+    for name in LUCAS_FORMULAS {
+        let url = format!("{root}/{LUCAS_FORMULA_DIR}/{name}.formula");
+        if let Some(text) = read(&url) {
+            let text = text.trim();
+            if !text.is_empty() {
+                formulas.insert(name.to_owned(), text.to_owned());
+            }
+        }
+    }
+    formulas
+}
+
+/// Filesystem adapter for [`load_lucas_formulas_with`].
+pub fn load_lucas_formulas_from_dir(root: &std::path::Path) -> HashMap<String, String> {
+    load_lucas_formulas_with("", |relative| {
+        let path = root.join(relative.trim_start_matches('/'));
+        std::fs::read_to_string(path).ok()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use shakmaty::variant::Variant;
 
     fn none(_: &str) -> Option<f64> {
         None
@@ -719,7 +741,7 @@ mod tests {
     }
 
     fn position(fen: &str) -> GamePosition {
-        GamePosition::parse_fen_with_variant(fen, Variant::Chess).unwrap()
+        GamePosition::from_fen_variant(fen, Variant::Standard).unwrap()
     }
 
     #[test]

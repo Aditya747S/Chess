@@ -3,12 +3,14 @@
 //! and progress bars.
 
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Div, ElementId, Entity, Focusable as _, FontWeight,
-    IntoElement, MouseButton, RenderOnce, SharedString, Window, div, prelude::*, px, relative,
+    Animation, AnimationExt as _, AnyElement, App, AppContext as _, Context, Div, ElementId,
+    Entity, Focusable as _, FontWeight, IntoElement, MouseButton, RenderOnce, SharedString,
+    Subscription, Window, div, prelude::*, px, relative,
 };
-use gpui_component::input::{Input, InputState, Textarea, TextareaState};
+use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_component::select::{SearchableVec, Select, SelectState};
 use gpui_component::slider::{Slider, SliderState};
 use gpui_component::tooltip::Tooltip;
@@ -17,22 +19,47 @@ use crate::gpui_ui::{MONO_FAMILY, SANS_FAMILY};
 use crate::metrics::{EdgeInsets, LayoutMetrics};
 use crate::theme::{Color as AeroColor, ThemeTokens};
 use crate::typography::TextRole;
+use crate::widgets::animation::{
+    PROGRESS_ANIMATION_MS, SWITCH_THUMB_TRANSITION_MS, TransitionSpec, busy_segment_left,
+    switch_thumb_left,
+};
+use crate::widgets::color::normalize_hex_strict;
 use crate::widgets::duration::{DurationUnit, parse_duration_ms};
+use crate::widgets::icon::IconSpec;
+use crate::widgets::overlay::{WidgetDirection, parse_number_input};
 use crate::widgets::policy::{
     ButtonVariant, ControlSize, Tone, badge_height, button_sizing, checkbox_size, input_sizing,
     progress_fraction, switch_geometry, textarea_height,
 };
 use crate::widgets::state::{
-    ControlState, ValidationIssue, enforce_max_chars, filter_labels_into, parse_hex_color,
-    step_number,
+    ControlState, KeyModifiers, ValidationIssue, edit_key_allowed, enforce_max_chars,
+    filter_labels_into, parse_hex_color, select_key_allowed, step_number,
 };
 
 use super::{
-    ActionHandler, ValueHandler, child_id, color_rgba, h_flex, tone_colors, tone_solid, v_flex,
+    ActionHandler, ValueHandler, child_id, color_rgba, h_flex, render_icon, tone_colors,
+    tone_solid, v_flex,
 };
 
 fn char_count(text: &str) -> usize {
     text.chars().count()
+}
+
+fn key_modifiers(modifiers: gpui::Modifiers) -> KeyModifiers {
+    KeyModifiers {
+        control: modifiers.control,
+        alt: modifiers.alt,
+        shift: modifiers.shift,
+        platform: modifiers.platform,
+    }
+}
+
+fn pointer_block_overlay() -> Div {
+    div().absolute().inset_0().occlude()
+}
+
+fn fallback_id(id: Option<ElementId>, fallback: &'static str) -> ElementId {
+    id.unwrap_or_else(|| fallback.into())
 }
 
 #[derive(Clone, Copy)]
@@ -122,6 +149,7 @@ pub struct Button {
     tokens: ThemeTokens,
     metrics: LayoutMetrics,
     icon: Option<SharedString>,
+    icon_spec: Option<IconSpec>,
     trailing: Option<SharedString>,
     tooltip: Option<SharedString>,
     disabled: bool,
@@ -147,6 +175,7 @@ pub fn button(
         tokens: *tokens,
         metrics: *metrics,
         icon: None,
+        icon_spec: None,
         trailing: None,
         tooltip: None,
         disabled: false,
@@ -174,6 +203,7 @@ pub fn icon_button(
         tokens: *tokens,
         metrics: *metrics,
         icon: Some(icon.into()),
+        icon_spec: None,
         trailing: None,
         tooltip: Some(tooltip.into()),
         disabled: false,
@@ -185,6 +215,22 @@ pub fn icon_button(
     }
 }
 
+/// Icon button using an SVG asset hook (Tabler icon name or custom ribbon path)
+/// with the same behaviour as [`icon_button`].
+pub fn asset_icon_button(
+    id: impl Into<ElementId>,
+    asset_path: impl Into<SharedString>,
+    tooltip: impl Into<SharedString>,
+    variant: ButtonVariant,
+    tokens: &ThemeTokens,
+    metrics: &LayoutMetrics,
+) -> Button {
+    let mut button = icon_button(id, "×", tooltip, variant, tokens, metrics);
+    button.icon = None;
+    button.icon_spec = Some(IconSpec::asset(asset_path.into().to_string()));
+    button
+}
+
 impl Button {
     pub fn size(mut self, size: ControlSize) -> Self {
         self.size = size;
@@ -192,7 +238,18 @@ impl Button {
     }
 
     pub fn icon(mut self, icon: impl Into<SharedString>) -> Self {
+        self.icon_spec = None;
         self.icon = Some(icon.into());
+        self
+    }
+
+    pub fn icon_spec(mut self, icon: IconSpec) -> Self {
+        self.icon_spec = Some(icon);
+        self
+    }
+
+    pub fn icon_asset(mut self, asset_path: impl Into<String>) -> Self {
+        self.icon_spec = Some(IconSpec::asset(asset_path));
         self
     }
 
@@ -247,6 +304,7 @@ impl RenderOnce for Button {
             tokens,
             metrics,
             icon,
+            icon_spec,
             trailing,
             tooltip,
             disabled,
@@ -256,6 +314,7 @@ impl RenderOnce for Button {
             grow,
             on_click,
         } = self;
+        let spinner_id = child_id(&id, "spinner");
         let focus = window
             .use_keyed_state(id.clone(), cx, |_, cx| cx.focus_handle().tab_stop(true))
             .read(cx)
@@ -350,7 +409,17 @@ impl RenderOnce for Button {
         let accessible = tooltip
             .clone()
             .or_else(|| label.clone())
-            .or_else(|| icon.clone());
+            .or_else(|| icon.clone())
+            .or_else(|| {
+                icon_spec.as_ref().and_then(|spec| match &spec.source {
+                    crate::widgets::icon::IconSource::Asset(path) => {
+                        Some(SharedString::from(path.clone()))
+                    }
+                    crate::widgets::icon::IconSource::Glyph(glyph) => {
+                        Some(SharedString::from(glyph.clone()))
+                    }
+                })
+            });
         element = element.role(gpui::Role::Button);
         if let Some(name) = accessible.clone() {
             element = element.aria_label(name);
@@ -367,23 +436,32 @@ impl RenderOnce for Button {
 
         if loading {
             let spinner_side = sizing.icon_size * 0.72;
-            element = element.child(
-                div()
-                    .flex_none()
-                    .size(px(spinner_side))
-                    .rounded_full()
-                    .border_2()
-                    .border_color(color_rgba(palette.fg)),
-            );
+            let spinner = div()
+                .flex_none()
+                .size(px(spinner_side))
+                .rounded_full()
+                .border_2()
+                .border_color(color_rgba(palette.fg))
+                .with_animation(
+                    spinner_id,
+                    Animation::new(Duration::from_millis(
+                        crate::widgets::animation::BUTTON_TRANSITION_MS as u64 * 9,
+                    ))
+                    .repeat(),
+                    |el, delta| {
+                        let pulse = 0.35 + 0.65 * (0.5 + 0.5 * (delta * std::f32::consts::TAU).cos());
+                        el.opacity(pulse)
+                    },
+                );
+            element = element.child(spinner);
+        } else if let Some(spec) = icon_spec {
+            element = element.child(render_icon(&spec, sizing.icon_size, palette.fg));
         } else if let Some(icon) = icon {
-            element = element.child(
-                div()
-                    .flex_none()
-                    .font_family(SANS_FAMILY)
-                    .text_size(px(sizing.icon_size))
-                    .line_height(px(sizing.icon_size))
-                    .child(icon),
-            );
+            element = element.child(render_icon(
+                &IconSpec::glyph(icon.to_string()),
+                sizing.icon_size,
+                palette.fg,
+            ));
         }
 
         if let Some(label) = label {
@@ -434,6 +512,38 @@ pub fn clamp_textarea_chars(
             state.set_value(SharedString::from(clamped), window, cx)
         });
     }
+}
+
+/// Wires bounded-length enforcement into an `InputState` entity via an
+/// `InputEvent::Change` subscription (live clamp on every edit). Callers keep
+/// the returned `Subscription` alive for the lifetime of the field.
+pub fn subscribe_input_max_chars<T: 'static>(
+    cx: &mut Context<T>,
+    state: &Entity<InputState>,
+    max_chars: usize,
+    window: &mut Window,
+) -> Subscription {
+    let state = state.clone();
+    cx.subscribe_in(&state, window, move |_, state, event: &InputEvent, window, cx| {
+        if matches!(event, InputEvent::Change) {
+            clamp_input_chars(state, max_chars, window, cx);
+        }
+    })
+}
+
+/// Wires bounded-length enforcement into a `TextareaState` entity.
+pub fn subscribe_textarea_max_chars<T: 'static>(
+    cx: &mut Context<T>,
+    state: &Entity<TextareaState>,
+    max_chars: usize,
+    window: &mut Window,
+) -> Subscription {
+    let state = state.clone();
+    cx.subscribe_in(&state, window, move |_, state, event: &InputEvent, window, cx| {
+        if matches!(event, InputEvent::Change) {
+            clamp_textarea_chars(state, max_chars, window, cx);
+        }
+    })
 }
 
 /// Styled field label; ellipsizes within its flex column and attaches its
@@ -632,6 +742,7 @@ impl TextField {
             tokens.ink
         };
         let mut frame = h_flex()
+            .relative()
             .w_full()
             .min_w_0()
             .h(px(height))
@@ -669,7 +780,12 @@ impl RenderOnce for TextField {
         let invalid = flags.invalid || over_limit;
         let token = self.tokens;
         let metrics = self.metrics;
-        let frame = self.input_frame(flags, invalid, sizing.height, sizing.padding);
+        let guard_id = fallback_id(self.id.clone(), "aero-text-field");
+        let block_pointer = !pointer_allowed(flags, true);
+        let mut frame = self.input_frame(flags, invalid, sizing.height, sizing.padding);
+        if block_pointer {
+            frame = frame.child(pointer_block_overlay());
+        }
         let label = field_label(
             self.id.as_ref(),
             self.label,
@@ -683,6 +799,17 @@ impl RenderOnce for TextField {
             .map(|max| SharedString::from(format!("{value_len}/{max}")));
         let meta = field_meta(self.error, self.hint, counter, invalid, &token, &metrics);
         v_flex()
+            .id(guard_id)
+            .key_context("Input")
+            .capture_key_down(move |event, _, cx| {
+                if !edit_key_allowed(
+                    event.keystroke.key.as_str(),
+                    key_modifiers(event.keystroke.modifiers),
+                    flags,
+                ) {
+                    cx.stop_propagation();
+                }
+            })
             .w_full()
             .min_w_0()
             .gap(px(metrics.spacing.xs))
@@ -821,6 +948,8 @@ impl RenderOnce for TextAreaField {
         let height = textarea_height(&metrics, self.rows, TextRole::Body).min(
             textarea_height(&metrics, self.max_rows, TextRole::Body),
         );
+        let guard_id = fallback_id(self.id.clone(), "aero-textarea-field");
+        let block_pointer = !pointer_allowed(flags, true);
         let label = field_label(
             self.id.as_ref(),
             self.label,
@@ -834,12 +963,24 @@ impl RenderOnce for TextAreaField {
             .map(|max| SharedString::from(format!("{value_len}/{max}")));
         let meta = field_meta(self.error, self.hint, counter, invalid, &token, &metrics);
         v_flex()
+            .id(guard_id)
+            .key_context("Input")
+            .capture_key_down(move |event, _, cx| {
+                if !edit_key_allowed(
+                    event.keystroke.key.as_str(),
+                    key_modifiers(event.keystroke.modifiers),
+                    flags,
+                ) {
+                    cx.stop_propagation();
+                }
+            })
             .w_full()
             .min_w_0()
             .gap(px(metrics.spacing.xs))
             .children(label)
             .child(
                 div()
+                    .relative()
                     .w_full()
                     .min_w_0()
                     .h(px(height))
@@ -858,7 +999,8 @@ impl RenderOnce for TextAreaField {
                             .h(px(height))
                             .text_size(px(metrics.typography.px(TextRole::Body)))
                             .font_family(SANS_FAMILY),
-                    ),
+                    )
+                    .when(block_pointer, |frame| frame.child(pointer_block_overlay())),
             )
             .children(meta)
     }
@@ -996,6 +1138,11 @@ impl SelectField {
         self.flags = self.flags.disabled(disabled);
         self
     }
+
+    pub fn read_only(mut self, read_only: bool) -> Self {
+        self.flags = self.flags.read_only(read_only);
+        self
+    }
 }
 
 impl RenderOnce for SelectField {
@@ -1005,6 +1152,8 @@ impl RenderOnce for SelectField {
         let sizing = input_sizing(TextRole::Body, &metrics);
         let flags = self.flags;
         let invalid = flags.invalid;
+        let guard_id = fallback_id(self.id.clone(), "aero-select-field");
+        let block_pointer = !pointer_allowed(flags, false);
         let border = if invalid {
             token.danger
         } else if flags.disabled {
@@ -1014,6 +1163,8 @@ impl RenderOnce for SelectField {
         };
         let bg = if flags.disabled {
             token.disabled
+        } else if flags.read_only {
+            token.surface_subtle
         } else {
             token.input
         };
@@ -1028,12 +1179,20 @@ impl RenderOnce for SelectField {
         let meta = field_meta(self.error, None, None, invalid, &token, &metrics);
         let height = sizing.height;
         v_flex()
+            .id(guard_id)
+            .key_context("Select")
+            .capture_key_down(move |event, _, cx| {
+                if !select_key_allowed(event.keystroke.key.as_str(), flags) {
+                    cx.stop_propagation();
+                }
+            })
             .w_full()
             .min_w_0()
             .gap(px(metrics.spacing.xs))
             .children(label)
             .child(
                 div()
+                    .relative()
                     .w_full()
                     .min_w_0()
                     .h(px(height))
@@ -1047,7 +1206,8 @@ impl RenderOnce for SelectField {
                             .w_full()
                             .h(px(height))
                             .text_size(px(metrics.typography.px(TextRole::Body))),
-                    ),
+                    )
+                    .when(block_pointer, |frame| frame.child(pointer_block_overlay())),
             )
             .children(meta)
     }
@@ -1256,9 +1416,13 @@ impl RenderOnce for NumberInput {
 /// Adaptive slider wrapper around `gpui-component`'s [`SliderState`].
 #[derive(IntoElement)]
 pub struct SliderField {
+    id: Option<ElementId>,
     state: Entity<SliderState>,
     label: Option<SharedString>,
     accessibility_label: SharedString,
+    flags: ControlState,
+    range: (f64, f64),
+    marks: Vec<(f64, SharedString)>,
     tokens: ThemeTokens,
     metrics: LayoutMetrics,
 }
@@ -1270,17 +1434,46 @@ pub fn slider_field(
     metrics: &LayoutMetrics,
 ) -> SliderField {
     SliderField {
+        id: None,
         state: state.clone(),
         label: None,
         accessibility_label: accessibility_label.into(),
+        flags: ControlState::new(),
+        range: (0.0, 1.0),
+        marks: Vec::new(),
         tokens: *tokens,
         metrics: *metrics,
     }
 }
 
 impl SliderField {
+    pub fn id(mut self, id: impl Into<ElementId>) -> Self {
+        self.id = Some(id.into());
+        self
+    }
+
     pub fn label(mut self, label: impl Into<SharedString>) -> Self {
         self.label = Some(label.into());
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.flags = self.flags.disabled(disabled);
+        self
+    }
+
+    pub fn read_only(mut self, read_only: bool) -> Self {
+        self.flags = self.flags.read_only(read_only);
+        self
+    }
+
+    pub fn range(mut self, min: f64, max: f64) -> Self {
+        self.range = (min, max);
+        self
+    }
+
+    pub fn marks(mut self, marks: impl IntoIterator<Item = (f64, SharedString)>) -> Self {
+        self.marks = marks.into_iter().collect();
         self
     }
 }
@@ -1289,20 +1482,70 @@ impl RenderOnce for SliderField {
     fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
         let token = self.tokens;
         let metrics = self.metrics;
-        let label = field_label(None, self.label, None, false, &token, &metrics);
+        let flags = self.flags;
+        let guard_id = fallback_id(self.id.clone(), "aero-slider-field");
+        let block_pointer = !pointer_allowed(flags, false);
+        let label = field_label(self.id.as_ref(), self.label, None, false, &token, &metrics);
+        let marks = if self.marks.is_empty() {
+            None
+        } else {
+            let height = metrics.line_height(TextRole::Caption);
+            let mut row = div().relative().w_full().h(px(height));
+            for (value, text) in self.marks {
+                let fraction = crate::widgets::overlay::slider_mark_fraction(
+                    value,
+                    self.range.0,
+                    self.range.1,
+                )
+                .unwrap_or(0.0);
+                row = row.child(
+                    div()
+                        .absolute()
+                        .left(relative(fraction))
+                        .font_family(SANS_FAMILY)
+                        .text_size(px(metrics.typography.px(TextRole::Caption)))
+                        .text_color(color_rgba(if flags.disabled {
+                            token.disabled_color
+                        } else {
+                            token.ink_muted
+                        }))
+                        .child(text),
+                );
+            }
+            Some(row)
+        };
         v_flex()
+            .id(guard_id)
+            .key_context("Slider")
+            .capture_key_down(move |event, _, cx| {
+                if !edit_key_allowed(
+                    event.keystroke.key.as_str(),
+                    key_modifiers(event.keystroke.modifiers),
+                    flags,
+                ) {
+                    cx.stop_propagation();
+                }
+            })
             .w_full()
             .min_w_0()
             .gap(px(metrics.spacing.xs))
             .children(label)
             .child(
-                div().w_full().min_w_0().child(
+                div().relative().w_full().min_w_0().child(
                     Slider::new(&self.state)
                         .accessibility_label(self.accessibility_label)
                         .w_full()
-                        .bg(color_rgba(token.accent)),
-                ),
+                        .bg(color_rgba(if flags.disabled {
+                            token.disabled_color
+                        } else {
+                            token.accent
+                        })),
+                )
+                .when(block_pointer, |wrapper| {
+                    wrapper.child(pointer_block_overlay())
+                }),
             )
+            .children(marks)
     }
 }
 

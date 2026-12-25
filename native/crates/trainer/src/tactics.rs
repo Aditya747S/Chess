@@ -1,148 +1,567 @@
-//! Tactics library collections, puzzle parsing and manifest loading ported
-//! from v0.3.3 `src/utils/tacticsLibrary.ts`.
+//! Bundled tactics collections (`.fns`, `tactic0.bm`), generated library
+//! manifest, even sampling for huge files and the tactic-drill solver state.
 
+use chess_core::{Color, GamePosition};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::formats::parse_fns;
+use crate::formats::{FnsEntry, parse_fns};
+use crate::lines::{play_uci, solution_to_uci};
 
 pub const GM_MATE_TACTICS_ROOT: &str = "/training/library/Trainings/Checkmates in GM games";
 pub const UWE_TACTICS_ROOT: &str = "/training/library/Tactics/Tactics by Uwe Auerswald";
 pub const LIBRARY_TACTICS_URL: &str = "/training/library-tactics.json";
 pub const LIBRARY_DATA_ROOT: &str = "/training/library";
 pub const LIBRARY_SAMPLE_LIMIT: usize = 300;
+pub const TACTIC0_DEFAULT_SAMPLE: usize = 500;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TacticsFamily {
-    Tactics,
-    Checkmate,
-    Library,
+    Mate,
+    Theme,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TacticsFormat {
     Fns,
-    Bm,
+    Tactic0,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct TacticsCollection {
     pub id: String,
     pub label: String,
-    pub path: String,
     pub family: TacticsFamily,
-    pub format: TacticsFormat,
+    pub files: Vec<String>,
+    #[serde(default)]
+    pub mate_in: Option<u32>,
+    #[serde(default)]
+    pub root: Option<String>,
+    #[serde(default)]
+    pub sample: Option<usize>,
+    #[serde(default)]
+    pub format: Option<TacticsFormat>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct TacticPuzzle {
     pub id: String,
+    pub collection_id: String,
     pub fen: String,
     pub label: String,
-    pub solution: String,
+    pub solution: Vec<String>,
+    #[serde(default)]
+    pub mate_in: Option<u32>,
 }
 
+fn files(prefix: &str, count: usize) -> Vec<String> {
+    (0..count).map(|i| format!("{prefix}_{i}.fns")).collect()
+}
+
+/// The bundled mate and Uwe Auerswald tactic collections.
 pub fn tactics_collections() -> Vec<TacticsCollection> {
-    vec![
-        TacticsCollection {
-            id: "tactic0".to_owned(),
-            label: "Tactic 0 (Mixed)".to_owned(),
-            path: "/training/tactics/tactic0.bm".to_owned(),
-            family: TacticsFamily::Tactics,
-            format: TacticsFormat::Bm,
-        },
-        TacticsCollection {
-            id: "mate".to_owned(),
-            label: "Checkmates".to_owned(),
-            path: "/training/tactics/mate.fns".to_owned(),
-            family: TacticsFamily::Checkmate,
-            format: TacticsFormat::Fns,
-        },
-    ]
+    let mut collections = Vec::new();
+    for mate_in in 1..=9u32 {
+        collections.push(TacticsCollection {
+            id: format!("mate-{mate_in}"),
+            label: format!("Mate in {mate_in}"),
+            family: TacticsFamily::Mate,
+            files: vec![format!("Mate in {mate_in}.fns")],
+            mate_in: Some(mate_in),
+            root: Some(GM_MATE_TACTICS_ROOT.to_owned()),
+            sample: None,
+            format: None,
+        });
+    }
+    let themes = [
+        ("pin", "Pin", files("Pin", 5)),
+        ("decoy", "Decoy", files("Decoy", 5)),
+        ("deflection", "Deflection", files("Deflection", 5)),
+        ("interference", "Interference", files("Interference", 4)),
+        ("removal", "Removal", files("Removal", 5)),
+        (
+            "removal-of-defence",
+            "Removal of defence",
+            files("Removal of defence", 5),
+        ),
+        (
+            "drawing",
+            "Drawing combinations",
+            files("Drawing Combinations", 5),
+        ),
+        (
+            "promotion",
+            "Pawn promotion",
+            files("Pawn promotion", 5),
+        ),
+        ("mixed", "Different themes", files("Different themes", 5)),
+    ];
+    for (id, label, files) in themes {
+        collections.push(TacticsCollection {
+            id: id.to_owned(),
+            label: label.to_owned(),
+            family: TacticsFamily::Theme,
+            files,
+            mate_in: None,
+            root: Some(UWE_TACTICS_ROOT.to_owned()),
+            sample: None,
+            format: None,
+        });
+    }
+    collections
 }
 
 pub fn collection_by_id(id: &str) -> Option<TacticsCollection> {
-    tactics_collections().into_iter().find(|c| c.id == id)
+    tactics_collections()
+        .into_iter()
+        .find(|collection| collection.id == id)
 }
 
-pub fn plain_label(raw: &str) -> String {
-    raw.replace('_', " ").trim().to_owned()
+pub fn tactic0_collection() -> TacticsCollection {
+    TacticsCollection {
+        id: "library:tactic0".to_owned(),
+        label: "Washing Machine tactics".to_owned(),
+        family: TacticsFamily::Theme,
+        files: vec!["IntFiles/tactic0.bm".to_owned()],
+        mate_in: None,
+        root: Some(LIBRARY_DATA_ROOT.to_owned()),
+        sample: Some(TACTIC0_DEFAULT_SAMPLE),
+        format: Some(TacticsFormat::Tactic0),
+    }
 }
 
-/// Limits a `.fns` text payload to at most `limit` non-empty lines.
+fn br_tag_len(text: &str) -> Option<usize> {
+    let bytes = text.as_bytes();
+    if bytes.len() < 4 || bytes[0] != b'<' {
+        return None;
+    }
+    if !bytes[1].eq_ignore_ascii_case(&b'b') || !bytes[2].eq_ignore_ascii_case(&b'r') {
+        return None;
+    }
+    let mut i = 3;
+    while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    if i < bytes.len() && bytes[i] == b'/' {
+        i += 1;
+    }
+    if i < bytes.len() && bytes[i] == b'>' {
+        Some(i + 1)
+    } else {
+        None
+    }
+}
+
+/// Strips `<br>` markup/tags and converts `&nbsp;` for display.
+pub fn plain_label(label: &str) -> String {
+    let mut out = String::new();
+    let mut rest = label;
+    while let Some(pos) = rest.find('<') {
+        out.push_str(&rest[..pos]);
+        let after = &rest[pos..];
+        if let Some(len) = br_tag_len(after) {
+            out.push_str(" · ");
+            rest = &after[len..];
+        } else if let Some(end) = after[1..].find('>') {
+            if end == 0 {
+                out.push('<');
+                rest = &after[1..];
+            } else {
+                rest = &after[end + 2..];
+            }
+        } else {
+            out.push_str(after);
+            rest = "";
+            break;
+        }
+    }
+    out.push_str(rest);
+    out.replace("&nbsp;", " ").trim().to_owned()
+}
+
+pub fn tactic_puzzles_from_text(
+    text: &str,
+    collection: &TacticsCollection,
+    source: &str,
+) -> Vec<TacticPuzzle> {
+    let mut puzzles = Vec::new();
+    for (index, entry) in parse_fns(text).into_iter().enumerate() {
+        let solution = solution_to_uci(&entry.fen, &entry.solution);
+        if solution.is_empty() {
+            continue;
+        }
+        let label = plain_label(&entry.label);
+        puzzles.push(TacticPuzzle {
+            id: format!("{}:{}{}", collection.id, source, index),
+            collection_id: collection.id.clone(),
+            fen: entry.fen,
+            label: if label.is_empty() {
+                format!("Position {}", index + 1)
+            } else {
+                label
+            },
+            solution,
+            mate_in: collection.mate_in,
+        });
+    }
+    puzzles
+}
+
+/// `tactic0.bm`: `FEN|key move|SAN continuation|game tags|difficulty`.
+pub fn tactic0_puzzles_from_text(
+    text: &str,
+    collection: &TacticsCollection,
+) -> Vec<TacticPuzzle> {
+    let mut puzzles = Vec::new();
+    for (index, raw) in text.split('\n').enumerate() {
+        let line = raw.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let mut fields = line.split('|');
+        let fen = fields.next().unwrap_or("").trim();
+        let key_move = fields.next().unwrap_or("").trim();
+        let pgn = fields.next().unwrap_or("");
+        let _tags = fields.next();
+        let difficulty = fields.next().unwrap_or("").trim();
+        if fen.is_empty() || key_move.is_empty() {
+            continue;
+        }
+        if GamePosition::from_fen(fen).is_err() {
+            continue;
+        }
+        let solution = solution_to_uci(fen, pgn);
+        let moves = if solution.is_empty() {
+            vec![key_move.to_owned()]
+        } else {
+            solution
+        };
+        if moves.is_empty() || moves[0].is_empty() {
+            continue;
+        }
+        puzzles.push(TacticPuzzle {
+            id: format!("{}:{}", collection.id, index),
+            collection_id: collection.id.clone(),
+            fen: fen.to_owned(),
+            label: format!(
+                "Difficulty {}",
+                if difficulty.is_empty() { "?" } else { difficulty }
+            ),
+            solution: moves,
+            mate_in: None,
+        });
+    }
+    puzzles
+}
+
+/// Evenly spaced raw entries of a huge `.fns` file, sampled before parsing.
 pub fn sample_fns_text(text: &str, limit: usize) -> String {
-    text.lines()
-        .filter(|line| !line.trim().is_empty())
-        .take(limit)
+    if limit == 0 {
+        return text.to_owned();
+    }
+    let lines: Vec<&str> = text
+        .split('\n')
+        .map(|line| line.trim_end_matches('\r'))
+        .filter(|line| {
+            let trimmed = line.trim();
+            !trimmed.is_empty()
+                && !trimmed.starts_with('#')
+                && !trimmed.starts_with(';')
+                && !trimmed.starts_with("//")
+        })
+        .collect();
+    if lines.len() <= limit {
+        return lines.join("\n");
+    }
+    let step = lines.len() as f64 / limit as f64;
+    (0..limit)
+        .filter_map(|index| lines.get((index as f64 * step).floor() as usize).copied())
         .collect::<Vec<_>>()
         .join("\n")
 }
 
-/// Parses standard `.fns` tactic lines into [`TacticPuzzle`] entries.
-pub fn tactic_puzzles_from_text(collection_id: &str, text: &str) -> Vec<TacticPuzzle> {
-    parse_fns(text)
-        .into_iter()
-        .enumerate()
-        .map(|(idx, entry)| TacticPuzzle {
-            id: format!("{collection_id}:{idx}"),
-            fen: entry.fen,
-            label: plain_label(&entry.label),
-            solution: entry.solution,
-        })
-        .collect()
-}
-
-/// Parses `tactic0.bm`-style pipe-delimited lines into [`TacticPuzzle`] entries.
-pub fn tactic0_puzzles_from_text(text: &str) -> Vec<TacticPuzzle> {
-    text.lines()
-        .filter(|line| !line.trim().is_empty())
-        .enumerate()
-        .filter_map(|(idx, line)| {
-            let mut parts = line.split('|');
-            let fen = parts.next()?.trim();
-            if fen.is_empty() {
-                return None;
-            }
-            let label = parts.next().map(plain_label).unwrap_or_default();
-            let solution = parts.next().map(|s| s.trim().to_owned()).unwrap_or_default();
-            Some(TacticPuzzle {
-                id: format!("tactic0:{idx}"),
-                fen: fen.to_owned(),
-                label,
-                solution,
-            })
-        })
-        .collect()
-}
-
-/// Reads a JSON manifest array (`library-tactics.json`) into collections.
 pub fn library_collections_from_manifest(raw: &Value) -> Vec<TacticsCollection> {
-    let Some(items) = raw.as_array() else {
+    let Some(files) = raw.get("files").and_then(Value::as_array) else {
         return Vec::new();
     };
-    items
-        .iter()
-        .filter_map(|item| {
-            let id = item.get("id")?.as_str()?.to_owned();
-            let label = item
-                .get("label")
-                .and_then(Value::as_str)
-                .map(plain_label)
-                .unwrap_or_else(|| id.clone());
-            let path = item.get("path")?.as_str()?.to_owned();
-            let format = match item.get("format").and_then(Value::as_str) {
-                Some("bm") => TacticsFormat::Bm,
-                _ => TacticsFormat::Fns,
-            };
-            Some(TacticsCollection {
-                id,
-                label,
-                path,
-                family: TacticsFamily::Library,
-                format,
+    let mut collections = Vec::new();
+    for entry in files {
+        let Some(record) = entry.as_object() else {
+            continue;
+        };
+        let Some(path) = record.get("path").and_then(Value::as_str) else {
+            continue;
+        };
+        if !path.to_ascii_lowercase().ends_with(".fns") {
+            continue;
+        }
+        let label = match record.get("label").and_then(Value::as_str) {
+            Some(label) if !label.is_empty() => label.to_owned(),
+            _ => path[..path.len() - 4].to_owned(),
+        };
+        collections.push(TacticsCollection {
+            id: format!("library:{path}"),
+            label,
+            family: TacticsFamily::Theme,
+            files: vec![path.to_owned()],
+            mate_in: None,
+            root: Some(LIBRARY_DATA_ROOT.to_owned()),
+            sample: Some(LIBRARY_SAMPLE_LIMIT),
+            format: None,
+        });
+    }
+    collections
+}
+
+pub fn library_collections(raw: &Value) -> Vec<TacticsCollection> {
+    let mut collections = library_collections_from_manifest(raw);
+    collections.push(tactic0_collection());
+    collections
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TacticPlayState {
+    pub fen: String,
+    pub index: usize,
+    pub errors: u32,
+    pub hint: Option<String>,
+    pub finished: bool,
+    #[serde(skip)]
+    pub user_side: Option<Color>,
+}
+
+pub fn create_tactic_play_state(puzzle: &TacticPuzzle) -> Option<TacticPlayState> {
+    let pos = GamePosition::from_fen(&puzzle.fen).ok()?;
+    if puzzle.solution.is_empty() {
+        return None;
+    }
+    Some(TacticPlayState {
+        fen: puzzle.fen.clone(),
+        index: 0,
+        errors: 0,
+        hint: None,
+        finished: false,
+        user_side: Some(pos.turn()),
+    })
+}
+
+pub fn expected_tactic_move<'a>(
+    state: &TacticPlayState,
+    puzzle: &'a TacticPuzzle,
+) -> Option<&'a str> {
+    puzzle.solution.get(state.index).map(String::as_str)
+}
+
+pub fn play_tactic_move(
+    state: &TacticPlayState,
+    puzzle: &TacticPuzzle,
+    uci: &str,
+) -> TacticPlayState {
+    if state.finished {
+        return state.clone();
+    }
+    let Some(expected) = expected_tactic_move(state, puzzle) else {
+        return state.clone();
+    };
+    if uci != expected {
+        let mut next = state.clone();
+        next.errors = next.errors.saturating_add(1);
+        if next.errors >= 2 {
+            next.hint = Some(expected.to_owned());
+        }
+        return next;
+    }
+    let Some(after) = play_uci(&state.fen, uci) else {
+        return state.clone();
+    };
+    let mut next = state.clone();
+    next.fen = after;
+    next.index = state.index + 1;
+    next.hint = None;
+    let user_side = state.user_side.unwrap_or(Color::White);
+    let mut finished = next.index >= puzzle.solution.len();
+    if !finished {
+        if let Ok(pos) = GamePosition::from_fen(&next.fen) {
+            if pos.is_checkmate() {
+                finished = true;
+            }
+        }
+    }
+    while !finished && next.index < puzzle.solution.len() {
+        let Ok(pos) = GamePosition::from_fen(&next.fen) else {
+            finished = true;
+            break;
+        };
+        if pos.turn() == user_side {
+            break;
+        }
+        let reply = &puzzle.solution[next.index];
+        let Some(next_fen) = play_uci(&next.fen, reply) else {
+            break;
+        };
+        next.fen = next_fen;
+        next.index += 1;
+        if next.index >= puzzle.solution.len() {
+            finished = true;
+            break;
+        }
+        if let Ok(pos) = GamePosition::from_fen(&next.fen) {
+            if pos.is_checkmate() {
+                finished = true;
+                break;
+            }
+        }
+    }
+    next.finished = finished;
+    next
+}
+
+pub fn show_tactic_hint(state: &TacticPlayState, puzzle: &TacticPuzzle) -> TacticPlayState {
+    let mut next = state.clone();
+    if let Some(expected) = puzzle.solution.get(state.index) {
+        next.hint = Some(expected.clone());
+    }
+    next.errors = next.errors.saturating_add(1);
+    next
+}
+
+pub fn show_tactic_solution(state: &TacticPlayState, puzzle: &TacticPuzzle) -> TacticPlayState {
+    let mut next = state.clone();
+    if let Some(expected) = puzzle.solution.get(state.index) {
+        next.hint = Some(expected.clone());
+    }
+    next.errors = next.errors.saturating_add(1);
+    next.finished = true;
+    next
+}
+
+pub fn restart_tactic(puzzle: &TacticPuzzle) -> Option<TacticPlayState> {
+    create_tactic_play_state(puzzle)
+}
+
+pub fn fns_entry_label(entry: &FnsEntry) -> String {
+    plain_label(&entry.label)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn collections_cover_mate_1_to_9_and_themes() {
+        for mate_in in 1..=9u32 {
+            let collection = collection_by_id(&format!("mate-{mate_in}")).unwrap();
+            assert_eq!(collection.mate_in, Some(mate_in));
+            assert_eq!(collection.files, vec![format!("Mate in {mate_in}.fns")]);
+        }
+        assert_eq!(collection_by_id("pin").unwrap().files.len(), 5);
+        assert_eq!(collection_by_id("interference").unwrap().files.len(), 4);
+        assert!(collection_by_id("nope").is_none());
+    }
+
+    #[test]
+    fn fns_puzzles_parse_and_strip_labels() {
+        let text = [
+            "6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1|Back rank<br>mate|1. Rd8#",
+            "not-a-fen|broken|1. e4",
+            "8/8/8/8/8/8/8/K6k w - - 0 1|no solution|",
+        ]
+        .join("\n");
+        let collection = collection_by_id("mate-1").unwrap();
+        let puzzles = tactic_puzzles_from_text(&text, &collection, "");
+        assert_eq!(puzzles.len(), 1);
+        assert_eq!(puzzles[0].solution, vec!["d1d8"]);
+        assert_eq!(puzzles[0].label, "Back rank · mate");
+        assert_eq!(puzzles[0].mate_in, Some(1));
+        assert_eq!(puzzles[0].collection_id, "mate-1");
+        let ids: Vec<String> = ["0:", "1:", "2:"]
+            .iter()
+            .flat_map(|source| {
+                tactic_puzzles_from_text(
+                    "6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1|Back rank|1. Rd8#",
+                    &collection,
+                    source,
+                )
+                .into_iter()
+                .map(|p| p.id)
             })
-        })
-        .collect()
+            .collect();
+        assert_eq!(ids.len(), 3);
+    }
+
+    #[test]
+    fn sampling_and_manifest() {
+        let text = (0..100)
+            .map(|i| format!("line {i}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let sampled: Vec<&str> = sample_fns_text(&text, 10).split('\n').collect();
+        assert_eq!(sampled.len(), 10);
+        assert_eq!(sampled[0], "line 0");
+        assert_eq!(sample_fns_text("a\nb", 10), "a\nb");
+        assert_eq!(sample_fns_text("a\nb", 0), "a\nb");
+
+        let manifest = serde_json::json!({
+            "files": [
+                { "path": "Trainings/Pin/Mate in 2.fns", "label": "Pin · Mate in 2" },
+                { "path": "Trainings/not-a-collection.txt" },
+                { "nope": true }
+            ]
+        });
+        let collections = library_collections_from_manifest(&manifest);
+        assert_eq!(collections.len(), 1);
+        assert_eq!(collections[0].id, "library:Trainings/Pin/Mate in 2.fns");
+        assert_eq!(collections[0].label, "Pin · Mate in 2");
+        assert_eq!(collections[0].root.as_deref(), Some(LIBRARY_DATA_ROOT));
+        assert!(collections[0].sample.unwrap_or(0) > 0);
+        assert!(library_collections_from_manifest(&serde_json::json!(null)).is_empty());
+        assert_eq!(library_collections(&manifest).len(), 2);
+    }
+
+    #[test]
+    fn tactic0_parses_playable_lines() {
+        let text = "6k1/5ppp/5PPP/8/8/8/8/3R2K1 w - - 0 1|d1d8|1. Rd8#|tag|3\nnot a line\n";
+        let puzzles = tactic0_puzzles_from_text(text, &tactic0_collection());
+        assert_eq!(puzzles.len(), 1);
+        assert_eq!(puzzles[0].solution, vec!["d1d8"]);
+        assert_eq!(puzzles[0].label, "Difficulty 3");
+    }
+
+    #[test]
+    fn tactic_play_state_handles_wrong_move_hint_and_solve() {
+        let puzzle = TacticPuzzle {
+            id: "p".into(),
+            collection_id: "mate-1".into(),
+            fen: "2r3k1/1Q3p1p/p5P1/8/Pp4q1/3P1pP1/1PP1nP2/2R2K2 b - - 1 38".into(),
+            label: "x".into(),
+            solution: vec![
+                "g4h3".into(),
+                "f1e1".into(),
+                "h3h1".into(),
+                "e1d2".into(),
+                "h1c1".into(),
+            ],
+            mate_in: Some(3),
+        };
+        let mut state = create_tactic_play_state(&puzzle).unwrap();
+        assert_eq!(expected_tactic_move(&state, &puzzle), Some("g4h3"));
+        state = play_tactic_move(&state, &puzzle, "g4h2");
+        assert_eq!(state.errors, 1);
+        state = play_tactic_move(&state, &puzzle, "g4h2");
+        assert_eq!(state.errors, 2);
+        assert_eq!(state.hint.as_deref(), Some("g4h3"));
+        state = play_tactic_move(&state, &puzzle, "g4h3");
+        assert_eq!(state.index, 2);
+        state = play_tactic_move(&state, &puzzle, "h3h1");
+        state = play_tactic_move(&state, &puzzle, "h1c1");
+        assert!(state.finished);
+        let hinted = show_tactic_hint(&state, &puzzle);
+        assert_eq!(hinted.errors, state.errors + 1);
+        let solution = show_tactic_solution(&state, &puzzle);
+        assert!(solution.finished);
+    }
 }

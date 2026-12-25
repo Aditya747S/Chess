@@ -6,7 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use chess_core::{Color, GamePosition, Role, Variant};
+use chess_core::{Color, GamePosition, Position, Role, Variant};
 use db::{NormalizedGame, Outcome};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -726,7 +726,7 @@ fn performance_rating(opponent_avg_elo: f64, score_pct: f64) -> i32 {
 }
 
 fn endgame_type_of(position: &GamePosition) -> String {
-    let board = position.as_position().board();
+    let board = position.board();
     let mut white = Vec::new();
     let mut black = Vec::new();
     let mut pawns = 0;
@@ -3087,8 +3087,876 @@ pub fn compute_insights_value(games: &[NormalizedGame], player_name: &str) -> Va
     compute_player_insights_value(games, player_name)
 }
 
-pub fn compute_insights(games: Vec<NormalizedGame>, player_name: String) -> String {
-    compute_player_insights(games, player_name)
+fn build_opponent_analysis(samples: &[Sample]) -> Value {
+    let mut analyzed = 0u32;
+    let mut accuracy_sum = 0.0;
+    let mut acpl_sum = 0.0;
+    let mut acpl_count = 0u32;
+    let mut diff_sum = 0.0;
+    let mut diff_count = 0u32;
+    let mut better = (0u32, 0.0f64);
+    let mut worse = (0u32, 0.0f64);
+    let mut conversion: HashMap<&'static str, (u32, f64)> = HashMap::new();
+    let mut quick_losses: HashMap<String, u32> = HashMap::new();
+    let mut player_errors = 0u32;
+    let mut opponent_errors = 0u32;
+    let mut fewer = (0u32, 0.0f64);
+    let mut more = (0u32, 0.0f64);
+
+    for sample in samples {
+        if let Some(accuracy) = sample.opponent_accuracy {
+            analyzed += 1;
+            accuracy_sum += accuracy;
+        }
+        if let Some(acpl) = sample.opponent_acpl {
+            acpl_sum += acpl;
+            acpl_count += 1;
+        }
+        if let (Some(diff), Some(score)) =
+            (sample.accuracy_diff, score_of(sample.outcome.as_deref()))
+        {
+            diff_sum += diff;
+            diff_count += 1;
+            if diff > 2.0 {
+                better.0 += 1;
+                better.1 += score;
+            } else if diff < -2.0 {
+                worse.0 += 1;
+                worse.1 += score;
+            }
+            let bucket = if diff > 10.0 {
+                "muchBetter"
+            } else if diff > 2.0 {
+                "better"
+            } else if diff < -10.0 {
+                "muchWorse"
+            } else if diff < -2.0 {
+                "worse"
+            } else {
+                "even"
+            };
+            let entry = conversion.entry(bucket).or_insert((0, 0.0));
+            entry.0 += 1;
+            entry.1 += score;
+        }
+        if sample.outcome.as_deref() == Some("loss") && sample.plies <= 40 {
+            let opening = sample
+                .opening
+                .clone()
+                .unwrap_or_else(|| "Unlabeled".to_string());
+            *quick_losses.entry(opening).or_default() += 1;
+        }
+        player_errors += sample.player_errors;
+        opponent_errors += sample.opponent_errors;
+        if let Some(score) = score_of(sample.outcome.as_deref()) {
+            if sample.player_errors < sample.opponent_errors {
+                fewer.0 += 1;
+                fewer.1 += score;
+            } else if sample.player_errors > sample.opponent_errors {
+                more.0 += 1;
+                more.1 += score;
+            }
+        }
+    }
+
+    let conversion_json: Vec<Value> = ["muchBetter", "better", "even", "worse", "muchWorse"]
+        .iter()
+        .filter_map(|bucket| {
+            let (games, score) = *conversion.get(*bucket)?;
+            Some(json!({
+                "bucket": bucket,
+                "games": games,
+                "scorePct": score_percent(score, games),
+            }))
+        })
+        .collect();
+
+    let mut quick_loss_rows: Vec<(String, u32)> = quick_losses.into_iter().collect();
+    quick_loss_rows.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let quick_losses_json: Vec<Value> = quick_loss_rows
+        .into_iter()
+        .take(6)
+        .map(|(opening, games)| json!({ "opening": opening, "games": games }))
+        .collect();
+
+    json!({
+        "games": analyzed,
+        "accuracy": (analyzed > 0).then(|| round1(accuracy_sum / analyzed as f64)),
+        "acpl": (acpl_count > 0).then(|| round1(acpl_sum / acpl_count as f64)),
+        "accuracyDiff": (diff_count > 0).then(|| round1(diff_sum / diff_count as f64)),
+        "betterAccuracy": {
+            "games": better.0,
+            "scorePct": score_percent(better.1, better.0),
+        },
+        "worseAccuracy": {
+            "games": worse.0,
+            "scorePct": score_percent(worse.1, worse.0),
+        },
+        "conversion": conversion_json,
+        "quickLosses": quick_losses_json,
+        "errors": {
+            "player": player_errors,
+            "opponent": opponent_errors,
+            "fewerGames": fewer.0,
+            "fewerScorePct": score_percent(fewer.1, fewer.0),
+            "moreGames": more.0,
+            "moreScorePct": score_percent(more.1, more.0),
+        },
+    })
+}
+
+fn build_rating_analytics(samples: &[Sample], curve: &[InsightRatingPoint]) -> Value {
+    // Bins by rating gap (opponent - player), 100 Elo wide.
+    let mut bins: HashMap<i32, (u32, f64, f64, [u32; 3])> = HashMap::new();
+    let mut brier_sum = 0.0;
+    let mut brier_count = 0u32;
+    let mut expected_sum = 0.0;
+    let mut actual_sum = 0.0;
+
+    for sample in samples {
+        let (Some(score), Some(expected)) =
+            (score_of(sample.outcome.as_deref()), sample.expected_score)
+        else {
+            continue;
+        };
+        let (Some(player), Some(opponent)) = (sample.player_elo, sample.opponent_elo) else {
+            continue;
+        };
+        let gap = opponent as f64 - player as f64;
+        let bin = ((gap / 100.0).floor() as i32).clamp(-4, 4) * 100;
+        let entry = bins.entry(bin).or_insert((0, 0.0, 0.0, [0, 0, 0]));
+        entry.0 += 1;
+        entry.1 += expected;
+        entry.2 += score;
+        match sample.outcome.as_deref() {
+            Some("win") => entry.3[0] += 1,
+            Some("draw") => entry.3[1] += 1,
+            _ => entry.3[2] += 1,
+        }
+        brier_sum += (score - expected).powi(2);
+        brier_count += 1;
+        expected_sum += expected;
+        actual_sum += score;
+    }
+
+    let mut bin_rows: Vec<(i32, (u32, f64, f64, [u32; 3]))> = bins.into_iter().collect();
+    bin_rows.sort_by_key(|(bin, _)| *bin);
+    let calibration: Vec<Value> = bin_rows
+        .iter()
+        .map(|(bin, (games, expected, actual, wdl))| {
+            json!({
+                "label": format!("{:+}…{:+}", bin, bin + 100),
+                "games": games,
+                "expectedPct": round1(expected / *games as f64 * 100.0),
+                "actualPct": round1(actual / *games as f64 * 100.0),
+                "wins": wdl[0],
+                "draws": wdl[1],
+                "losses": wdl[2],
+            })
+        })
+        .collect();
+
+    let mut peak: Option<&InsightRatingPoint> = None;
+    let mut trough: Option<&InsightRatingPoint> = None;
+    let mut running_max = f64::MIN;
+    let mut drawdown = 0.0f64;
+    let mut perf_sum = 0.0;
+    let mut perf_count = 0u32;
+    for point in curve {
+        let perf = point.rolling_performance as f64;
+        if peak.map_or(true, |best| perf > best.rolling_performance as f64) {
+            peak = Some(point);
+        }
+        if trough.map_or(true, |worst| perf < worst.rolling_performance as f64) {
+            trough = Some(point);
+        }
+        running_max = running_max.max(perf);
+        drawdown = drawdown.max(running_max - perf);
+        perf_sum += perf;
+        perf_count += 1;
+    }
+    let perf_mean = if perf_count > 0 {
+        perf_sum / perf_count as f64
+    } else {
+        0.0
+    };
+    let volatility = if curve.len() > 1 {
+        (curve
+            .iter()
+            .map(|point| (point.rolling_performance as f64 - perf_mean).powi(2))
+            .sum::<f64>()
+            / (curve.len() - 1) as f64)
+            .sqrt()
+    } else {
+        0.0
+    };
+
+    let eval_scores: Vec<f64> = curve.iter().filter_map(|point| point.eval_score).collect();
+    let eval_opponents: Vec<f64> = curve
+        .iter()
+        .filter(|point| point.eval_score.is_some())
+        .map(|point| point.opponent_elo)
+        .collect();
+    let eval_performance = if !eval_scores.is_empty() {
+        Some(performance_from_score(mean(&eval_opponents), mean(&eval_scores)).round() as i32)
+    } else {
+        None
+    };
+
+    let window = |point: Option<&InsightRatingPoint>| {
+        point.map(|point| {
+            json!({
+                "index": point.index,
+                "date": point.date,
+                "performance": point.rolling_performance,
+            })
+        })
+    };
+
+    json!({
+        "calibration": calibration,
+        "brier": (brier_count > 0).then(|| round3(brier_sum / brier_count as f64)),
+        "gamesWithExpected": brier_count,
+        "expectedPct": score_percent(expected_sum, brier_count),
+        "actualPct": score_percent(actual_sum, brier_count),
+        "scoreVsExpected": (brier_count > 0)
+            .then(|| round1((actual_sum - expected_sum) / brier_count as f64 * 100.0)),
+        "peakWindow": window(peak),
+        "troughWindow": window(trough),
+        "volatility": round1(volatility),
+        "maxDrawdown": round1(drawdown),
+        "evalPerformance": eval_performance,
+    })
+}
+
+fn build_clock_analytics(
+    samples: &[Sample],
+    clock_samples: &[(f64, bool, f64)],
+    think_samples: &[(f64, f64)],
+    pressure_samples: &[(f64, bool, f64)],
+    total_games: u32,
+) -> Value {
+    let bucket_of = |clock: f64| -> &'static str {
+        if clock < 10.0 {
+            "<10%"
+        } else if clock < 30.0 {
+            "10–30%"
+        } else if clock < 60.0 {
+            "30–60%"
+        } else if clock < 90.0 {
+            "60–90%"
+        } else {
+            "90%+"
+        }
+    };
+    let order = ["<10%", "10–30%", "30–60%", "60–90%", "90%+"];
+    let mut buckets: HashMap<&'static str, (u32, f64, u32)> = HashMap::new();
+    for (clock, is_error, accuracy) in clock_samples {
+        let entry = buckets.entry(bucket_of(*clock)).or_default();
+        entry.0 += 1;
+        entry.1 += accuracy;
+        if *is_error {
+            entry.2 += 1;
+        }
+    }
+    let buckets_json: Vec<Value> = order
+        .iter()
+        .filter_map(|label| {
+            let (moves, accuracy, errors) = *buckets.get(*label)?;
+            Some(json!({
+                "label": label,
+                "moves": moves,
+                "accuracy": round1(accuracy / moves as f64),
+                "errorRate": round1(errors as f64 / moves as f64 * 100.0),
+            }))
+        })
+        .collect();
+
+    let think = if think_samples.len() >= 6 {
+        let mut spent: Vec<f64> = think_samples.iter().map(|sample| sample.0).collect();
+        spent.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        let median = spent[spent.len() / 2];
+        let mut long = (0u32, 0.0f64);
+        let mut short = (0u32, 0.0f64);
+        for (seconds, loss) in think_samples {
+            if *seconds >= median {
+                long.0 += 1;
+                long.1 += loss;
+            } else {
+                short.0 += 1;
+                short.1 += loss;
+            }
+        }
+        json!({
+            "medianSeconds": round1(median),
+            "longThinkLoss": (long.0 > 0).then(|| round1(long.1 / long.0 as f64)),
+            "longThinkMoves": long.0,
+            "shortThinkLoss": (short.0 > 0).then(|| round1(short.1 / short.0 as f64)),
+            "shortThinkMoves": short.0,
+        })
+    } else {
+        Value::Null
+    };
+
+    let mut under_30 = (0u32, 0.0f64, 0u32);
+    let mut under_10 = (0u32, 0.0f64, 0u32);
+    for (clock, is_error, accuracy) in pressure_samples {
+        if *clock < 30.0 {
+            under_30.0 += 1;
+            under_30.1 += accuracy;
+            if *is_error {
+                under_30.2 += 1;
+            }
+        }
+        if *clock < 10.0 {
+            under_10.0 += 1;
+            under_10.1 += accuracy;
+            if *is_error {
+                under_10.2 += 1;
+            }
+        }
+    }
+    let pressure = |(moves, accuracy, errors): (u32, f64, u32)| {
+        json!({
+            "moves": moves,
+            "accuracy": (moves > 0).then(|| round1(accuracy / moves as f64)),
+            "errorRate": (moves > 0).then(|| round1(errors as f64 / moves as f64 * 100.0)),
+        })
+    };
+
+    let mut milestones = [([0.0f64; 3], [0u32; 3]); 3];
+    for sample in samples {
+        for (index, value) in [
+            sample.clock_at_20_pct,
+            sample.clock_at_30_pct,
+            sample.clock_at_40_pct,
+        ]
+        .iter()
+        .enumerate()
+        {
+            let Some(clock) = value else { continue };
+            let slot = match sample.outcome.as_deref() {
+                Some("win") => 0,
+                Some("draw") => 1,
+                Some("loss") => 2,
+                _ => continue,
+            };
+            milestones[index].0[slot] += clock;
+            milestones[index].1[slot] += 1;
+        }
+    }
+    let milestone_json: Vec<Value> = [20u32, 30, 40]
+        .iter()
+        .enumerate()
+        .map(|(index, move_number)| {
+            let (sums, counts) = milestones[index];
+            let average =
+                |slot: usize| (counts[slot] > 0).then(|| round1(sums[slot] / counts[slot] as f64));
+            json!({
+                "move": move_number,
+                "win": average(0),
+                "draw": average(1),
+                "loss": average(2),
+            })
+        })
+        .collect();
+
+    let mut final_by_result = [(0.0f64, 0u32); 3];
+    for sample in samples {
+        let Some(clock) = sample.final_clock else {
+            continue;
+        };
+        let slot = match sample.outcome.as_deref() {
+            Some("win") => 0,
+            Some("draw") => 1,
+            Some("loss") => 2,
+            _ => continue,
+        };
+        final_by_result[slot].0 += clock;
+        final_by_result[slot].1 += 1;
+    }
+    let final_average = |slot: usize| {
+        (final_by_result[slot].1 > 0)
+            .then(|| round1(final_by_result[slot].0 / final_by_result[slot].1 as f64))
+    };
+
+    let clock_games = samples
+        .iter()
+        .filter(|sample| sample.final_clock.is_some())
+        .count() as u32;
+    let min_values: Vec<f64> = samples
+        .iter()
+        .filter_map(|sample| sample.min_clock_pct)
+        .collect();
+    let diffs: Vec<f64> = samples
+        .iter()
+        .filter_map(|sample| sample.avg_clock_diff_pct)
+        .collect();
+    let spent: Vec<f64> = samples
+        .iter()
+        .filter_map(|sample| sample.avg_spent)
+        .collect();
+    let flags = samples
+        .iter()
+        .filter(|sample| {
+            sample.outcome.as_deref() == Some("loss")
+                && sample.final_clock.map_or(false, |clock| clock <= 1.0)
+        })
+        .count();
+
+    json!({
+        "gamesWithClock": clock_games,
+        "totalGames": total_games,
+        "avgClockDiffPct": (!diffs.is_empty()).then(|| round1(mean(&diffs))),
+        "avgMinClockPct": (!min_values.is_empty()).then(|| round1(mean(&min_values))),
+        "avgSecondsPerMove": (!spent.is_empty()).then(|| round1(mean(&spent))),
+        "movesBelow30Pct": samples.iter().map(|sample| sample.moves_below_30_pct).sum::<u32>(),
+        "movesBelow10Pct": samples.iter().map(|sample| sample.moves_below_10_pct).sum::<u32>(),
+        "flagLosses": flags,
+        "accuracyByClock": buckets_json,
+        "thinkTime": think,
+        "opponentPressure": {
+            "under30": pressure(under_30),
+            "under10": pressure(under_10),
+        },
+        "timeAtMove": milestone_json,
+        "finalClock": {
+            "win": final_average(0),
+            "draw": final_average(1),
+            "loss": final_average(2),
+        },
+    })
+}
+
+fn build_time_metadata(samples: &[Sample]) -> Value {
+    let mut weekdays = [(0u32, 0.0f64, 0u32, 0.0f64, 0u32); 7];
+    let mut hours = [(0u32, 0.0f64, 0u32, 0.0f64, 0u32); 4];
+    for sample in samples {
+        let score = score_of(sample.outcome.as_deref());
+        if let Some(weekday) = sample.weekday.filter(|day| *day < 7) {
+            let entry = &mut weekdays[weekday as usize];
+            entry.0 += 1;
+            if let Some(score) = score {
+                entry.1 += score;
+                entry.2 += 1;
+            }
+            if let Some(accuracy) = sample.accuracy {
+                entry.3 += accuracy;
+                entry.4 += 1;
+            }
+        }
+        if let Some(hour) = sample.hour.filter(|hour| *hour < 24) {
+            let entry = &mut hours[(hour / 6) as usize];
+            entry.0 += 1;
+            if let Some(score) = score {
+                entry.1 += score;
+                entry.2 += 1;
+            }
+            if let Some(accuracy) = sample.accuracy {
+                entry.3 += accuracy;
+                entry.4 += 1;
+            }
+        }
+    }
+    let row = |label: Value, entry: &(u32, f64, u32, f64, u32)| {
+        json!({
+            "label": label,
+            "games": entry.0,
+            "scorePct": score_percent(entry.1, entry.2),
+            "accuracy": (entry.4 > 0).then(|| round1(entry.3 / entry.4 as f64)),
+        })
+    };
+    let weekday_json: Vec<Value> = weekdays
+        .iter()
+        .enumerate()
+        .map(|(index, entry)| row(json!(index), entry))
+        .collect();
+    let hour_json: Vec<Value> = hours
+        .iter()
+        .enumerate()
+        .map(|(index, entry)| row(json!(format!("{}–{}", index * 6, index * 6 + 5)), entry))
+        .collect();
+    json!({ "weekdays": weekday_json, "hours": hour_json })
+}
+
+#[derive(Default)]
+struct GroupAcc {
+    games: u32,
+    score_sum: f64,
+    score_games: u32,
+    accuracy_sum: f64,
+    accuracy_games: u32,
+    opponent_sum: f64,
+    opponent_count: u32,
+}
+
+impl GroupAcc {
+    fn add(&mut self, sample: &Sample) {
+        self.games += 1;
+        if let Some(score) = score_of(sample.outcome.as_deref()) {
+            self.score_sum += score;
+            self.score_games += 1;
+        }
+        if let Some(accuracy) = sample.accuracy {
+            self.accuracy_sum += accuracy;
+            self.accuracy_games += 1;
+        }
+        if let Some(elo) = sample.opponent_elo {
+            self.opponent_sum += elo as f64;
+            self.opponent_count += 1;
+        }
+    }
+}
+
+fn group_json(label: Value, acc: &GroupAcc) -> Value {
+    let score = if acc.score_games > 0 {
+        acc.score_sum / acc.score_games as f64
+    } else {
+        0.5
+    };
+    json!({
+        "label": label,
+        "games": acc.games,
+        "scorePct": score_percent(acc.score_sum, acc.score_games),
+        "accuracy": (acc.accuracy_games > 0)
+            .then(|| round1(acc.accuracy_sum / acc.accuracy_games as f64)),
+        "avgOpponentElo": (acc.opponent_count > 0)
+            .then(|| (acc.opponent_sum / acc.opponent_count as f64).round() as i32),
+        "performance": (acc.opponent_count > 0 && acc.score_games > 0).then(|| {
+            performance_from_score(acc.opponent_sum / acc.opponent_count as f64, score).round()
+                as i32
+        }),
+    })
+}
+
+fn group_rows(map: HashMap<String, GroupAcc>, min_games: u32, limit: usize) -> Vec<Value> {
+    let mut rows: Vec<(String, GroupAcc)> = map
+        .into_iter()
+        .filter(|(_, acc)| acc.games >= min_games)
+        .collect();
+    rows.sort_by(|a, b| b.1.games.cmp(&a.1.games).then_with(|| a.0.cmp(&b.0)));
+    rows.into_iter()
+        .take(limit)
+        .map(|(label, acc)| group_json(json!(label), &acc))
+        .collect()
+}
+
+fn round_number(round: &str) -> Option<u32> {
+    let digits = round
+        .trim()
+        .split(|character: char| !character.is_ascii_digit())
+        .find(|part| !part.is_empty())?;
+    let value = digits.parse::<u32>().ok()?;
+    (1..=100).contains(&value).then_some(value)
+}
+
+fn build_event_analytics(samples: &[Sample]) -> Value {
+    let mut events: HashMap<String, GroupAcc> = HashMap::new();
+    let mut sites: HashMap<String, GroupAcc> = HashMap::new();
+    let mut rounds: HashMap<u32, GroupAcc> = HashMap::new();
+    for sample in samples {
+        if let Some(event) = &sample.event {
+            events.entry(event.clone()).or_default().add(sample);
+        }
+        if let Some(site) = &sample.site {
+            sites.entry(site.clone()).or_default().add(sample);
+        }
+        if let Some(round) = sample.round.as_deref().and_then(round_number) {
+            rounds.entry(round).or_default().add(sample);
+        }
+    }
+    let mut round_rows: Vec<(u32, GroupAcc)> = rounds.into_iter().collect();
+    round_rows.sort_by_key(|(round, _)| *round);
+    let rounds_json: Vec<Value> = round_rows
+        .into_iter()
+        .map(|(round, acc)| group_json(json!(round), &acc))
+        .collect();
+    json!({
+        "events": group_rows(events, 2, 8),
+        "sites": group_rows(sites, 2, 8),
+        "rounds": rounds_json,
+    })
+}
+
+fn build_opening_colors(samples: &[Sample]) -> Vec<Value> {
+    let mut map: HashMap<(String, String), (u32, f64, u32, f64, u32)> = HashMap::new();
+    for sample in samples {
+        let Some(opening) = &sample.opening else {
+            continue;
+        };
+        let entry = map
+            .entry((opening.clone(), sample.color.clone()))
+            .or_default();
+        entry.0 += 1;
+        if let Some(score) = score_of(sample.outcome.as_deref()) {
+            entry.1 += score;
+            entry.2 += 1;
+        }
+        if let Some(accuracy) = sample.accuracy {
+            entry.3 += accuracy;
+            entry.4 += 1;
+        }
+    }
+    let mut rows: Vec<((String, String), (u32, f64, u32, f64, u32))> =
+        map.into_iter().filter(|(_, entry)| entry.0 >= 2).collect();
+    rows.sort_by(|a, b| b.1 .0.cmp(&a.1 .0).then_with(|| a.0 .0.cmp(&b.0 .0)));
+    rows.into_iter()
+        .take(12)
+        .map(|((opening, color), entry)| {
+            json!({
+                "opening": opening,
+                "color": color,
+                "games": entry.0,
+                "scorePct": score_percent(entry.1, entry.2),
+                "accuracy": (entry.4 > 0).then(|| round1(entry.3 / entry.4 as f64)),
+            })
+        })
+        .collect()
+}
+
+fn build_phase_outcomes(samples: &[Sample]) -> Vec<Value> {
+    let phases = ["opening", "middlegame", "endgame"];
+    let outcomes = ["win", "draw", "loss"];
+    let mut sums: HashMap<(&'static str, &'static str), (f64, u32)> = HashMap::new();
+    for sample in samples {
+        let Some(outcome) = sample
+            .outcome
+            .as_deref()
+            .and_then(|outcome| outcomes.iter().find(|item| **item == outcome).copied())
+        else {
+            continue;
+        };
+        for phase in phases {
+            let value = match phase {
+                "opening" => sample.phase_accuracy.opening,
+                "middlegame" => sample.phase_accuracy.middlegame,
+                _ => sample.phase_accuracy.endgame,
+            };
+            if let Some(value) = value {
+                let entry = sums.entry((outcome, phase)).or_default();
+                entry.0 += value;
+                entry.1 += 1;
+            }
+        }
+    }
+    let mut rows = Vec::new();
+    for outcome in outcomes {
+        for phase in phases {
+            if let Some((sum, count)) = sums.get(&(outcome, phase)) {
+                if *count > 0 {
+                    rows.push(json!({
+                        "outcome": outcome,
+                        "phase": phase,
+                        "accuracy": round1(sum / *count as f64),
+                        "games": *count,
+                    }));
+                }
+            }
+        }
+    }
+    rows
+}
+
+fn is_leap_year(year: i64) -> bool {
+    (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
+}
+
+fn days_in_month(year: i64, month: u32) -> u32 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if is_leap_year(year) => 29,
+        2 => 28,
+        _ => 0,
+    }
+}
+
+fn parse_calendar_date(date: &str) -> Option<(i64, u32, u32)> {
+    let mut parts = date.split('.');
+    let year = parts.next()?.parse::<i64>().ok()?;
+    let month = parts.next()?.parse::<u32>().ok()?;
+    let day = parts.next()?.parse::<u32>().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    if !(1..=12).contains(&month) || day == 0 || day > days_in_month(year, month) {
+        return None;
+    }
+    Some((year, month, day))
+}
+
+/// Days since 1970-01-01 (Howard Hinnant's civil calendar algorithm).
+fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = if year >= 0 { year } else { year - 399 } / 400;
+    let yoe = year - era * 400;
+    let mp = (month as i64 + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + day as i64 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+fn weekday_from_monday(year: i64, month: u32, day: u32) -> u32 {
+    // 1970-01-01 was a Thursday; Monday = 0.
+    ((days_from_civil(year, month, day) + 3).rem_euclid(7)) as u32
+}
+
+fn activity_month(date: &str) -> Option<String> {
+    let mut parts = date.split('.');
+    let year = parts.next()?;
+    let month = parts.next()?;
+    let day = parts.next()?;
+    let valid = year.len() == 4
+        && month.len() == 2
+        && day.len() == 2
+        && year.chars().all(|c| c.is_ascii_digit())
+        && month.chars().all(|c| c.is_ascii_digit())
+        && day.chars().all(|c| c.is_ascii_digit())
+        && (1..=12).contains(&month.parse::<u32>().ok()?)
+        && (1..=31).contains(&day.parse::<u32>().ok()?)
+        && parse_calendar_date(date).is_some();
+    valid.then(|| format!("{year}.{month}"))
+}
+
+/// Base seconds of a PGN time control: "300+0", "40/7200:1800", "180+2".
+fn parse_start_clock(time_control: &str) -> Option<f64> {
+    let time_control = time_control.trim();
+    if time_control.is_empty() || time_control == "-" || time_control == "?" {
+        return None;
+    }
+    let first = time_control.split(':').next()?;
+    let base = first.rsplit('/').next().unwrap_or(first);
+    let seconds = base.split('+').next()?.trim().parse::<f64>().ok()?;
+    (seconds > 0.0).then_some(seconds)
+}
+
+/// Starting clock for a game, from the TimeControl header or the stored field.
+fn starting_clock(game: &NormalizedGame) -> Option<f64> {
+    game.time_control
+        .as_deref()
+        .and_then(parse_start_clock)
+        .or_else(|| {
+            header_value(game, &["TimeControl", "timeControl"])
+                .and_then(|value| parse_start_clock(&value))
+        })
+}
+
+/// Remaining time as a percentage of the starting clock, so time pressure is
+/// comparable between bullet and classical games.
+fn clock_percent(start: f64, clock: f64) -> f64 {
+    if start > 0.0 {
+        (clock / start * 100.0).clamp(0.0, 100.0)
+    } else {
+        clock
+    }
+}
+
+fn non_empty(value: &str) -> Option<String> {
+    let value = value.trim();
+    (!value.is_empty() && value != "?").then(|| value.to_string())
+}
+
+fn score_of(outcome: Option<&str>) -> Option<f64> {
+    match outcome {
+        Some("win") => Some(1.0),
+        Some("draw") => Some(0.5),
+        Some("loss") => Some(0.0),
+        _ => None,
+    }
+}
+
+fn score_percent(score_sum: f64, games: u32) -> Option<f64> {
+    (games > 0).then(|| round1(score_sum / games as f64 * 100.0))
+}
+
+fn expected_score(player_elo: f64, opponent_elo: f64) -> f64 {
+    1.0 / (1.0 + 10f64.powf((opponent_elo - player_elo) / 400.0))
+}
+
+/// Elo performance from a score in 0..1; clamped so 0% and 100% stay finite.
+fn performance_from_score(opponent_elo: f64, score: f64) -> f64 {
+    let score = score.clamp(0.01, 0.99);
+    opponent_elo + 400.0 * (score / (1.0 - score)).log10()
+}
+
+fn date_weekday(date: Option<&str>) -> Option<u32> {
+    let date = date?;
+    let (year, month, day) = parse_calendar_date(date)?;
+    Some(weekday_from_monday(year, month, day))
+}
+
+fn date_hour(time: Option<&str>) -> Option<u32> {
+    let time = time?.trim();
+    let hour = time.split(':').next()?.parse::<u32>().ok()?;
+    (hour < 24).then_some(hour)
+}
+
+fn build_time_pressure(samples: &[(f64, f64, bool)]) -> (Vec<Value>, Vec<f64>, Vec<f64>) {
+    if samples.len() < MIN_CONTRAST_SAMPLES * 2 {
+        return (Vec::new(), Vec::new(), Vec::new());
+    }
+    let mut sorted = samples.to_vec();
+    sorted.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    let quantile =
+        |q: f64| sorted[((sorted.len() as f64 * q).floor() as usize).min(sorted.len() - 1)].0;
+    let edges = [quantile(0.25), quantile(0.5), quantile(0.75)];
+    let names = [
+        "Lowest clock quartile",
+        "Low clock quartile",
+        "Medium clock quartile",
+        "High clock quartile",
+    ];
+    let mut buckets = Vec::new();
+    let mut lowest = Vec::new();
+    let mut rest = Vec::new();
+    let mut min = f64::NEG_INFINITY;
+    for (index, max) in edges.iter().copied().chain([f64::INFINITY]).enumerate() {
+        let items: Vec<&(f64, f64, bool)> = samples
+            .iter()
+            .filter(|sample| sample.0 > min && sample.0 <= max)
+            .collect();
+        min = max;
+        if items.is_empty() {
+            continue;
+        }
+        if index == 0 {
+            lowest.extend(items.iter().map(|item| item.1));
+        } else {
+            rest.extend(items.iter().map(|item| item.1));
+        }
+        buckets.push(json!({
+            "bucket": names[index],
+            "maxClockPct": if max.is_finite() { max.round() as i32 } else { sorted.last().unwrap().0.round() as i32 },
+            "moves": items.len(),
+            "avgLossCp": round1(items.iter().map(|item| item.1).sum::<f64>() / items.len() as f64),
+            "errorRate": round1((items.iter().filter(|item| item.2).count() as f64 / items.len() as f64) * 100.0),
+        }));
+    }
+    (buckets, lowest, rest)
+}
+
+fn build_move_timeline(
+    samples: &[(u32, u32, String, f64, Option<f64>, String, bool)],
+) -> Vec<Value> {
+    let mut buckets: HashMap<u32, Vec<&(u32, u32, String, f64, Option<f64>, String, bool)>> =
+        HashMap::new();
+    for sample in samples {
+        let start = ((sample.1.saturating_sub(1)) / 10) * 10 + 1;
+        buckets.entry(start).or_default().push(sample);
+    }
+    let mut keys: Vec<u32> = buckets.keys().copied().collect();
+    keys.sort_unstable();
+    keys.into_iter()
+        .map(|start| {
+            let items = &buckets[&start];
+            json!({
+                "bucket": format!("{}-{}", start, start + 9),
+                "moves": items.len(),
+                "avgLossCp": round1(mean(&items.iter().map(|item| item.3).collect::<Vec<_>>())),
+                "errorRate": round1((items.iter().filter(|item| item.6).count() as f64 / items.len() as f64) * 100.0),
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]

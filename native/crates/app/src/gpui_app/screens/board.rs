@@ -344,7 +344,7 @@ pub fn render_analysis_pane(
                     .collect::<Vec<_>>()
                     .join(" ")
             };
-            let meta = format!("d{} {}", line.depth, score_str);
+            let meta = format!("{} {}", line.depth, score_str);
             panel = panel.child(mono_row(
                 tokens,
                 metrics,
@@ -374,7 +374,7 @@ pub fn render_notation_pane(
         .min_h_0()
         .overflow_hidden()
         .child(section_title(t("Workbench.GameInfo"), tokens, scale))
-        .child(mono_row(tokens, metrics, "FEN", fen, scale));
+        .child(mono_row(tokens, metrics, t("Board.EnterFen"), fen, scale));
 
     if mainline.len() <= 1 {
         panel = panel.child(muted(t("Calculation.Training.EmptyNotation"), tokens, scale));
@@ -505,11 +505,11 @@ pub fn render_eval_chart_pane(
                         .bg_aero(Color::rgb(18, 23, 30)),
                 ),
         )
-        .child(mono_row(tokens, metrics, "Depth", depth.to_string(), scale))
+        .child(mono_row(tokens, metrics, t("DeepAnalysis.Depth"), depth.to_string(), scale))
         .child(mono_row(
             tokens,
             metrics,
-            "PV lines",
+            t("Board.Analysis.Multipv"),
             model.pv_lines.len().to_string(),
             scale,
         ))
@@ -533,26 +533,32 @@ pub fn render_position_setup_pane(
         .min_h_0()
         .overflow_hidden()
         .child(section_title(t("Workbench.PositionSetup"), tokens, scale))
-        .child(mono_row(tokens, metrics, "FEN", model.current_fen(), scale))
+        .child(mono_row(tokens, metrics, t("Board.EnterFen"), model.current_fen(), scale))
         .child(mono_row(
             tokens,
             metrics,
-            "Variant",
+            t("Board.Variant"),
             format!("{:?}", pos.variant()),
             scale,
         ))
-        .child(mono_row(tokens, metrics, "Turn", side_to_move, scale))
         .child(mono_row(
             tokens,
             metrics,
-            "Legal moves",
+            t("Scoutfish.Rule.SideToMove"),
+            side_to_move,
+            scale,
+        ))
+        .child(mono_row(
+            tokens,
+            metrics,
+            t("Training.LegalMovesQuestion"),
             pos.legal_moves_len().to_string(),
             scale,
         ))
         .child(mono_row(
             tokens,
             metrics,
-            "Halfmove / Fullmove",
+            t("Board.Analysis.Move"),
             format!("{} / {}", pos.halfmoves(), pos.fullmoves()),
             scale,
         ))

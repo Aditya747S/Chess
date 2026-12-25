@@ -5,8 +5,36 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+default = []
+# Image decoding for the ChessQ preprocessing path (no model).
+image = ["dep:image"]
+# Full ChessQ Lite V4 inference: Candle + image preprocessing.
+candle = ["dep:candle-core", "dep:candle-nn", "image"]
+# Exposes the model/inference API under the historical name.
+vision = ["candle"]
+# Gaviota tablebase FFI (libgtb). Pure parsing/outcome logic is always available.
+gaviota = ["dep:gaviota-sys"]
+
 [dependencies]
 chess_core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+shakmaty.workspace = true
+pgn-reader.workspace = true
+rusqlite.workspace = true
+strsim = "0.11.0"
+zip = "9.5.0"
+candle-core = { version = "0.11.0", optional = true }
+candle-nn = { version = "0.11.0", optional = true }
+image = { version = "0.25.10", default-features = false, features = [
+  "png",
+  "jpeg",
+  "webp",
+  "bmp",
+], optional = true }
+gaviota-sys = { version = "0.1.28", optional = true }
+
+[dev-dependencies]
+tempfile.workspace = true

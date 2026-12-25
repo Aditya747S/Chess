@@ -96,12 +96,12 @@ pub fn render_accounts_list(
             .or_else(|| account.lichess_username.clone())
             .or_else(|| account.chesscom_username.clone())
             .unwrap_or_else(|| t("Workbench.Accounts"));
-        let mut platforms = Vec::new();
+        let mut platforms: Vec<String> = Vec::new();
         if account.lichess_username.is_some() {
-            platforms.push("Lichess");
+            platforms.push(t("Insights.LichessAccount"));
         }
         if account.chesscom_username.is_some() {
-            platforms.push("Chess.com");
+            platforms.push(t("Insights.ChessComAccount"));
         }
         panel = panel.child(row(tokens, metrics, title, platforms.join(" · "), scale));
     }
@@ -146,16 +146,40 @@ pub fn render_accounts_detail(
         ));
 
     if let Some(username) = &first.lichess_username {
-        detail = detail.child(row(tokens, metrics, "Lichess", username.clone(), scale));
+        detail = detail.child(row(
+            tokens,
+            metrics,
+            t("Insights.LichessAccount"),
+            username.clone(),
+            scale,
+        ));
         let token_badge = if first.has_lichess_token {
-            badge("Token stored", tokens.success, tokens, metrics, scale)
+            badge(
+                t("Home.Accounts.Authenticated"),
+                tokens.success,
+                tokens,
+                metrics,
+                scale,
+            )
         } else {
-            badge("Public only", tokens.ink_muted, tokens, metrics, scale)
+            badge(
+                t("Home.Accounts.Casual"),
+                tokens.ink_muted,
+                tokens,
+                metrics,
+                scale,
+            )
         };
         detail = detail.child(token_badge);
     }
     if let Some(username) = &first.chesscom_username {
-        detail = detail.child(row(tokens, metrics, "Chess.com", username.clone(), scale));
+        detail = detail.child(row(
+            tokens,
+            metrics,
+            t("Insights.ChessComAccount"),
+            username.clone(),
+            scale,
+        ));
     }
     detail.child(muted(t("Workbench.Accounts"), tokens, scale))
 }

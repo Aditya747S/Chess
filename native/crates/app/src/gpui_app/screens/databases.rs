@@ -57,23 +57,23 @@ pub fn scan_databases_dir(dir: &Path) -> Vec<DiscoveredDatabase> {
     found
 }
 
-fn format_label(format: DatabaseFormat) -> &'static str {
+fn format_label(format: DatabaseFormat) -> String {
     match format {
-        DatabaseFormat::DuckDb => "DuckDB v2",
-        DatabaseFormat::LegacySqlite => "SQLite (.db3)",
-        DatabaseFormat::Unknown => "Unknown",
+        DatabaseFormat::DuckDb => format!("{:?}", DatabaseFormat::DuckDb),
+        DatabaseFormat::LegacySqlite => format!("{:?}", DatabaseFormat::LegacySqlite),
+        DatabaseFormat::Unknown => t("Common.Unknown"),
     }
 }
 
 fn format_size(bytes: u64) -> String {
     if bytes >= 1024 * 1024 * 1024 {
-        format!("{:.1} GB", bytes as f64 / (1024.0 * 1024.0 * 1024.0))
+        format!("{:.1}G", bytes as f64 / (1024.0 * 1024.0 * 1024.0))
     } else if bytes >= 1024 * 1024 {
-        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+        format!("{:.1}M", bytes as f64 / (1024.0 * 1024.0))
     } else if bytes >= 1024 {
-        format!("{:.0} KB", bytes as f64 / 1024.0)
+        format!("{:.0}K", bytes as f64 / 1024.0)
     } else {
-        format!("{bytes} B")
+        bytes.to_string()
     }
 }
 
@@ -178,14 +178,14 @@ pub fn render_database_detail(
         .child(mono_row(
             tokens,
             metrics,
-            "Size",
+            t("Common.Size"),
             format_size(entry.size_bytes),
             scale,
         ))
         .child(mono_row(
             tokens,
             metrics,
-            "Path",
+            t("Settings.Directories"),
             entry.path.display().to_string(),
             scale,
         ))
