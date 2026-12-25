@@ -9,8 +9,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Div, ElementId, FontWeight, IntoElement, Pixels, SharedString, Stateful,
-    Window, div, point, prelude::*, px, relative,
+    AnyElement, App, Div, ElementId, FontWeight, IntoElement, SharedString, Stateful,
+    Window, div, point, prelude::*, px,
 };
 use gpui_component::tooltip::Tooltip;
 
@@ -20,9 +20,7 @@ use crate::theme::{Color as AeroColor, ShadowStack, ThemeTokens};
 use crate::typography::TextRole;
 use crate::widgets::animation::{TOAST_TRANSITION_MS, TransitionSpec};
 use crate::widgets::icon::{IconSource, IconSpec};
-use crate::widgets::overlay::{
-    FloatingPlacement, OverlayLayer, TooltipPlacement, tooltip_theme,
-};
+use crate::widgets::overlay::{FloatingPlacement, OverlayLayer, tooltip_theme};
 
 pub mod data;
 pub mod layout;
@@ -59,6 +57,7 @@ pub fn aero_box_shadows(stack: ShadowStack) -> Vec<gpui::BoxShadow> {
             offset: point(px(shadow.x), px(shadow.y)),
             blur_radius: px(shadow.blur),
             spread_radius: px(shadow.spread),
+            inset: false,
         });
     };
     push(&mut out, stack.first);
@@ -137,7 +136,7 @@ pub fn floating_layer(
             .position(point(px(placement.x), px(placement.y)))
             .child(div().occlude().child(child)),
     )
-    .with_priority(layer.deferred_priority())
+    .with_priority(layer.deferred_priority() as usize)
 }
 
 /// Converts a Mantine transition spec into a GPUI `Animation` duration.

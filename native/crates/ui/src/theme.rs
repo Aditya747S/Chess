@@ -1172,10 +1172,10 @@ mod tests {
 
     #[test]
     fn custom_preset_json_parse_round_trip_and_apply() {
-        let json = r#"[
+        let json = r##"[
             {"id":"a","name":"Midnight","accent":"#2563a8","surface":null,"scheme":"dark"},
             {"id":"b","name":"Day","accent":"#dc2626","surface":"#eaf1fa","scheme":"auto"}
-        ]"#;
+        ]"##;
         let presets = ThemePreset::parse_all(json).expect("valid presets");
         assert_eq!(presets.len(), 2);
         assert_eq!(presets[0].accent, Color::hex(0x2563a8));

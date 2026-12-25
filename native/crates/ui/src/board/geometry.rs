@@ -1,7 +1,8 @@
 //! Pure board geometry: orientation-aware grid mapping, square hit testing,
 //! arrow hit testing and logical-pixel sizing. No GPUI dependency.
 
-use chess_core::{Color, File, Rank, Square};
+use chess_core::{Color, Square};
+use chess_core::shakmaty::{File, Rank};
 
 /// Which side is at the bottom of the board.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]

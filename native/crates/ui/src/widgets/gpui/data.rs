@@ -84,7 +84,7 @@ impl TableColumn {
         self.policy.fixed()
     }
 
-    pub fn numeric(&self) -> bool {
+    pub fn is_numeric(&self) -> bool {
         self.policy.numeric
     }
 
@@ -202,7 +202,7 @@ impl RenderOnce for TableHeader {
             } else {
                 cell.flex_1().min_w_0()
             };
-            if column.numeric() {
+            if column.is_numeric() {
                 cell = cell.justify_end();
             }
             if !column.header.is_empty() {
@@ -320,7 +320,7 @@ pub fn table_cell(column: &TableColumn, metrics: &LayoutMetrics) -> Div {
     } else {
         cell = cell.flex_1().min_w_0();
     }
-    if column.numeric() {
+    if column.is_numeric() {
         cell = cell.justify_end().whitespace_nowrap();
     }
     cell

@@ -157,8 +157,8 @@ impl EditBoard {
             let mut empty = 0u32;
             for file in 0..8u32 {
                 let square = Square::from_coords(
-                    chess_core::File::new(file),
-                    chess_core::Rank::new(rank_index),
+                    chess_core::shakmaty::File::new(file),
+                    chess_core::shakmaty::Rank::new(rank_index),
                 );
                 match self.board.piece_at(square) {
                     Some(piece) => {

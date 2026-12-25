@@ -159,13 +159,6 @@ impl BoardWorkspaceModel {
     }
 }
 
-fn format_clock(ms: u64) -> String {
-    let total_secs = ms / 1000;
-    let mins = total_secs / 60;
-    let secs = total_secs % 60;
-    format!("{mins:02}:{secs:02}")
-}
-
 /// Renders the live interactive `BoardView` inside the workbench dock pane.
 pub fn render_live_board_pane(
     board_view: &Entity<BoardView>,
@@ -218,7 +211,25 @@ pub fn render_eval_bar(
         )
 }
 
-/// Renders the clocks dock pane for White and Black.
+fn format_clock_hms(ms: u64) -> String {
+    let total_secs = ms / 1000;
+    let h = total_secs / 3600;
+    let m = (total_secs % 3600) / 60;
+    let s = total_secs % 60;
+    format!("{h}:{m:02}:{s:02}")
+}
+
+fn format_nodes(nodes: u64) -> String {
+    if nodes >= 1_000_000 {
+        format!("{:.2}M", nodes as f64 / 1_000_000.0)
+    } else if nodes >= 1_000 {
+        format!("{:.1}k", nodes as f64 / 1_000.0)
+    } else {
+        nodes.to_string()
+    }
+}
+
+/// Renders the tall vertical bar-style clocks dock matching v0.3.3.
 pub fn render_clocks_pane(
     model: &BoardWorkspaceModel,
     tokens: &ThemeTokens,
@@ -226,42 +237,53 @@ pub fn render_clocks_pane(
     scale: FontScale,
 ) -> Div {
     let turn = model.current_position().turn();
-    let clock_box = |name: String, ms: u64, active: bool| {
+    let clock_bar = |side_label: String, ms: u64, active: bool| {
         let bg = if active {
-            Color::rgb(18, 23, 30)
+            Color::rgb(12, 16, 22)
         } else {
-            Color::rgb(47, 56, 69)
+            Color::rgb(20, 24, 30)
         };
-        let fg = Color::rgb(244, 247, 251);
-        gpui_ui::h_flex()
+        let fg = if active {
+            Color::rgb(244, 247, 251)
+        } else {
+            tokens.ink_muted
+        };
+        let border = if active { tokens.accent } else { tokens.border };
+        gpui_ui::v_flex()
+            .flex_1()
+            .min_h_0()
             .w_full()
-            .justify_between()
-            .px(px(metrics.spacing.md))
-            .py(px(metrics.spacing.sm))
+            .items_center()
+            .justify_center()
+            .gap(px(metrics.spacing.xs))
+            .px(px(metrics.spacing.sm))
+            .py(px(metrics.spacing.md))
             .rounded(px(tokens.radii.sm))
             .bg_aero(bg)
-            .border_aero(if active { tokens.accent } else { tokens.border })
-            .child(label(name, TextRole::Caption, scale, fg).truncate())
+            .border_aero(border)
             .child(
                 div()
                     .font_mono()
-                    .text_role(TextRole::Title, scale)
+                    .text_role(TextRole::Body, scale)
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_aero(fg)
-                    .child(format_clock(ms)),
+                    .child(format_clock_hms(ms)),
             )
+            .child(label(side_label, TextRole::Caption, scale, tokens.ink_subtle).truncate())
     };
     card(tokens, metrics)
         .w_full()
         .h_full()
         .min_h_0()
+        .p(px(metrics.spacing.sm))
+        .gap(px(metrics.spacing.sm))
         .child(section_title(t("Workbench.Clocks"), tokens, scale))
-        .child(clock_box(
+        .child(clock_bar(
             t("Common.Black"),
             model.black_clock_ms,
             turn == chess_core::Color::Black,
         ))
-        .child(clock_box(
+        .child(clock_bar(
             t("Common.White"),
             model.white_clock_ms,
             turn == chess_core::Color::White,
@@ -304,40 +326,135 @@ pub fn render_material_pane(
         ))
 }
 
-/// Renders the live MultiPV analysis pane backed by `engine::AnalysisInfo`.
+/// Renders the v0.3.3-style engine analysis dock: toolbar (`Stop | Report |
+/// Logs | Engines`), score-bubble strip (`S1. +0.81`), Stockfish-style stats
+/// card (depth / nodes / nps), and MultiPV lines.
 pub fn render_analysis_pane(
     model: &BoardWorkspaceModel,
     tokens: &ThemeTokens,
     metrics: &LayoutMetrics,
     scale: FontScale,
 ) -> Div {
-    let status_text = if model.engine_running {
-        model.engine_name.clone().unwrap_or_else(|| t("Engines.Title"))
-    } else {
-        t("Workbench.EnginesIdle")
-    };
+    let engine_title = model
+        .engine_name
+        .clone()
+        .unwrap_or_else(|| t("Engines.Title"));
     let status_color = if model.engine_running {
         tokens.success
     } else {
         tokens.ink_muted
     };
+
+    let toolbar = gpui_ui::h_flex()
+        .w_full()
+        .gap(px(metrics.spacing.xs))
+        .pb(px(metrics.spacing.xs))
+        .border_b_1()
+        .border_color(gpui::rgba(tokens.border.to_rgba_u32()))
+        .child(
+            badge(
+                engine_title.clone(),
+                status_color,
+                tokens,
+                metrics,
+                scale,
+            ),
+        )
+        .child(label(t("Common.Stop"), TextRole::Caption, scale, tokens.ink_muted).px(px(metrics.spacing.xs)))
+        .child(label(t("Board.Analysis.Report"), TextRole::Caption, scale, tokens.ink_muted).px(px(metrics.spacing.xs)))
+        .child(label(t("Board.Analysis.Logs"), TextRole::Caption, scale, tokens.ink_muted).px(px(metrics.spacing.xs)))
+        .child(div().flex_1())
+        .child(label(t("Engines.Title"), TextRole::Caption, scale, tokens.accent).px(px(metrics.spacing.xs)));
+
+    // Score bubble strip (`S1. +0.81`, `S2. ...`).
+    let mut bubbles = gpui_ui::h_flex()
+        .w_full()
+        .gap(px(metrics.spacing.sm))
+        .py(px(metrics.spacing.xxs));
+    if model.pv_lines.is_empty() {
+        bubbles = bubbles.child(
+            gpui_ui::h_flex()
+                .gap(px(metrics.spacing.xs))
+                .px(px(metrics.spacing.sm))
+                .py(px(metrics.spacing.xxs))
+                .rounded(px(tokens.radii.sm))
+                .border_aero(tokens.border)
+                .bg_aero(tokens.surface_subtle)
+                .child(label("S1.", TextRole::Caption, scale, tokens.accent).font_weight(FontWeight::SEMIBOLD))
+                .child(label(model.eval_label(), TextRole::Caption, scale, tokens.ink).font_weight(FontWeight::SEMIBOLD)),
+        );
+    } else {
+        for (i, line) in model.pv_lines.iter().take(3).enumerate() {
+            let score_str = line
+                .score
+                .map(Score::display)
+                .unwrap_or_else(|| "0.00".to_owned());
+            bubbles = bubbles.child(
+                gpui_ui::h_flex()
+                    .gap(px(metrics.spacing.xs))
+                    .px(px(metrics.spacing.sm))
+                    .py(px(metrics.spacing.xxs))
+                    .rounded(px(tokens.radii.sm))
+                    .border_aero(if i == 0 { tokens.accent } else { tokens.border })
+                    .bg_aero(tokens.surface_subtle)
+                    .child(label(format!("S{}.", i + 1), TextRole::Caption, scale, tokens.accent).font_weight(FontWeight::SEMIBOLD))
+                    .child(label(score_str, TextRole::Caption, scale, tokens.ink).font_weight(FontWeight::SEMIBOLD)),
+            );
+        }
+    }
+
     let mut panel = card(tokens, metrics)
         .w_full()
         .h_full()
         .min_h_0()
         .overflow_hidden()
-        .child(
-            gpui_ui::h_flex()
-                .w_full()
-                .justify_between()
-                .gap(px(metrics.spacing.sm))
-                .child(section_title(t("Workbench.Analysis"), tokens, scale))
-                .child(badge(status_text, status_color, tokens, metrics, scale)),
-        );
+        .p(px(metrics.spacing.sm))
+        .gap(px(metrics.spacing.xs))
+        .child(toolbar)
+        .child(bubbles);
 
-    if model.pv_lines.is_empty() {
-        panel = panel.child(muted(t("Board.Analysis.InactiveEngine"), tokens, scale));
-    } else {
+    if let Some(top) = model.pv_lines.first() {
+        let nodes = top.nodes.map(format_nodes).unwrap_or_else(|| "0".to_owned());
+        let nps = top
+            .nps
+            .map(|v| format!("{} n/s", format_nodes(v)))
+            .unwrap_or_else(|| "0 n/s".to_owned());
+        let top_score = top
+            .score
+            .map(Score::display)
+            .unwrap_or_else(|| model.eval_label());
+        let stats_card = gpui_ui::v_flex()
+            .w_full()
+            .gap(px(metrics.spacing.xs))
+            .p(px(metrics.spacing.sm))
+            .rounded(px(tokens.radii.md))
+            .border_aero(tokens.border)
+            .bg_aero(tokens.surface_subtle)
+            .child(
+                gpui_ui::h_flex()
+                    .w_full()
+                    .justify_between()
+                    .child(section_title(engine_title, tokens, scale))
+                    .child(
+                        div()
+                            .font_mono()
+                            .text_role(TextRole::Label, scale)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_aero(tokens.ink)
+                            .child(top_score),
+                    ),
+            )
+            .child(
+                label(
+                    format!("{} {}  ·  {}  ·  {}", t("DeepAnalysis.Depth"), top.depth, nodes, nps),
+                    TextRole::Caption,
+                    scale,
+                    tokens.ink_muted,
+                )
+                .truncate(),
+            );
+        panel = panel.child(stats_card);
+
         for (idx, line) in model.pv_lines.iter().enumerate() {
             let score_str = line
                 .score
@@ -353,20 +470,38 @@ pub fn render_analysis_pane(
                     .collect::<Vec<_>>()
                     .join(" ")
             };
-            let meta = format!("{} {}", line.depth, score_str);
-            panel = panel.child(mono_row(
-                tokens,
-                metrics,
-                format!("{}. {}", idx + 1, pv_str),
-                meta,
-                scale,
-            ));
+            panel = panel.child(
+                gpui_ui::h_flex()
+                    .w_full()
+                    .gap(px(metrics.spacing.sm))
+                    .px(px(metrics.spacing.xs))
+                    .py(px(metrics.spacing.xxs))
+                    .border_b_1()
+                    .border_color(gpui::rgba(tokens.border.to_rgba_u32()))
+                    .child(
+                        badge(score_str, tokens.ink, tokens, metrics, scale),
+                    )
+                    .child(
+                        div()
+                            .font_mono()
+                            .text_role(TextRole::Compact, scale)
+                            .text_aero(tokens.ink)
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(format!("{}. {}", idx + 1, pv_str)),
+                    ),
+            );
         }
+    } else {
+        panel = panel.child(muted(t("Board.Analysis.InactiveEngine"), tokens, scale));
     }
     panel
 }
 
-/// Renders the game notation / scoresheet & position info pane.
+/// Renders the v0.3.3-style Notation + Openings Book dock: inner tab bar,
+/// opening header, move-pair rows with highlighted active move, and bottom
+/// `«  <  >  »` move-control strip.
 pub fn render_notation_pane(
     model: &BoardWorkspaceModel,
     tokens: &ThemeTokens,
@@ -375,18 +510,56 @@ pub fn render_notation_pane(
 ) -> Div {
     let mainline = model.tree.mainline();
     let active = model.current_node_id();
-    let fen = model.current_fen();
+    let game_title = model
+        .tree
+        .header("Event")
+        .filter(|s| !s.is_empty() && *s != "?")
+        .map(str::to_owned)
+        .unwrap_or_else(|| t("Workbench.NewGame"));
+
+    let tab_strip = gpui_ui::h_flex()
+        .w_full()
+        .gap(px(metrics.spacing.md))
+        .pb(px(metrics.spacing.xs))
+        .border_b_1()
+        .border_color(gpui::rgba(tokens.border.to_rgba_u32()))
+        .child(
+            label(t("Board.Tabs.Notation"), TextRole::Caption, scale, tokens.accent)
+                .font_weight(FontWeight::SEMIBOLD)
+                .pb(px(metrics.spacing.xxs))
+                .border_b_2()
+                .border_color(gpui::rgba(tokens.accent.to_rgba_u32())),
+        )
+        .child(label(t("Workbench.OpeningsBook"), TextRole::Caption, scale, tokens.ink_muted))
+        .child(label(t("Board.Tabs.Annotate"), TextRole::Caption, scale, tokens.ink_muted))
+        .child(label(t("Board.Tabs.Info"), TextRole::Caption, scale, tokens.ink_muted));
 
     let mut panel = card(tokens, metrics)
         .w_full()
         .h_full()
         .min_h_0()
         .overflow_hidden()
-        .child(section_title(t("Workbench.GameInfo"), tokens, scale))
-        .child(mono_row(tokens, metrics, t("Board.EnterFen"), fen, scale));
+        .p(px(metrics.spacing.sm))
+        .gap(px(metrics.spacing.xs))
+        .child(tab_strip)
+        .child(
+            gpui_ui::v_flex()
+                .w_full()
+                .items_center()
+                .py(px(metrics.spacing.xxs))
+                .border_b_1()
+                .border_color(gpui::rgba(tokens.border.to_rgba_u32()))
+                .child(section_title(game_title, tokens, scale)),
+        );
 
     if mainline.len() <= 1 {
-        panel = panel.child(muted(t("Calculation.Training.EmptyNotation"), tokens, scale));
+        panel = panel.child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .child(muted(t("Calculation.Training.EmptyNotation"), tokens, scale)),
+        );
     } else {
         let mut moves = gpui_ui::v_flex()
             .w_full()
@@ -400,51 +573,76 @@ pub fn render_notation_pane(
             let w_id = mainline[i];
             let w_node = model.tree.node(w_id);
             let move_num = (w_node.ply + 1) / 2;
-            let b_san = mainline
-                .get(i + 1)
-                .map(|&b_id| model.tree.node(b_id).san.to_string())
+            let b_id_opt = mainline.get(i + 1).copied();
+            let b_san = b_id_opt
+                .map(|b_id| model.tree.node(b_id).san.to_string())
                 .unwrap_or_default();
-            let is_active = w_id == active || mainline.get(i + 1) == Some(&active);
-            let row_bg = if is_active {
-                tokens.accent_soft
-            } else {
-                tokens.surface
-            };
-            let row_fg = if is_active {
-                tokens.accent_ink
-            } else {
-                tokens.ink
-            };
+            let w_active = w_id == active;
+            let b_active = b_id_opt == Some(active);
+
             moves = moves.child(
                 gpui_ui::h_flex()
                     .w_full()
-                    .gap(px(metrics.spacing.md))
-                    .px(px(metrics.spacing.sm))
+                    .gap(px(metrics.spacing.sm))
+                    .px(px(metrics.spacing.xs))
                     .py(px(metrics.spacing.xxs))
-                    .rounded(px(tokens.radii.sm))
-                    .bg_aero(row_bg)
                     .child(
                         label(format!("{move_num}."), TextRole::Compact, scale, tokens.ink_muted)
                             .flex_none(),
                     )
                     .child(
-                        label(w_node.san.to_string(), TextRole::Body, scale, row_fg)
+                        div()
                             .flex_1()
                             .min_w_0()
-                            .truncate(),
+                            .px(px(metrics.spacing.xs))
+                            .rounded(px(tokens.radii.sm))
+                            .bg_aero(if w_active { tokens.accent } else { tokens.surface })
+                            .child(
+                                label(
+                                    w_node.san.to_string(),
+                                    TextRole::Body,
+                                    scale,
+                                    if w_active { Color::rgb(255, 255, 255) } else { tokens.ink },
+                                )
+                                .truncate(),
+                            ),
                     )
                     .child(
-                        label(b_san, TextRole::Body, scale, row_fg)
+                        div()
                             .flex_1()
                             .min_w_0()
-                            .truncate(),
+                            .px(px(metrics.spacing.xs))
+                            .rounded(px(tokens.radii.sm))
+                            .bg_aero(if b_active { tokens.accent } else { tokens.surface })
+                            .child(
+                                label(
+                                    b_san,
+                                    TextRole::Body,
+                                    scale,
+                                    if b_active { Color::rgb(255, 255, 255) } else { tokens.ink },
+                                )
+                                .truncate(),
+                            ),
                     ),
             );
             i += 2;
         }
         panel = panel.child(moves);
     }
-    panel
+
+    // Bottom move-control bar (`«  <  >  »`).
+    let ctrl_bar = gpui_ui::h_flex()
+        .w_full()
+        .justify_around()
+        .pt(px(metrics.spacing.xs))
+        .border_t_1()
+        .border_color(gpui::rgba(tokens.border.to_rgba_u32()))
+        .child(label("«", TextRole::Body, scale, tokens.ink_muted))
+        .child(label("‹", TextRole::Body, scale, tokens.ink_muted))
+        .child(label("›", TextRole::Body, scale, tokens.ink_muted))
+        .child(label("»", TextRole::Body, scale, tokens.ink_muted));
+
+    panel.child(ctrl_bar)
 }
 
 /// Renders the Explain Moves / Coach dock pane.

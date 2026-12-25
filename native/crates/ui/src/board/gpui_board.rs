@@ -15,9 +15,9 @@
 
 use std::time::Duration;
 
-use chess_core::{Color, GamePosition, Move, Piece, Role, Square, Variant};
+use chess_core::{Color, GamePosition, Move, Piece, Square, Variant};
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, App, Bounds, Context, Div, ElementId, Entity, EventEmitter,
+    Animation, AnimationExt as _, AnyElement, Bounds, Context, Div, ElementId, EventEmitter,
     FontWeight, Hsla, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
     PathBuilder, Pixels, Point, Render, ScrollDelta, ScrollEvent, SharedString,
     StatefulInteractiveElement, Window, canvas, deferred, div, img, point, prelude::*, px,
@@ -28,7 +28,7 @@ use crate::gpui_ui::SANS_FAMILY;
 use crate::theme::Color as AeroColor;
 
 use super::geometry::{BoardGeometry, Orientation, snap_board_size};
-use super::material::{MaterialDisplayMode, MaterialRow};
+use super::material::MaterialDisplayMode;
 use super::model::{
     BoardModel, BoardOptions, CoordinateStyle, LastMove, PointerButton, Premove, PromotionState,
 };
@@ -1184,7 +1184,7 @@ impl BoardView {
         rail
     }
 
-    fn render_board_canvas(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_board_canvas(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let prepaint_entity = cx.entity();
         let paint_entity = cx.entity();
         let event_entity = cx.entity();

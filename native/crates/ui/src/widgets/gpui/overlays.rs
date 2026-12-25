@@ -3,11 +3,11 @@
 //! metadata mirror Mantine 8 / v0.3.3 CSS and source defaults.
 
 use std::rc::Rc;
-use std::time::Duration;
 
 use gpui::{
     Animation, AnimationExt as _, AnyElement, App, Div, ElementId, FocusHandle, FontWeight,
     IntoElement, MouseButton, RenderOnce, SharedString, Window, div, point, prelude::*, px,
+    relative,
 };
 use gpui_component::tooltip::Tooltip;
 
@@ -16,7 +16,7 @@ use crate::metrics::LayoutMetrics;
 use crate::theme::ThemeTokens;
 use crate::typography::TextRole;
 use crate::widgets::animation::{
-    NOTIFICATION_CONTAINER_WIDTH_REM, TOAST_TRANSITION_MS, TransitionSpec, fade_down,
+    NOTIFICATION_CONTAINER_WIDTH_REM, TransitionSpec, fade_down,
 };
 use crate::widgets::icon::IconSpec;
 use crate::widgets::overlay::{
@@ -266,7 +266,6 @@ impl RenderOnce for Dialog {
                 .min_w_0()
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scroll()
                 .p(px(body_pad.left))
                 .child(body),
         );
@@ -372,7 +371,7 @@ impl RenderOnce for Dialog {
                     })
                     .child(panel),
             );
-        gpui::deferred(overlay).with_priority(OverlayLayer::Modal.deferred_priority())
+        gpui::deferred(overlay).with_priority(OverlayLayer::Modal.deferred_priority() as usize)
     }
 }
 
@@ -928,7 +927,7 @@ impl RenderOnce for ContextMenu {
                 cx.stop_propagation();
             })
             .child(anchored_panel);
-        gpui::deferred(overlay).with_priority(OverlayLayer::ContextMenu.deferred_priority())
+        gpui::deferred(overlay).with_priority(OverlayLayer::ContextMenu.deferred_priority() as usize)
     }
 }
 

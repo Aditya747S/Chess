@@ -108,8 +108,7 @@ impl RenderOnce for TabStrip {
             .px(px(metrics.spacing.xs))
             .bg(color_rgba(tokens.surface_subtle))
             .border_b_1()
-            .border_color(color_rgba(tokens.border_subtle))
-            .overflow_x_scroll();
+            .border_color(color_rgba(tokens.border_subtle));
 
         for (index, item) in items.iter().enumerate() {
             let tab_id = child_id(&id, format!("tab-{index}"));

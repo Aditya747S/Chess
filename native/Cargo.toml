@@ -40,9 +40,9 @@ engine = { path = "crates/engine" }
 platform = { path = "crates/platform" }
 ui = { path = "crates/ui" }
 
-# GPUI pins match Disservin/fast so ui and app share one GPUI snapshot.
-gpui = { package = "gpui-pre", version = "=0.3.16" }
-gpui_platform = { package = "gpui-pre-platform", version = "=0.3.16", features = [
+# GPUI pins match gpui-component rev 141aa755 so the graph has a single gpui crate.
+gpui = { version = "=0.3.0" }
+gpui_platform = { version = "=0.3.0", features = [
   "font-kit",
   "x11",
   "wayland",

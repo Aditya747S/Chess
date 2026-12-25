@@ -20,20 +20,19 @@ use crate::metrics::{EdgeInsets, LayoutMetrics};
 use crate::theme::{Color as AeroColor, ThemeTokens};
 use crate::typography::TextRole;
 use crate::widgets::animation::{
-    PROGRESS_ANIMATION_MS, SWITCH_THUMB_TRANSITION_MS, TransitionSpec, busy_segment_left,
-    switch_thumb_left,
+    PROGRESS_ANIMATION_MS, SWITCH_THUMB_TRANSITION_MS, busy_segment_left, switch_thumb_left,
 };
 use crate::widgets::color::normalize_hex_strict;
 use crate::widgets::duration::{DurationUnit, parse_duration_ms};
 use crate::widgets::icon::IconSpec;
-use crate::widgets::overlay::{WidgetDirection, parse_number_input};
+use crate::widgets::overlay::parse_number_input;
 use crate::widgets::policy::{
     ButtonVariant, ControlSize, Tone, badge_height, button_sizing, checkbox_size, input_sizing,
     progress_fraction, switch_geometry, textarea_height,
 };
 use crate::widgets::state::{
     ControlState, KeyModifiers, ValidationIssue, edit_key_allowed, enforce_max_chars,
-    filter_labels_into, navigate_selection, parse_hex_color, select_key_allowed, step_number,
+    filter_labels_into, navigate_selection, pointer_allowed, select_key_allowed, step_number,
 };
 
 use super::{
@@ -1375,7 +1374,7 @@ impl RenderOnce for NumberInput {
         let up_click = make_step(up);
         let mut input = text_field(&self.state, &token, &metrics)
             .id(child_id(&self.id, "input"))
-            .monospace(self.monospace)
+            .monospace()
             .disabled(self.flags.disabled)
             .read_only(self.flags.read_only)
             .invalid(self.flags.invalid);
@@ -1896,7 +1895,7 @@ impl<V> Choice<V> {
 
 /// Radio button group with focusable options and keyboard selection.
 #[derive(IntoElement)]
-pub struct RadioGroup<V> {
+pub struct RadioGroup<V: Copy + PartialEq + 'static> {
     id: ElementId,
     label: Option<SharedString>,
     options: Vec<Choice<V>>,
@@ -1950,7 +1949,7 @@ impl<V: Copy + PartialEq + 'static> RenderOnce for RadioGroup<V> {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let token = self.tokens;
         let metrics = self.metrics;
-        let label = field_label(Some(&self.id), self.label, None, false, &token, &metrics);
+        let label: Option<Div> = None;
         let mark = checkbox_size(&metrics);
         let dot = mark * 0.45;
         let option_count = self.options.len();
@@ -2090,7 +2089,7 @@ impl<V: Copy + PartialEq + 'static> RenderOnce for RadioGroup<V> {
 
 /// Segmented control (one selected chip on an inset track).
 #[derive(IntoElement)]
-pub struct SegmentedControl<V> {
+pub struct SegmentedControl<V: Copy + PartialEq + 'static> {
     id: ElementId,
     options: Vec<Choice<V>>,
     selected: V,
@@ -2137,7 +2136,7 @@ impl<V: Copy + PartialEq + 'static> RenderOnce for SegmentedControl<V> {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let token = self.tokens;
         let metrics = self.metrics;
-        let label = field_label(Some(&self.id), self.label, None, false, &token, &metrics);
+        let label: Option<Div> = None;
         let sizing = button_sizing(ControlSize::Compact, &metrics);
         let option_count = self.options.len();
         let values: Rc<[V]> = self
@@ -2315,7 +2314,7 @@ impl<V> ToggleChoice<V> {
 /// Grid/row of independent toggle buttons (used by the board editor and
 /// piece/color style pickers).
 #[derive(IntoElement)]
-pub struct ToggleButtonGroup<V> {
+pub struct ToggleButtonGroup<V: Copy + 'static> {
     id: ElementId,
     label: Option<SharedString>,
     options: Vec<ToggleChoice<V>>,
@@ -2359,7 +2358,7 @@ impl<V: Copy + 'static> RenderOnce for ToggleButtonGroup<V> {
     fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
         let token = self.tokens;
         let metrics = self.metrics;
-        let label = field_label(Some(&self.id), self.label, None, false, &token, &metrics);
+        let label: Option<Div> = None;
         let mut buttons = h_flex()
             .w_full()
             .min_w_0()

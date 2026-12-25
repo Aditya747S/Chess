@@ -1,3 +1,5 @@
+#![recursion_limit = "256"]
+
 //! Dataset insights & batch analysis crate (ported from v0.3.3
 //! `src/utils/databaseInsights.ts`, `src/utils/datasetAnalysis.ts`,
 //! `src-tauri/src/insights.rs`, `src-tauri/src/insights_dataset.rs`, and

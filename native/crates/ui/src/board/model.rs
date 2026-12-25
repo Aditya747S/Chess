@@ -5,12 +5,13 @@
 
 use chess_core::shakmaty::attacks;
 use chess_core::{
-    Bitboard, ByColor, ByRole, CastlingSide, Color, File, GameOutcome, GamePosition, Move,
-    MoveList, Piece, Position, Rank, Role, Square, Variant,
+    Bitboard, ByColor, ByRole, CastlingSide, Color, GameOutcome, GamePosition, Move,
+    MoveList, Piece, Position, Role, Square, Variant,
 };
+use chess_core::shakmaty::{File, Rank};
 
 use super::animation::{
-    AnimationPlan, AnimationSettings, AnimationSpeed, ExplosionState,
+    AnimationPlan, AnimationSettings, ExplosionState,
     compute_plan as compute_animation_plan,
 };
 use super::editing::EditBoard;
