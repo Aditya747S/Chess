@@ -135,7 +135,7 @@ impl EditBoard {
             return false;
         }
         if self.add_pocket_piece(pocket_color, piece.role) {
-            self.board.remove_piece_at(from);
+            self.board.discard_piece_at(from);
             true
         } else {
             false

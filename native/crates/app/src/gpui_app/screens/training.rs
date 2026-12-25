@@ -651,7 +651,7 @@ pub fn render_training_hub_interactive(
     metrics: &LayoutMetrics,
     scale: FontScale,
 ) -> Div {
-    let mut header = gpui_ui::h_flex()
+    let header = gpui_ui::h_flex()
         .w_full()
         .min_w_0()
         .items_center()

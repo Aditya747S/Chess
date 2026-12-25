@@ -145,6 +145,7 @@ pub(crate) fn transition_duration(spec: TransitionSpec) -> std::time::Duration {
 }
 
 /// Toast transition duration helper.
+#[allow(dead_code)]
 pub(crate) fn toast_transition_duration() -> std::time::Duration {
     std::time::Duration::from_millis(TOAST_TRANSITION_MS as u64)
 }

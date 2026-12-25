@@ -30,7 +30,7 @@ use crate::gpui_app::{
 use crate::keybinds::{
     FocusKind, KeyAction, KeyContext, KeyDispatch, KeyInput, KeyMap, dispatch_key,
 };
-use crate::layout::{BoardLayouts, LayoutMode, SplitDirection, SplitState};
+use crate::layout::{BoardLayouts, LayoutMode, SplitState};
 use crate::persistence::SettingsStore;
 use crate::route::{Navigation, Route};
 use crate::session_store::{session_store_path, SessionStore};
@@ -150,7 +150,7 @@ impl ShellView {
         let search_subscription = cx.subscribe_in(
             &settings_search,
             window,
-            |this, _, event: &InputEvent, _, cx| {
+            |_this, _, event: &InputEvent, _, cx| {
                 if matches!(event, InputEvent::Change) {
                     cx.notify();
                 }
@@ -717,8 +717,9 @@ impl ShellView {
             "save" => {
                 if let Some(tab) = self.workspace.active_tab() {
                     let tab_id = tab.value.clone();
+                    let tab_name = tab.name.clone();
                     let _ = self.workspace.mark_dirty(&tab_id, false);
-                    let msg = format!("{}: {}", tab.name, ui::i18n::t("Common.Save"));
+                    let msg = format!("{}: {}", tab_name, ui::i18n::t("Common.Save"));
                     self.chrome.last_action = Some(msg.clone());
                     self.chrome.push_notification("Board.Tabs.Info", msg, NotificationKind::Info);
                     self.sync_workspace_session(cx);
@@ -1609,7 +1610,7 @@ fn icon_button(
 ) -> Stateful<Div> {
     let side = metrics.controls.title_bar_height() * 1.15;
     let hover_bg = rgba(tokens.hover);
-    let scale = metrics.scale();
+    let _scale = metrics.scale();
     gpui_ui::h_flex()
         .id(id)
         .size(px(side))
@@ -1634,7 +1635,7 @@ fn menu_item(
 ) -> Stateful<Div> {
     let padding = metrics.controls.menu_item_padding();
     let hover_bg = rgba(tokens.hover);
-    let scale = metrics.scale();
+    let _scale = metrics.scale();
     gpui_ui::h_flex()
         .id(id)
         .h(px(metrics.controls.menu_item_height()))
@@ -1665,7 +1666,7 @@ fn menu_label(
     metrics: &LayoutMetrics,
 ) -> Div {
     let padding = metrics.controls.menu_label_padding();
-    let scale = metrics.scale();
+    let _scale = metrics.scale();
     gpui_ui::h_flex()
         .h(px(metrics.controls.menu_label_height()))
         .px(px(padding.left))
@@ -2128,7 +2129,7 @@ impl ShellView {
                 .px(px(metrics.spacing.xl))
                 .gap(px(metrics.spacing.xs))
                 .items_start()
-                .overflow_x_scroll()
+                .overflow_hidden()
                 .bg_aero(tokens.surface);
             let mut item_index = 0usize;
             for group in ribbon_groups(self.chrome.active_ribbon) {
@@ -2230,7 +2231,7 @@ impl ShellView {
             .h_full()
             .min_w_0()
             .flex_1()
-            .overflow_x_scroll()
+            .overflow_hidden()
             .gap(px(metrics.spacing.xxs));
         for (index, (id, name, active, dirty)) in tabs.into_iter().enumerate() {
             let padding = metrics.controls.tab_padding();
@@ -2447,7 +2448,7 @@ impl ShellView {
         viewport_w: f32,
         viewport_h: f32,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> gpui::Stateful<Div> {
         let route = self.navigation.route.clone();
         let title = ui::i18n::t(page_title_key(&route)).to_owned();
         let shared = self.entity(cx);
@@ -2488,7 +2489,7 @@ impl ShellView {
         let mut nav = gpui_ui::h_flex()
             .min_w_0()
             .flex_1()
-            .overflow_x_scroll()
+            .overflow_hidden()
             .gap(px(metrics.spacing.xxs));
         for page in PAGE_TABS {
             let active = page_tab_active(&route, page.path);
@@ -2759,7 +2760,7 @@ impl ShellView {
             .flex_1()
             .min_w_0()
             .min_h_0()
-            .overflow_y_scroll()
+            .overflow_hidden()
             .p(px(metrics.spacing.xl))
             .gap(px(metrics.spacing.md));
         content = content.child(
@@ -3365,7 +3366,7 @@ impl ShellView {
         tokens: &ThemeTokens,
         metrics: &LayoutMetrics,
         entity: &Entity<ShellView>,
-    ) -> Div {
+    ) -> gpui::Stateful<Div> {
         let width = metrics.typography.rem_px(11.0);
         let padding = metrics.controls.popover_padding();
         let mut panel = gpui_ui::v_flex()
@@ -3443,7 +3444,7 @@ impl ShellView {
         metrics: &LayoutMetrics,
         scale: FontScale,
         entity: &Entity<ShellView>,
-    ) -> Div {
+    ) -> gpui::Stateful<Div> {
         let width = metrics.typography.rem_px(13.0);
         let padding = metrics.controls.popover_padding();
         let count = self.workspace.tabs().len().to_string();
@@ -3532,7 +3533,7 @@ impl ShellView {
         tokens: &ThemeTokens,
         metrics: &LayoutMetrics,
         entity: &Entity<ShellView>,
-    ) -> Div {
+    ) -> gpui::Stateful<Div> {
         let width = metrics.typography.rem_px(11.0);
         let padding = metrics.controls.popover_padding();
         let mut panel = gpui_ui::v_flex()
@@ -3576,7 +3577,7 @@ impl ShellView {
         tokens: &ThemeTokens,
         metrics: &LayoutMetrics,
         entity: &Entity<ShellView>,
-    ) -> Div {
+    ) -> gpui::Stateful<Div> {
         let width = metrics.typography.rem_px(9.5);
         let padding = metrics.controls.popover_padding();
         let mut panel = gpui_ui::v_flex()
@@ -3717,7 +3718,7 @@ impl ShellView {
         metrics: &LayoutMetrics,
         scale: FontScale,
         entity: &Entity<ShellView>,
-    ) -> Div {
+    ) -> gpui::Stateful<Div> {
         let padding = metrics.controls.dialog_padding();
         let header_padding = metrics.controls.dialog_header_padding();
         let width = metrics.typography.rem_px(27.0);

@@ -230,7 +230,8 @@ fn open_main_window(
         });
         cx.new(|cx| Root::new(view, window, cx))
     });
-    opened.map(|_| ()).map_err(|error| error.to_string())
+    opened.detach();
+    Ok(())
 }
 
 fn app_menus() -> Vec<Menu> {
@@ -377,9 +378,7 @@ pub fn open_aux_window(
         });
         cx.new(|cx| Root::new(view, window, cx))
     });
-    if let Err(error) = opened {
-        eprintln!("could not open auxiliary window: {error}");
-    }
+    let _ = opened;
 }
 
 /// Applies a color scheme to the live theme and component library.

@@ -12,7 +12,7 @@ use gpui::{
     Window,
 };
 use gpui_component::input::InputState;
-use ui::gpui_ui::{self, AeroStyleExt};
+use ui::gpui_ui;
 use ui::metrics::LayoutMetrics;
 use ui::theme::{Color, ThemeTokens};
 use ui::typography::{FontScale, TextRole};
@@ -23,7 +23,7 @@ use crate::layout::{
     LayoutMode, MosaicNode, PaneId, SplitDirection, SplitPane, SplitState,
 };
 use crate::route::Route;
-use crate::shell_model::{pane_label_key, PAGE_TABS};
+use crate::shell_model::PAGE_TABS;
 use crate::tabs::{Tab, TabType};
 
 fn t(key: &str) -> String {

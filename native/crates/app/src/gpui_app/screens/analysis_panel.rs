@@ -752,7 +752,7 @@ pub fn render_score_bubble<F>(
     metrics: &LayoutMetrics,
     scale: FontScale,
     on_action: F,
-) -> Div
+) -> gpui::Stateful<Div>
 where
     F: Fn(AnalysisPanelAction, &mut Window, &mut App) + Clone + 'static,
 {

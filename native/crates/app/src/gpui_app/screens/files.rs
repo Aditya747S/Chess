@@ -533,7 +533,7 @@ pub fn render_files_list_interactive(
             .bg(if is_selected {
                 active_bg
             } else {
-                gpui::transparent_black()
+                gpui::rgba(0x0000_0000)
             })
             .hover(move |s| s.bg(hover))
             .on_click(move |_, _, _| {

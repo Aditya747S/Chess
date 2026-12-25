@@ -26,7 +26,7 @@ pub const TRAINING_RAIL_DEFAULT: f32 = 340.0;
 
 pub const COMPACT_WIDTH_THRESHOLD: f32 = 850.0;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum PaneId {
     #[serde(rename = "left")]
     Left,

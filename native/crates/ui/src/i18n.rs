@@ -415,6 +415,7 @@ fn count_arg(args: &[(&str, &str)]) -> Option<i64> {
         .and_then(|entry| entry.1.trim().parse::<i64>().ok())
 }
 
+#[cfg(test)]
 fn placeholders(text: &str) -> std::collections::BTreeSet<&str> {
     let mut found = std::collections::BTreeSet::new();
     let mut rest = text;

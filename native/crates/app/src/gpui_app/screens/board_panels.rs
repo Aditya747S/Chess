@@ -1040,7 +1040,7 @@ pub fn render_notation_dock_v3(
             .border_color(if active {
                 rgba(tokens.accent)
             } else {
-                gpui::transparent_black()
+                gpui::rgba(0x0000_0000)
             })
             .child(
                 label(
@@ -1603,7 +1603,7 @@ pub fn render_openings_book_panel(
             .border_color(if active {
                 rgba(tokens.accent)
             } else {
-                gpui::transparent_black()
+                gpui::rgba(0x0000_0000)
             })
             .child(
                 label(
@@ -2563,14 +2563,18 @@ impl EditingCardState {
             ChessColor::White
         };
         let castling = parts.get(2).copied().unwrap_or("-");
+        let white_oo = castling.contains('K');
+        let white_ooo = castling.contains('Q');
+        let black_oo = castling.contains('k');
+        let black_ooo = castling.contains('q');
         Self {
             fen,
             variant: model.tree.variant,
             side_to_move,
-            white_oo: castling.contains('K'),
-            white_ooo: castling.contains('Q'),
-            black_oo: castling.contains('k'),
-            black_ooo: castling.contains('q'),
+            white_oo,
+            white_ooo,
+            black_oo,
+            black_ooo,
             selected_piece: None,
         }
     }

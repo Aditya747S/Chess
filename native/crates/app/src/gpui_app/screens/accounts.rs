@@ -701,7 +701,7 @@ pub fn render_accounts_list_v3(
             move || add_cb(AccountsAction::OpenAddAccount),
         ));
 
-    let mut panel = card(tokens, metrics)
+    let panel = card(tokens, metrics)
         .flex_1()
         .w_full()
         .h_full()
