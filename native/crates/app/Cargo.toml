@@ -1,0 +1,46 @@
+[package]
+name = "app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "chess"
+path = "src/main.rs"
+required-features = ["gpui-app"]
+
+[features]
+default = []
+# Optional GPUI shell. The default library stays GPUI-free so pure state
+# modules compile and test offline without resolving GPUI or gpui-component.
+gpui-app = [
+  "dep:anyhow",
+  "dep:chess_core",
+  "dep:coach",
+  "dep:db",
+  "dep:trainer",
+  "dep:gpui",
+  "dep:gpui_platform",
+  "dep:gpui-component",
+  "dep:ui",
+]
+duckdb = ["dep:db", "db/duckdb"]
+
+[dependencies]
+engine = { workspace = true }
+platform = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+anyhow = { workspace = true, optional = true }
+chess_core = { workspace = true, optional = true }
+coach = { workspace = true, optional = true }
+db = { workspace = true, optional = true }
+trainer = { workspace = true, optional = true }
+gpui = { workspace = true, optional = true }
+gpui_platform = { workspace = true, optional = true }
+gpui-component = { workspace = true, optional = true }
+ui = { workspace = true, optional = true, features = ["gpui-ui"] }
+
+[dev-dependencies]
+tempfile = { workspace = true }

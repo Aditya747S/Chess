@@ -48,9 +48,10 @@ if (!os) {
   process.exit(0);
 }
 
-const dest = join(root, "src-tauri", "resources", "engines", os);
+// ENGINE_DEST_DIR overrides the default (Tauri) resource path for native CI packaging.
+const dest = process.env.ENGINE_DEST_DIR ?? join(root, "src-tauri", "resources", "engines", os);
 // Keep the resource folder present even when there is nothing to stage for the
-// architecture, so the Tauri resource mapping still resolves.
+// architecture, so packaging/resource mappings still resolve.
 mkdirSync(dest, { recursive: true });
 
 // macOS: no LucasChess mac archive; native engines are staged by workflow steps.

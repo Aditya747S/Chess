@@ -1,0 +1,20 @@
+[package]
+name = "ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+default = []
+# GPUI integration is optional so the pure design-system/localization modules
+# compile and test offline without fetching GPUI.
+gpui-ui = ["dep:gpui", "dep:gpui_platform", "dep:gpui-component"]
+
+[dependencies]
+chess_core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+gpui = { workspace = true, optional = true }
+gpui_platform = { workspace = true, optional = true }
+gpui-component = { workspace = true, optional = true }

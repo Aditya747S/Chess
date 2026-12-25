@@ -63,3 +63,6 @@ package-lock.json
 *.swo
 .DS_Store
 Thumbs.db
+
+# Native GPUI workspace build outputs
+native/target/

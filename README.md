@@ -3,10 +3,12 @@
 
   <h3 align="center">Chess</h3>
 
-  <p align="center">A modern desktop chess workbench (GPL-3.0).</p>
+  <p align="center">A modern desktop chess workbench (GPL-3.0) — v0.4.0 Rust-native rewrite.</p>
 </div>
 
-Chess is a desktop workbench built for playing, studying, and analysing chess games.
+Chess is a desktop workbench for playing, studying, and analysing chess games.
+
+**v0.4.0** is the in-progress all-Rust native (GPUI) rewrite. The legacy Tauri app at `v0.3.3` (`6ec75e5`) remains the behavioural/visual parity baseline while native screens and wiring are completed.
 
 ![Chess Workbench analyzing a game](Infinite%20Analysis.png)
 
@@ -52,18 +54,11 @@ The same variant-aware pipeline powers everything—boards, legal moves, notatio
 - Adjust the left/right split panes in the Accounts, Databases, Files, and Engines managers—your layout is remembered per page.
 - Navigate cleanly through a ribbon-based desktop shell organised into Home, Insert, Board, Training, Coach, Analysis, Engine, Library, Users, and View tabs.
 
-## Building from source
+## Builds
 
-First, make sure your system meets the platform prerequisites listed in the [Tauri documentation](https://tauri.app/start/prerequisites/).
+Release builds are produced by GitHub workflows (no local build required). The native Rust workspace lives in [`native/`](native/) (`chess` binary, GPUI app feature); see [`native/README.md`](native/README.md) and [`native/STATUS.md`](native/STATUS.md) for architecture/status.
 
-This project uses `pnpm` to manage dependencies. If you don't have it installed yet, follow the [pnpm installation guide](https://pnpm.io/installation).
-
-```bash
-pnpm install
-pnpm build
-```
-
-Once the build finishes, you'll find the compiled app in `src-tauri/target/release`.
+The legacy Tauri shell (`src-tauri/`) is kept only as the v0.3.3 parity reference.
 
 ## License
 

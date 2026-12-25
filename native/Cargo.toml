@@ -1,0 +1,66 @@
+[workspace]
+resolver = "2"
+members = [
+  "crates/chess_core",
+  "crates/engine",
+  "crates/trainer",
+  "crates/coach",
+  "crates/online",
+  "crates/tools",
+  "crates/insights",
+  "crates/db",
+  "crates/platform",
+  "crates/ui",
+  "crates/app",
+]
+
+[workspace.package]
+version = "0.4.0"
+edition = "2024"
+license = "GPL-3.0-only"
+repository = "https://github.com/Aditya747S/Chess"
+
+[workspace.dependencies]
+anyhow = "1"
+chess_core = { path = "crates/chess_core" }
+log = "0.4"
+mimalloc = "0.1.52"
+pgn-reader = "0.29"
+rusqlite = { version = "0.41", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+shakmaty = { version = "0.30", features = ["variant"] }
+smol = "2"
+tempfile = "3"
+thiserror = "2"
+trainer = { path = "crates/trainer" }
+coach = { path = "crates/coach" }
+online = { path = "crates/online" }
+tools = { path = "crates/tools" }
+insights = { path = "crates/insights" }
+db = { path = "crates/db" }
+engine = { path = "crates/engine" }
+platform = { path = "crates/platform" }
+ui = { path = "crates/ui" }
+
+# GPUI pins match Disservin/fast so ui and app share one GPUI snapshot.
+gpui = { package = "gpui-pre", version = "=0.3.15" }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.15", features = [
+  "font-kit",
+  "x11",
+  "wayland",
+  "runtime_shaders",
+] }
+gpui-component = { git = "https://github.com/longbridge/gpui-component", rev = "9c23699cebdf9222964a41dd12e9825ada246fde" }
+
+# Speed: cross-crate inlining and one codegen unit. Low RAM: strip debug symbols.
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+
+# Keep test builds of dependencies fast without slowing the edit/compile loop of our crates.
+[profile.dev.package."*"]
+opt-level = 2

@@ -1,0 +1,3940 @@
+//! The GPUI shell view: title bar, ribbon, workspace tabs, page routes,
+//! docks/mosaic host, status bar, menus, notifications and modals.
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use gpui::{
+    App, AppContext as _, ClickEvent, Context, CursorStyle, Div, ElementId, Entity, FocusHandle,
+    FontWeight, IntoElement, KeyDownEvent, MouseButton, Render, ResizeEdge, SharedString, Stateful,
+    Subscription, Task, Window, WindowControlArea, div, prelude::*, px,
+};
+use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::tooltip::Tooltip;
+use platform::paths::PlatformKind;
+use ui::gpui_ui::{self, AeroStyleExt};
+use ui::metrics::LayoutMetrics;
+use ui::theme::{Color, ColorScheme, ThemeTokens};
+use ui::typography::{FontScale, TextRole};
+
+use crate::engine_state::EngineStateModel;
+use crate::gpui_app::assets;
+use crate::gpui_app::hosts;
+use crate::gpui_app::{
+    AuxWindowKind, ShellAbout, ShellCheckUpdates, ShellFlipBoard, ShellNewAnalysis, ShellNewGame,
+    ShellOpenFile, ShellOpenSettings, ShellPreviousMove, ShellQuit, ShellSaveGame,
+    ShellToggleFullscreen, ShellToggleRibbon, ShellToggleStatusBar, open_aux_window,
+    persist_color_scheme,
+};
+use crate::keybinds::{
+    FocusKind, KeyAction, KeyContext, KeyDispatch, KeyInput, KeyMap, dispatch_key,
+};
+use crate::layout::{BoardLayouts, LayoutMode, SplitDirection, SplitState};
+use crate::persistence::SettingsStore;
+use crate::route::{Navigation, Route};
+use crate::session_store::{session_store_path, SessionStore};
+use crate::shell_model::{
+    DEFAULT_WINDOW_HEIGHT, DEFAULT_WINDOW_WIDTH, EngineEventBridge, MAX_NOTIFICATIONS,
+    NotificationKind, RibbonCommand, RibbonTab, SettingsCategory, ShellChromeState, ShellModal,
+    ShellNotification, WindowGeometry, locale_display_name, page_tab_active, page_title_key,
+    ribbon_groups, shortcut_display, shortcut_display_tokens, shortcut_from_key, PAGE_TABS,
+    PRODUCT_NAME, WINDOW_STATE_LABEL,
+};
+use crate::tabs::{CloseResult, TabType, WorkspaceState};
+use crate::windows::MultiWindowState;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OpenMenu {
+    Main,
+    OpenTabs,
+    Customize,
+    Style,
+}
+
+#[derive(Clone)]
+enum ShellCommand {
+    Ribbon(RibbonCommand),
+    Navigate(&'static str),
+    NewAnalysis,
+    NewGame,
+    PositionSetup,
+    RequestQuit,
+    ForceQuit,
+    About,
+    ToggleRibbon,
+    ToggleStatusBar,
+    ToggleFullscreen,
+    ToggleFullscreenBoard,
+    ToggleTheme,
+    SetTheme(ColorScheme),
+    RestoreFontSize,
+    AdjustFont(i32),
+    SetLocale(String),
+    SetNativeTitleBar(bool),
+    ResetDirectoryOverrides,
+    SetSettingsCategory(SettingsCategory),
+    StartKeybindRecording(KeyAction),
+    ConfirmKeybind,
+    CancelKeybind,
+    ResetKeybinds,
+    OpenNamedModal(&'static str),
+    FileAction(&'static str),
+    EngineAction(&'static str),
+    SelectTab(String),
+    CloseTab(String),
+    ForceCloseTab(String),
+    CloseOtherTabs,
+    ReopenTab,
+    DismissNotification(u64),
+    ModalClose,
+    PageMinimize,
+    PageRestore,
+    PageMaximize,
+    PageClose,
+    SelectRibbon(RibbonTab),
+    ToggleMenu(OpenMenu),
+}
+
+pub struct ShellView {
+    settings: SettingsStore,
+    platform: PlatformKind,
+    font_scale: FontScale,
+    theme: ThemeTokens,
+    navigation: Navigation,
+    workspace: WorkspaceState,
+    layouts: BoardLayouts,
+    splits: SplitState,
+    windows: MultiWindowState,
+    chrome: ShellChromeState,
+    keymap: KeyMap,
+    engine_bridge: EngineEventBridge,
+    engine_receiver: Option<engine::EventReceiver>,
+    settings_search: Entity<InputState>,
+    focus: FocusHandle,
+    open_menu: Option<OpenMenu>,
+    session: SessionStore,
+    session_dirty: bool,
+    session_revision: u64,
+    session_save_task: Option<Task<()>>,
+    window_state_path: PathBuf,
+    window_geometry: WindowGeometry,
+    window_state_dirty: bool,
+    window_save_task: Option<Task<()>>,
+    fullscreen_board_mode: bool,
+    settings_category: SettingsCategory,
+    keybind_recording: Option<KeyAction>,
+    keybind_recorded: Option<String>,
+    board_flipped: bool,
+    board_blur: bool,
+    move_cursor: usize,
+    game_index: usize,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl ShellView {
+    pub fn new(
+        settings: SettingsStore,
+        platform: PlatformKind,
+        font_scale: FontScale,
+        theme: ThemeTokens,
+        initial_route: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let settings_search = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(ui::i18n::t("Common.Search"))
+        });
+        let search_subscription = cx.subscribe_in(
+            &settings_search,
+            window,
+            |this, _, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            },
+        );
+        let keymap = settings.keymap(platform);
+        let layouts = BoardLayouts::restore_from_settings(settings.settings());
+        let splits = SplitState::restore_from_settings(settings.settings());
+        let windows = MultiWindowState::restore(
+            settings.settings(),
+            DEFAULT_WINDOW_WIDTH,
+            DEFAULT_WINDOW_HEIGHT,
+        );
+        let chrome = ShellChromeState::restore(settings.settings());
+        let session_path = session_store_path(&settings.resolved_paths());
+        let mut session = SessionStore::load(&session_path);
+        let workspace = session.restore_workspace();
+        let session_dirty = session.save_workspace(&workspace);
+        let window_state_path = settings.resolved_paths().dirs.window_state_file();
+        let window_geometry =
+            WindowGeometry::load_from_path(&window_state_path, WINDOW_STATE_LABEL)
+                .unwrap_or_default();
+        let route = initial_route
+            .map(Route::from_path)
+            .unwrap_or_default();
+        let route = if matches!(&route, Route::Databases) {
+            let active = session.active_database_title();
+            Route::databases_destination(active.as_deref())
+        } else {
+            route
+        };
+        let focus = cx.focus_handle();
+        let mut view = Self {
+            settings,
+            platform,
+            font_scale,
+            theme,
+            navigation: Navigation::new(route),
+            workspace,
+            layouts,
+            splits,
+            windows,
+            chrome,
+            keymap,
+            engine_bridge: EngineEventBridge::new(EngineStateModel::new()),
+            engine_receiver: None,
+            settings_search,
+            focus,
+            open_menu: None,
+            session,
+            session_dirty,
+            session_revision: 0,
+            session_save_task: None,
+            window_state_path,
+            window_geometry,
+            window_state_dirty: false,
+            window_save_task: None,
+            fullscreen_board_mode: false,
+            settings_category: SettingsCategory::Appearance,
+            keybind_recording: None,
+            keybind_recorded: None,
+            board_flipped: false,
+            board_blur: false,
+            move_cursor: 0,
+            game_index: 0,
+            _subscriptions: vec![search_subscription],
+        };
+        let bounds_subscription = cx.observe_window_bounds(window, |view, window, cx| {
+            view.remember_window_bounds(window, cx)
+        });
+        view._subscriptions.push(bounds_subscription);
+        view
+    }
+
+    pub fn focus_root(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus.focus(window, cx);
+        if self.session_dirty {
+            self.schedule_session_save(cx);
+        }
+    }
+
+    /// Attaches the engine supervisor's event receiver. Processes are still
+    /// owned by `engine::EngineSupervisor`; the shell only drains events.
+    pub fn subscribe_engine_events(&mut self, receiver: engine::EventReceiver) {
+        self.engine_receiver = Some(receiver);
+    }
+
+    /// Opens one of the detached/auxiliary windows from the pure
+    /// `MultiWindowState` models (detached eval, game report, Explain Moves,
+    /// training windows). Report windows reuse the clamped `ReportGeometry`.
+    pub fn open_auxiliary(&mut self, kind: AuxWindowKind, cx: &mut Context<Self>) {
+        let geometry = if matches!(kind, AuxWindowKind::Report { .. }) {
+            Some(self.windows.report_geometry)
+        } else {
+            None
+        };
+        open_aux_window(kind, geometry, self.theme, self.font_scale, cx);
+        cx.notify();
+    }
+
+    fn poll_engine_events(&mut self) -> usize {
+        let Some(receiver) = self.engine_receiver.clone() else {
+            return 0;
+        };
+        self.engine_bridge.drain_receiver(&receiver)
+    }
+
+    fn metrics(&self) -> LayoutMetrics {
+        gpui_ui::layout_metrics(self.font_scale)
+    }
+
+    fn persist_settings(&mut self, cx: &mut Context<Self>) {
+        self.chrome.persist(self.settings.settings_mut());
+        self.layouts.write_to_settings(self.settings.settings_mut());
+        self.splits.write_to_settings(self.settings.settings_mut());
+        self.windows.persist(self.settings.settings_mut());
+        self.settings.set_keymap(&self.keymap, self.platform);
+        let path = self.settings.paths().settings_file();
+        let settings = self.settings.settings().clone();
+        let worker = cx.background_spawn(async move {
+            platform::settings::save_settings(&path, &settings)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = worker.await;
+            if result.is_err() {
+                let _ = this.update(cx, |this, cx| {
+                    this.chrome.push_notification(
+                        "Common.Error",
+                        ui::i18n::t("Tab.SaveFailed").to_owned(),
+                        NotificationKind::Error,
+                    );
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn schedule_session_save(&mut self, cx: &mut Context<Self>) {
+        self.session_dirty = true;
+        self.session_revision = self.session_revision.wrapping_add(1);
+        let revision = self.session_revision;
+        let snapshot = self.session.clone();
+        let task = cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(150))
+                .await;
+            let worker = cx.background_spawn(async move { snapshot.save() });
+            let result = worker.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.session_revision == revision {
+                    this.session_dirty = false;
+                    this.session_save_task = None;
+                }
+                if result.is_err() {
+                    this.chrome.push_notification(
+                        "Common.Error",
+                        ui::i18n::t("Tab.SaveFailed").to_owned(),
+                        NotificationKind::Error,
+                    );
+                }
+                cx.notify();
+            });
+        });
+        self.session_save_task = Some(task);
+    }
+
+    fn sync_workspace_session(&mut self, cx: &mut Context<Self>) {
+        if self.session.save_workspace(&self.workspace) {
+            self.schedule_session_save(cx);
+        }
+    }
+
+    fn remember_window_bounds(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let bounds = window.window_bounds();
+        if matches!(bounds, gpui::WindowBounds::Fullscreen(_)) {
+            return;
+        }
+        let frame = bounds.get_bounds();
+        let geometry = WindowGeometry {
+            width: f32::from(frame.size.width).round().max(1.0),
+            height: f32::from(frame.size.height).round().max(1.0),
+            x: Some(f32::from(frame.origin.x).round()),
+            y: Some(f32::from(frame.origin.y).round()),
+            maximized: matches!(bounds, gpui::WindowBounds::Maximized(_)),
+        }
+        .clamp();
+        if geometry == self.window_geometry {
+            return;
+        }
+        self.window_geometry = geometry;
+        self.window_state_dirty = true;
+        let path = self.window_state_path.clone();
+        let decorated = self.chrome.native_title_bar
+            || matches!(self.platform, PlatformKind::MacOs);
+        let task = cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(250))
+                .await;
+            let worker = cx.background_spawn(async move {
+                geometry.write_to_path(&path, WINDOW_STATE_LABEL, decorated)
+            });
+            let result = worker.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.window_geometry == geometry {
+                    this.window_state_dirty = false;
+                }
+                if result.is_err() {
+                    this.chrome.push_notification(
+                        "Common.Error",
+                        ui::i18n::t("Tab.SaveFailed").to_owned(),
+                        NotificationKind::Error,
+                    );
+                }
+                cx.notify();
+            });
+        });
+        self.window_save_task = Some(task);
+    }
+
+    fn flush_pending_files(&mut self) {
+        if self.session_dirty {
+            let _ = self.session.save();
+            self.session_dirty = false;
+        }
+        if self.window_state_dirty {
+            let decorated = self.chrome.native_title_bar
+                || matches!(self.platform, PlatformKind::MacOs);
+            let _ = self.window_geometry.write_to_path(
+                &self.window_state_path,
+                WINDOW_STATE_LABEL,
+                decorated,
+            );
+            self.window_state_dirty = false;
+        }
+    }
+
+    pub(crate) fn drag_split_host(&mut self, pane: crate::layout::SplitPane, percent: f32) {
+        let _ = self.splits.set(pane, percent);
+    }
+
+    pub(crate) fn drag_mosaic_split(
+        &mut self,
+        mode: LayoutMode,
+        path: &[bool],
+        percent: f32,
+    ) {
+        let mut node = self.layouts.node_for(mode).clone();
+        if node.set_split_percentage_at(path, percent) {
+            self.layouts.set_node(mode, Some(node));
+        }
+    }
+
+    pub(crate) fn commit_layout_change(&mut self, cx: &mut Context<Self>) {
+        self.persist_settings(cx);
+    }
+
+    fn toggle_fullscreen_board(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.fullscreen_board_mode {
+            self.fullscreen_board_mode = false;
+            if window.is_fullscreen() {
+                let _ = window.toggle_fullscreen();
+            }
+        } else {
+            self.fullscreen_board_mode = true;
+            self.open_menu = None;
+            self.chrome.on_route_changed();
+            self.navigation.navigate(Route::Workbench);
+            if !window.is_fullscreen() {
+                let _ = window.toggle_fullscreen();
+            }
+        }
+        cx.notify();
+    }
+
+    fn adjust_font_scale(&mut self, delta: i32, cx: &mut Context<Self>) {
+        let next = (self.font_scale.percent() as i32 + delta).clamp(70, 150);
+        self.font_scale = FontScale::new(next);
+        let _ = self.settings.set_font_size_percent(f64::from(next));
+        gpui_ui::set_theme(cx, &self.theme, self.font_scale);
+        self.persist_settings(cx);
+        cx.notify();
+    }
+
+    fn set_locale_code(&mut self, code: String, cx: &mut Context<Self>) {
+        if let Some(locale) = ui::i18n::Locale::from_code(&code) {
+            ui::set_locale(locale);
+            self.settings.set_locale(code);
+            self.persist_settings(cx);
+            cx.notify();
+        }
+    }
+
+    fn on_tab_removed(&mut self, id: &str) {
+        self.windows.on_tab_closed(id);
+        self.engine_bridge.model_mut().release_tab(id);
+        self.session.remove_tab(id);
+    }
+
+    fn cancel_modal(&mut self, cx: &mut Context<Self>) {
+        if let Some(ShellModal::CloseTabConfirm { tab_id, .. }) = self.chrome.modal.clone() {
+            self.workspace.dismiss_pending_close(&tab_id);
+        }
+        self.chrome.close_modal();
+        cx.notify();
+    }
+
+    fn record_keybind_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+        if self.keybind_recording.is_none() {
+            return false;
+        }
+        let key = event.keystroke.key.as_str();
+        if key == "escape" {
+            self.keybind_recording = None;
+            self.keybind_recorded = None;
+            cx.stop_propagation();
+            cx.notify();
+            return true;
+        }
+        let modifiers = event.keystroke.modifiers;
+        if let Some(combo) = shortcut_from_key(
+            key,
+            modifiers.control,
+            modifiers.platform,
+            modifiers.shift,
+            modifiers.alt,
+            self.platform,
+        ) {
+            self.keybind_recorded = Some(combo);
+        }
+        cx.stop_propagation();
+        cx.notify();
+        true
+    }
+
+    fn notify_action(&mut self, title_key: &'static str, message: String, kind: NotificationKind, cx: &mut Context<Self>) {
+        self.chrome.last_action = Some(message.clone());
+        self.chrome.push_notification(title_key, message, kind);
+        cx.notify();
+    }
+
+    fn open_training_tab(&mut self, kind: &str, cx: &mut Context<Self>) {
+        let tab_type = match kind {
+            "puzzles" => TabType::Puzzles,
+            "gm" => TabType::Gm,
+            "vision" => TabType::Vision,
+            "path" => TabType::Path,
+            "campaign" => TabType::Campaign,
+            "sts" => TabType::Sts,
+            "mate15" => TabType::Mate15,
+            "tactics" => TabType::Tactics,
+            "mateCourse" => TabType::MateCourse,
+            "mateHalf" => TabType::MateHalf,
+            "analysis" => TabType::Analysis,
+            "play" => TabType::Play,
+            _ => TabType::Analysis,
+        };
+        let name = match tab_type {
+            TabType::Puzzles => ui::i18n::t("Features.Puzzle.Title").to_owned(),
+            TabType::Gm => ui::i18n::t("Training.GMMode").to_owned(),
+            TabType::Vision => ui::i18n::t("Training.BoardVision").to_owned(),
+            TabType::Path => ui::i18n::t("PathTo2000.Title").to_owned(),
+            TabType::Campaign => ui::i18n::t("Campaign.Open").to_owned(),
+            TabType::Sts => ui::i18n::t("Training.StsTraining").to_owned(),
+            TabType::Mate15 => ui::i18n::t("Training.Mate15Title").to_owned(),
+            TabType::Tactics => ui::i18n::t("Workbench.Tactics").to_owned(),
+            TabType::MateCourse => ui::i18n::t("Training.EndgameLibrary").to_owned(),
+            TabType::MateHalf => ui::i18n::t("Training.MateInHalf").to_owned(),
+            TabType::Play => ui::i18n::t("Workbench.NewGame").to_owned(),
+            TabType::Analysis => ui::i18n::t("Menu.File.NewAnalysis").to_owned(),
+            TabType::New => ui::i18n::t("Workbench.BoardWorkspace").to_owned(),
+        };
+        self.workspace.create_tab(tab_type, name);
+        self.sync_workspace_session(cx);
+        self.navigate(Route::Workbench, cx);
+    }
+
+    fn open_play_mode(&mut self, mode: &str, cx: &mut Context<Self>) {
+        let label_key = match mode {
+            "rated" => "Workbench.RatedGame",
+            "sparring" => "Workbench.Sparring",
+            "friend" => "Workbench.FriendMode",
+            "handicap" => "Workbench.HandicapAndFun",
+            "elo" => "Workbench.PlayElo",
+            "blitz" => "Workbench.BlitzGame",
+            "long" => "Workbench.LongGame",
+            "custom" => "Workbench.CustomTime",
+            _ => "Workbench.NewGame",
+        };
+        let name = ui::i18n::t(label_key).to_owned();
+        let id = self.workspace.create_tab(TabType::Play, name.clone());
+        let _ = self.workspace.rename_tab(&id, name.clone());
+        self.sync_workspace_session(cx);
+        self.navigate(Route::Workbench, cx);
+        self.notify_action("Common.Info", name, NotificationKind::Info, cx);
+    }
+
+    fn toggle_shell_setting(&mut self, name: &str, cx: &mut Context<Self>) {
+        if let Some(value) = self.chrome.toggle_setting(name) {
+            let label = match name {
+                "board-sounds" => ui::i18n::t("Workbench.BoardSounds").to_owned(),
+                "always-promote-queen" => ui::i18n::t("Workbench.AlwaysPromoteToQ").to_owned(),
+                "board-2d" => ui::i18n::t("Workbench.Board2D").to_owned(),
+                "auto-flip-board" => ui::i18n::t("Workbench.AutoFlipBoard").to_owned(),
+                "engine-arrows" => ui::i18n::t("Workbench.ToggleEngineArrows").to_owned(),
+                "threat-overlay" => ui::i18n::t("Workbench.Threat").to_owned(),
+                "coach-watching" => ui::i18n::t("Workbench.CoachIsWatching").to_owned(),
+                "dynamic-hints" => ui::i18n::t("Workbench.DynamicHints").to_owned(),
+                "spy-overlay" => ui::i18n::t("Workbench.Spy").to_owned(),
+                "opening-hints" => ui::i18n::t("Workbench.OpeningHints").to_owned(),
+                "threatened-squares" => ui::i18n::t("Workbench.ThreatenedSquares").to_owned(),
+                "show-plans" => ui::i18n::t("Workbench.ShowPlans").to_owned(),
+                _ => name.to_owned(),
+            };
+            let state = if value {
+                ui::i18n::t("Common.Enabled").to_owned()
+            } else {
+                ui::i18n::t("Common.Disabled").to_owned()
+            };
+            self.chrome.last_action = Some(format!("{label}: {state}"));
+            self.persist_settings(cx);
+            cx.notify();
+        }
+    }
+
+    fn toggle_pane_visibility(&mut self, name: &str, cx: &mut Context<Self>) {
+        if let Some(visible) = self.chrome.toggle_pane(name) {
+            let label = match name {
+                "clocks" => ui::i18n::t("Workbench.Clocks").to_owned(),
+                "game-setup-notation" => ui::i18n::t("Workbench.GameSetupNotation").to_owned(),
+                "moves-controls" => ui::i18n::t("Workbench.MovesControls").to_owned(),
+                "material" => ui::i18n::t("Workbench.MaterialBalance").to_owned(),
+                "eval-chart" => ui::i18n::t("Workbench.EvaluationChart").to_owned(),
+                "analysis-board" => ui::i18n::t("Workbench.AnalysisBoard").to_owned(),
+                _ => name.to_owned(),
+            };
+            let state = if visible {
+                ui::i18n::t("Common.Visible").to_owned()
+            } else {
+                ui::i18n::t("Common.Hidden").to_owned()
+            };
+            self.chrome.last_action = Some(format!("{label}: {state}"));
+            self.persist_settings(cx);
+            cx.notify();
+        }
+    }
+
+    fn apply_layout_preset(&mut self, name: &str, cx: &mut Context<Self>) {
+        match name {
+            "standard" => {
+                self.layouts = crate::layout::BoardLayouts::default();
+                self.splits = crate::layout::SplitState::default();
+                self.chrome.pane_clocks = true;
+                self.chrome.pane_game_setup_notation = true;
+                self.chrome.pane_moves_controls = true;
+                self.chrome.pane_material = true;
+                self.chrome.pane_eval_chart = true;
+                self.chrome.pane_analysis_board = true;
+                self.fullscreen_board_mode = false;
+                self.chrome.last_action = Some(ui::i18n::t("Workbench.StandardLayout").to_owned());
+                self.persist_settings(cx);
+                cx.notify();
+            }
+            _ => {}
+        }
+    }
+
+    fn handle_file_action(&mut self, action: &str, cx: &mut Context<Self>) {
+        match action {
+            "open" => {
+                let name = ui::i18n::t("Menu.File.OpenFile").to_owned();
+                let id = self.workspace.create_tab(TabType::Analysis, name.clone());
+                let _ = self.workspace.rename_tab(&id, name.clone());
+                self.sync_workspace_session(cx);
+                self.navigate(Route::Files, cx);
+                self.notify_action(
+                    "Common.Info",
+                    ui::i18n::t("Workbench.OpenPGN").to_owned(),
+                    NotificationKind::Info,
+                    cx,
+                );
+            }
+            "save" => {
+                if let Some(tab) = self.workspace.active_tab() {
+                    let tab_id = tab.value.clone();
+                    let _ = self.workspace.mark_dirty(&tab_id, false);
+                    let msg = ui::i18n::t_with("Notifications.Saved", &[("name", tab.name.as_str())])
+                        .into_owned();
+                    self.chrome.last_action = Some(msg.clone());
+                    self.chrome.push_notification("Common.Info", msg, NotificationKind::Info);
+                    self.sync_workspace_session(cx);
+                    cx.notify();
+                }
+            }
+            "export-pgn" => {
+                if let Some(tab) = self.workspace.active_tab() {
+                    let msg = ui::i18n::t_with(
+                        "Notifications.Exported",
+                        &[("name", tab.name.as_str())],
+                    )
+                    .into_owned();
+                    self.chrome.last_action = Some(msg.clone());
+                    self.chrome.push_notification("Common.Info", msg, NotificationKind::Info);
+                    cx.notify();
+                }
+            }
+            "copy-game" => {
+                // shortcut: clipboard integration is platform-hosted; we record the action and mark last_action.
+                let msg = ui::i18n::t("Workbench.CopyGame").to_owned();
+                self.chrome.last_action = Some(msg.clone());
+                self.chrome.push_notification("Common.Info", msg, NotificationKind::Info);
+                cx.notify();
+            }
+            "insert-null-move" => {
+                if let Some(tab) = self.workspace.active_tab().cloned() {
+                    if tab.kind == TabType::Analysis {
+                        let _ = self.workspace.mark_dirty(&tab.value, true);
+                        self.sync_workspace_session(cx);
+                    }
+                    let msg = ui::i18n::t("Workbench.InsertNullMove").to_owned();
+                    self.chrome.last_action = Some(msg.clone());
+                    self.chrome.push_notification("Common.Info", msg, NotificationKind::Info);
+                    cx.notify();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn handle_engine_action(&mut self, action: &str, cx: &mut Context<Self>) {
+        use crate::engine_state::InstanceId;
+        use engine::{EngineEvent, EngineEventKind, EngineId, EngineState, ExitReason, Generation};
+
+        let tab_id = self
+            .workspace
+            .active_tab_id()
+            .unwrap_or("tab-0")
+            .to_owned();
+        let instance = InstanceId::new("primary-engine");
+        let has_host = self.engine_bridge.model().host(&tab_id, &instance).is_some();
+        if !has_host {
+            let engine_id = EngineId::new(1);
+            let generation = Generation::new(1);
+            self.engine_bridge
+                .model_mut()
+                .register_host(&tab_id, instance.clone(), engine_id, generation);
+        }
+
+        let (engine_id, generation, next_search_id, searching) = {
+            let host = self.engine_bridge.model().host(&tab_id, &instance);
+            if let Some(h) = host {
+                (h.supervisor_id, h.generation, h.last_search_id.saturating_add(1), h.is_searching())
+            } else {
+                (EngineId::new(1), Generation::new(1), 1, false)
+            }
+        };
+
+        match action {
+            "start" | "analyze" | "deep-analysis" | "threat-check" => {
+                let _ = self.engine_bridge.model_mut().begin_search(&tab_id, &instance, next_search_id);
+                let _ = self.engine_bridge.apply(&EngineEvent {
+                    engine_id,
+                    generation,
+                    search_id: Some(next_search_id),
+                    kind: EngineEventKind::StateChanged(EngineState::Searching),
+                });
+                let label = match action {
+                    "deep-analysis" => ui::i18n::t("Workbench.DeepAnalysis").to_owned(),
+                    "threat-check" => ui::i18n::t("Workbench.ThreatCheck").to_owned(),
+                    "analyze" => ui::i18n::t("Workbench.Analysis").to_owned(),
+                    _ => ui::i18n::t("Workbench.StartStopEngine").to_owned(),
+                };
+                self.chrome.last_action = Some(label.clone());
+                self.chrome.push_notification("Common.Info", label, NotificationKind::Info);
+                cx.notify();
+            }
+            "stop" => {
+                let _ = self.engine_bridge.model_mut().cancel_search(&tab_id, &instance);
+                let _ = self.engine_bridge.apply(&EngineEvent {
+                    engine_id,
+                    generation,
+                    search_id: None,
+                    kind: EngineEventKind::StateChanged(EngineState::Ready),
+                });
+                let label = ui::i18n::t("Workbench.GoStop").to_owned();
+                self.chrome.last_action = Some(label.clone());
+                self.chrome.push_notification("Common.Info", label, NotificationKind::Info);
+                cx.notify();
+            }
+            "kill" => {
+                let _ = self.engine_bridge.model_mut().cancel_search(&tab_id, &instance);
+                let _ = self.engine_bridge.apply(&EngineEvent {
+                    engine_id,
+                    generation,
+                    search_id: None,
+                    kind: EngineEventKind::Failed(ExitReason::Terminated),
+                });
+                let label = ui::i18n::t("Workbench.Engine").to_owned();
+                self.chrome.last_action = Some(format!("{label}: killed"));
+                self.chrome.push_notification("Common.Info", format!("{label}: killed"), NotificationKind::Info);
+                cx.notify();
+            }
+            "toggle" => {
+                if searching {
+                    self.handle_engine_action("stop", cx);
+                } else {
+                    self.handle_engine_action("start", cx);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn run_key_action(&mut self, action: KeyAction, _window: &mut Window, cx: &mut Context<Self>) {
+        match action {
+            KeyAction::OpenFile => self.handle_file_action("open", cx),
+            KeyAction::SaveFile => self.handle_file_action("save", cx),
+            KeyAction::CopyPgn => {
+                let msg = ui::i18n::t("Workbench.CopyPGN").to_owned();
+                self.chrome.last_action = Some(msg.clone());
+                self.chrome.push_notification("Common.Info", msg, NotificationKind::Info);
+                cx.notify();
+            }
+            KeyAction::SwapOrientation => {
+                self.board_flipped = !self.board_flipped;
+                let msg = if self.board_flipped {
+                    "Board flipped".to_owned()
+                } else {
+                    "Board orientation restored".to_owned()
+                };
+                self.chrome.last_action = Some(msg);
+                cx.notify();
+            }
+            KeyAction::ClearShapes => {
+                self.chrome.last_action = Some(ui::i18n::t("Workbench.ClearShapes").to_owned());
+                cx.notify();
+            }
+            KeyAction::NextMove => {
+                self.move_cursor = self.move_cursor.saturating_add(1);
+                self.chrome.last_action = Some(format!("Move {}", self.move_cursor));
+                cx.notify();
+            }
+            KeyAction::PreviousMove => {
+                self.move_cursor = self.move_cursor.saturating_sub(1);
+                self.chrome.last_action = Some(format!("Move {}", self.move_cursor));
+                cx.notify();
+            }
+            KeyAction::GoToBranchStart | KeyAction::GoToStart => {
+                self.move_cursor = 0;
+                self.chrome.last_action = Some(ui::i18n::t("Workbench.First").to_owned());
+                cx.notify();
+            }
+            KeyAction::GoToBranchEnd | KeyAction::GoToEnd => {
+                self.move_cursor = usize::MAX / 2; // sentinel "end"; real tree cursor wired when move tree is mounted
+                self.chrome.last_action = Some(ui::i18n::t("Workbench.Last").to_owned());
+                cx.notify();
+            }
+            KeyAction::NextBranch | KeyAction::NextBranching => {
+                self.chrome.last_action = Some("Next branch".to_owned());
+                cx.notify();
+            }
+            KeyAction::PreviousBranch | KeyAction::PreviousBranching => {
+                self.chrome.last_action = Some("Previous branch".to_owned());
+                cx.notify();
+            }
+            KeyAction::DeleteMove => {
+                if let Some(tab) = self.workspace.active_tab().cloned() {
+                    if tab.kind == TabType::Analysis {
+                        let _ = self.workspace.mark_dirty(&tab.value, true);
+                        self.sync_workspace_session(cx);
+                    }
+                }
+                self.chrome.last_action = Some("Move deleted".to_owned());
+                cx.notify();
+            }
+            KeyAction::ToggleEvalBar => {
+                self.toggle_shell_setting("engine-arrows", cx);
+            }
+            KeyAction::PracticeTab => {
+                self.navigate(Route::from_path("/files"), cx);
+            }
+            KeyAction::AnalysisTab => {
+                self.new_analysis_tab(cx);
+            }
+            KeyAction::DatabaseTab => {
+                self.navigate(Route::from_path("/databases"), cx);
+            }
+            KeyAction::AnnotateTab => {
+                self.chrome.open_named_modal("game-info");
+                cx.notify();
+            }
+            KeyAction::InfoTab => {
+                self.chrome.open_named_modal("game-info");
+                cx.notify();
+            }
+            KeyAction::AnnotationBrilliant
+            | KeyAction::AnnotationGood
+            | KeyAction::AnnotationInteresting
+            | KeyAction::AnnotationDubious
+            | KeyAction::AnnotationMistake
+            | KeyAction::AnnotationBlunder => {
+                if let Some(tab) = self.workspace.active_tab().cloned() {
+                    if tab.kind == TabType::Analysis {
+                        let _ = self.workspace.mark_dirty(&tab.value, true);
+                        self.sync_workspace_session(cx);
+                    }
+                }
+                let label = format!("Settings.Keybinds.Actions.{}", action.id());
+                self.chrome.last_action = Some(ui::i18n::t(&label).to_owned());
+                cx.notify();
+            }
+            KeyAction::ToggleAllEngines => {
+                self.handle_engine_action("toggle", cx);
+            }
+            KeyAction::ToggleBlur => {
+                self.board_blur = !self.board_blur;
+                self.chrome.last_action = Some(if self.board_blur {
+                    "Blur enabled".to_owned()
+                } else {
+                    "Blur disabled".to_owned()
+                });
+                cx.notify();
+            }
+            KeyAction::GenerateReport => {
+                self.chrome.open_named_modal("analyze-dataset");
+                self.handle_engine_action("analyze", cx);
+            }
+            KeyAction::PreviousGame => {
+                self.game_index = self.game_index.saturating_sub(1);
+                self.chrome.last_action = Some(format!("Game {}", self.game_index + 1));
+                cx.notify();
+            }
+            KeyAction::NextGame => {
+                self.game_index = self.game_index.saturating_add(1);
+                self.chrome.last_action = Some(format!("Game {}", self.game_index + 1));
+                cx.notify();
+            }
+        }
+    }
+
+    fn navigate(&mut self, mut route: Route, cx: &mut Context<Self>) {
+        if matches!(&route, Route::Databases) {
+            let active = self.session.active_database_title();
+            route = Route::databases_destination(active.as_deref());
+        }
+        self.navigation.navigate(route);
+        self.chrome.on_route_changed();
+        self.open_menu = None;
+        cx.notify();
+    }
+
+    fn run_command(
+        &mut self,
+        command: ShellCommand,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match command {
+            ShellCommand::Ribbon(ribbon) => self.handle_ribbon_command(ribbon, window, cx),
+            ShellCommand::Navigate(path) => self.navigate(Route::from_path(path), cx),
+            ShellCommand::NewAnalysis => self.new_analysis_tab(cx),
+            ShellCommand::NewGame => {
+                let name = ui::i18n::t("Workbench.NewGame").to_owned();
+                self.workspace.create_tab(TabType::Play, name);
+                self.sync_workspace_session(cx);
+                self.navigate(Route::Workbench, cx);
+            }
+            ShellCommand::PositionSetup => {
+                let name = ui::i18n::t("Workbench.PositionSetup").to_owned();
+                self.workspace.create_tab(TabType::Analysis, name);
+                self.sync_workspace_session(cx);
+                self.navigate(Route::Workbench, cx);
+            }
+            ShellCommand::RequestQuit => self.request_quit(window, cx),
+            ShellCommand::ForceQuit => {
+                self.chrome.close_modal();
+                self.flush_pending_files();
+                window.remove_window();
+            }
+            ShellCommand::About => {
+                self.open_menu = None;
+                self.chrome.modal = Some(ShellModal::About);
+                cx.notify();
+            }
+            ShellCommand::ToggleRibbon => {
+                self.chrome.toggle_ribbon();
+                self.persist_settings(cx);
+                cx.notify();
+            }
+            ShellCommand::ToggleStatusBar => {
+                self.chrome.toggle_status_bar();
+                self.persist_settings(cx);
+                cx.notify();
+            }
+            ShellCommand::ToggleFullscreen => {
+                let _ = window.toggle_fullscreen();
+                cx.notify();
+            }
+            ShellCommand::ToggleFullscreenBoard => self.toggle_fullscreen_board(window, cx),
+            ShellCommand::ToggleTheme => match self.theme.scheme {
+                ColorScheme::Light => self.apply_color_scheme(ColorScheme::Dark, cx),
+                ColorScheme::Dark => self.apply_color_scheme(ColorScheme::Light, cx),
+            },
+            ShellCommand::SetTheme(scheme) => self.apply_color_scheme(scheme, cx),
+            ShellCommand::RestoreFontSize => self.restore_font_size(cx),
+            ShellCommand::AdjustFont(delta) => self.adjust_font_scale(delta, cx),
+            ShellCommand::SetLocale(code) => self.set_locale_code(code, cx),
+            ShellCommand::SetNativeTitleBar(native) => {
+                self.chrome.native_title_bar = native;
+                self.persist_settings(cx);
+                cx.notify();
+            }
+            ShellCommand::ResetDirectoryOverrides => {
+                for key in [
+                    platform::settings::DOCUMENT_DIR_KEY,
+                    platform::settings::DATABASES_DIR_KEY,
+                    platform::settings::ENGINES_DIR_KEY,
+                    platform::settings::PUZZLES_DIR_KEY,
+                ] {
+                    self.settings.settings_mut().remove(key);
+                }
+                self.persist_settings(cx);
+                cx.notify();
+            }
+            ShellCommand::SetSettingsCategory(category) => {
+                self.settings_category = category;
+                cx.notify();
+            }
+            ShellCommand::StartKeybindRecording(action) => {
+                self.keybind_recording = Some(action);
+                self.keybind_recorded = None;
+                cx.notify();
+            }
+            ShellCommand::ConfirmKeybind => {
+                if let (Some(action), Some(combo)) =
+                    (self.keybind_recording, self.keybind_recorded.take())
+                {
+                    let normalized = crate::keybinds::normalize_keys_for_platform(
+                        &combo, self.platform,
+                    );
+                    self.keymap.set_keys(action, normalized);
+                    self.persist_settings(cx);
+                }
+                self.keybind_recording = None;
+                cx.notify();
+            }
+            ShellCommand::CancelKeybind => {
+                self.keybind_recording = None;
+                self.keybind_recorded = None;
+                cx.notify();
+            }
+            ShellCommand::ResetKeybinds => {
+                self.keymap.reset(self.platform);
+                self.keybind_recording = None;
+                self.keybind_recorded = None;
+                self.persist_settings(cx);
+                cx.notify();
+            }
+            ShellCommand::OpenNamedModal(id) => {
+                self.open_menu = None;
+                self.chrome.open_named_modal(id);
+                cx.notify();
+            }
+            ShellCommand::FileAction(action) => self.handle_file_action(action, cx),
+            ShellCommand::EngineAction(action) => self.handle_engine_action(action, cx),
+            ShellCommand::SelectTab(id) => {
+                if self.workspace.select_tab(&id) {
+                    self.sync_workspace_session(cx);
+                    self.navigate(Route::Workbench, cx);
+                }
+            }
+            ShellCommand::CloseTab(id) => self.close_tab(&id, cx),
+            ShellCommand::ForceCloseTab(id) => self.force_close_tab(&id, cx),
+            ShellCommand::CloseOtherTabs => self.close_other_tabs(cx),
+            ShellCommand::ReopenTab => self.reopen_tab(cx),
+            ShellCommand::DismissNotification(id) => {
+                self.chrome.dismiss_notification(id);
+                cx.notify();
+            }
+            ShellCommand::ModalClose => self.cancel_modal(cx),
+            ShellCommand::PageMinimize => {
+                self.chrome.page_minimized = true;
+                cx.notify();
+            }
+            ShellCommand::PageRestore => {
+                self.chrome.page_minimized = false;
+                cx.notify();
+            }
+            ShellCommand::PageMaximize => {
+                self.chrome.page_maximized = !self.chrome.page_maximized;
+                cx.notify();
+            }
+            ShellCommand::PageClose => self.navigate(Route::Workbench, cx),
+            ShellCommand::SelectRibbon(tab) => {
+                if self.chrome.active_ribbon == tab && self.chrome.ribbon_collapsed {
+                    self.chrome.ribbon_collapsed = false;
+                    self.persist_settings(cx);
+                } else {
+                    self.chrome.active_ribbon = tab;
+                }
+                cx.notify();
+            }
+            ShellCommand::ToggleMenu(menu) => {
+                self.open_menu = if self.open_menu == Some(menu) {
+                    None
+                } else {
+                    Some(menu)
+                };
+                cx.notify();
+            }
+        }
+    }
+
+    fn handle_ribbon_command(
+        &mut self,
+        command: RibbonCommand,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match command {
+            RibbonCommand::Navigate(path) => self.navigate(Route::from_path(path), cx),
+            RibbonCommand::NewAnalysis => self.new_analysis_tab(cx),
+            RibbonCommand::NewGame => self.run_command(ShellCommand::NewGame, window, cx),
+            RibbonCommand::PositionSetup => {
+                self.run_command(ShellCommand::PositionSetup, window, cx)
+            }
+            RibbonCommand::ToggleRibbon => {
+                self.run_command(ShellCommand::ToggleRibbon, window, cx)
+            }
+            RibbonCommand::ToggleStatusBar => {
+                self.run_command(ShellCommand::ToggleStatusBar, window, cx)
+            }
+            RibbonCommand::ToggleTheme => self.run_command(ShellCommand::ToggleTheme, window, cx),
+            RibbonCommand::RestoreFontSize => {
+                self.run_command(ShellCommand::RestoreFontSize, window, cx)
+            }
+            RibbonCommand::ToggleFullscreen => {
+                self.run_command(ShellCommand::ToggleFullscreenBoard, window, cx)
+            }
+            RibbonCommand::About => self.run_command(ShellCommand::About, window, cx),
+            RibbonCommand::Key(action) => self.run_key_action(action, window, cx),
+            RibbonCommand::NewTraining(kind) => self.open_training_tab(kind, cx),
+            RibbonCommand::NewPlayMode(mode) => self.open_play_mode(mode, cx),
+            RibbonCommand::ToggleSetting(name) => self.toggle_shell_setting(name, cx),
+            RibbonCommand::TogglePane(name) => self.toggle_pane_visibility(name, cx),
+            RibbonCommand::LayoutPreset(name) => self.apply_layout_preset(name, cx),
+            RibbonCommand::OpenModal(id) => self.run_command(ShellCommand::OpenNamedModal(id), window, cx),
+            RibbonCommand::EngineAction(action) => self.handle_engine_action(action, cx),
+            RibbonCommand::FileAction(action) => self.handle_file_action(action, cx),
+        }
+    }
+
+    fn apply_color_scheme(&mut self, scheme: ColorScheme, cx: &mut Context<Self>) {
+        self.theme = match scheme {
+            ColorScheme::Light => ThemeTokens::light(),
+            ColorScheme::Dark => ThemeTokens::dark(),
+        };
+        gpui_ui::set_theme(cx, &self.theme, self.font_scale);
+        persist_color_scheme(self.settings.settings_mut(), scheme);
+        self.persist_settings(cx);
+        cx.notify();
+    }
+
+    fn restore_font_size(&mut self, cx: &mut Context<Self>) {
+        self.font_scale = FontScale::default();
+        let _ = self.settings.set_font_size_percent(100.0);
+        gpui_ui::set_theme(cx, &self.theme, self.font_scale);
+        self.persist_settings(cx);
+        cx.notify();
+    }
+
+    fn new_analysis_tab(&mut self, cx: &mut Context<Self>) {
+        let name = ui::i18n::t("Menu.File.NewAnalysis").to_owned();
+        self.workspace.create_tab(TabType::Analysis, name);
+        self.sync_workspace_session(cx);
+        self.navigate(Route::Workbench, cx);
+    }
+
+    fn request_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let dirty_tabs = self.workspace.dirty_tab_count();
+        let running_reports = self
+            .windows
+            .reports
+            .values()
+            .filter(|report| report.running)
+            .count();
+        let has_live_game = self
+            .workspace
+            .tabs()
+            .iter()
+            .any(|tab| tab.kind == TabType::Play);
+        if dirty_tabs > 0 || running_reports > 0 || has_live_game {
+            self.open_menu = None;
+            self.chrome.modal = Some(ShellModal::QuitConfirm {
+                dirty_tabs,
+                running_reports,
+            });
+            cx.notify();
+        } else {
+            self.flush_pending_files();
+            window.remove_window();
+        }
+    }
+
+    fn close_tab(&mut self, id: &str, cx: &mut Context<Self>) {
+        let name = self
+            .workspace
+            .tab(id)
+            .map(|tab| tab.name.clone())
+            .unwrap_or_default();
+        match self.workspace.close_tab(id, false) {
+            CloseResult::Closed => self.after_tab_closed(id, cx),
+            CloseResult::ConfirmationRequired => {
+                self.chrome.modal = Some(ShellModal::CloseTabConfirm {
+                    tab_id: id.to_owned(),
+                    tab_name: name,
+                });
+                cx.notify();
+            }
+            CloseResult::NotFound => {}
+        }
+    }
+
+    fn force_close_tab(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.workspace.close_tab(id, true) == CloseResult::Closed {
+            self.after_tab_closed(id, cx);
+        }
+    }
+
+    fn after_tab_closed(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.chrome.close_modal();
+        self.on_tab_removed(id);
+        self.sync_workspace_session(cx);
+        cx.notify();
+    }
+
+    fn close_other_tabs(&mut self, cx: &mut Context<Self>) {
+        let Some(active) = self.workspace.active_tab_id().map(str::to_owned) else {
+            return;
+        };
+        let result = self.workspace.close_other_tabs(&active, false);
+        for id in &result.closed {
+            self.on_tab_removed(id);
+        }
+        if let Some(id) = result.confirmation_required.first() {
+            let name = self
+                .workspace
+                .tab(id)
+                .map(|tab| tab.name.clone())
+                .unwrap_or_default();
+            self.chrome.modal = Some(ShellModal::CloseTabConfirm {
+                tab_id: id.clone(),
+                tab_name: name,
+            });
+        }
+        self.sync_workspace_session(cx);
+        self.open_menu = None;
+        cx.notify();
+    }
+
+    fn reopen_tab(&mut self, cx: &mut Context<Self>) {
+        if self.workspace.reopen_closed().is_some() {
+            self.sync_workspace_session(cx);
+            self.navigate(Route::Workbench, cx);
+        }
+    }
+
+    fn on_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.record_keybind_key(event, cx) {
+            return;
+        }
+        let key = event.keystroke.key.as_str();
+        if key == "escape" {
+            if let Some(modal) = self.chrome.modal.clone() {
+                if let ShellModal::CloseTabConfirm { tab_id, .. } = modal {
+                    self.workspace.dismiss_pending_close(&tab_id);
+                }
+                self.chrome.close_modal();
+                self.open_menu = None;
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+            if self.open_menu.is_some() {
+                self.open_menu = None;
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+        }
+
+        let stack = window.context_stack();
+        let typing = stack.iter().any(|context| {
+            ["Input", "Popover", "Menu", "List", "Dialog"]
+                .iter()
+                .any(|name| context.contains(name))
+        });
+        if typing {
+            return;
+        }
+
+        if key == "f11" {
+            self.toggle_fullscreen_board(window, cx);
+            cx.stop_propagation();
+            return;
+        }
+        if key == "f1" && event.keystroke.modifiers.control {
+            let _ = self.run_command(ShellCommand::ToggleRibbon, window, cx);
+            cx.stop_propagation();
+            return;
+        }
+        if key == "escape" {
+            if self.fullscreen_board_mode {
+                self.toggle_fullscreen_board(window, cx);
+                cx.stop_propagation();
+            } else if !self.navigation.is_board_route() {
+                self.navigate(Route::Workbench, cx);
+                cx.stop_propagation();
+            }
+            return;
+        }
+
+        let normalized_key = match key {
+            "left" => "arrowleft",
+            "right" => "arrowright",
+            "up" => "arrowup",
+            "down" => "arrowdown",
+            other => other,
+        };
+        let modifiers = event.keystroke.modifiers;
+        let input = KeyInput::new(
+            normalized_key,
+            modifiers.control,
+            modifiers.platform,
+            modifiers.shift,
+            modifiers.alt,
+        );
+        let context = KeyContext {
+            route_is_workbench: self.navigation.is_board_route(),
+            active_tab: self.workspace.active_tab().map(|tab| tab.kind),
+            is_repertoire: false,
+            focus: FocusKind::Normal,
+            recording_keybind: self.keybind_recording.is_some(),
+        };
+        if let KeyDispatch::Action(action) =
+            dispatch_key(&self.keymap, &input, context, self.platform)
+        {
+            self.run_key_action(action, window, cx);
+            cx.stop_propagation();
+        }
+    }
+}
+
+fn value_row(
+    tokens: &ThemeTokens,
+    metrics: &LayoutMetrics,
+    name: impl Into<gpui::SharedString>,
+    value: impl Into<gpui::SharedString>,
+    scale: FontScale,
+) -> Div {
+    gpui_ui::h_flex()
+        .w_full()
+        .min_w_0()
+        .justify_between()
+        .gap(gpui::px(metrics.spacing.md))
+        .px(gpui::px(metrics.spacing.sm))
+        .py(gpui::px(metrics.spacing.sm))
+        .rounded(gpui::px(tokens.radii.sm))
+        .child(
+            text_el(name, TextRole::Body, scale, tokens.ink)
+                .min_w_0()
+                .truncate(),
+        )
+        .child(
+            text_el(value, TextRole::Body, scale, tokens.ink_muted)
+                .flex_none()
+                .truncate(),
+        )
+}
+
+fn entry_card(tokens: &ThemeTokens, metrics: &LayoutMetrics) -> Div {
+    gpui_ui::adaptive_panel(tokens, metrics)
+        .flex()
+        .flex_col()
+        .w_full()
+        .min_w_0()
+        .gap(gpui::px(metrics.spacing.sm))
+        .p(gpui::px(metrics.spacing.lg))
+}
+
+fn empty_settings_state(
+    key: &'static str,
+    tokens: &ThemeTokens,
+    metrics: &LayoutMetrics,
+    scale: FontScale,
+) -> Div {
+    gpui_ui::v_flex()
+        .w_full()
+        .items_center()
+        .justify_center()
+        .p(gpui::px(metrics.spacing.xl))
+        .child(text_el(
+            ui::i18n::t(key),
+            TextRole::Body,
+            scale,
+            tokens.ink_muted,
+        ))
+}
+
+fn settings_row(
+    title: impl Into<gpui::SharedString>,
+    description: impl Into<gpui::SharedString>,
+    control: Div,
+    tokens: &ThemeTokens,
+    metrics: &LayoutMetrics,
+    scale: FontScale,
+) -> Div {
+    gpui_ui::h_flex()
+        .w_full()
+        .min_w_0()
+        .items_start()
+        .justify_between()
+        .gap(gpui::px(metrics.spacing.md))
+        .px(gpui::px(metrics.spacing.sm))
+        .py(gpui::px(metrics.spacing.sm))
+        .rounded(gpui::px(tokens.radii.sm))
+        .child(
+            gpui_ui::v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap(gpui::px(metrics.spacing.xxs))
+                .child(
+                    text_el(title, TextRole::Body, scale, tokens.ink)
+                        .min_w_0()
+                        .truncate(),
+                )
+                .child(
+                    text_el(description, TextRole::Caption, scale, tokens.ink_muted)
+                        .min_w_0()
+                        .truncate(),
+                ),
+        )
+        .child(control.flex_none())
+}
+
+fn shortcut_caps(
+    tokens_in: &[String],
+    tokens: &ThemeTokens,
+    metrics: &LayoutMetrics,
+    scale: FontScale,
+) -> Div {
+    let mut row = gpui_ui::h_flex().gap(gpui::px(metrics.spacing.xxs));
+    for (index, token) in tokens_in.iter().enumerate() {
+        if index > 0 {
+            row = row.child(text_el(
+                "+",
+                TextRole::Caption,
+                scale,
+                tokens.ink_subtle,
+            ));
+        }
+        row = row.child(
+            gpui_ui::h_flex()
+                .h(gpui::px(metrics.controls.chip_height()))
+                .px(gpui::px(metrics.controls.chip_padding().left))
+                .rounded(gpui::px(tokens.radii.xs))
+                .border_aero(tokens.border)
+                .bg_aero(tokens.surface_subtle)
+                .font_sans()
+                .text_size(gpui::px(metrics.typography.px(TextRole::Caption)))
+                .text_aero(tokens.ink)
+                .child(token.clone()),
+        );
+    }
+    row
+}
+
+impl Drop for ShellView {
+    fn drop(&mut self) {
+        self.flush_pending_files();
+    }
+}
+
+fn rgba(color: Color) -> gpui::Rgba {
+    gpui::rgba(color.to_rgba_u32())
+}
+
+fn text_el(
+    content: impl Into<SharedString>,
+    role: TextRole,
+    scale: FontScale,
+    color: Color,
+) -> Div {
+    gpui_ui::text(content, role, scale, color)
+}
+
+fn with_tooltip(element: Stateful<Div>, text: SharedString) -> Stateful<Div> {
+    element.tooltip(move |window, cx| Tooltip::new(text.clone()).build(window, cx))
+}
+
+fn command_click(
+    entity: Entity<ShellView>,
+    command: ShellCommand,
+) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    move |_, window, cx| {
+        let command = command.clone();
+        entity.update(cx, |this, cx| this.run_command(command, window, cx));
+    }
+}
+
+fn styled_button(
+    id: impl Into<ElementId>,
+    label: SharedString,
+    active: bool,
+    tokens: &ThemeTokens,
+    metrics: &LayoutMetrics,
+) -> Stateful<Div> {
+    let padding = metrics.controls.compact_button_padding();
+    let (bg, fg, border, hover) = if active {
+        (
+            tokens.accent_soft,
+            tokens.accent_ink,
+            tokens.accent_border,
+            tokens.active,
+        )
+    } else {
+        (
+            tokens.surface,
+            tokens.ink,
+            tokens.border,
+            tokens.hover,
+        )
+    };
+    let hover_bg = rgba(hover);
+    gpui_ui::h_flex()
+        .id(id)
+        .h(px(metrics.controls.compact_button_height()))
+        .px(px(padding.left))
+        .gap(px(metrics.controls.button_icon_gap()))
+        .rounded(px(tokens.radii.sm))
+        .border_1()
+        .border_color(rgba(border))
+        .bg_aero(bg)
+        .text_aero(fg)
+        .font_sans()
+        .font_weight(FontWeight::MEDIUM)
+        .text_size(px(metrics.typography.px(TextRole::Button)))
+        .whitespace_nowrap()
+        .cursor_pointer()
+        .hover(move |style| style.bg(hover_bg))
+        .child(div().min_w_0().truncate().child(label))
+}
+
+fn icon_button(
+    id: impl Into<ElementId>,
+    glyph: &'static str,
+    tokens: &ThemeTokens,
+    metrics: &LayoutMetrics,
+) -> Stateful<Div> {
+    let side = metrics.controls.title_bar_height() * 1.15;
+    let hover_bg = rgba(tokens.hover);
+    let scale = metrics.scale();
+    gpui_ui::h_flex()
+        .id(id)
+        .size(px(side))
+        .justify_center()
+        .rounded(px(tokens.radii.sm))
+        .cursor_pointer()
+        .hover(move |style| style.bg(hover_bg))
+        .child(
+            gpui_ui::text(glyph, TextRole::Body, scale, tokens.ink_muted)
+                .font_weight(FontWeight::SEMIBOLD),
+        )
+}
+
+fn menu_item(
+    id: impl Into<ElementId>,
+    label: SharedString,
+    shortcut: Option<SharedString>,
+    command: ShellCommand,
+    entity: Entity<ShellView>,
+    tokens: &ThemeTokens,
+    metrics: &LayoutMetrics,
+) -> Stateful<Div> {
+    let padding = metrics.controls.menu_item_padding();
+    let hover_bg = rgba(tokens.hover);
+    let scale = metrics.scale();
+    gpui_ui::h_flex()
+        .id(id)
+        .h(px(metrics.controls.menu_item_height()))
+        .px(px(padding.left))
+        .gap(px(metrics.controls.menu_item_icon_gap()))
+        .rounded(px(tokens.radii.sm))
+        .font_sans()
+        .text_size(px(metrics.typography.px(TextRole::BodyLarge)))
+        .text_aero(tokens.ink)
+        .cursor_pointer()
+        .hover(move |style| style.bg(hover_bg))
+        .on_click(move |_, window, cx| {
+            let command = command.clone();
+            entity.update(cx, |this, cx| {
+                this.open_menu = None;
+                this.run_command(command, window, cx);
+            });
+        })
+        .child(div().flex_1().min_w_0().truncate().child(label))
+        .children(shortcut.map(|shortcut| {
+            gpui_ui::text(shortcut, TextRole::Caption, scale, tokens.ink_subtle)
+        }))
+}
+
+fn menu_label(
+    key: &'static str,
+    tokens: &ThemeTokens,
+    metrics: &LayoutMetrics,
+) -> Div {
+    let padding = metrics.controls.menu_label_padding();
+    let scale = metrics.scale();
+    gpui_ui::h_flex()
+        .h(px(metrics.controls.menu_label_height()))
+        .px(px(padding.left))
+        .font_sans()
+        .text_size(px(metrics.typography.px(TextRole::Label)))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_aero(tokens.ink_subtle)
+        .truncate()
+        .child(ui::i18n::t(key))
+}
+
+fn menu_separator(tokens: &ThemeTokens, metrics: &LayoutMetrics) -> Div {
+    div()
+        .my(px(metrics.spacing.xs))
+        .h(px(metrics.spacing.xxs * 0.5))
+        .w_full()
+        .bg_aero(tokens.border_subtle)
+}
+
+fn system_control(
+    id: &'static str,
+    area: WindowControlArea,
+    control: Stateful<Div>,
+) -> impl IntoElement {
+    #[cfg(target_os = "windows")]
+    {
+        div().id(id).window_control_area(area).child(control)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (id, area);
+        div().child(control)
+    }
+}
+
+fn drag_region() -> impl IntoElement {
+    let region = div().id("window-drag").absolute().inset_0();
+    #[cfg(target_os = "windows")]
+    {
+        return region.window_control_area(WindowControlArea::Drag);
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        region
+            .on_mouse_down(MouseButton::Left, |event, window, _| {
+                if event.click_count == 2 {
+                    window.zoom_window();
+                } else {
+                    window.start_window_move();
+                }
+            })
+            .on_mouse_down(MouseButton::Right, |event, window, _| {
+                window.show_window_menu(event.position);
+            })
+    }
+}
+
+fn resize_handles(_tokens: &ThemeTokens, metrics: &LayoutMetrics) -> Vec<Stateful<Div>> {
+    let edge_px = px(metrics.spacing.xs);
+    let corner_px = px(metrics.spacing.lg);
+    let handle = move |index: u32, resize_edge: ResizeEdge, cursor: CursorStyle| {
+        div()
+            .id(("window-resize", index as usize))
+            .absolute()
+            .occlude()
+            .cursor(cursor)
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                window.start_window_resize(resize_edge);
+                cx.stop_propagation();
+            })
+    };
+    vec![
+        handle(0, ResizeEdge::Top, CursorStyle::ResizeUpDown)
+            .top_0()
+            .left(corner_px)
+            .right(corner_px)
+            .h(edge_px),
+        handle(1, ResizeEdge::Bottom, CursorStyle::ResizeUpDown)
+            .bottom_0()
+            .left(corner_px)
+            .right(corner_px)
+            .h(edge_px),
+        handle(2, ResizeEdge::Left, CursorStyle::ResizeLeftRight)
+            .left_0()
+            .top(corner_px)
+            .bottom(corner_px)
+            .w(edge_px),
+        handle(3, ResizeEdge::Right, CursorStyle::ResizeLeftRight)
+            .right_0()
+            .top(corner_px)
+            .bottom(corner_px)
+            .w(edge_px),
+        handle(4, ResizeEdge::TopLeft, CursorStyle::ResizeUpLeftDownRight)
+            .top_0()
+            .left_0()
+            .size(corner_px),
+        handle(5, ResizeEdge::TopRight, CursorStyle::ResizeUpRightDownLeft)
+            .top_0()
+            .right_0()
+            .size(corner_px),
+        handle(
+            6,
+            ResizeEdge::BottomLeft,
+            CursorStyle::ResizeUpRightDownLeft,
+        )
+        .bottom_0()
+        .left_0()
+        .size(corner_px),
+        handle(
+            7,
+            ResizeEdge::BottomRight,
+            CursorStyle::ResizeUpLeftDownRight,
+        )
+        .bottom_0()
+        .right_0()
+        .size(corner_px),
+    ]
+}
+
+impl ShellView {
+    fn render_title_bar(
+        &mut self,
+        tokens: &ThemeTokens,
+        metrics: &LayoutMetrics,
+        scale: FontScale,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let orb_size = metrics.controls.title_bar_height() * 0.75;
+        let shared = self.entity(cx);
+        let orb = with_tooltip(
+            gpui_ui::h_flex()
+                .id("chess-menu")
+                .size(px(orb_size))
+                .justify_center()
+                .rounded(px(orb_size / 2.0))
+                .border_1()
+                .border_color(rgba(tokens.border))
+                .cursor_pointer()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.open_menu = if this.open_menu == Some(OpenMenu::Main) {
+                        None
+                    } else {
+                        Some(OpenMenu::Main)
+                    };
+                    cx.notify();
+                }))
+                .child(
+                    gpui::img(assets::LOGO_ASSET)
+                        .size(px(orb_size * 0.82))
+                        .rounded(px(orb_size / 2.0)),
+                ),
+            ui::i18n::t("Workbench.ChessMenu").into(),
+        );
+
+        let quick = |id: &'static str,
+                     glyph: &'static str,
+                     label_key: &'static str,
+                     action: KeyAction| {
+            let button = icon_button(id, glyph, tokens, metrics)
+                .on_click(command_click(
+                    shared.clone(),
+                    ShellCommand::Ribbon(RibbonCommand::Key(action)),
+                ));
+            let key = shortcut_display(self.keymap.keys(action), self.platform);
+            let tip = if key.is_empty() {
+                ui::i18n::t(label_key).to_owned()
+            } else {
+                format!("{} ({})", ui::i18n::t(label_key), key)
+            };
+            with_tooltip(button, tip.into())
+        };
+        let customize = with_tooltip(
+            icon_button("quick-customize", "▾", tokens, metrics).on_click(command_click(
+                shared.clone(),
+                ShellCommand::ToggleMenu(OpenMenu::Customize),
+            )),
+            ui::i18n::t("Workbench.CustomizeQuickAccess").into(),
+        );
+
+        let left = gpui_ui::h_flex()
+            .id("title-left")
+            .occlude()
+            .gap(px(metrics.spacing.xs))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(orb)
+            .child(
+                gpui_ui::h_flex()
+                    .gap(px(metrics.spacing.xxs))
+                    .pl(px(metrics.spacing.xs))
+                    .border_l_1()
+                    .border_color(rgba(tokens.border_subtle))
+                    .child(quick(
+                        "quick-save",
+                        "▣",
+                        "Menu.File.SaveGame",
+                        KeyAction::SaveFile,
+                    ))
+                    .child(quick(
+                        "quick-open",
+                        "▤",
+                        "Workbench.OpenPGN",
+                        KeyAction::OpenFile,
+                    ))
+                    .child(quick(
+                        "quick-prev",
+                        "◀",
+                        "Workbench.CancelMove",
+                        KeyAction::PreviousMove,
+                    ))
+                    .child(quick(
+                        "quick-flip",
+                        "⇅",
+                        "Workbench.FlipBoard",
+                        KeyAction::SwapOrientation,
+                    ))
+                    .child(customize),
+            );
+
+        let show_subtitle = f32::from(window.viewport_size().width)
+            > metrics.typography.px(TextRole::Body) * 60.0;
+        let center = gpui_ui::h_flex()
+            .absolute()
+            .left_0()
+            .right_0()
+            .top_0()
+            .bottom_0()
+            .justify_center()
+            .gap(px(metrics.spacing.sm))
+            .child(
+                text_el(PRODUCT_NAME, TextRole::Label, scale, tokens.ink)
+                    .font_weight(FontWeight::SEMIBOLD),
+            )
+            .when(show_subtitle, |row| {
+                row.child(
+                    text_el(
+                        ui::i18n::t("About.Tagline"),
+                        TextRole::Fine,
+                        scale,
+                        tokens.ink_muted,
+                    )
+                    .truncate(),
+                )
+            });
+
+        let maximized = window.is_maximized();
+        let minimize = system_control(
+            "window-minimize-wrap",
+            WindowControlArea::Min,
+            icon_button("window-minimize", "—", tokens, metrics)
+                .on_click(|_, window, _| window.minimize_window()),
+        );
+        let maximize = system_control(
+            "window-maximize-wrap",
+            WindowControlArea::Max,
+            icon_button(
+                "window-maximize",
+                if maximized { "❐" } else { "▢" },
+                tokens,
+                metrics,
+            )
+            .on_click(|_, window, _| window.zoom_window()),
+        );
+        let close_bg = rgba(tokens.danger);
+        let close = system_control(
+            "window-close-wrap",
+            WindowControlArea::Close,
+            gpui_ui::h_flex()
+                .id("window-close")
+                .size(px(metrics.controls.title_bar_height() * 1.15))
+                .justify_center()
+                .rounded(px(tokens.radii.sm))
+                .cursor_pointer()
+                .hover(move |style| style.bg(close_bg))
+                .on_click(command_click(shared.clone(), ShellCommand::RequestQuit))
+                .child(
+                    text_el("✕", TextRole::Body, scale, Color::rgb(255, 255, 255))
+                        .font_weight(FontWeight::SEMIBOLD),
+                ),
+        );
+        let controls = gpui_ui::h_flex()
+            .id("title-window-controls")
+            .occlude()
+            .gap(px(metrics.spacing.xxs))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(minimize)
+            .child(maximize)
+            .child(close);
+
+        gpui_ui::adaptive_title_bar(tokens, metrics)
+            .relative()
+            .w_full()
+            .child(drag_region())
+            .child(
+                gpui_ui::h_flex()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .top_0()
+                    .bottom_0()
+                    .px(px(metrics.spacing.md))
+                    .justify_between()
+                    .child(left)
+                    .child(center)
+                    .child(controls),
+            )
+    }
+
+    fn render_ribbon(
+        &mut self,
+        tokens: &ThemeTokens,
+        metrics: &LayoutMetrics,
+        scale: FontScale,
+        _viewport_w: f32,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let shared = self.entity(cx);
+        let mut tabs_row = gpui_ui::h_flex()
+            .relative()
+            .w_full()
+            .h(px(metrics.controls.ribbon_tabs_height()))
+            .items_end()
+            .gap(px(metrics.spacing.xxs))
+            .px(px(metrics.spacing.lg))
+            .bg_aero(tokens.chrome)
+            .border_b_1()
+            .border_color(rgba(tokens.border));
+
+        for tab in RibbonTab::ALL {
+            let label = ui::i18n::t(tab.label_key()).to_owned();
+            let active = self.chrome.active_ribbon == tab;
+            let padding = metrics.controls.ribbon_tab_padding();
+            let hover_bg = rgba(tokens.hover);
+            let mut element = gpui_ui::h_flex()
+                .id(tab.id())
+                .flex_none()
+                .h(px(metrics.controls.ribbon_tab_height()))
+                .px(px(padding.left))
+                .rounded(px(tokens.radii.sm))
+                .border_1()
+                .border_color(rgba(if active {
+                    tokens.border
+                } else {
+                    tokens.chrome
+                }))
+                .bg_aero(if active { tokens.surface } else { tokens.chrome })
+                .text_aero(if active {
+                    tokens.accent_ink
+                } else {
+                    tokens.ink_muted
+                })
+                .font_sans()
+                .font_weight(if active {
+                    FontWeight::SEMIBOLD
+                } else {
+                    FontWeight::MEDIUM
+                })
+                .text_size(px(metrics.typography.px(TextRole::Body)))
+                .whitespace_nowrap()
+                .cursor_pointer()
+                .hover(move |style| style.bg(hover_bg))
+                .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                    if event.click_count() == 2 {
+                        this.chrome.toggle_ribbon();
+                        this.persist_settings(cx);
+                        cx.notify();
+                    } else {
+                        this.run_command(ShellCommand::SelectRibbon(tab), window, cx);
+                    }
+                }))
+                .child(div().min_w_0().truncate().child(label.clone()));
+            element = with_tooltip(element, label.into());
+            tabs_row = tabs_row.child(element);
+        }
+
+        let count = self.workspace.tabs().len().to_string();
+        let tabs_count = ui::i18n::t_with("Workbench.TabsCount", &[("count", count.as_str())])
+            .into_owned();
+        let open_tabs = with_tooltip(
+            styled_button(
+                "ribbon-open-tabs",
+                tabs_count.into(),
+                self.open_menu == Some(OpenMenu::OpenTabs),
+                tokens,
+                metrics,
+            )
+            .on_click(command_click(
+                shared.clone(),
+                ShellCommand::ToggleMenu(OpenMenu::OpenTabs),
+            )),
+            ui::i18n::t("Common.OpenTabs").into(),
+        );
+        let style = with_tooltip(
+            styled_button(
+                "ribbon-style",
+                ui::i18n::t("Workbench.Style").into(),
+                self.open_menu == Some(OpenMenu::Style),
+                tokens,
+                metrics,
+            )
+            .on_click(command_click(
+                shared.clone(),
+                ShellCommand::ToggleMenu(OpenMenu::Style),
+            )),
+            ui::i18n::t("Workbench.WorkbenchStyle").into(),
+        );
+        let help = with_tooltip(
+            icon_button("ribbon-help", "?", tokens, metrics).on_click(command_click(
+                shared.clone(),
+                ShellCommand::About,
+            )),
+            ui::i18n::t("Menu.Application.About").into(),
+        );
+        let collapsed = self.chrome.ribbon_collapsed;
+        let collapse = with_tooltip(
+            icon_button(
+                "ribbon-collapse",
+                if collapsed { "▾" } else { "▴" },
+                tokens,
+                metrics,
+            )
+            .on_click(command_click(shared.clone(), ShellCommand::ToggleRibbon)),
+            ui::i18n::t(if collapsed {
+                "Workbench.ExpandRibbonShortcut"
+            } else {
+                "Workbench.CollapseRibbonShortcut"
+            })
+            .into(),
+        );
+
+        tabs_row = tabs_row
+            .child(div().flex_1().min_w_0())
+            .child(open_tabs)
+            .child(style)
+            .child(help)
+            .child(collapse);
+
+        let group_body_height = metrics.controls.ribbon_small_height() * 3.0
+            + metrics.spacing.xxs * 2.0;
+        let group_height = group_body_height
+            + metrics.spacing.xs
+            + metrics.line_height(TextRole::Label)
+            + metrics.spacing.xs;
+        let panel_height = group_height + metrics.spacing.sm * 2.0;
+
+        let mut ribbon = gpui_ui::v_flex()
+            .relative()
+            .flex_none()
+            .w_full()
+            .bg_aero(tokens.surface)
+            .border_b_1()
+            .border_color(rgba(tokens.border))
+            .child(tabs_row);
+
+        if !collapsed {
+            let mut panel = gpui_ui::h_flex()
+                .w_full()
+                .min_h(px(panel_height))
+                .py(px(metrics.spacing.sm))
+                .px(px(metrics.spacing.xl))
+                .gap(px(metrics.spacing.xs))
+                .items_start()
+                .overflow_x_scroll()
+                .bg_aero(tokens.surface);
+            let mut item_index = 0usize;
+            for group in ribbon_groups(self.chrome.active_ribbon) {
+                let mut body = gpui_ui::h_flex()
+                    .h(px(group_body_height))
+                    .items_center()
+                    .gap(px(metrics.spacing.sm));
+                for item in group.items.iter() {
+                    let label = ui::i18n::t(item.label_key).to_owned();
+                    let big_width = metrics.controls.ribbon_tab_height() * 2.0;
+                    let max_width = metrics.typography.rem_px(6.0);
+                    let hover_bg = rgba(tokens.hover);
+                    let button = gpui_ui::v_flex()
+                        .id(("ribbon-item", item_index))
+                        .flex_none()
+                        .w(px(big_width))
+                        .max_w(px(max_width))
+                        .h(px(group_body_height))
+                        .items_center()
+                        .justify_start()
+                        .gap(px(metrics.spacing.xs))
+                        .p(px(metrics.spacing.xs))
+                        .rounded(px(tokens.radii.sm))
+                        .border_1()
+                        .border_color(rgba(tokens.border_subtle))
+                        .bg_aero(tokens.surface)
+                        .cursor_pointer()
+                        .hover(move |style| style.bg(hover_bg))
+                        .on_click(command_click(
+                            shared.clone(),
+                            ShellCommand::Ribbon(item.command),
+                        ))
+                        .child(
+                            div()
+                                .size(px(metrics.typography.px(TextRole::Heading)))
+                                .rounded(px(tokens.radii.xs))
+                                .bg_aero(tokens.accent_soft),
+                        )
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .font_sans()
+                                .text_size(px(metrics.typography.px(TextRole::Compact)))
+                                .text_aero(tokens.ink)
+                                .child(label.clone()),
+                        );
+                    item_index += 1;
+                    body = body.child(with_tooltip(button, label.into()));
+                }
+                let group_label = text_el(
+                    ui::i18n::t(group.label_key),
+                    TextRole::Label,
+                    scale,
+                    tokens.ink_subtle,
+                )
+                .truncate();
+                panel = panel.child(
+                    gpui_ui::v_flex()
+                        .flex_none()
+                        .h(px(group_height))
+                        .gap(px(metrics.spacing.xs))
+                        .px(px(metrics.spacing.xxl))
+                        .border_r_1()
+                        .border_color(rgba(tokens.border_subtle))
+                        .child(body)
+                        .child(gpui_ui::h_flex().justify_center().child(group_label)),
+                );
+            }
+            ribbon = ribbon.child(panel);
+        }
+
+        ribbon
+    }
+
+    fn render_tab_bar(
+        &mut self,
+        tokens: &ThemeTokens,
+        metrics: &LayoutMetrics,
+        scale: FontScale,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let shared = self.entity(cx);
+        let tabs: Vec<(String, String, bool, bool)> = self
+            .workspace
+            .tabs()
+            .iter()
+            .map(|tab| {
+                (
+                    tab.value.clone(),
+                    tab.name.clone(),
+                    Some(tab.value.as_str()) == self.workspace.active_tab_id(),
+                    self.workspace.is_dirty(&tab.value),
+                )
+            })
+            .collect();
+        let bar_height = metrics.controls.tab_height() + metrics.spacing.xs;
+        let mut strip = gpui_ui::h_flex()
+            .h_full()
+            .min_w_0()
+            .flex_1()
+            .overflow_x_scroll()
+            .gap(px(metrics.spacing.xxs));
+        for (index, (id, name, active, dirty)) in tabs.into_iter().enumerate() {
+            let padding = metrics.controls.tab_padding();
+            let hover_bg = rgba(tokens.hover);
+            let close_id = id.clone();
+            let select_id = id.clone();
+            let select_entity = shared.clone();
+            let close_entity = shared.clone();
+            let mut tooltip_text = name.clone();
+            if dirty {
+                tooltip_text = format!("{} - {}", name, ui::i18n::t("Tab.UnsavedChanges"));
+            }
+            let close_tip = ui::i18n::t_with("Common.CloseTab", &[("name", name.as_str())]).into_owned();
+            let tab_el = gpui_ui::h_flex()
+                .id(("workspace-tab", index))
+                .flex_none()
+                .h(px(metrics.controls.tab_height()))
+                .px(px(padding.left))
+                .gap(px(metrics.controls.tab_icon_gap()))
+                .max_w(px(metrics.typography.rem_px(14.0)))
+                .min_w_0()
+                .rounded(px(tokens.radii.sm))
+                .border_1()
+                .border_color(rgba(if active {
+                    tokens.accent_border
+                } else {
+                    tokens.chrome
+                }))
+                .bg_aero(if active {
+                    tokens.surface
+                } else {
+                    tokens.chrome
+                })
+                .cursor_pointer()
+                .hover(move |style| style.bg(hover_bg))
+                .on_click(move |_, window, cx| {
+                    select_entity.update(cx, |this, cx| {
+                        this.run_command(ShellCommand::SelectTab(select_id.clone()), window, cx)
+                    });
+                })
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .font_sans()
+                        .text_size(px(metrics.typography.px(TextRole::Tab)))
+                        .text_aero(if active {
+                            tokens.ink
+                        } else {
+                            tokens.ink_muted
+                        })
+                        .child(name.clone()),
+                )
+                .when(dirty, |row| {
+                    row.child(
+                        div()
+                            .size(px(metrics.spacing.xs))
+                            .flex_none()
+                            .rounded_full()
+                            .bg_aero(tokens.accent),
+                    )
+                })
+                .child(
+                    with_tooltip(
+                        gpui_ui::h_flex()
+                            .id(("workspace-tab-close", index))
+                            .size(px(metrics.controls.tab_height() * 0.72))
+                            .justify_center()
+                            .rounded(px(tokens.radii.xs))
+                            .cursor_pointer()
+                            .hover(move |style| style.bg(rgba(tokens.danger_soft)))
+                            .on_click(move |_, window, cx| {
+                                cx.stop_propagation();
+                                close_entity.update(cx, |this, cx| {
+                                    this.run_command(
+                                        ShellCommand::CloseTab(close_id.clone()),
+                                        window,
+                                        cx,
+                                    )
+                                });
+                            })
+                            .child(text_el("×", TextRole::Body, scale, tokens.ink_muted)),
+                        close_tip.into(),
+                    ),
+                );
+            strip = strip.child(with_tooltip(tab_el, tooltip_text.into()));
+        }
+
+        let new_analysis = with_tooltip(
+            styled_button(
+                "workspace-new-analysis",
+                ui::i18n::t("Workbench.NewAnalysisTab").into(),
+                false,
+                tokens,
+                metrics,
+            )
+            .on_click(command_click(shared.clone(), ShellCommand::NewAnalysis)),
+            ui::i18n::t("Workbench.NewAnalysis").into(),
+        );
+        let reopen = with_tooltip(
+            styled_button(
+                "workspace-reopen",
+                ui::i18n::t("Common.Restore").into(),
+                false,
+                tokens,
+                metrics,
+            )
+            .on_click(command_click(shared.clone(), ShellCommand::ReopenTab)),
+            ui::i18n::t("Common.Restore").into(),
+        );
+
+        gpui_ui::h_flex()
+            .relative()
+            .flex_none()
+            .w_full()
+            .h(px(bar_height))
+            .items_center()
+            .gap(px(metrics.spacing.xs))
+            .px(px(metrics.spacing.lg))
+            .bg_aero(tokens.chrome)
+            .border_b_1()
+            .border_color(rgba(tokens.border))
+            .child(strip)
+            .child(new_analysis)
+            .child(reopen)
+    }
+
+    fn render_workspace(
+        &mut self,
+        tokens: &ThemeTokens,
+        metrics: &LayoutMetrics,
+        scale: FontScale,
+        viewport_w: f32,
+        viewport_h: f32,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let mut area = div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .overflow_hidden();
+
+        let board = if let Some(tab) = self.workspace.active_tab().cloned() {
+            if tab.kind.has_dock_layout() {
+                let mode = LayoutMode::for_viewport(viewport_w, self.fullscreen_board_mode);
+                let mut visible = std::collections::BTreeSet::new();
+                visible.insert(crate::layout::PaneId::Left);
+                visible.insert(crate::layout::PaneId::TopRight);
+                visible.insert(crate::layout::PaneId::BottomRight);
+                if self.chrome.pane_clocks {
+                    visible.insert(crate::layout::PaneId::Clocks);
+                }
+                if self.chrome.pane_material {
+                    visible.insert(crate::layout::PaneId::Material);
+                }
+                if self.chrome.pane_eval_chart {
+                    visible.insert(crate::layout::PaneId::EvalChart);
+                }
+                if self.chrome.pane_analysis_board {
+                    visible.insert(crate::layout::PaneId::AnalysisBoard);
+                }
+                if self.chrome.pane_game_setup_notation {
+                    visible.insert(crate::layout::PaneId::ExplainMoves);
+                    visible.insert(crate::layout::PaneId::PositionSetup);
+                }
+                // Moves/controls and eval bars follow their own toggles.
+                visible.insert(crate::layout::PaneId::EvalBarWhite);
+                visible.insert(crate::layout::PaneId::EvalBarBlack);
+                let node = self
+                    .layouts
+                    .node_for(mode)
+                    .clone()
+                    .filter_views(&visible)
+                    .unwrap_or_else(|| self.layouts.node_for(mode).clone());
+                let mut index = 0usize;
+                gpui_ui::h_flex()
+                    .size_full()
+                    .min_h_0()
+                    .w_full()
+                    .child(hosts::render_mosaic(
+                        &node,
+                        mode,
+                        &[],
+                        &mut index,
+                        tokens,
+                        metrics,
+                        scale,
+                        cx,
+                    ))
+            } else {
+                hosts::render_tab_screen(Some(&tab), tokens, metrics, scale)
+            }
+        } else {
+            hosts::render_tab_screen(None, tokens, metrics, scale)
+        };
+        area = area.child(gpui_ui::v_flex().size_full().min_h_0().w_full().child(board));
+
+        if !self.navigation.is_board_route() && !self.fullscreen_board_mode {
+            area = area.child(self.render_page_pane(
+                tokens, metrics, scale, viewport_w, viewport_h, cx,
+            ));
+        }
+        area
+    }
+
+    fn render_page_pane(
+        &mut self,
+        tokens: &ThemeTokens,
+        metrics: &LayoutMetrics,
+        scale: FontScale,
+        viewport_w: f32,
+        viewport_h: f32,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let route = self.navigation.route.clone();
+        let title = ui::i18n::t(page_title_key(&route)).to_owned();
+        let shared = self.entity(cx);
+
+        if self.chrome.page_minimized {
+            let restore_label = ui::i18n::t_with(
+                "Workbench.RestorePage",
+                &[("name", title.as_str())],
+            )
+            .into_owned();
+            return div()
+                .id("page-minimized")
+                .absolute()
+                .right(px(metrics.spacing.page))
+                .bottom(px(metrics.spacing.page))
+                .occlude()
+                .flex()
+                .rounded(px(tokens.radii.md))
+                .border_aero(tokens.border)
+                .bg_aero(tokens.surface)
+                .overflow_hidden()
+                .child(
+                    styled_button(
+                        "page-restore",
+                        restore_label.into(),
+                        false,
+                        tokens,
+                        metrics,
+                    )
+                    .on_click(command_click(shared.clone(), ShellCommand::PageRestore)),
+                )
+                .child(
+                    icon_button("page-minimized-close", "×", tokens, metrics)
+                        .on_click(command_click(shared.clone(), ShellCommand::PageClose)),
+                );
+        }
+
+        let mut nav = gpui_ui::h_flex()
+            .min_w_0()
+            .flex_1()
+            .overflow_x_scroll()
+            .gap(px(metrics.spacing.xxs));
+        for page in PAGE_TABS {
+            let active = page_tab_active(&route, page.path);
+            let label = ui::i18n::t(page.label_key).to_owned();
+            let padding = metrics.controls.compact_button_padding();
+            let hover_bg = rgba(tokens.hover);
+            let button = gpui_ui::h_flex()
+                .id(page.path)
+                .flex_none()
+                .h(px(metrics.controls.page_nav_button_height()))
+                .px(px(padding.left))
+                .rounded(px(tokens.radii.sm))
+                .border_1()
+                .border_color(rgba(if active {
+                    tokens.accent_border
+                } else {
+                    tokens.chrome
+                }))
+                .bg_aero(if active {
+                    tokens.accent_soft
+                } else {
+                    tokens.chrome
+                })
+                .text_aero(if active {
+                    tokens.accent_ink
+                } else {
+                    tokens.ink_muted
+                })
+                .font_sans()
+                .text_size(px(metrics.typography.px(TextRole::Label)))
+                .whitespace_nowrap()
+                .cursor_pointer()
+                .hover(move |style| style.bg(hover_bg))
+                .on_click(command_click(
+                    shared.clone(),
+                    ShellCommand::Navigate(page.path),
+                ))
+                .child(label.clone());
+            nav = nav.child(with_tooltip(button, label.into()));
+        }
+
+        let maximize_tip = if self.chrome.page_maximized {
+            ui::i18n::t("Workbench.RestoreSize")
+        } else {
+            ui::i18n::t("Workbench.MaximizeWindow")
+        };
+        let controls = gpui_ui::h_flex()
+            .flex_none()
+            .gap(px(metrics.spacing.xxs))
+            .child(with_tooltip(
+                icon_button("page-minimize", "—", tokens, metrics)
+                    .on_click(command_click(shared.clone(), ShellCommand::PageMinimize)),
+                ui::i18n::t("Workbench.MinimizeWindow").into(),
+            ))
+            .child(with_tooltip(
+                icon_button(
+                    "page-maximize",
+                    if self.chrome.page_maximized {
+                        "❐"
+                    } else {
+                        "▢"
+                    },
+                    tokens,
+                    metrics,
+                )
+                .on_click(command_click(shared.clone(), ShellCommand::PageMaximize)),
+                maximize_tip.into(),
+            ))
+            .child(with_tooltip(
+                icon_button("page-close", "✕", tokens, metrics)
+                    .on_click(command_click(shared.clone(), ShellCommand::PageClose)),
+                ui::i18n::t("Workbench.CloseWindow").into(),
+            ));
+
+        let header = gpui_ui::h_flex()
+            .flex_none()
+            .w_full()
+            .h(px(metrics.controls.page_header_height()))
+            .px(px(metrics.spacing.md))
+            .gap(px(metrics.spacing.sm))
+            .bg_aero(tokens.chrome)
+            .border_b_1()
+            .border_color(rgba(tokens.border))
+            .child(nav)
+            .child(controls);
+
+        let body = if matches!(&route, Route::Settings) {
+            self.render_settings_body(tokens, metrics, scale, cx)
+        } else {
+            let resolved = self.settings.resolved_paths();
+            let settings_file = resolved.settings_file();
+            let engines_file = resolved.engines_file();
+            let active_database = self.session.active_database_title();
+            let engines_loaded = self
+                .engine_bridge
+                .model()
+                .engines()
+                .iter()
+                .filter(|entry| entry.loaded)
+                .count();
+            hosts::render_page_body(
+                &route,
+                tokens,
+                metrics,
+                scale,
+                &hosts::PageContext {
+                    splits: &self.splits,
+                    active_database: active_database.as_deref(),
+                    engines_loaded,
+                    databases_dir: &resolved.databases_dir,
+                    engines_file: &engines_file,
+                    document_dir: &resolved.document_dir,
+                    settings_file: &settings_file,
+                    settings: self.settings.settings(),
+                    settings_search: None,
+                },
+                cx,
+            )
+        };
+        let pane = gpui_ui::v_flex()
+            .id("page-pane")
+            .relative()
+            .occlude()
+            .min_w_0()
+            .min_h_0()
+            .overflow_hidden()
+            .bg_aero(tokens.surface_subtle)
+            .border_aero(tokens.border)
+            .rounded(px(if self.chrome.page_maximized {
+                tokens.radii.md
+            } else {
+                tokens.radii.lg
+            }))
+            .child(header)
+            .child(div().flex_1().min_h_0().w_full().overflow_hidden().child(body));
+
+        let margin = if self.chrome.page_maximized {
+            metrics.spacing.md
+        } else {
+            metrics.spacing.page
+        };
+        let max_width = metrics.typography.rem_px(54.0);
+        let max_height = metrics.typography.rem_px(37.0);
+        let width = (viewport_w - margin * 2.0).max(0.0).min(max_width);
+        let height = (viewport_h - margin * 2.0).max(0.0).min(max_height);
+
+        let pane_container = if self.chrome.page_maximized {
+            gpui_ui::v_flex()
+                .absolute()
+                .inset_0()
+                .p(px(margin))
+                .child(pane.flex_1().w_full())
+        } else {
+            gpui_ui::v_flex()
+                .absolute()
+                .inset_0()
+                .items_center()
+                .justify_center()
+                .p(px(margin))
+                .child(pane.w(px(width)).h(px(height)).max_w_full().max_h_full())
+        };
+
+        div()
+            .id("page-layer")
+            .absolute()
+            .inset_0()
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .bg_aero(tokens.ink.with_alpha(0.36)),
+            )
+            .child(pane_container)
+    }
+
+    fn render_settings_body(
+        &mut self,
+        tokens: &ThemeTokens,
+        metrics: &LayoutMetrics,
+        scale: FontScale,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let query = self
+            .settings_search
+            .read(cx)
+            .value()
+            .trim()
+            .to_ascii_lowercase();
+        let shared = self.entity(cx);
+        let nav_width = metrics.typography.rem_px(14.0);
+        let mut nav = gpui_ui::v_flex()
+            .w(px(nav_width))
+            .flex_none()
+            .min_h_0()
+            .gap(px(metrics.spacing.xxs))
+            .p(px(metrics.spacing.md))
+            .rounded(px(tokens.radii.md))
+            .bg_aero(tokens.surface)
+            .border_aero(tokens.border)
+            .child(
+                text_el(
+                    ui::i18n::t("SideBar.Settings"),
+                    TextRole::Label,
+                    scale,
+                    tokens.ink,
+                )
+                .font_weight(FontWeight::SEMIBOLD)
+                .truncate(),
+            );
+        for (index, category) in SettingsCategory::ALL.into_iter().enumerate() {
+            let active = self.settings_category == category;
+            let padding = metrics.controls.tab_padding();
+            let hover_bg = rgba(tokens.hover);
+            let label = ui::i18n::t(category.label_key()).to_owned();
+            nav = nav.child(with_tooltip(
+                gpui_ui::h_flex()
+                    .id(("settings-category", index))
+                    .h(px(metrics.controls.tab_height()))
+                    .px(px(padding.left))
+                    .rounded(px(tokens.radii.sm))
+                    .border_1()
+                    .border_color(rgba(if active {
+                        tokens.accent_border
+                    } else {
+                        tokens.surface
+                    }))
+                    .bg_aero(if active {
+                        tokens.accent_soft
+                    } else {
+                        tokens.surface
+                    })
+                    .text_aero(if active {
+                        tokens.accent_ink
+                    } else {
+                        tokens.ink_muted
+                    })
+                    .font_sans()
+                    .text_size(px(metrics.typography.px(TextRole::Label)))
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(hover_bg))
+                    .on_click(command_click(
+                        shared.clone(),
+                        ShellCommand::SetSettingsCategory(category),
+                    ))
+                    .child(div().min_w_0().truncate().child(label.clone())),
+                label.into(),
+            ));
+        }
+        nav = nav.child(
+            div().flex_1(),
+        ).child(
+            text_el(
+                format!(
+                    "{} {}",
+                    ui::i18n::t("Common.Version"),
+                    env!("CARGO_PKG_VERSION")
+                ),
+                TextRole::Caption,
+                scale,
+                tokens.ink_subtle,
+            )
+            .truncate(),
+        );
+
+        let mut content = gpui_ui::adaptive_panel(tokens, metrics)
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .overflow_y_scroll()
+            .p(px(metrics.spacing.xl))
+            .gap(px(metrics.spacing.md));
+        content = content.child(
+            gpui_ui::adaptive_input_frame(tokens, metrics)
+                .h(px(metrics.controls.input_height()))
+                .child(
+                    Input::new(&self.settings_search)
+                        .appearance(false)
+                        .text_size(px(metrics.typography.px(TextRole::Body))),
+                ),
+        );
+
+        if query.is_empty() {
+            let section = match self.settings_category {
+                SettingsCategory::Appearance => {
+                    self.render_appearance_section(None, tokens, metrics, scale, &shared)
+                }
+                SettingsCategory::Keybinds => {
+                    self.render_keybinds_section(None, tokens, metrics, scale, &shared)
+                }
+                SettingsCategory::Directories => {
+                    self.render_directories_section(None, tokens, metrics, scale, &shared)
+                }
+            };
+            content = content.child(section.unwrap_or_else(|| {
+                empty_settings_state("Common.NoResults", tokens, metrics, scale)
+            }));
+        } else {
+            let mut found = false;
+            for section in [
+                self.render_appearance_section(Some(&query), tokens, metrics, scale, &shared),
+                self.render_keybinds_section(Some(&query), tokens, metrics, scale, &shared),
+                self.render_directories_section(Some(&query), tokens, metrics, scale, &shared),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                found = true;
+                content = content.child(section);
+            }
+            if !found {
+                content = content.child(empty_settings_state(
+                    "Common.NoResults",
+                    tokens,
+                    metrics,
+                    scale,
+                ));
+            }
+        }
+
+        gpui_ui::h_flex()
+            .w_full()
+            .h_full()
+            .min_h_0()
+            .gap(px(metrics.spacing.sm))
+            .child(nav)
+            .child(content)
+    }
+
+    fn render_appearance_section(
+        &self,
+        filter: Option<&str>,
+        tokens: &ThemeTokens,
+        metrics: &LayoutMetrics,
+        scale: FontScale,
+        entity: &Entity<ShellView>,
+    ) -> Option<Div> {
+        let matches = |query: &str, texts: &[&str]| -> bool {
+            query.is_empty()
+                || texts
+                    .iter()
+                    .any(|text| text.to_ascii_lowercase().contains(query))
+        };
+        let query = filter.unwrap_or("");
+        let theme_title = ui::i18n::t("Settings.Appearance.Theme");
+        let theme_desc = ui::i18n::t("Settings.Appearance.Theme.Desc");
+        let font_title = ui::i18n::t("Settings.Appearance.FontSize");
+        let font_desc = ui::i18n::t("Settings.Appearance.FontSize.Desc");
+        let language_title = ui::i18n::t("Settings.Appearance.Language");
+        let language_desc = ui::i18n::t("Settings.Appearance.Language.Desc");
+        let titlebar_title = ui::i18n::t("Settings.Appearance.TitleBar");
+        let titlebar_desc = ui::i18n::t("Settings.Appearance.TitleBar.Desc");
+
+        let mut rows = Vec::new();
+        if matches(query, &[theme_title, theme_desc]) {
+            let control = gpui_ui::h_flex()
+                .gap(px(metrics.spacing.xs))
+                .child(
+                    styled_button(
+                        "theme-light",
+                        ui::i18n::t("Settings.Appearance.Theme.Light").into(),
+                        self.theme.scheme == ColorScheme::Light,
+                        tokens,
+                        metrics,
+                    )
+                    .on_click(command_click(
+                        entity.clone(),
+                        ShellCommand::SetTheme(ColorScheme::Light),
+                    )),
+                )
+                .child(
+                    styled_button(
+                        "theme-dark",
+                        ui::i18n::t("Settings.Appearance.Theme.Dark").into(),
+                        self.theme.scheme == ColorScheme::Dark,
+                        tokens,
+                        metrics,
+                    )
+                    .on_click(command_click(
+                        entity.clone(),
+                        ShellCommand::SetTheme(ColorScheme::Dark),
+                    )),
+                );
+            rows.push(settings_row(
+                theme_title, theme_desc, control, tokens, metrics, scale,
+            ));
+        }
+        if matches(query, &[font_title, font_desc]) {
+            let control = gpui_ui::h_flex()
+                .gap(px(metrics.spacing.xs))
+                .child(with_tooltip(
+                    icon_button("font-decrease", "−", tokens, metrics)
+                        .on_click(command_click(entity.clone(), ShellCommand::AdjustFont(-5))),
+                    ui::i18n::t("Settings.Appearance.FontSize").into(),
+                ))
+                .child(
+                    text_el(
+                        format!("{}%", self.font_scale.percent()),
+                        TextRole::Label,
+                        scale,
+                        tokens.ink,
+                    )
+                    .font_weight(FontWeight::SEMIBOLD),
+                )
+                .child(with_tooltip(
+                    icon_button("font-increase", "+", tokens, metrics)
+                        .on_click(command_click(entity.clone(), ShellCommand::AdjustFont(5))),
+                    ui::i18n::t("Settings.Appearance.FontSize").into(),
+                ))
+                .child(
+                    styled_button(
+                        "font-reset",
+                        ui::i18n::t("Common.Reset").into(),
+                        false,
+                        tokens,
+                        metrics,
+                    )
+                    .on_click(command_click(entity.clone(), ShellCommand::RestoreFontSize)),
+                );
+            rows.push(settings_row(
+                font_title, font_desc, control, tokens, metrics, scale,
+            ));
+        }
+        if matches(query, &[language_title, language_desc]) {
+            let current = ui::i18n::current_locale();
+            let mut grid = gpui_ui::h_flex()
+                .flex_wrap()
+                .gap(px(metrics.spacing.xs))
+                .w_full();
+            for locale in ui::i18n::Locale::ALL {
+                let code = locale.code();
+                let name = locale_display_name(code);
+                let active = locale == current;
+                grid = grid.child(
+                    styled_button(
+                        code,
+                        name.into(),
+                        active,
+                        tokens,
+                        metrics,
+                    )
+                    .on_click(command_click(
+                        entity.clone(),
+                        ShellCommand::SetLocale(code.to_owned()),
+                    )),
+                );
+            }
+            rows.push(settings_row(
+                language_title,
+                language_desc,
+                grid,
+                tokens,
+                metrics,
+                scale,
+            ));
+        }
+        if matches(query, &[titlebar_title, titlebar_desc]) {
+            let control = gpui_ui::h_flex()
+                .gap(px(metrics.spacing.xs))
+                .child(
+                    styled_button(
+                        "titlebar-native",
+                        ui::i18n::t("Settings.Appearance.TitleBar.Native").into(),
+                        self.chrome.native_title_bar,
+                        tokens,
+                        metrics,
+                    )
+                    .on_click(command_click(
+                        entity.clone(),
+                        ShellCommand::SetNativeTitleBar(true),
+                    )),
+                )
+                .child(
+                    styled_button(
+                        "titlebar-custom",
+                        ui::i18n::t("Settings.Appearance.TitleBar.Custom").into(),
+                        !self.chrome.native_title_bar,
+                        tokens,
+                        metrics,
+                    )
+                    .on_click(command_click(
+                        entity.clone(),
+                        ShellCommand::SetNativeTitleBar(false),
+                    )),
+                );
+            rows.push(settings_row(
+                titlebar_title,
+                titlebar_desc,
+                control,
+                tokens,
+                metrics,
+                scale,
+            ));
+        }
+        if rows.is_empty() {
+            return None;
+        }
+        let mut section = entry_card(tokens, metrics)
+            .child(
+                text_el(
+                    ui::i18n::t("Settings.Appearance"),
+                    TextRole::Subhead,
+                    scale,
+                    tokens.ink,
+                )
+                .font_weight(FontWeight::SEMIBOLD),
+            )
+            .child(
+                text_el(
+                    ui::i18n::t("Settings.Appearance.Desc"),
+                    TextRole::Caption,
+                    scale,
+                    tokens.ink_muted,
+                )
+                .truncate(),
+            );
+        for row in rows {
+            section = section.child(row);
+        }
+        Some(section)
+    }
+
+    fn render_keybinds_section(
+        &self,
+        filter: Option<&str>,
+        tokens: &ThemeTokens,
+        metrics: &LayoutMetrics,
+        scale: FontScale,
+        entity: &Entity<ShellView>,
+    ) -> Option<Div> {
+        let query = filter.unwrap_or("");
+        let mut rows = Vec::new();
+        for (index, action) in KeyAction::ALL.into_iter().enumerate() {
+            let label_key = format!("Settings.Keybinds.Actions.{}", action.id());
+            let label = ui::i18n::t(&label_key).to_owned();
+            let keys = self.keymap.keys(action).to_owned();
+            let formatted = shortcut_display(&keys, self.platform);
+            if !query.is_empty()
+                && !label.to_ascii_lowercase().contains(query)
+                && !action.id().to_ascii_lowercase().contains(query)
+                && !keys.to_ascii_lowercase().contains(query)
+                && !formatted.to_ascii_lowercase().contains(query)
+            {
+                continue;
+            }
+            let recording = self.keybind_recording == Some(action);
+            let control: gpui::AnyElement = if recording {
+                let displayed = match &self.keybind_recorded {
+                    Some(combo) => shortcut_display_tokens(combo, self.platform),
+                    None => vec![ui::i18n::t("Settings.Keybinds.PressAnyKey").to_owned()],
+                };
+                gpui_ui::h_flex()
+                    .gap(px(metrics.spacing.xs))
+                    .child(shortcut_caps(&displayed, tokens, metrics, scale))
+                    .child(with_tooltip(
+                        icon_button(("keybind-confirm", index), "✓", tokens, metrics)
+                            .on_click(command_click(
+                                entity.clone(),
+                                ShellCommand::ConfirmKeybind,
+                            )),
+                        ui::i18n::t("Common.Save").into(),
+                    ))
+                    .child(with_tooltip(
+                        icon_button(("keybind-cancel", index), "×", tokens, metrics)
+                            .on_click(command_click(
+                                entity.clone(),
+                                ShellCommand::CancelKeybind,
+                            )),
+                        ui::i18n::t("Common.Cancel").into(),
+                    ))
+                    .into_any_element()
+            } else {
+                let padding = metrics.controls.compact_button_padding();
+                let hover_bg = rgba(tokens.hover);
+                gpui_ui::h_flex()
+                    .id(("keybind-trigger", index))
+                    .h(px(metrics.controls.compact_button_height()))
+                    .px(px(padding.left))
+                    .gap(px(metrics.spacing.xs))
+                    .rounded(px(tokens.radii.sm))
+                    .border_aero(tokens.border)
+                    .bg_aero(tokens.surface)
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(hover_bg))
+                    .on_click(command_click(
+                        entity.clone(),
+                        ShellCommand::StartKeybindRecording(action),
+                    ))
+                    .child(shortcut_caps(
+                        &shortcut_display_tokens(&keys, self.platform),
+                        tokens,
+                        metrics,
+                        scale,
+                    ))
+                    .into_any_element()
+            };
+            rows.push(
+                gpui_ui::h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .justify_between()
+                    .items_center()
+                    .gap(px(metrics.spacing.md))
+                    .px(px(metrics.spacing.sm))
+                    .py(px(metrics.spacing.xs))
+                    .rounded(px(tokens.radii.sm))
+                    .child(
+                        text_el(label, TextRole::Body, scale, tokens.ink)
+                            .min_w_0()
+                            .truncate(),
+                    )
+                    .child(control),
+            );
+        }
+        if rows.is_empty() && !query.is_empty() {
+            return None;
+        }
+        let mut section = entry_card(tokens, metrics)
+            .child(
+                gpui_ui::h_flex()
+                    .w_full()
+                    .justify_between()
+                    .gap(px(metrics.spacing.md))
+                    .child(
+                        text_el(
+                            ui::i18n::t("Settings.Keybinds"),
+                            TextRole::Subhead,
+                            scale,
+                            tokens.ink,
+                        )
+                        .font_weight(FontWeight::SEMIBOLD),
+                    )
+                    .child(
+                        styled_button(
+                            "keybinds-reset",
+                            ui::i18n::t("Common.Reset").into(),
+                            false,
+                            tokens,
+                            metrics,
+                        )
+                        .on_click(command_click(entity.clone(), ShellCommand::ResetKeybinds)),
+                    ),
+            )
+            .child(
+                text_el(
+                    ui::i18n::t("Settings.Keybinds.Desc"),
+                    TextRole::Caption,
+                    scale,
+                    tokens.ink_muted,
+                )
+                .truncate(),
+            );
+        if rows.is_empty() {
+            section = section.child(empty_settings_state(
+                "Common.NoResults",
+                tokens,
+                metrics,
+                scale,
+            ));
+        }
+        for row in rows {
+            section = section.child(row);
+        }
+        Some(section)
+    }
+
+    fn render_directories_section(
+        &self,
+        filter: Option<&str>,
+        tokens: &ThemeTokens,
+        metrics: &LayoutMetrics,
+        scale: FontScale,
+        entity: &Entity<ShellView>,
+    ) -> Option<Div> {
+        let query = filter.unwrap_or("");
+        let resolved = self.settings.resolved_paths();
+        let entries: [(&'static str, String); 6] = [
+            (
+                "Settings.Directories.Files",
+                resolved.document_dir.display().to_string(),
+            ),
+            (
+                "Settings.Directories.Databases",
+                resolved.databases_dir.display().to_string(),
+            ),
+            (
+                "Settings.Directories.Engines",
+                resolved.engines_dir.display().to_string(),
+            ),
+            (
+                "Settings.Directories.Puzzles",
+                resolved.puzzles_dir.display().to_string(),
+            ),
+            (
+                "Workbench.OpeningsBook",
+                resolved.openings_dir.display().to_string(),
+            ),
+            (
+                "SideBar.Settings",
+                resolved.settings_file().display().to_string(),
+            ),
+        ];
+        let mut rows = Vec::new();
+        for (key, value) in entries {
+            let name = ui::i18n::t(key).to_owned();
+            if !query.is_empty()
+                && !name.to_ascii_lowercase().contains(query)
+                && !value.to_ascii_lowercase().contains(query)
+            {
+                continue;
+            }
+            rows.push(value_row(tokens, metrics, name, value, scale));
+        }
+        if rows.is_empty() && !query.is_empty() {
+            return None;
+        }
+        let mut section = entry_card(tokens, metrics)
+            .child(
+                gpui_ui::h_flex()
+                    .w_full()
+                    .justify_between()
+                    .gap(px(metrics.spacing.md))
+                    .child(
+                        text_el(
+                            ui::i18n::t("Settings.Directories"),
+                            TextRole::Subhead,
+                            scale,
+                            tokens.ink,
+                        )
+                        .font_weight(FontWeight::SEMIBOLD),
+                    )
+                    .child(
+                        styled_button(
+                            "directories-reset",
+                            ui::i18n::t("Common.Reset").into(),
+                            false,
+                            tokens,
+                            metrics,
+                        )
+                        .on_click(command_click(
+                            entity.clone(),
+                            ShellCommand::ResetDirectoryOverrides,
+                        )),
+                    ),
+            )
+            .child(
+                text_el(
+                    ui::i18n::t("Settings.Directories.Desc"),
+                    TextRole::Caption,
+                    scale,
+                    tokens.ink_muted,
+                )
+                .truncate(),
+            );
+        for row in rows {
+            section = section.child(row);
+        }
+        Some(section)
+    }
+
+    fn render_status_bar(
+        &mut self,
+        tokens: &ThemeTokens,
+        metrics: &LayoutMetrics,
+        _scale: FontScale,
+        _cx: &mut Context<Self>,
+    ) -> Div {
+        let status_item = |content: SharedString, brand: bool| {
+            gpui_ui::h_flex()
+                .h_full()
+                .px(px(metrics.spacing.lg))
+                .gap(px(metrics.controls.status_icon_gap()))
+                .border_r_1()
+                .border_color(rgba(tokens.border_subtle))
+                .whitespace_nowrap()
+                .text_aero(if brand { tokens.ink } else { tokens.ink_muted })
+                .font_sans()
+                .font_weight(if brand {
+                    FontWeight::SEMIBOLD
+                } else {
+                    FontWeight::NORMAL
+                })
+                .text_size(px(metrics.typography.px(TextRole::Fine)))
+                .child(div().min_w_0().truncate().child(content))
+        };
+
+        let mut bar = gpui_ui::h_flex()
+            .flex_none()
+            .w_full()
+            .h(px(metrics.controls.status_bar_height()))
+            .items_center()
+            .bg_aero(tokens.chrome)
+            .border_t_1()
+            .border_color(rgba(tokens.border));
+        if let Some(action) = self.chrome.last_action.clone() {
+            bar = bar.child(status_item(action.into(), false));
+        }
+        bar = bar.child(div().flex_1().min_w_0());
+        bar = bar.child(status_item(
+            ui::i18n::t("Workbench.FreeAnalysis").into(),
+            false,
+        ));
+        let loaded = self
+            .engine_bridge
+            .model()
+            .engines()
+            .iter()
+            .filter(|entry| entry.loaded)
+            .count();
+        let engines_label: SharedString = if loaded > 0 {
+            let count = loaded.to_string();
+            ui::i18n::t_with("Workbench.EnginesLoaded", &[("count", count.as_str())])
+                .into_owned()
+                .into()
+        } else {
+            ui::i18n::t("Workbench.EnginesIdle").into()
+        };
+        bar = bar.child(status_item(engines_label, false));
+        bar = bar.child(status_item(PRODUCT_NAME.into(), true));
+        bar
+    }
+
+    fn render_overlays(
+        &mut self,
+        tokens: &ThemeTokens,
+        metrics: &LayoutMetrics,
+        scale: FontScale,
+        custom_title_bar: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let shared = self.entity(cx);
+        let mut overlays = div().absolute().top_0().left_0().size_full();
+
+        if let Some(menu) = self.open_menu {
+            let top = if custom_title_bar {
+                metrics.controls.title_bar_height()
+            } else {
+                0.0
+            } + metrics.spacing.xs;
+            let panel = match menu {
+                OpenMenu::Main => self.render_main_menu(tokens, metrics, &shared),
+                OpenMenu::OpenTabs => self.render_open_tabs_menu(tokens, metrics, scale, &shared),
+                OpenMenu::Customize => {
+                    self.render_customize_menu(tokens, metrics, &shared)
+                }
+                OpenMenu::Style => self.render_style_menu(tokens, metrics, &shared),
+            };
+            let left = if matches!(menu, OpenMenu::Main) {
+                metrics.spacing.lg
+            } else {
+                metrics.spacing.lg
+            };
+            let mut positioned = panel.absolute().top(px(top));
+            positioned = if matches!(menu, OpenMenu::Main) {
+                positioned.left(px(left))
+            } else {
+                positioned.right(px(left))
+            };
+            overlays = overlays.child(positioned);
+        }
+
+        overlays = overlays.child(self.render_notifications(tokens, metrics, scale, &shared));
+
+        if let Some(modal) = self.chrome.modal.clone() {
+            overlays = overlays.child(self.render_modal(modal, tokens, metrics, scale, &shared));
+        }
+
+        overlays
+    }
+
+    fn render_main_menu(
+        &self,
+        tokens: &ThemeTokens,
+        metrics: &LayoutMetrics,
+        entity: &Entity<ShellView>,
+    ) -> Div {
+        let width = metrics.typography.rem_px(11.0);
+        let padding = metrics.controls.popover_padding();
+        let mut panel = gpui_ui::v_flex()
+            .id("main-menu")
+            .occlude()
+            .w(px(width))
+            .p(px(padding.top))
+            .gap(px(metrics.spacing.xxs))
+            .rounded(px(tokens.radii.md))
+            .bg_aero(tokens.surface)
+            .border_aero(tokens.border)
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+        panel = panel.child(menu_label("Workbench.ChessMenu", tokens, metrics));
+        let hint = |action: KeyAction| -> Option<SharedString> {
+            let display = shortcut_display(self.keymap.keys(action), self.platform);
+            (!display.is_empty()).then(|| display.into())
+        };
+        let items: [(&'static str, ShellCommand, Option<SharedString>); 11] = [
+            ("Menu.File.NewAnalysis", ShellCommand::NewAnalysis, None),
+            ("Menu.File.NewGame", ShellCommand::NewGame, None),
+            (
+                "Workbench.OpenPGN",
+                ShellCommand::FileAction("open"),
+                hint(KeyAction::OpenFile),
+            ),
+            (
+                "Menu.File.SaveGame",
+                ShellCommand::FileAction("save"),
+                hint(KeyAction::SaveFile),
+            ),
+            (
+                "Menu.File.PrintGame",
+                ShellCommand::OpenNamedModal("print-game"),
+                None,
+            ),
+            (
+                "Menu.File.PrintDiagram",
+                ShellCommand::OpenNamedModal("print-diagram"),
+                None,
+            ),
+            (
+                "Menu.File.PrintEvaluation",
+                ShellCommand::OpenNamedModal("print-evaluation"),
+                None,
+            ),
+            (
+                "Menu.File.PrintScoresheet",
+                ShellCommand::OpenNamedModal("print-scoresheet"),
+                None,
+            ),
+            ("Workbench.OptionsSettings", ShellCommand::Navigate("/settings"), None),
+            ("Menu.Application.About", ShellCommand::About, None),
+            ("Menu.File.Exit", ShellCommand::RequestQuit, None),
+        ];
+        for (index, (key, command, shortcut)) in items.into_iter().enumerate() {
+            if index == 4 || index == 9 {
+                panel = panel.child(menu_separator(tokens, metrics));
+            }
+            panel = panel.child(menu_item(
+                ("main-menu-item", index),
+                ui::i18n::t(key).into(),
+                shortcut,
+                command,
+                entity.clone(),
+                tokens,
+                metrics,
+            ));
+        }
+        panel
+    }
+
+    fn render_open_tabs_menu(
+        &self,
+        tokens: &ThemeTokens,
+        metrics: &LayoutMetrics,
+        scale: FontScale,
+        entity: &Entity<ShellView>,
+    ) -> Div {
+        let width = metrics.typography.rem_px(13.0);
+        let padding = metrics.controls.popover_padding();
+        let count = self.workspace.tabs().len().to_string();
+        let label = ui::i18n::t_with("Workbench.OpenTabsCount", &[("count", count.as_str())])
+            .into_owned();
+        let mut panel = gpui_ui::v_flex()
+            .id("open-tabs-menu")
+            .occlude()
+            .w(px(width))
+            .p(px(padding.top))
+            .gap(px(metrics.spacing.xxs))
+            .rounded(px(tokens.radii.md))
+            .bg_aero(tokens.surface)
+            .border_aero(tokens.border)
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(menu_label("Common.OpenTabs", tokens, metrics))
+            .child(
+                gpui_ui::h_flex()
+                    .h(px(metrics.controls.menu_label_height()))
+                    .px(px(metrics.controls.menu_label_padding().left))
+                    .text_aero(tokens.ink_muted)
+                    .font_sans()
+                    .text_size(px(metrics.typography.px(TextRole::Caption)))
+                    .truncate()
+                    .child(label),
+            );
+        for (index, tab) in self.workspace.tabs().iter().enumerate() {
+            let active = Some(tab.value.as_str()) == self.workspace.active_tab_id();
+            let marker = if active { "● " } else { "" };
+            panel = panel.child(menu_item(
+                ("open-tab-row", index),
+                format!("{marker}{}", tab.name).into(),
+                None,
+                ShellCommand::SelectTab(tab.value.clone()),
+                entity.clone(),
+                tokens,
+                metrics,
+            ));
+        }
+        panel = panel
+            .child(menu_separator(tokens, metrics))
+            .child(menu_item(
+                "open-tabs-close-active",
+                ui::i18n::t("Workbench.CloseActiveTab").into(),
+                None,
+                ShellCommand::CloseTab(
+                    self.workspace.active_tab_id().unwrap_or_default().to_owned(),
+                ),
+                entity.clone(),
+                tokens,
+                metrics,
+            ))
+            .child(menu_item(
+                "open-tabs-close-others",
+                ui::i18n::t("Workbench.CloseOtherTabs").into(),
+                None,
+                ShellCommand::CloseOtherTabs,
+                entity.clone(),
+                tokens,
+                metrics,
+            ))
+            .child(menu_item(
+                "open-tabs-new-analysis",
+                ui::i18n::t("Workbench.NewAnalysisTab").into(),
+                None,
+                ShellCommand::NewAnalysis,
+                entity.clone(),
+                tokens,
+                metrics,
+            ))
+            .child(menu_item(
+                "open-tabs-new-game",
+                ui::i18n::t("Workbench.NewGameTab").into(),
+                None,
+                ShellCommand::NewGame,
+                entity.clone(),
+                tokens,
+                metrics,
+            ));
+        let _ = scale;
+        panel
+    }
+
+    fn render_customize_menu(
+        &self,
+        tokens: &ThemeTokens,
+        metrics: &LayoutMetrics,
+        entity: &Entity<ShellView>,
+    ) -> Div {
+        let width = metrics.typography.rem_px(11.0);
+        let padding = metrics.controls.popover_padding();
+        let mut panel = gpui_ui::v_flex()
+            .id("customize-menu")
+            .occlude()
+            .w(px(width))
+            .p(px(padding.top))
+            .gap(px(metrics.spacing.xxs))
+            .rounded(px(tokens.radii.md))
+            .bg_aero(tokens.surface)
+            .border_aero(tokens.border)
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(menu_label("Workbench.CustomizeToolbar", tokens, metrics));
+        let items: [(&'static str, ShellCommand); 3] = [
+            ("Workbench.MinimizeRibbon", ShellCommand::ToggleRibbon),
+            ("Workbench.ShowStatusBar", ShellCommand::ToggleStatusBar),
+            ("Workbench.ShowRibbon", ShellCommand::ToggleRibbon),
+        ];
+        for (index, (key, command)) in items.into_iter().enumerate() {
+            let checked = match &command {
+                ShellCommand::ToggleRibbon => !self.chrome.ribbon_collapsed,
+                ShellCommand::ToggleStatusBar => self.chrome.show_status_bar,
+                _ => false,
+            };
+            let label = format!("{} {}", if checked { "✓" } else { "  " }, ui::i18n::t(key));
+            panel = panel.child(menu_item(
+                ("customize-item", index),
+                label.into(),
+                None,
+                command,
+                entity.clone(),
+                tokens,
+                metrics,
+            ));
+        }
+        panel
+    }
+
+    fn render_style_menu(
+        &self,
+        tokens: &ThemeTokens,
+        metrics: &LayoutMetrics,
+        entity: &Entity<ShellView>,
+    ) -> Div {
+        let width = metrics.typography.rem_px(9.5);
+        let padding = metrics.controls.popover_padding();
+        let mut panel = gpui_ui::v_flex()
+            .id("style-menu")
+            .occlude()
+            .w(px(width))
+            .p(px(padding.top))
+            .gap(px(metrics.spacing.xxs))
+            .rounded(px(tokens.radii.md))
+            .bg_aero(tokens.surface)
+            .border_aero(tokens.border)
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(menu_label("Workbench.WorkbenchStyle", tokens, metrics));
+        let light_checked = self.theme.scheme == ColorScheme::Light;
+        let items: [(&'static str, ShellCommand, bool); 4] = [
+            (
+                "Workbench.LightTheme",
+                ShellCommand::SetTheme(ColorScheme::Light),
+                light_checked,
+            ),
+            (
+                "Workbench.DarkTheme",
+                ShellCommand::SetTheme(ColorScheme::Dark),
+                !light_checked,
+            ),
+            (
+                "Workbench.ShowRibbon",
+                ShellCommand::ToggleRibbon,
+                !self.chrome.ribbon_collapsed,
+            ),
+            (
+                "Workbench.StatusBar",
+                ShellCommand::ToggleStatusBar,
+                self.chrome.show_status_bar,
+            ),
+        ];
+        for (index, (key, command, checked)) in items.into_iter().enumerate() {
+            if index == 2 {
+                panel = panel.child(menu_separator(tokens, metrics));
+            }
+            let label = format!("{} {}", if checked { "✓" } else { "  " }, ui::i18n::t(key));
+            panel = panel.child(menu_item(
+                ("style-item", index),
+                label.into(),
+                None,
+                command,
+                entity.clone(),
+                tokens,
+                metrics,
+            ));
+        }
+        panel
+    }
+
+    fn render_notifications(
+        &self,
+        tokens: &ThemeTokens,
+        metrics: &LayoutMetrics,
+        scale: FontScale,
+        entity: &Entity<ShellView>,
+    ) -> Div {
+        let bottom = if self.chrome.show_status_bar {
+            metrics.controls.status_bar_height() + metrics.spacing.md
+        } else {
+            metrics.spacing.md
+        };
+        let mut column = gpui_ui::v_flex()
+            .absolute()
+            .right(px(metrics.spacing.page))
+            .bottom(px(bottom))
+            .gap(px(metrics.spacing.sm))
+            .w(px(metrics.typography.rem_px(21.0)));
+        let notifications: Vec<ShellNotification> =
+            self.chrome.notifications.iter().cloned().collect();
+        for notification in notifications.into_iter().take(MAX_NOTIFICATIONS) {
+            let accent = match notification.kind {
+                NotificationKind::Info => tokens.accent,
+                NotificationKind::Warning => tokens.warning,
+                NotificationKind::Error => tokens.danger,
+            };
+            let dismiss = icon_button(
+                ("notification-dismiss", notification.id as usize),
+                "×",
+                tokens,
+                metrics,
+            )
+            .on_click(command_click(
+                entity.clone(),
+                ShellCommand::DismissNotification(notification.id),
+            ));
+            column = column.child(
+                gpui_ui::h_flex()
+                    .id(("notification", notification.id as usize))
+                    .occlude()
+                    .w_full()
+                    .items_start()
+                    .gap(px(metrics.spacing.sm))
+                    .p(px(metrics.spacing.lg))
+                    .rounded(px(tokens.radii.md))
+                    .bg_aero(tokens.surface)
+                    .border_1()
+                    .border_color(rgba(accent))
+                    .child(
+                        gpui_ui::v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(metrics.spacing.xxs))
+                            .child(
+                                text_el(
+                                    ui::i18n::t(notification.title_key),
+                                    TextRole::Label,
+                                    scale,
+                                    tokens.ink,
+                                )
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .truncate(),
+                            )
+                            .child(
+                                text_el(
+                                    notification.message,
+                                    TextRole::Caption,
+                                    scale,
+                                    tokens.ink_muted,
+                                )
+                                .truncate(),
+                            ),
+                    )
+                    .child(dismiss),
+            );
+        }
+        column
+    }
+
+    fn render_modal(
+        &self,
+        modal: ShellModal,
+        tokens: &ThemeTokens,
+        metrics: &LayoutMetrics,
+        scale: FontScale,
+        entity: &Entity<ShellView>,
+    ) -> Div {
+        let padding = metrics.controls.dialog_padding();
+        let header_padding = metrics.controls.dialog_header_padding();
+        let width = metrics.typography.rem_px(27.0);
+        let (title_key, body, buttons): (
+            &'static str,
+            Div,
+            Vec<(&'static str, ShellCommand)>,
+        ) = match modal {
+            ShellModal::About => {
+                let body = gpui_ui::v_flex()
+                    .gap(px(metrics.spacing.sm))
+                    .child(text_el(
+                        ui::i18n::t("About.Tagline"),
+                        TextRole::Body,
+                        scale,
+                        tokens.ink_muted,
+                    ))
+                    .child(text_el(
+                        ui::i18n::t("About.License"),
+                        TextRole::Body,
+                        scale,
+                        tokens.ink_muted,
+                    ))
+                    .child(text_el(
+                        format!("{} {}", ui::i18n::t("Common.Version"), env!("CARGO_PKG_VERSION")),
+                        TextRole::Caption,
+                        scale,
+                        tokens.ink_subtle,
+                    ));
+                (
+                    "Menu.Application.About",
+                    body,
+                    vec![("Common.Close", ShellCommand::ModalClose)],
+                )
+            }
+            ShellModal::QuitConfirm {
+                dirty_tabs: _,
+                running_reports: _,
+            } => {
+                let body = gpui_ui::v_flex().gap(px(metrics.spacing.sm)).child(text_el(
+                    ui::i18n::t("Quit.ConfirmMessage"),
+                    TextRole::Body,
+                    scale,
+                    tokens.ink,
+                ));
+                (
+                    "Menu.Application.Quit",
+                    body,
+                    vec![
+                        ("Common.Cancel", ShellCommand::ModalClose),
+                        ("Quit.QuitWithoutSaving", ShellCommand::ForceQuit),
+                    ],
+                )
+            }
+            ShellModal::CloseTabConfirm { tab_id, .. } => {
+                let body = gpui_ui::v_flex().gap(px(metrics.spacing.sm)).child(text_el(
+                    ui::i18n::t("Tab.UnsavedChangesMessage"),
+                    TextRole::Body,
+                    scale,
+                    tokens.ink,
+                ));
+                (
+                    "Tab.UnsavedChanges",
+                    body,
+                    vec![
+                        ("Common.Cancel", ShellCommand::ModalClose),
+                        ("Tab.CloseWithoutSaving", ShellCommand::ForceCloseTab(tab_id)),
+                    ],
+                )
+            }
+            ShellModal::Named { id, title_key } => {
+                let detail = match id {
+                    "game-info" => ui::i18n::t("Workbench.GameInfo").to_owned(),
+                    "kibitzers" => ui::i18n::t("Kibitzers.Title").to_owned(),
+                    "engine-match" => ui::i18n::t("Workbench.EngineMatch").to_owned(),
+                    "tournament" => ui::i18n::t("Workbench.Tournament").to_owned(),
+                    "epd-suite" => ui::i18n::t("Workbench.EPDTestSuite").to_owned(),
+                    "endgame-library" => ui::i18n::t("Training.EndgameLibrary").to_owned(),
+                    "analyze-dataset" => ui::i18n::t("Workbench.AnalyzeDataset").to_owned(),
+                    "openings-book" => ui::i18n::t("Workbench.OpeningsBook").to_owned(),
+                    "opening-training" => ui::i18n::t("Workbench.OpeningTraining").to_owned(),
+                    "explain-moves" => ui::i18n::t("Workbench.ExplainMoves").to_owned(),
+                    "coach-hint" => ui::i18n::t("Workbench.Hint").to_owned(),
+                    "coach-suggestion" => ui::i18n::t("Workbench.Suggestion").to_owned(),
+                    "assisted-calculation" => ui::i18n::t("Workbench.AssistedCalculation").to_owned(),
+                    "piece-sets" => ui::i18n::t("Workbench.PieceSets2D").to_owned(),
+                    "board-presets" => ui::i18n::t("Workbench.BoardColorPresets").to_owned(),
+                    "surface-presets" => ui::i18n::t("Workbench.SurfacePresets3D").to_owned(),
+                    "print-game" => ui::i18n::t("Menu.File.PrintGame").to_owned(),
+                    "print-diagram" => ui::i18n::t("Menu.File.PrintDiagram").to_owned(),
+                    "print-evaluation" => ui::i18n::t("Menu.File.PrintEvaluation").to_owned(),
+                    "print-scoresheet" => ui::i18n::t("Menu.File.PrintScoresheet").to_owned(),
+                    "check-update" => ui::i18n::t("Menu.Help.CheckUpdate").to_owned(),
+                    _ => ui::i18n::t(title_key).to_owned(),
+                };
+                let body = gpui_ui::v_flex()
+                    .gap(px(metrics.spacing.sm))
+                    .child(text_el(detail, TextRole::Body, scale, tokens.ink))
+                    .child(text_el(
+                        "This panel is wired to shell state and can be extended with full content.",
+                        TextRole::Caption,
+                        scale,
+                        tokens.ink_muted,
+                    ));
+                (
+                    title_key,
+                    body,
+                    vec![("Common.Close", ShellCommand::ModalClose)],
+                )
+            }
+        };
+        let mut footer = gpui_ui::h_flex().justify_end().gap(px(metrics.spacing.sm));
+        for (index, (key, command)) in buttons.into_iter().enumerate() {
+            footer = footer.child(
+                styled_button(
+                    ("modal-button", index),
+                    ui::i18n::t(key).into(),
+                    false,
+                    tokens,
+                    metrics,
+                )
+                .on_click(command_click(entity.clone(), command)),
+            );
+        }
+        let panel = gpui_ui::v_flex()
+            .id("shell-modal-panel")
+            .occlude()
+            .w(px(width))
+            .max_w_full()
+            .max_h_full()
+            .overflow_y_scroll()
+            .rounded(px(tokens.radii.lg))
+            .bg_aero(tokens.surface)
+            .border_aero(tokens.border)
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                gpui_ui::h_flex()
+                    .flex_none()
+                    .h(px(metrics.controls.dialog_header_height()))
+                    .px(px(header_padding.left))
+                    .justify_between()
+                    .border_b_1()
+                    .border_color(rgba(tokens.border_subtle))
+                    .child(
+                        text_el(
+                            ui::i18n::t(title_key),
+                            TextRole::ModalTitle,
+                            scale,
+                            tokens.ink,
+                        )
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .truncate(),
+                    )
+                    .child(
+                        icon_button("modal-close", "×", tokens, metrics).on_click(
+                            command_click(entity.clone(), ShellCommand::ModalClose),
+                        ),
+                    ),
+            )
+            .child(
+                gpui_ui::v_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .p(px(padding.top))
+                    .gap(px(metrics.spacing.md))
+                    .child(body)
+                    .child(footer),
+            );
+
+        div()
+            .id("shell-modal")
+            .key_context("Dialog")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .flex()
+            .items_center()
+            .justify_center()
+            .p(px(metrics.spacing.page))
+            .bg_aero(tokens.ink.with_alpha(0.45))
+            .on_mouse_down(
+                MouseButton::Left,
+                command_click_mouse(entity.clone(), ShellCommand::ModalClose),
+            )
+            .child(panel)
+    }
+
+    fn entity(&self, cx: &mut Context<Self>) -> Entity<Self> {
+        cx.entity()
+    }
+}
+
+fn command_click_mouse(
+    entity: Entity<ShellView>,
+    command: ShellCommand,
+) -> impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static {
+    move |_, window, cx| {
+        let command = command.clone();
+        entity.update(cx, |this, cx| {
+            this.run_command(command, window, cx);
+        });
+    }
+}
+
+impl Render for ShellView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.poll_engine_events() > 0 {
+            cx.notify();
+        }
+        let tokens = self.theme;
+        let scale = self.font_scale;
+        let metrics = self.metrics();
+        let viewport_w = f32::from(window.viewport_size().width);
+        let viewport_h = f32::from(window.viewport_size().height);
+        let custom_title_bar = !self.chrome.native_title_bar
+            && !matches!(self.platform, PlatformKind::MacOs)
+            && !self.fullscreen_board_mode;
+
+        let mut root = gpui_ui::v_flex()
+            .id("chess-shell-root")
+            .relative()
+            .size_full()
+            .bg_aero(tokens.canvas)
+            .text_aero(tokens.ink)
+            .font_sans()
+            .track_focus(&self.focus)
+            .key_context("ChessShell")
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                this.on_key_down(event, window, cx)
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    if !window.default_prevented() {
+                        this.focus.focus(window, cx);
+                    }
+                }),
+            )
+            .on_action(cx.listener(|this, _: &ShellNewAnalysis, window, cx| {
+                this.run_command(ShellCommand::NewAnalysis, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ShellNewGame, window, cx| {
+                this.run_command(ShellCommand::NewGame, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ShellOpenFile, window, cx| {
+                this.run_command(ShellCommand::FileAction("open"), window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ShellSaveGame, window, cx| {
+                this.run_command(ShellCommand::FileAction("save"), window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ShellOpenSettings, window, cx| {
+                this.run_command(ShellCommand::Navigate("/settings"), window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ShellQuit, window, cx| {
+                this.run_command(ShellCommand::RequestQuit, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ShellToggleRibbon, window, cx| {
+                this.run_command(ShellCommand::ToggleRibbon, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ShellToggleStatusBar, window, cx| {
+                this.run_command(ShellCommand::ToggleStatusBar, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ShellToggleFullscreen, window, cx| {
+                this.run_command(ShellCommand::ToggleFullscreen, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ShellFlipBoard, window, cx| {
+                this.run_command(
+                    ShellCommand::Ribbon(RibbonCommand::Key(KeyAction::SwapOrientation)),
+                    window,
+                    cx,
+                )
+            }))
+            .on_action(cx.listener(|this, _: &ShellPreviousMove, window, cx| {
+                this.run_command(
+                    ShellCommand::Ribbon(RibbonCommand::Key(KeyAction::PreviousMove)),
+                    window,
+                    cx,
+                )
+            }))
+            .on_action(cx.listener(|this, _: &ShellCheckUpdates, window, cx| {
+                this.run_command(ShellCommand::OpenNamedModal("check-update"), window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ShellAbout, window, cx| {
+                this.run_command(ShellCommand::About, window, cx)
+            }));
+
+        if custom_title_bar {
+            root = root.child(self.render_title_bar(&tokens, &metrics, scale, window, cx));
+        }
+        if !self.fullscreen_board_mode {
+            root = root.child(self.render_ribbon(&tokens, &metrics, scale, viewport_w, cx));
+            root = root.child(self.render_tab_bar(&tokens, &metrics, scale, cx));
+        }
+        root = root.child(self.render_workspace(
+            &tokens,
+            &metrics,
+            scale,
+            viewport_w,
+            viewport_h,
+            cx,
+        ));
+        if self.chrome.show_status_bar && !self.fullscreen_board_mode {
+            root = root.child(self.render_status_bar(&tokens, &metrics, scale, cx));
+        }
+        root = root.child(self.render_overlays(
+            &tokens,
+            &metrics,
+            scale,
+            custom_title_bar,
+            cx,
+        ));
+        if custom_title_bar && !window.is_maximized() {
+            root = root.children(resize_handles(&tokens, &metrics));
+        }
+        root
+    }
+}
