@@ -462,8 +462,7 @@ fn copy_sqlite_to_temp(src: &Path, temp_dir: &Path, idx: usize) -> Result<PathBu
     safe_copy_file(src, &dest)?;
     // Copy WAL/SHM if present (needed for a consistent read when app crashed mid-write).
     for suffix in ["-wal", "-shm", "-journal"] {
-        let mut wal_name = name.to_os_string();
-        wal_name.push(suffix);
+        let wal_name = format!("{name}{suffix}");
         let wal_src = src.with_file_name(&wal_name);
         if wal_src.exists() {
             let wal_dst = dest_dir.join(&wal_name);
@@ -546,8 +545,9 @@ fn extract_webkit_sqlite(src: &Path, temp_dir: &Path, idx: usize) -> Result<Stor
         let value = match raw {
             rusqlite::types::Value::Blob(b) => decode_webkit_value_blob(&b),
             rusqlite::types::Value::Text(t) => t,
+            rusqlite::types::Value::Integer(i) => i.to_string(),
+            rusqlite::types::Value::Real(r) => r.to_string(),
             rusqlite::types::Value::Null => String::new(),
-            other => other.to_string(),
         };
         entries.insert(key, value);
     }

@@ -472,7 +472,9 @@ pub struct BestScore {
     pub wdl: Option<[u32; 3]>,
 }
 
-pub struct NormalizedBestMoves;
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BestMoves {
     pub score: BestScore,
     #[serde(default)]
     pub nodes: u64,

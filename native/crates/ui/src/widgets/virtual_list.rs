@@ -109,6 +109,60 @@ pub fn visible_slice<'a, T>(
     items.get(window.range()).unwrap_or(&[])
 }
 
+/// Variable-row-height virtual window matching the current app's virtualized
+/// engine logs / game selector (`@tanstack/react-virtual` style). `row_offsets`
+/// is a monotonically increasing prefix array of row starts plus final total
+/// height (length = rows + 1). Returns the bounded visible row range.
+pub fn virtual_list_window_variable(
+    row_offsets: &[f32],
+    scroll_offset: f32,
+    viewport_height: f32,
+    overscan: usize,
+) -> VirtualListWindow {
+    if row_offsets.len() < 2 {
+        return VirtualListWindow::default();
+    }
+    let total_rows = row_offsets.len() - 1;
+    let final_offset = row_offsets[total_rows];
+    if !final_offset.is_finite() || final_offset <= 0.0 {
+        return VirtualListWindow::default();
+    }
+    let offset = if scroll_offset.is_finite() {
+        scroll_offset.clamp(0.0, final_offset)
+    } else {
+        0.0
+    };
+    let viewport = if viewport_height.is_finite() {
+        viewport_height.max(0.0)
+    } else {
+        0.0
+    };
+    let overscan = overscan.min(MAX_OVERSCAN);
+    // First row whose end > offset.
+    let visible_start = row_offsets
+        .partition_point(|start| *start <= offset)
+        .saturating_sub(1)
+        .min(total_rows - 1);
+    let bottom = offset + viewport;
+    let visible_end = if viewport <= 0.0 {
+        (visible_start + 1).min(total_rows)
+    } else {
+        row_offsets
+            .partition_point(|start| *start < bottom)
+            .max(visible_start + 1)
+            .min(total_rows)
+    };
+    let start = visible_start.saturating_sub(overscan);
+    let end = visible_end.saturating_add(overscan).min(total_rows);
+    VirtualListWindow {
+        start,
+        end,
+        total: total_rows,
+        visible_start,
+        visible_end,
+    }
+}
+
 /// Total scrollable height for a fixed-row-height virtual list.
 pub fn virtual_content_height(total_rows: usize, row_height: f32) -> f32 {
     if !row_height.is_finite() || row_height <= 0.0 || total_rows == 0 {
@@ -198,5 +252,24 @@ mod tests {
         let huge_window = virtual_list_window(10_000_000, 5_000_000.0, 600.0, 24.0, 4);
         assert!(huge_window.len() <= 34);
         assert!(visible_slice(&items, 0.0, 0.0, 20.0, 0).len() <= 1);
+    }
+
+    #[test]
+    fn variable_height_window_matches_prefix_offsets() {
+        // Rows: 20, 40, 60, 80 -> offsets [0,20,60,120,200]
+        let offsets = [0.0, 20.0, 60.0, 120.0, 200.0];
+        let at_start = virtual_list_window_variable(&offsets, 0.0, 50.0, 0);
+        assert_eq!(at_start.visible_start, 0);
+        assert_eq!(at_start.visible_end, 2); // rows 0 (0-20), 1 (20-60)
+        let mid = virtual_list_window_variable(&offsets, 70.0, 60.0, 1);
+        assert_eq!(mid.visible_start, 2);
+        assert_eq!(mid.visible_end, 4);
+        assert_eq!(mid.start, 1);
+        assert_eq!(mid.end, 4);
+        let end = virtual_list_window_variable(&offsets, 100_000.0, 100.0, 2);
+        assert_eq!(end.end, 4);
+        assert_eq!(end.visible_start, 3);
+        assert!(virtual_list_window_variable(&offsets[..1], 0.0, 100.0, 2).is_empty());
+        assert!(virtual_list_window_variable(&[0.0, 0.0], 0.0, 100.0, 2).is_empty());
     }
 }

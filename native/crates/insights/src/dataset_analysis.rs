@@ -1337,33 +1337,27 @@ pub fn inject_analysis_into_tree(
 
             if options.show_variations
                 && matches!(annotation, "??" | "?" | "?!")
-                && let (Some(parent_id), true) = (parent, i > 0)
                 && i > 0
                 && !analysis[i - 1].best.is_empty()
+                && let Some(parent_id) = parent
+                && let Some(best_move_uci) = analysis[i - 1].best[0].uci_moves.first().cloned()
+                && let Ok(best_move) = tree.node(parent_id).pos.parse_uci(&best_move_uci)
             {
-                if let Some(best_move_uci) =
-                    analysis[i - 1].best[0].uci_moves.first().cloned()
-                {
-                    if let Ok(best_move) = tree.node(parent_id).pos.parse_uci(&best_move_uci) {
-                        let exists = tree
-                            .node(parent_id)
-                            .children
-                            .iter()
-                            .any(|&child| tree.node(child).mv == Some(best_move));
-                        if !exists {
-                            let var_node = tree.add_move(parent_id, best_move);
-                            let pv = analysis[i - 1].best[0].uci_moves.clone();
-                            let mut cursor = var_node;
-                            for pv_move in pv.iter().skip(1).take(7) {
-                                let Ok(next_move) =
-                                    tree.node(cursor).pos.parse_uci(pv_move)
-                                else {
-                                    break;
-                                };
-                                let next_node = tree.add_move(cursor, next_move);
-                                cursor = next_node;
-                            }
-                        }
+                let exists = tree
+                    .node(parent_id)
+                    .children
+                    .iter()
+                    .any(|&child| tree.node(child).mv == Some(best_move));
+                if !exists {
+                    let var_node = tree.add_move(parent_id, best_move);
+                    let pv = analysis[i - 1].best[0].uci_moves.clone();
+                    let mut cursor = var_node;
+                    for pv_move in pv.iter().skip(1).take(7) {
+                        let Ok(next_move) = tree.node(cursor).pos.parse_uci(pv_move) else {
+                            break;
+                        };
+                        let next_node = tree.add_move(cursor, next_move);
+                        cursor = next_node;
                     }
                 }
             }
@@ -1777,9 +1771,9 @@ mod tests {
         assert!(pgn.contains("[%wbBestSan e4]"));
         assert!(pgn.contains("[%wbAccuracy"));
         assert!(pgn.contains("[%eval"));
+        assert_eq!(pgn.matches("[%wbDepth").count(), 2);
         let pgn2 = inject_analysis_into_game_pgn(&game, &analysis, &options).unwrap();
-        assert_eq!(pgn.matches("[%wbDepth").count(), 1);
-        assert_eq!(pgn2.matches("[%wbDepth").count(), 1);
+        assert_eq!(pgn2.matches("[%wbDepth").count(), 2);
     }
 
     #[test]

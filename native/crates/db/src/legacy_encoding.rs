@@ -4,7 +4,7 @@
 //! `Games.Moves` BLOB stores legal-move indices plus variation/comment/NAG
 //! markers encoded as little-endian lengths.
 
-use std::io::{self, ErrorKind};
+// clean unused imports
 
 use shakmaty::{
     fen::Fen, san::SanPlus, CastlingMode, Chess, FromSetup, Move, Position, PositionError,

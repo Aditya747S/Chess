@@ -103,8 +103,6 @@ pub fn bundled_book_file(public_dir: &Path, book: &BundledBook) -> PathBuf {
 
 /// Converts `openings.lkop` text into Polyglot entries.
 pub fn parse_lkop(text: &str) -> Vec<PolyglotEntry> {
-    let mut start = Chess::default();
-    let _ = &mut start;
     let mut order: Vec<String> = Vec::new();
     let mut merged: HashMap<String, PolyglotEntry> = HashMap::new();
 

@@ -13,10 +13,11 @@ use crate::gpui_ui::SANS_FAMILY;
 use crate::metrics::LayoutMetrics;
 use crate::theme::ThemeTokens;
 use crate::typography::TextRole;
+use crate::widgets::icon::IconSpec;
 use crate::widgets::policy::{menu_item_sizing, menu_min_width};
 use crate::widgets::state::{ControlState, navigate_selection};
 
-use super::{ActionHandler, ValueHandler, child_id, color_rgba, h_flex, v_flex};
+use super::{ActionHandler, ValueHandler, aero_box_shadows, child_id, color_rgba, h_flex, render_icon, v_flex};
 
 /// One tab in [`TabStrip`].
 #[derive(Clone)]
@@ -223,6 +224,7 @@ pub struct MenuItem {
     id: ElementId,
     label: SharedString,
     icon: Option<SharedString>,
+    icon_spec: Option<IconSpec>,
     shortcut: Option<SharedString>,
     disabled: bool,
     tooltip: Option<SharedString>,
@@ -241,6 +243,7 @@ pub fn menu_item(
         id: id.into(),
         label: label.into(),
         icon: None,
+        icon_spec: None,
         shortcut: None,
         disabled: false,
         tooltip: None,
@@ -252,7 +255,13 @@ pub fn menu_item(
 
 impl MenuItem {
     pub fn icon(mut self, icon: impl Into<SharedString>) -> Self {
+        self.icon_spec = None;
         self.icon = Some(icon.into());
+        self
+    }
+
+    pub fn icon_spec(mut self, icon: IconSpec) -> Self {
+        self.icon_spec = Some(icon);
         self
     }
 
@@ -283,6 +292,7 @@ impl RenderOnce for MenuItem {
             id,
             label,
             icon,
+            icon_spec,
             shortcut,
             disabled,
             tooltip,
@@ -358,14 +368,14 @@ impl RenderOnce for MenuItem {
                 }
             });
         }
-        if let Some(icon) = icon {
-            element = element.child(
-                div()
-                    .flex_none()
-                    .font_family(SANS_FAMILY)
-                    .text_size(px(sizing.icon_size))
-                    .child(icon),
-            );
+        if let Some(spec) = icon_spec {
+            element = element.child(render_icon(&spec, sizing.icon_size, fg));
+        } else if let Some(icon) = icon {
+            element = element.child(render_icon(
+                &IconSpec::glyph(icon.to_string()),
+                sizing.icon_size,
+                fg,
+            ));
         }
         element = element.child(div().flex_1().min_w_0().truncate().child(label));
         if let Some(shortcut) = shortcut {
@@ -750,6 +760,7 @@ pub fn popup_menu_surface(tokens: &ThemeTokens, metrics: &LayoutMetrics) -> Div 
         .border_1()
         .border_color(color_rgba(tokens.border))
         .bg(color_rgba(tokens.surface))
+        .shadow(aero_box_shadows(tokens.shadow_popover))
         .gap(px(metrics.spacing.xxs))
 }
 

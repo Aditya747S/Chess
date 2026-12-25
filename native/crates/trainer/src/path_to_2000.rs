@@ -456,7 +456,7 @@ pub fn path_can_user_move(task: &PathTask, run: &PathRunState) -> bool {
 }
 
 fn move_from_squares(fen: &str, from: &str, to: &str) -> Option<String> {
-    let mut pos = GamePosition::from_fen(fen).ok()?;
+    let pos = GamePosition::from_fen(fen).ok()?;
     let from_sq = from.parse::<chess_core::Square>().ok()?;
     let to_sq = to.parse::<chess_core::Square>().ok()?;
     let piece = pos.piece_at(from_sq)?;
