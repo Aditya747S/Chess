@@ -1,15 +1,12 @@
 //! Path to 2000 (Lucas Chess): 6 levels, each a 64-cell campaign board with
 //! openings, tactics, endings and mini-game tasks, plus transport board state.
 
-use chess_core::GamePosition;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::formats::{OpeningLine, parse_fns};
+use crate::formats::OpeningLine;
 pub use crate::formats::parse_opening_lines;
-use crate::lines::{
-    find_mate_line_default, legal_line, play_uci, solution_to_uci, uci_line_to_san,
-};
+use crate::lines::play_uci;
 use crate::progress::{
     TaskProgress, TaskProgressMap, record_task_attempt, task_done as progress_task_done,
 };
@@ -217,16 +214,16 @@ pub fn level_unlocked(level: u32, progress: &TaskProgressMap) -> bool {
 }
 
 pub fn completion_percent(progress: &TaskProgress) -> u32 {
-    // Path uses score as 0..100 progress points when recorded by host.
-    (progress.score.max(0.0) as u32).min(100)
+    progress.best.min(100)
 }
 
 pub fn is_task_done(progress: &TaskProgressMap, task_id: &str) -> bool {
-    progress.get(task_id).is_some_and(progress_task_done)
+    progress_task_done(progress, task_id)
 }
 
 pub fn record_task(progress: &mut TaskProgressMap, task_id: &str, score: f64) {
-    record_task_attempt(progress, task_id, score, None);
+    let correct = score >= 1.0;
+    record_task_attempt(progress, task_id, correct, 0);
 }
 
 /// Board transport legality/cost.

@@ -17,7 +17,9 @@ pub mod dialogs;
 pub mod lock;
 pub mod paths;
 pub mod settings;
+pub mod sound;
 pub mod storage;
+pub mod updater;
 
 mod error;
 

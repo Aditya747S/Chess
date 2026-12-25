@@ -7,6 +7,13 @@ publish = false
 
 [dependencies]
 chess_core.workspace = true
+coach.workspace = true
+db.workspace = true
+engine.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+trainer.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

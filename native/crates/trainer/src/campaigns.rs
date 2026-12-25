@@ -639,6 +639,175 @@ pub fn record_campaign_attempt(
     next
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CampaignRunState {
+    pub fen: String,
+    pub index: usize,
+    pub last_move: Option<String>,
+    pub errors: u32,
+    pub solved: bool,
+    pub failed: bool,
+    pub busy: bool,
+    pub hint: Option<String>,
+    pub tries_left: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CampaignMoveOutcome {
+    Ignored,
+    Wrong,
+    Accepted,
+    Solved,
+    Failed,
+}
+
+pub fn create_campaign_run(task: &CampaignTask) -> CampaignRunState {
+    CampaignRunState {
+        fen: task.fen.clone(),
+        index: 0,
+        last_move: None,
+        errors: 0,
+        solved: false,
+        failed: false,
+        busy: false,
+        hint: None,
+        tries_left: task.max_tries.unwrap_or(0),
+    }
+}
+
+pub fn campaign_can_user_move(task: &CampaignTask, run: &CampaignRunState) -> bool {
+    !run.solved
+        && !run.failed
+        && !run.busy
+        && (task.kind == CampaignTaskKind::EngineFollow
+            || (run.index % 2 == 0 && run.index < task.solution.len()))
+}
+
+pub fn campaign_show_hint(task: &CampaignTask, run: &mut CampaignRunState) -> Option<String> {
+    if run.solved {
+        return None;
+    }
+    let hint = task
+        .solution
+        .get(run.index)
+        .or_else(|| task.solution.first())
+        .cloned();
+    run.hint = hint.clone();
+    hint
+}
+
+pub fn campaign_retry(task: &CampaignTask, run: &mut CampaignRunState) {
+    *run = create_campaign_run(task);
+}
+
+/// Non-engine campaign move: validates, advances the user ply and leaves the
+/// next opponent reply to `advance_campaign_reply` (the UI delay hook).
+pub fn campaign_play_move(
+    task: &CampaignTask,
+    run: &mut CampaignRunState,
+    uci: &str,
+) -> CampaignMoveOutcome {
+    if task.kind == CampaignTaskKind::EngineFollow || !campaign_can_user_move(task, run) {
+        return CampaignMoveOutcome::Ignored;
+    }
+    let expected = task.solution.get(run.index);
+    if expected.is_some_and(|expected| expected != uci) {
+        run.errors = run.errors.saturating_add(1);
+        if run.errors >= 2 {
+            run.hint = expected.cloned();
+        }
+        return CampaignMoveOutcome::Wrong;
+    }
+    let Some(next) = play_uci(&run.fen, uci) else {
+        return CampaignMoveOutcome::Ignored;
+    };
+    run.message_reset();
+    run.last_move = Some(uci.to_owned());
+    run.fen = next;
+    run.index += 1;
+    if run.index >= task.solution.len() {
+        run.solved = true;
+        return CampaignMoveOutcome::Solved;
+    }
+    CampaignMoveOutcome::Accepted
+}
+
+/// Plays the queued opponent solution reply at the current index.
+pub fn advance_campaign_reply(
+    task: &CampaignTask,
+    run: &mut CampaignRunState,
+) -> CampaignMoveOutcome {
+    if run.solved || run.failed {
+        return CampaignMoveOutcome::Ignored;
+    }
+    let Some(reply) = task.solution.get(run.index).cloned() else {
+        run.solved = true;
+        return CampaignMoveOutcome::Solved;
+    };
+    let Some(next) = play_uci(&run.fen, &reply) else {
+        return CampaignMoveOutcome::Ignored;
+    };
+    run.fen = next;
+    run.index += 1;
+    run.last_move = Some(reply);
+    if run.index >= task.solution.len() {
+        run.solved = true;
+        return CampaignMoveOutcome::Solved;
+    }
+    CampaignMoveOutcome::Accepted
+}
+
+/// Engine-follow move; `accepted` is the caller's engine verdict (`None`
+/// falls back to comparing with the stored solution move).
+pub fn campaign_engine_follow_move(
+    task: &CampaignTask,
+    run: &mut CampaignRunState,
+    uci: &str,
+    accepted: Option<bool>,
+) -> CampaignMoveOutcome {
+    if task.kind != CampaignTaskKind::EngineFollow
+        || run.solved
+        || run.failed
+        || run.busy
+    {
+        return CampaignMoveOutcome::Ignored;
+    }
+    let accepted = accepted.unwrap_or_else(|| {
+        task.solution.get(run.index).is_some_and(|expected| expected == uci)
+    });
+    if !accepted {
+        run.errors = run.errors.saturating_add(1);
+        run.tries_left = run.tries_left.saturating_sub(1);
+        run.fen = task.fen.clone();
+        run.index = 0;
+        run.last_move = None;
+        if run.tries_left == 0 {
+            run.failed = true;
+            return CampaignMoveOutcome::Failed;
+        }
+        return CampaignMoveOutcome::Wrong;
+    }
+    let Some(next) = play_uci(&run.fen, uci) else {
+        return CampaignMoveOutcome::Ignored;
+    };
+    run.hint = None;
+    run.fen = next;
+    run.last_move = Some(uci.to_owned());
+    run.index += 1;
+    if run.index >= task.solution.len() {
+        run.solved = true;
+        return CampaignMoveOutcome::Solved;
+    }
+    CampaignMoveOutcome::Accepted
+}
+
+impl CampaignRunState {
+    fn message_reset(&mut self) {
+        self.hint = None;
+    }
+}
+
 /// True when a node id exists in one of the campaigns.
 pub fn campaign_contains_node(campaigns: &CampaignSet, node_id: &str) -> bool {
     find_campaign_node(campaigns, node_id).is_some()

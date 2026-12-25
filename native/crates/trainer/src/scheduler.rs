@@ -569,7 +569,7 @@ impl Default for Scheduler {
 impl Scheduler {
     pub fn new(mut params: FsrsParams) -> Self {
         params.maximum_interval = params.maximum_interval.max(1);
-        let interval_modifier = calculate_interval_modifier(params.request_retention);
+        let interval_modifier = Self::calculate_interval_modifier(params.request_retention);
         Self {
             params,
             interval_modifier,
@@ -1106,7 +1106,8 @@ struct Arc4 {
 
 impl Arc4 {
     fn new(key: &[u8]) -> Self {
-        let key = if key.is_empty() { &[0u8][..] } else { key };
+        const ZERO: [u8; 1] = [0];
+        let key: &[u8] = if key.is_empty() { &ZERO } else { key };
         let mut s = [0u8; 256];
         for (index, value) in s.iter_mut().enumerate() {
             *value = index as u8;

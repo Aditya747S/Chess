@@ -6,8 +6,7 @@ use std::sync::Arc;
 use chess_core::GamePosition;
 use serde::{Deserialize, Serialize};
 
-use crate::formats::Mate15Record;
-pub use crate::formats::{parse_mate15, parse_mate15_dict};
+pub use crate::formats::{Mate15Record, parse_mate15, parse_mate15_dict};
 pub use crate::lines::{
     MATE_MAX_PLIES, MATE_NODE_BUDGET, MateLineStep, find_mate_line, find_mate_line_default,
     legal_line, pick_defender_move, play_uci, resolve_alternatives, san_token, solution_to_uci,
@@ -85,13 +84,15 @@ pub fn create_mate15_session(
     stats: Mate15Stats,
 ) -> Option<Mate15Session> {
     let record = records.get(index)?;
+    let fen = record.fen.clone();
+    let key_move = record.key_move.clone();
     Some(Mate15Session {
         records,
         index,
         seed,
-        fen: record.fen.clone(),
+        fen,
         phase: Mate15Phase::Key,
-        key_move: record.key_move.clone(),
+        key_move,
         defense: None,
         answer: None,
         last_move: None,

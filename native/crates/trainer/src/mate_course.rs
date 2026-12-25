@@ -1,7 +1,6 @@
 //! Mate course: levels built from endingsM.ini plus the shipped Mate in 8/9
 //! `.fns` collections, line replay, progress normalization and block sessions.
 
-use chess_core::{Color, GamePosition};
 use serde_json::Value;
 
 use crate::formats::{IniEndingEntry, parse_endings_ini, parse_fns};
@@ -22,13 +21,37 @@ pub struct MateLevel {
     pub blocks: Vec<Vec<IniEndingEntry>>,
 }
 
+/// Active block session state for the Mate course trainer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MateCourseSession {
+    pub level_id: String,
+    pub block_index: usize,
+    pub position_index: usize,
+    pub errors: u32,
+    pub started_at_ms: i64,
+    pub completed: bool,
+}
+
+impl MateCourseSession {
+    pub fn new(level_id: impl Into<String>, block_index: usize, started_at_ms: i64) -> Self {
+        Self {
+            level_id: level_id.into(),
+            block_index,
+            position_index: 0,
+            errors: 0,
+            started_at_ms,
+            completed: false,
+        }
+    }
+}
+
 /// Builds the M3..M9 course levels and their ten-position blocks.
 pub fn build_mate_levels(entries: Vec<IniEndingEntry>) -> Vec<MateLevel> {
     let mut levels = Vec::new();
     for id in MATE_SECTION_IDS {
         let positions: Vec<IniEndingEntry> = entries
             .iter()
-            .filter(|entry| entry.section == id)
+            .filter(|entry| entry.section.as_str() == id)
             .cloned()
             .collect();
         if positions.is_empty() {

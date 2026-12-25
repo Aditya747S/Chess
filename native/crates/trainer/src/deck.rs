@@ -68,7 +68,7 @@ pub fn build_from_tree_at(
     start: &[usize],
     now_ms: i64,
 ) -> Vec<Position> {
-    let mut cards = Vec::new();
+    let mut cards: Vec<Position> = Vec::new();
     let mut by_fen: HashMap<String, usize> = HashMap::new();
     let mut stack: Vec<(u32, usize, bool)> = vec![(GameTree::ROOT, 0, true)];
     while let Some((node_id, depth, prefix_matched)) = stack.pop() {
@@ -632,7 +632,7 @@ pub fn compute_tree_coverage(
         fen_coverage_cache: HashMap<String, f64>,
         fen_missing_cache: HashMap<String, f64>,
     }
-    impl<F: FnMut(&str) -> PositionMoves> State<'_, F> {
+    impl<'a, F: FnMut(&str) -> PositionMoves> State<'a, F> {
         fn get_db_moves(&mut self, fen: &str) -> PositionMoves {
             (self.lookup)(fen)
         }
@@ -675,7 +675,7 @@ pub fn compute_tree_coverage(
             let total_games = db.total as f64;
             self.result.games_map.insert(key.clone(), total_games);
             if total_games < self.min_games {
-                self.result.coverage_map.insert(key, 1.0);
+                self.result.coverage_map.insert(key.clone(), 1.0);
                 self.result.missing_games_map.insert(key, 0.0);
                 self.fen_missing_cache.insert(fen, 0.0);
                 return 1.0;
@@ -703,7 +703,7 @@ pub fn compute_tree_coverage(
                 let significant_total: f64 =
                     significant.iter().map(|mv| mv.games as f64).sum();
                 if significant_total == 0.0 {
-                    self.result.coverage_map.insert(key, 1.0);
+                    self.result.coverage_map.insert(key.clone(), 1.0);
                     self.result.missing_games_map.insert(key, 0.0);
                     self.fen_missing_cache.insert(fen, 0.0);
                     return 1.0;

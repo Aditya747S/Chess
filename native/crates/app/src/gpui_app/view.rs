@@ -573,8 +573,8 @@ impl ShellView {
             _ => TabType::Analysis,
         };
         let name = match tab_type {
-            TabType::Puzzles => ui::i18n::t("Features.Puzzle.Title").to_owned(),
-            TabType::Gm => ui::i18n::t("Training.GMMode").to_owned(),
+            TabType::Puzzles => ui::i18n::t("Home.Card.Puzzle.Title").to_owned(),
+            TabType::Gm => ui::i18n::t("Gm.Title").to_owned(),
             TabType::Vision => ui::i18n::t("Training.BoardVision").to_owned(),
             TabType::Path => ui::i18n::t("PathTo2000.Title").to_owned(),
             TabType::Campaign => ui::i18n::t("Campaign.Open").to_owned(),
@@ -582,7 +582,7 @@ impl ShellView {
             TabType::Mate15 => ui::i18n::t("Training.Mate15Title").to_owned(),
             TabType::Tactics => ui::i18n::t("Workbench.Tactics").to_owned(),
             TabType::MateCourse => ui::i18n::t("Training.EndgameLibrary").to_owned(),
-            TabType::MateHalf => ui::i18n::t("Training.MateInHalf").to_owned(),
+            TabType::MateHalf => ui::i18n::t("Training.MateIn1Half").to_owned(),
             TabType::Play => ui::i18n::t("Workbench.NewGame").to_owned(),
             TabType::Analysis => ui::i18n::t("Menu.File.NewAnalysis").to_owned(),
             TabType::New => ui::i18n::t("Workbench.BoardWorkspace").to_owned(),
@@ -609,7 +609,7 @@ impl ShellView {
         let _ = self.workspace.rename_tab(&id, name.clone());
         self.sync_workspace_session(cx);
         self.navigate(Route::Workbench, cx);
-        self.notify_action("Common.Info", name, NotificationKind::Info, cx);
+        self.notify_action("Board.Tabs.Info", name, NotificationKind::Info, cx);
     }
 
     fn toggle_shell_setting(&mut self, name: &str, cx: &mut Context<Self>) {
@@ -630,9 +630,9 @@ impl ShellView {
                 _ => name.to_owned(),
             };
             let state = if value {
-                ui::i18n::t("Common.Enabled").to_owned()
+                ui::i18n::t("Common.On").to_owned()
             } else {
-                ui::i18n::t("Common.Disabled").to_owned()
+                ui::i18n::t("Common.Off").to_owned()
             };
             self.chrome.last_action = Some(format!("{label}: {state}"));
             self.persist_settings(cx);
@@ -652,9 +652,9 @@ impl ShellView {
                 _ => name.to_owned(),
             };
             let state = if visible {
-                ui::i18n::t("Common.Visible").to_owned()
+                ui::i18n::t("Common.On").to_owned()
             } else {
-                ui::i18n::t("Common.Hidden").to_owned()
+                ui::i18n::t("Common.Off").to_owned()
             };
             self.chrome.last_action = Some(format!("{label}: {state}"));
             self.persist_settings(cx);
@@ -691,7 +691,7 @@ impl ShellView {
                 self.sync_workspace_session(cx);
                 self.navigate(Route::Files, cx);
                 self.notify_action(
-                    "Common.Info",
+                    "Board.Tabs.Info",
                     ui::i18n::t("Workbench.OpenPGN").to_owned(),
                     NotificationKind::Info,
                     cx,
@@ -701,23 +701,18 @@ impl ShellView {
                 if let Some(tab) = self.workspace.active_tab() {
                     let tab_id = tab.value.clone();
                     let _ = self.workspace.mark_dirty(&tab_id, false);
-                    let msg = ui::i18n::t_with("Notifications.Saved", &[("name", tab.name.as_str())])
-                        .into_owned();
+                    let msg = format!("{}: {}", tab.name, ui::i18n::t("Common.Save"));
                     self.chrome.last_action = Some(msg.clone());
-                    self.chrome.push_notification("Common.Info", msg, NotificationKind::Info);
+                    self.chrome.push_notification("Board.Tabs.Info", msg, NotificationKind::Info);
                     self.sync_workspace_session(cx);
                     cx.notify();
                 }
             }
             "export-pgn" => {
                 if let Some(tab) = self.workspace.active_tab() {
-                    let msg = ui::i18n::t_with(
-                        "Notifications.Exported",
-                        &[("name", tab.name.as_str())],
-                    )
-                    .into_owned();
+                    let msg = format!("{}: {}", tab.name, ui::i18n::t("Databases.Settings.ExportPGN"));
                     self.chrome.last_action = Some(msg.clone());
-                    self.chrome.push_notification("Common.Info", msg, NotificationKind::Info);
+                    self.chrome.push_notification("Board.Tabs.Info", msg, NotificationKind::Info);
                     cx.notify();
                 }
             }
@@ -725,7 +720,7 @@ impl ShellView {
                 // shortcut: clipboard integration is platform-hosted; we record the action and mark last_action.
                 let msg = ui::i18n::t("Workbench.CopyGame").to_owned();
                 self.chrome.last_action = Some(msg.clone());
-                self.chrome.push_notification("Common.Info", msg, NotificationKind::Info);
+                self.chrome.push_notification("Board.Tabs.Info", msg, NotificationKind::Info);
                 cx.notify();
             }
             "insert-null-move" => {
@@ -736,7 +731,7 @@ impl ShellView {
                     }
                     let msg = ui::i18n::t("Workbench.InsertNullMove").to_owned();
                     self.chrome.last_action = Some(msg.clone());
-                    self.chrome.push_notification("Common.Info", msg, NotificationKind::Info);
+                    self.chrome.push_notification("Board.Tabs.Info", msg, NotificationKind::Info);
                     cx.notify();
                 }
             }
@@ -788,7 +783,7 @@ impl ShellView {
                     _ => ui::i18n::t("Workbench.StartStopEngine").to_owned(),
                 };
                 self.chrome.last_action = Some(label.clone());
-                self.chrome.push_notification("Common.Info", label, NotificationKind::Info);
+                self.chrome.push_notification("Board.Tabs.Info", label, NotificationKind::Info);
                 cx.notify();
             }
             "stop" => {
@@ -801,7 +796,7 @@ impl ShellView {
                 });
                 let label = ui::i18n::t("Workbench.GoStop").to_owned();
                 self.chrome.last_action = Some(label.clone());
-                self.chrome.push_notification("Common.Info", label, NotificationKind::Info);
+                self.chrome.push_notification("Board.Tabs.Info", label, NotificationKind::Info);
                 cx.notify();
             }
             "kill" => {
@@ -810,11 +805,11 @@ impl ShellView {
                     engine_id,
                     generation,
                     search_id: None,
-                    kind: EngineEventKind::Failed(ExitReason::Terminated),
+                    kind: EngineEventKind::Failed(ExitReason::UserKill),
                 });
                 let label = ui::i18n::t("Workbench.Engine").to_owned();
-                self.chrome.last_action = Some(format!("{label}: killed"));
-                self.chrome.push_notification("Common.Info", format!("{label}: killed"), NotificationKind::Info);
+                self.chrome.last_action = Some(format!("{}: {}", label, ui::i18n::t("Common.Stop")));
+                self.chrome.push_notification("Board.Tabs.Info", format!("{}: {}", label, ui::i18n::t("Common.Stop")), NotificationKind::Info);
                 cx.notify();
             }
             "toggle" => {
@@ -835,18 +830,14 @@ impl ShellView {
             KeyAction::CopyPgn => {
                 let msg = ui::i18n::t("Workbench.CopyPGN").to_owned();
                 self.chrome.last_action = Some(msg.clone());
-                self.chrome.push_notification("Common.Info", msg, NotificationKind::Info);
+                self.chrome.push_notification("Board.Tabs.Info", msg, NotificationKind::Info);
                 cx.notify();
             }
             KeyAction::SwapOrientation => {
                 self.board_model.flip();
                 self.board_flipped = self.board_model.flipped;
                 self.board_view.update(cx, |board, cx| board.flip(cx));
-                let msg = if self.board_flipped {
-                    "Board flipped".to_owned()
-                } else {
-                    "Board orientation restored".to_owned()
-                };
+                let msg = ui::i18n::t("Workbench.FlipBoard").to_owned();
                 self.chrome.last_action = Some(msg);
                 cx.notify();
             }
@@ -863,7 +854,7 @@ impl ShellView {
                         self.board_model.tree.node(self.board_model.current_node_id()).ply as usize;
                     self.sync_board_view(cx);
                 }
-                self.chrome.last_action = Some(format!("Move {}", self.move_cursor));
+                self.chrome.last_action = Some(format!("{}: {}", ui::i18n::t("Board.Analysis.Move"), self.move_cursor));
                 cx.notify();
             }
             KeyAction::PreviousMove => {
@@ -872,7 +863,7 @@ impl ShellView {
                         self.board_model.tree.node(self.board_model.current_node_id()).ply as usize;
                     self.sync_board_view(cx);
                 }
-                self.chrome.last_action = Some(format!("Move {}", self.move_cursor));
+                self.chrome.last_action = Some(format!("{}: {}", ui::i18n::t("Board.Analysis.Move"), self.move_cursor));
                 cx.notify();
             }
             KeyAction::GoToBranchStart | KeyAction::GoToStart => {
@@ -893,11 +884,11 @@ impl ShellView {
                 cx.notify();
             }
             KeyAction::NextBranch | KeyAction::NextBranching => {
-                self.chrome.last_action = Some("Next branch".to_owned());
+                self.chrome.last_action = Some(ui::i18n::t("Settings.Keybinds.Actions.NEXT_BRANCH").to_owned());
                 cx.notify();
             }
             KeyAction::PreviousBranch | KeyAction::PreviousBranching => {
-                self.chrome.last_action = Some("Previous branch".to_owned());
+                self.chrome.last_action = Some(ui::i18n::t("Settings.Keybinds.Actions.PREVIOUS_BRANCH").to_owned());
                 cx.notify();
             }
             KeyAction::DeleteMove => {
@@ -907,7 +898,7 @@ impl ShellView {
                         self.sync_workspace_session(cx);
                     }
                 }
-                self.chrome.last_action = Some("Move deleted".to_owned());
+                self.chrome.last_action = Some(ui::i18n::t("Menu.DeleteMove").to_owned());
                 cx.notify();
             }
             KeyAction::ToggleEvalBar => {
@@ -951,11 +942,11 @@ impl ShellView {
             }
             KeyAction::ToggleBlur => {
                 self.board_blur = !self.board_blur;
-                self.chrome.last_action = Some(if self.board_blur {
-                    "Blur enabled".to_owned()
-                } else {
-                    "Blur disabled".to_owned()
-                });
+                self.chrome.last_action = Some(format!(
+                    "{}: {}",
+                    ui::i18n::t("Settings.Keybinds.Actions.TOGGLE_BLUR"),
+                    ui::i18n::t(if self.board_blur { "Common.On" } else { "Common.Off" })
+                ));
                 cx.notify();
             }
             KeyAction::GenerateReport => {
@@ -964,12 +955,12 @@ impl ShellView {
             }
             KeyAction::PreviousGame => {
                 self.game_index = self.game_index.saturating_sub(1);
-                self.chrome.last_action = Some(format!("Game {}", self.game_index + 1));
+                self.chrome.last_action = Some(format!("{}: {}", ui::i18n::t("Workbench.Game"), self.game_index + 1));
                 cx.notify();
             }
             KeyAction::NextGame => {
                 self.game_index = self.game_index.saturating_add(1);
-                self.chrome.last_action = Some(format!("Game {}", self.game_index + 1));
+                self.chrome.last_action = Some(format!("{}: {}", ui::i18n::t("Workbench.Game"), self.game_index + 1));
                 cx.notify();
             }
         }
@@ -3809,7 +3800,7 @@ impl ShellView {
                     .gap(px(metrics.spacing.sm))
                     .child(text_el(detail, TextRole::Body, scale, tokens.ink))
                     .child(text_el(
-                        "This panel is wired to shell state and can be extended with full content.",
+                        ui::i18n::t("Workbench.Panel"),
                         TextRole::Caption,
                         scale,
                         tokens.ink_muted,

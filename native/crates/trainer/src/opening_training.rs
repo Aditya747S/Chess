@@ -181,23 +181,7 @@ impl Default for OpeningTrainingOptions {
 }
 
 pub fn tokenize_pgn(pgn: &str) -> Vec<String> {
-    pgn.split_whitespace()
-        .filter(|token| {
-            !token.is_empty()
-                && !(token.chars().all(|c| c.is_ascii_digit())
-                    || token
-                        .strip_suffix('.')
-                        .is_some_and(|base| !base.is_empty()
-                            && base.chars().all(|c| c.is_ascii_digit()))
-                    || token
-                        .trim_end_matches('.')
-                        .chars()
-                        .all(|c| c.is_ascii_digit())
-                        && token.contains('.')
-                        && token.chars().all(|c| c.is_ascii_digit() || c == '.'))
-        })
-        .map(str::to_owned)
-        .collect()
+    tokenize_pgn_tokens(pgn)
 }
 
 fn is_move_number(token: &str) -> bool {
@@ -337,10 +321,6 @@ pub fn is_strict_move_acceptable(
         None => true,
         Some(top) => top == played_san,
     }
-}
-
-fn is_line_mode(entry: &OpeningTrainingEntry) -> bool {
-    entry.is_detailed
 }
 
 pub fn compute_position(pgn: &str) -> (String, Vec<String>) {
@@ -762,11 +742,6 @@ impl Side {
     }
 }
 
-/// Unused compatibility helper kept for parity with the modal entry type.
-pub fn entry_is_line(entry: &OpeningTrainingEntry) -> bool {
-    is_line_mode(entry)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -887,9 +862,16 @@ mod tests {
             true,
             Side::White,
         );
-        // White plays e4, controller replies e5, then white plays Nf3 -> complete.
-        assert_eq!(session.sync_played(&["e4".into()], &book, &mut || 0.0).as_deref(), Some("e5"));
+        // White plays e4: the effect updates step, then schedules e5 on the
+        // next pass (the UI appends it after a short delay).
+        assert!(session.sync_played(&["e4".into()], &book, &mut || 0.0).is_none());
         assert_eq!(session.step, 1);
+        assert_eq!(
+            session.sync_played(&["e4".into()], &book, &mut || 0.0).as_deref(),
+            Some("e5")
+        );
+        assert!(session.sync_played(&["e4".into(), "e5".into()], &book, &mut || 0.0).is_none());
+        assert_eq!(session.step, 2);
         session.sync_played(&["e4".into(), "e5".into(), "Nf3".into()], &book, &mut || 0.0);
         assert!(session.completed);
         assert_eq!(session.step, 3);

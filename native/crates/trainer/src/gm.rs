@@ -409,10 +409,6 @@ pub fn alternative_moves(drill: &GmDrillState) -> Vec<MoveFrequency> {
 mod tests {
     use super::*;
 
-    fn promo() -> Vec<(u8, u8)> {
-        vec![]
-    }
-
     fn encode_xpv(moves: &[&str]) -> String {
         let code = |square: &str| -> u8 {
             let bytes = square.as_bytes();
@@ -475,7 +471,6 @@ mod tests {
             parsed.iter().map(|g| g.moves[0].as_str()).collect::<Vec<_>>(),
             vec!["e2e4", "c2c4"]
         );
-        let _ = promo();
     }
 
     #[test]

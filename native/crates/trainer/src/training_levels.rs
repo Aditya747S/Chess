@@ -140,10 +140,10 @@ pub fn build_combined_handicap_fen(white_odds: &str, black_odds: &str) -> Option
     let initial_ranks: [&str; 8] = [
         "rnbqkbnr",
         "pppppppp",
-        "........",
-        "........",
-        "........",
-        "........",
+        "",
+        "",
+        "",
+        "",
         "PPPPPPPP",
         "RNBQKBNR",
     ];
@@ -183,7 +183,11 @@ pub fn build_combined_handicap_fen(white_odds: &str, black_odds: &str) -> Option
         if !removed.contains("a8") { "q" } else { "" },
     ]
     .concat();
-    let castling = if castling.is_empty() { "-" } else { castling.as_str() };
+    let castling = if castling.is_empty() {
+        "-".to_owned()
+    } else {
+        castling
+    };
     Some(format!("{} w {castling} - 0 1", ranks.join("/")))
 }
 
@@ -348,7 +352,7 @@ mod tests {
             "1nbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNB1KBNR w KQk - 0 1"
         );
         let both = build_combined_handicap_fen("pawn-f", "pawn-f").unwrap();
-        assert!(both.contains("PPPP1PPP"));
+        assert!(both.contains("PPPPP1PP"));
         assert!(both.contains("ppppp1pp"));
     }
 

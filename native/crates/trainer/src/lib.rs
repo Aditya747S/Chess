@@ -59,7 +59,7 @@ pub use deck::{
     sync_deck, update_card_performance,
 };
 pub use elo::{
-    EloFlavour, EloFlavour::{Fics, Fide, Lichess}, EloFlavoursState, EloGameRecord, EloProfile,
+    EloFlavour, EloFlavoursState, EloGameRecord, EloProfile,
     EloRange, EloRanges, EloResult, default_ranges, empty_elo_flavours, empty_elo_profile,
     expected_score, flavour_pool, hundred_bands, k_factor, load_elo_flavours, opponent_bands,
     parse_elo_flavours, parse_elo_ranges, rating_delta, update_rating,
@@ -101,11 +101,6 @@ pub use opening_training::{
     OpeningTrainingSession, OpponentMode, ThemeBlitzConfig, ThemeBlitzOption, book_candidates,
     choose_book_move, compute_position, default_opening_training_entries, is_strict_move_acceptable,
     theme_blitz_options, top_book_move,
-};
-pub use path2000::{
-    CellState, PathBoardState, PathCampaign, PathLevel, PathPlayer, PathProgress, PathSource,
-    PathTask, PathTaskKind, TransportKind, TransportState, build_campaign,
-    parse_opening_lines, parse_players,
 };
 pub use progress::{
     CHALLENGE_101_COUNT, DAILY_TEST_COUNT, DayResult, EngineScore, HISTORY_CAP, HistoryMap,

@@ -4,7 +4,7 @@
 //! text readers are streaming and bounded.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::io::{self, BufRead, Read};
+use std::io::{self, BufRead};
 
 use chess_core::{GamePosition, Move};
 use serde::{Deserialize, Serialize};

@@ -41,15 +41,45 @@ pub fn render_aux_window(
         AuxWindowKind::Report { tab_id } => {
             body = body
                 .child(mono_row(tokens, metrics, "Tab", tab_id.clone(), scale))
-                .child(row(tokens, metrics, t("Workbench.GameInfo"), "coach::game_report", scale))
-                .child(row(tokens, metrics, "Accuracy", "—", scale))
-                .child(row(tokens, metrics, "Blunders / Mistakes", "—", scale))
-                .child(muted(t("Board.Analysis.GameReport"), tokens, scale));
+                .child(mono_row(
+                    tokens,
+                    metrics,
+                    "Settings key",
+                    coach::REPORT_SETTINGS_KEY,
+                    scale,
+                ));
+            for label_key in coach::SUMMARY_LABELS {
+                body = body.child(mono_row(tokens, metrics, t(label_key), "0", scale));
+            }
+            body = body.child(muted(t("Board.Analysis.GameReport"), tokens, scale));
         }
         AuxWindowKind::ExplainMoves => {
             body = body
-                .child(row(tokens, metrics, t("Workbench.ExplainMoves"), "coach::explain", scale))
-                .child(mono_row(tokens, metrics, "Status", "Ready", scale))
+                .child(row(
+                    tokens,
+                    metrics,
+                    t("Workbench.ExplainMoves"),
+                    format!("limit {} (max {})", coach::DEFAULT_EXPLAIN_LIMIT, coach::MAX_EXPLAIN_LIMIT),
+                    scale,
+                ))
+                .child(mono_row(
+                    tokens,
+                    metrics,
+                    "Timeout",
+                    format!("{} ms", coach::EXPLAIN_SEARCH_TIMEOUT_MS),
+                    scale,
+                ))
+                .child(mono_row(
+                    tokens,
+                    metrics,
+                    "Default analyze",
+                    format!(
+                        "{} moves · {} ms",
+                        coach::DEFAULT_ANALYZE_LIMIT,
+                        coach::DEFAULT_ANALYZE_MOVETIME_MS
+                    ),
+                    scale,
+                ))
                 .child(muted(t("ExplainMoves.Title"), tokens, scale));
         }
         AuxWindowKind::GmTraining => {
@@ -91,12 +121,33 @@ pub fn render_aux_window(
                 .child(muted(t("Workbench.TrainingHub"), tokens, scale));
         }
         AuxWindowKind::DatasetAnalysis => {
+            let res = insights::SystemResources::detect();
+            let est = insights::estimate_dataset_time(
+                100,
+                40.0,
+                &insights::DatasetGoMode::Time(250),
+                1,
+            );
             body = body
                 .child(row(
                     tokens,
                     metrics,
                     t("DatasetAnalysis.Title"),
-                    "db + coach::game_report",
+                    format!("{} cores · {} MB usable", res.cpu_cores, res.usable_ram_mb),
+                    scale,
+                ))
+                .child(mono_row(
+                    tokens,
+                    metrics,
+                    "100-game estimate (250ms/pos)",
+                    est.formatted,
+                    scale,
+                ))
+                .child(mono_row(
+                    tokens,
+                    metrics,
+                    "Page size",
+                    insights::DATASET_PAGE_SIZE.to_string(),
                     scale,
                 ))
                 .child(muted(t("Workbench.Databases"), tokens, scale));

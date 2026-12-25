@@ -45,6 +45,12 @@ pub const BETWEEN_START_FEN: &str =
 pub const MEMORY_FALLBACK_FEN: &str =
     "r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4";
 pub const RECALL_PLIES: usize = 12;
+pub const RECALL_START_FEN: &str =
+    "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+pub const RECALL_FALLBACK_MOVES: [&str; 12] = [
+    "e2e4", "e7e5", "g1f3", "b8c6", "f1b5", "a7a6", "b5a4", "g8f6", "e1g1", "f8e7",
+    "d2d3", "d7d6",
+];
 
 fn pick_index(rng: &mut impl FnMut() -> f64, len: usize) -> usize {
     if len == 0 {
@@ -845,7 +851,526 @@ pub fn pick_recall_line(games: &[GameRecord], rng: &mut impl FnMut() -> f64) -> 
             return line;
         }
     }
-    Vec::new()
+    build_move_recall_line(
+        &GameRecord {
+            headers: BTreeMap::new(),
+            moves: RECALL_FALLBACK_MOVES.iter().map(|s| (*s).to_owned()).collect(),
+        },
+        RECALL_PLIES,
+    )
+}
+
+// ------------------------------------------------------------------ drill states
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CoordinateDrillState {
+    pub prompt: String,
+    pub score: u32,
+    pub errors: u32,
+    pub seconds_left: u32,
+    pub running: bool,
+    pub last_click: Option<String>,
+}
+
+pub fn create_coordinate_drill(rng: &mut impl FnMut() -> f64) -> CoordinateDrillState {
+    CoordinateDrillState {
+        prompt: random_square(rng),
+        score: 0,
+        errors: 0,
+        seconds_left: COORDINATE_ROUND_SECONDS,
+        running: true,
+        last_click: None,
+    }
+}
+
+impl CoordinateDrillState {
+    pub fn tick(&mut self) {
+        if !self.running {
+            return;
+        }
+        if self.seconds_left <= 0 {
+            self.running = false;
+        } else {
+            self.seconds_left -= 1;
+        }
+    }
+
+    pub fn answer(&mut self, square: &str, rng: &mut impl FnMut() -> f64) {
+        if !self.running {
+            return;
+        }
+        self.last_click = Some(square.to_owned());
+        if square == self.prompt {
+            self.score = self.score.saturating_add(1);
+            self.prompt = random_square(rng);
+        } else {
+            self.errors = self.errors.saturating_add(1);
+            self.running = false;
+        }
+    }
+
+    pub fn restart(&mut self, rng: &mut impl FnMut() -> f64) {
+        *self = create_coordinate_drill(rng);
+    }
+}
+
+pub fn find_moves_position(
+    levels: &[Vec<String>],
+    rng: &mut impl FnMut() -> f64,
+) -> String {
+    for _ in 0..6 {
+        if levels.is_empty() {
+            break;
+        }
+        let level = &levels[pick_index(rng, levels.len())];
+        if level.is_empty() {
+            continue;
+        }
+        let candidate = &level[pick_index(rng, level.len())];
+        if !list_move_targets(candidate).is_empty() {
+            return candidate.clone();
+        }
+    }
+    pick_find_moves_position(rng).to_owned()
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FindMovesDrillState {
+    pub fen: String,
+    pub targets: Vec<MoveTarget>,
+    pub found: Vec<String>,
+    pub errors: u32,
+    pub done: bool,
+    pub flash: Option<(String, String, bool)>,
+}
+
+pub fn create_find_moves_drill(
+    levels: &[Vec<String>],
+    rng: &mut impl FnMut() -> f64,
+) -> FindMovesDrillState {
+    let fen = find_moves_position(levels, rng);
+    let targets = list_move_targets(&fen);
+    FindMovesDrillState {
+        fen,
+        targets,
+        found: Vec::new(),
+        errors: 0,
+        done: false,
+        flash: None,
+    }
+}
+
+impl FindMovesDrillState {
+    pub fn remaining(&self) -> Vec<MoveTarget> {
+        remaining_targets(&self.targets, &self.found)
+    }
+
+    pub fn play(&mut self, from: &str, to: &str) {
+        if self.done {
+            return;
+        }
+        let key = format!("{from}{to}");
+        let exists = self.targets.iter().any(|target| target.key == key);
+        if !exists || self.found.iter().any(|found| found == &key) {
+            self.errors = self.errors.saturating_add(1);
+            self.flash = Some((from.to_owned(), to.to_owned(), false));
+            return;
+        }
+        self.flash = Some((from.to_owned(), to.to_owned(), true));
+        self.found.push(key);
+        if self.found.len() >= self.targets.len() {
+            self.done = true;
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KnightDrillState {
+    pub round: KnightRound,
+    pub square: String,
+    pub target_index: usize,
+    pub moves: u32,
+    pub hints: u32,
+    pub hint: Option<String>,
+    pub done: bool,
+}
+
+pub fn create_knight_drill(rng: &mut impl FnMut() -> f64) -> KnightDrillState {
+    let round = make_knight_round(rng, 3);
+    KnightDrillState {
+        square: round.start.clone(),
+        round,
+        target_index: 0,
+        moves: 0,
+        hints: 0,
+        hint: None,
+        done: false,
+    }
+}
+
+impl KnightDrillState {
+    pub fn target(&self) -> Option<&str> {
+        self.round.targets.get(self.target_index).map(String::as_str)
+    }
+
+    pub fn play(&mut self, from: &str, to: &str) {
+        if self.done || from != self.square {
+            return;
+        }
+        self.square = to.to_owned();
+        self.moves = self.moves.saturating_add(1);
+        self.hint = None;
+        let Some(target) = self.target().map(str::to_owned) else {
+            return;
+        };
+        if to == target {
+            if self.target_index + 1 >= self.round.targets.len() {
+                self.done = true;
+            } else {
+                self.target_index += 1;
+            }
+        }
+    }
+
+    pub fn show_hint(&mut self) {
+        if self.done {
+            return;
+        }
+        let Some(target) = self.target().map(str::to_owned) else {
+            return;
+        };
+        if let Some(next) = knight_hint(&self.square, &target) {
+            self.hint = Some(next);
+            self.hints = self.hints.saturating_add(1);
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GlancePhase {
+    Show,
+    Quiz,
+    Done,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GlanceDrillState {
+    pub position: String,
+    pub phase: GlancePhase,
+    pub show_seconds: u32,
+    pub questions: Vec<GlanceQuestion>,
+    pub index: usize,
+    pub correct: u32,
+    pub wrong: u32,
+    pub last_answer: Option<bool>,
+}
+
+pub fn create_glance_drill_begin(position: &str) -> GlanceDrillState {
+    GlanceDrillState {
+        position: position.to_owned(),
+        phase: GlancePhase::Show,
+        show_seconds: glance_display_seconds(count_pieces(position) as u32),
+        questions: Vec::new(),
+        index: 0,
+        correct: 0,
+        wrong: 0,
+        last_answer: None,
+    }
+}
+
+pub fn create_glance_drill(
+    entries: &[GlancePositionEntry],
+    rng: &mut impl FnMut() -> f64,
+) -> GlanceDrillState {
+    let mut next = None;
+    if !entries.is_empty() {
+        let entry = &entries[pick_index(rng, entries.len())];
+        if !entry.fens.is_empty() {
+            let candidate = &entry.fens[pick_index(rng, entry.fens.len())];
+            if !build_glance_questions(candidate, rng, 1).is_empty() {
+                next = Some(candidate.clone());
+            }
+        }
+    }
+    create_glance_drill_begin(
+        next.as_deref().unwrap_or_else(|| pick_glance_position(rng)),
+    )
+}
+
+impl GlanceDrillState {
+    pub fn tick(&mut self, rng: &mut impl FnMut() -> f64) {
+        if self.phase != GlancePhase::Show {
+            return;
+        }
+        if self.show_seconds <= 0 {
+            self.questions = build_glance_questions(&self.position, rng, 4);
+            self.phase = GlancePhase::Quiz;
+        } else {
+            self.show_seconds -= 1;
+        }
+    }
+
+    pub fn answer(&mut self, answer: GlanceAnswer<'_>) -> Option<bool> {
+        if self.phase != GlancePhase::Quiz {
+            return None;
+        }
+        let question = self.questions.get(self.index)?.clone();
+        let ok = glance_answer_is_correct(&question, answer);
+        self.last_answer = Some(ok);
+        if ok {
+            self.correct = self.correct.saturating_add(1);
+        } else {
+            self.wrong = self.wrong.saturating_add(1);
+        }
+        if self.index + 1 >= self.questions.len() {
+            self.phase = GlancePhase::Done;
+        } else {
+            self.index += 1;
+        }
+        Some(ok)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BetweenDrillState {
+    pub puzzle: Option<MoveSequencePuzzle>,
+    pub fen: String,
+    pub sans: Vec<String>,
+    pub errors: u32,
+    pub solved: bool,
+    pub message: Option<String>,
+}
+
+pub fn create_between_drill(
+    games: &[GameRecord],
+    rng: &mut impl FnMut() -> f64,
+) -> BetweenDrillState {
+    let mut puzzle = None;
+    for _ in 0..8 {
+        if games.is_empty() {
+            break;
+        }
+        let game = &games[pick_index(rng, games.len())];
+        if let Some(window) = pick_game_window(game, rng, 10) {
+            puzzle = Some(MoveSequencePuzzle {
+                start_fen: window.start_fen,
+                target_fen: window.target_fen,
+                solution: window.moves,
+            });
+            break;
+        }
+    }
+    if puzzle.is_none() {
+        puzzle = make_move_sequence(BETWEEN_START_FEN, rng, 3);
+    }
+    let fen = puzzle
+        .as_ref()
+        .map(|puzzle| puzzle.start_fen.clone())
+        .unwrap_or_else(|| BETWEEN_START_FEN.to_owned());
+    BetweenDrillState {
+        puzzle,
+        fen,
+        sans: Vec::new(),
+        errors: 0,
+        solved: false,
+        message: None,
+    }
+}
+
+impl BetweenDrillState {
+    pub fn submit(&mut self, input: &str) {
+        if self.solved || self.puzzle.is_none() {
+            return;
+        }
+        let Some(applied) = apply_move_input(&self.fen, input) else {
+            self.errors = self.errors.saturating_add(1);
+            self.message = Some("invalid move".to_owned());
+            return;
+        };
+        let solved = self
+            .puzzle
+            .as_ref()
+            .is_some_and(|puzzle| same_position(&applied.fen, &puzzle.target_fen));
+        self.fen = applied.fen;
+        self.sans.push(applied.san);
+        self.message = None;
+        if solved {
+            self.solved = true;
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MemoryPhase {
+    Show,
+    Rebuild,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryDrillState {
+    pub target: String,
+    pub phase: MemoryPhase,
+    pub show_seconds: u32,
+    pub placed: BTreeMap<String, String>,
+    pub selected_square: Option<String>,
+    pub selected_piece: Option<String>,
+    pub check: Option<PlacementCheck>,
+    pub done: bool,
+}
+
+pub fn create_memory_drill(
+    entries: &[crate::formats::FnsEntry],
+    rng: &mut impl FnMut() -> f64,
+) -> MemoryDrillState {
+    let target = pick_memory_fen(entries, rng);
+    MemoryDrillState {
+        show_seconds: memory_display_seconds(count_pieces(&target) as u32),
+        target,
+        phase: MemoryPhase::Show,
+        placed: BTreeMap::new(),
+        selected_square: None,
+        selected_piece: None,
+        check: None,
+        done: false,
+    }
+}
+
+impl MemoryDrillState {
+    pub fn tick(&mut self) {
+        if self.phase != MemoryPhase::Show {
+            return;
+        }
+        if self.show_seconds <= 0 {
+            self.phase = MemoryPhase::Rebuild;
+        } else {
+            self.show_seconds -= 1;
+        }
+    }
+
+    pub fn start_round(&mut self, target: String) {
+        self.show_seconds = memory_display_seconds(count_pieces(&target) as u32);
+        self.target = target;
+        self.phase = MemoryPhase::Show;
+        self.placed.clear();
+        self.selected_square = None;
+        self.selected_piece = None;
+        self.check = None;
+        self.done = false;
+    }
+
+    pub fn place(&mut self, square: &str, piece: &str) {
+        self.placed.insert(square.to_owned(), piece.to_owned());
+        self.check = None;
+        self.done = false;
+    }
+
+    pub fn select(&mut self, square: &str) {
+        if let Some(piece) = self.selected_piece.clone()
+            && !self.placed.contains_key(square)
+        {
+            self.place(square, &piece);
+            return;
+        }
+        self.selected_square = Some(square.to_owned());
+    }
+
+    pub fn palette(&mut self, piece: &str) {
+        self.selected_piece = Some(piece.to_owned());
+        if let Some(square) = self.selected_square.clone() {
+            self.place(&square, piece);
+            self.selected_square = None;
+        }
+    }
+
+    pub fn right_click(&mut self, square: &str) {
+        self.placed.remove(square);
+        self.selected_square = Some(square.to_owned());
+        self.selected_piece = None;
+        self.check = None;
+        self.done = false;
+    }
+
+    pub fn run_check(&mut self) -> PlacementCheck {
+        let result = check_placement(&self.target, &self.placed);
+        if result.wrong.is_empty() {
+            self.done = true;
+        }
+        self.check = Some(result.clone());
+        result
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecallDrillState {
+    pub line: Vec<RecallStep>,
+    pub index: usize,
+    pub errors: u32,
+    pub hints: u32,
+    pub hint: Option<String>,
+    pub message: Option<bool>,
+    pub done: bool,
+}
+
+pub fn create_recall_drill(
+    games: &[GameRecord],
+    rng: &mut impl FnMut() -> f64,
+) -> RecallDrillState {
+    RecallDrillState {
+        line: pick_recall_line(games, rng),
+        index: 0,
+        errors: 0,
+        hints: 0,
+        hint: None,
+        message: None,
+        done: false,
+    }
+}
+
+impl RecallDrillState {
+    pub fn current_step(&self) -> Option<&RecallStep> {
+        self.line.get(self.index)
+    }
+
+    pub fn submit(&mut self, input: &str) {
+        if self.done {
+            return;
+        }
+        let Some(step) = self.current_step().cloned() else {
+            return;
+        };
+        let Some(applied) = apply_move_input(&step.fen, input) else {
+            self.errors = self.errors.saturating_add(1);
+            self.message = Some(false);
+            return;
+        };
+        if !same_position(&applied.fen, &step.fen_after) {
+            self.errors = self.errors.saturating_add(1);
+            self.message = Some(false);
+            return;
+        }
+        self.hint = None;
+        self.message = Some(true);
+        if self.index + 1 >= self.line.len() {
+            self.done = true;
+        } else {
+            self.index += 1;
+        }
+    }
+
+    pub fn show_hint(&mut self) {
+        if let Some(step) = self.current_step() {
+            self.hint = Some(step.san.clone());
+            self.hints = self.hints.saturating_add(1);
+        }
+    }
 }
 
 // ------------------------------------------------------------------ best scores

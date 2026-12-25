@@ -19,6 +19,9 @@ gpui-app = [
   "dep:chess_core",
   "dep:coach",
   "dep:db",
+  "dep:insights",
+  "dep:online",
+  "dep:tools",
   "dep:trainer",
   "dep:gpui",
   "dep:gpui_platform",
@@ -36,6 +39,9 @@ anyhow = { workspace = true, optional = true }
 chess_core = { workspace = true, optional = true }
 coach = { workspace = true, optional = true }
 db = { workspace = true, optional = true }
+insights = { workspace = true, optional = true }
+online = { workspace = true, optional = true }
+tools = { workspace = true, optional = true }
 trainer = { workspace = true, optional = true }
 gpui = { workspace = true, optional = true }
 gpui_platform = { workspace = true, optional = true }

@@ -205,11 +205,16 @@ static HOME_CLIPBOARD: &[RibbonItemDef] = items![
     ("Workbench.CopyGame", RibbonCommand::FileAction("copy-game")),
     ("Workbench.SaveGame", RibbonCommand::Key(KeyAction::SaveFile)),
     ("Workbench.OpenPGN", RibbonCommand::Key(KeyAction::OpenFile)),
+    ("Workbench.Print", RibbonCommand::FileAction("print")),
+    ("Workbench.PrintSavePDF", RibbonCommand::FileAction("print-pdf")),
 ];
 static HOME_GAME: &[RibbonItemDef] = items![
     ("Workbench.NewGame", RibbonCommand::NewGame),
     ("Workbench.PositionSetup", RibbonCommand::PositionSetup),
+    ("Workbench.EditGameData", RibbonCommand::OpenModal("game-info")),
     ("Workbench.CancelMove", RibbonCommand::Key(KeyAction::PreviousMove)),
+    ("Workbench.OfferDraw", RibbonCommand::OpenModal("offer-draw")),
+    ("Workbench.Resign", RibbonCommand::OpenModal("resign")),
     ("Workbench.FlipBoard", RibbonCommand::Key(KeyAction::SwapOrientation)),
 ];
 static HOME_TIME: &[RibbonItemDef] = items![
@@ -271,6 +276,7 @@ static BOARD_DESIGN: &[RibbonItemDef] = items![
 ];
 static BOARD_VIEW: &[RibbonItemDef] = items![
     ("Workbench.Board2D", RibbonCommand::ToggleSetting("board-2d")),
+    ("Workbench.Board3D", RibbonCommand::ToggleSetting("board-3d")),
     ("Workbench.ClearMarks", RibbonCommand::Key(KeyAction::ClearShapes)),
 ];
 
@@ -279,14 +285,16 @@ static TRAINING_LEVELS: &[RibbonItemDef] = items![
     ("Workbench.Sparring", RibbonCommand::NewPlayMode("sparring")),
     ("Workbench.FriendMode", RibbonCommand::NewPlayMode("friend")),
     ("Workbench.HandicapAndFun", RibbonCommand::NewPlayMode("handicap")),
+    ("Workbench.HandicapPosition", RibbonCommand::OpenModal("handicap-position")),
+    ("Workbench.PlayTutor", RibbonCommand::NewPlayMode("tutor")),
     ("Workbench.PlayElo", RibbonCommand::NewPlayMode("elo")),
 ];
 static TRAINING_NEW: &[RibbonItemDef] = items![
     ("Training.BoardVision", RibbonCommand::NewTraining("vision")),
     ("PathTo2000.Title", RibbonCommand::NewTraining("path")),
     ("Campaign.Open", RibbonCommand::NewTraining("campaign")),
-    ("Features.Puzzle.Title", RibbonCommand::NewTraining("puzzles")),
-    ("Training.GMMode", RibbonCommand::NewTraining("gm")),
+    ("Home.Card.Puzzle.Title", RibbonCommand::NewTraining("puzzles")),
+    ("Gm.Title", RibbonCommand::NewTraining("gm")),
 ];
 static TRAINING_CALC: &[RibbonItemDef] = items![(
     "Workbench.CalculationTraining",
@@ -298,12 +306,14 @@ static TRAINING_GAMES: &[RibbonItemDef] = items![
     ("Workbench.EndgameTraining", RibbonCommand::NewTraining("mateCourse")),
 ];
 static TRAINING_TACTICS: &[RibbonItemDef] = items![
+    ("Training.TacticalTraining", RibbonCommand::NewTraining("tactics")),
     ("Workbench.AttackTraining", RibbonCommand::NewTraining("tactics")),
     ("Workbench.DefenceTraining", RibbonCommand::NewTraining("tactics")),
     ("Workbench.CheckTraining", RibbonCommand::NewTraining("tactics")),
     ("Training.StsTraining", RibbonCommand::NewTraining("sts")),
+    ("Training.MateCourse", RibbonCommand::NewTraining("mateCourse")),
     ("Training.Mate15Title", RibbonCommand::NewTraining("mate15")),
-    ("Training.MateInHalf", RibbonCommand::NewTraining("mateHalf")),
+    ("Training.MateIn1Half", RibbonCommand::NewTraining("mateHalf")),
 ];
 
 static COACH_GUIDANCE: &[RibbonItemDef] = items![
@@ -370,6 +380,7 @@ static ANALYSIS_OUTPUT: &[RibbonItemDef] = items![
 static ENGINE_ENGINES: &[RibbonItemDef] = items![
     ("Workbench.EngineManager", RibbonCommand::Navigate("/engines")),
     ("Workbench.GoStop", RibbonCommand::Key(KeyAction::ToggleAllEngines)),
+    ("Workbench.EngineLogs", RibbonCommand::OpenModal("engine-logs")),
     ("Kibitzers.Title", RibbonCommand::OpenModal("kibitzers")),
 ];
 static ENGINE_EVENTS: &[RibbonItemDef] = items![
@@ -425,6 +436,14 @@ static VIEW_PANES: &[RibbonItemDef] = items![
         RibbonCommand::TogglePane("eval-chart")
     ),
     (
+        "Workbench.HideEvalBar",
+        RibbonCommand::TogglePane("eval-bar")
+    ),
+    (
+        "Workbench.ShowLine",
+        RibbonCommand::ToggleSetting("show-engine-line")
+    ),
+    (
         "Workbench.AutoFlipBoard",
         RibbonCommand::ToggleSetting("auto-flip-board")
     ),
@@ -440,6 +459,7 @@ static VIEW_LAYOUT: &[RibbonItemDef] = items![
     ("Workbench.FullScreen", RibbonCommand::ToggleFullscreen),
 ];
 static VIEW_STYLE: &[RibbonItemDef] = items![
+    ("Workbench.WorkbenchStyle", RibbonCommand::Navigate("/settings")),
     ("Workbench.DarkTheme", RibbonCommand::ToggleTheme),
     ("Workbench.LightTheme", RibbonCommand::ToggleTheme),
 ];
@@ -1091,7 +1111,7 @@ impl ShellChromeState {
             "print-evaluation" => "Menu.File.PrintEvaluation",
             "print-scoresheet" => "Menu.File.PrintScoresheet",
             "check-update" => "Menu.Help.CheckUpdate",
-            _ => "Common.Info",
+            _ => "Board.Tabs.Info",
         };
         self.modal = Some(ShellModal::Named { id, title_key });
     }
