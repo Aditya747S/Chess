@@ -115,10 +115,10 @@ vi.mock("@mantine/core", () => {
   return { Portal: Container, ScrollArea: Container, Select, NumberInput };
 });
 
-const line = (uci: string, san: string, cp: number, depth = 12): BestMoves => ({
+const line = (uci: string, san: string, cp: number, depth = 12) => ({
   nodes: 1000,
   depth,
-  score: { value: { type: "cp", value: cp }, wdl: null },
+  score: { value: { type: "cp" as const, value: cp }, wdl: null },
   uciMoves: [uci],
   sanMoves: [san],
   multipv: 1,

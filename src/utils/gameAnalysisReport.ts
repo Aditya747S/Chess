@@ -255,7 +255,7 @@ export function buildGameAnalysisReport(
     const san = current.san ?? "";
     const uci = mainLine[moveIndex] ?? "";
     const rawPhase = positionPhase(previous.fen);
-    const phase =
+    const phase: GamePhase =
       PHASE_ORDER[rawPhase] < PHASE_ORDER[lastPhase] ? lastPhase : rawPhase;
     lastPhase = phase;
 
