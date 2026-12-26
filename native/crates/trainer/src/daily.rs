@@ -497,7 +497,7 @@ mod tests {
         assert_eq!(result.avg_time_ms, 2000);
         assert_eq!(result.positions, 2);
         let attempt = strength_attempt_for("2026-01-01", &[0, 50, 400], 3);
-        assert_eq!(attempt.avg_cp_loss, 150);
+        assert_eq!(attempt.avg_cp_loss, 150.0);
         assert!((attempt.solve_rate - 2.0 / 3.0).abs() < 1e-12);
         assert_eq!(move_uci_auto_queen(START, "e2", "e4").as_deref(), Some("e2e4"));
         assert!(move_uci_auto_queen(START, "e2", "e5").is_none());

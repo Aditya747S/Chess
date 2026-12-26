@@ -865,7 +865,6 @@ mod tests {
 
         let mut coverage = BTreeMap::new();
         let mut games = BTreeMap::new();
-        let mut missing = BTreeMap::new();
         // Make child path "0" a gap (opponent turn with no children would be
         // a gap, but children exist; set coverage 0.5 on "0").
         coverage.insert("".to_owned(), 0.5);

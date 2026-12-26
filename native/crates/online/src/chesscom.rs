@@ -747,9 +747,6 @@ mod tests {
                 body: body.as_bytes().to_vec(),
             }));
         }
-        fn push_response(&self, response: HttpResponse) {
-            self.responses.lock().unwrap().push(Ok(response));
-        }
         fn requests(&self) -> Vec<HttpRequest> {
             self.requests.lock().unwrap().clone()
         }

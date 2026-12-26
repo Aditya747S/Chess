@@ -623,7 +623,8 @@ mod tests {
             .map(|i| format!("line {i}"))
             .collect::<Vec<_>>()
             .join("\n");
-        let sampled: Vec<&str> = sample_fns_text(&text, 10).split('\n').collect();
+        let sampled_text = sample_fns_text(&text, 10);
+        let sampled: Vec<&str> = sampled_text.split('\n').collect();
         assert_eq!(sampled.len(), 10);
         assert_eq!(sampled[0], "line 0");
         assert_eq!(sample_fns_text("a\nb", 10), "a\nb");

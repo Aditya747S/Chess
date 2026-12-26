@@ -572,7 +572,7 @@ mod tests {
 
     #[test]
     fn drill_pool_history_and_records() {
-        let mut state = create_drill(
+        let state = create_drill(
             parse_xgm(&game_line(&["e2e4", "e7e5"], "W", "A")),
             GmSide::White,
             &mut || 0.0,
@@ -612,8 +612,8 @@ mod tests {
         assert_eq!(merged.len(), 3);
         assert!(merged.iter().any(|entry| entry.gm == "polgarj" && entry.games == 0));
         let direct = merge_gm_entries(
-            vec![GmCollection { gm: "Carlsen".into(), name: "Carlsen, Magnus".into() }],
-            vec![GmCollection { gm: "carlsen".into(), name: "Old".into() }],
+            vec![GmEntry { gm: "Carlsen".into(), name: "Carlsen, Magnus".into(), file_size: 10, games: 2, sex: "M".into(), birth_year: Some(1990) }],
+            vec![GmEntry { gm: "carlsen".into(), name: "Old".into(), file_size: 10, games: 2, sex: "M".into(), birth_year: Some(1990) }],
         );
         assert_eq!(direct[0].name, "Carlsen, Magnus");
     }

@@ -438,8 +438,9 @@ mod tests {
         assert_eq!(choice.engine_id, "sf::kibitzer");
         assert!(choice.second_process);
 
+        let candidates = [engine("sf", false).loaded(true), engine("fairy", true).loaded(true)];
         let compatible = find_compatible_kibitzers(
-            &[engine("sf", false).loaded(true), engine("fairy", true).loaded(true)],
+            &candidates,
             &[],
             Some("Antichess"),
         );
