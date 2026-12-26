@@ -190,7 +190,6 @@ impl BoardWorkspaceModel {
         let normalized = 0.5 + 0.5 * (cp / 600.0).tanh();
         (normalized as f32).clamp(0.03, 0.97)
     }
-}
 
     /// Apply a FEN coming from board editing (`BoardEvent::PositionEdited`).
     /// Preserves clocks/eval history; resets cursor to root of a new tree.
