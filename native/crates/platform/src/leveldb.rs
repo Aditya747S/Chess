@@ -573,7 +573,7 @@ mod tests {
     #[test]
     fn snappy_handles_literals_and_overlapping_copies() {
         // literal "ab" + copy offset 2 length 4 -> "ababab"
-        let input = [6u8, 0x08, b'a', b'b', 0x01, 0x02];
+        let input = [6u8, 0x04, b'a', b'b', 0x01, 0x02];
         let decoded = snappy_decompress(&input, 64).unwrap();
         assert_eq!(decoded, b"ababab");
         assert!(snappy_decompress(&[10, 0x08, b'a', b'b'], 64).is_none());

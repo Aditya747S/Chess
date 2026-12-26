@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 /// Known audio extensions supported by bundled sound packs.
-pub const SOUND_EXTENSIONS: &[&str] = &["mp3", "ogg", "wav"];
+pub const SOUND_EXTENSIONS: &[&str] = &["mp3", "ogg", "wav", "flac"];
 
 /// Canonical game sound event names matching v0.3.3 sound collections.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -278,7 +278,13 @@ pub fn deep_score_to_cp(score: ScoreValue) -> i32 {
                 -100_000
             }
         }
-        ScoreValue::Dtz(value) => value,
+        ScoreValue::Dtz(value) => {
+            if value > 0 {
+                100_000
+            } else {
+                -100_000
+            }
+        }
     }
 }
 

@@ -267,18 +267,35 @@ mod tests {
     #[test]
     fn v033_flags_ignore_visibility_decorations_fullscreen() {
         let mut state = WindowState::default();
-        let snapshot = WindowStateSnapshot {
+        let unmaximized = WindowStateSnapshot {
             width: 1440,
             height: 900,
             x: 100,
             y: 50,
             prev_x: 90,
             prev_y: 40,
-            maximized: true,
+            maximized: false,
             minimized: false,
             visible: false,
             decorated: false,
             fullscreen: true,
+        };
+        state.apply_snapshot(&unmaximized, WindowStateFlags::v033_configured());
+        assert_eq!(state.width, 1440);
+        assert_eq!(state.x, 100);
+        assert_eq!(state.prev_x, 90);
+        assert!(!state.maximized);
+        assert!(state.visible);
+        assert!(state.decorated);
+        assert!(!state.fullscreen);
+
+        let snapshot = WindowStateSnapshot {
+            maximized: true,
+            width: 1920,
+            height: 1080,
+            x: 0,
+            y: 0,
+            ..unmaximized
         };
         state.apply_snapshot(&snapshot, WindowStateFlags::v033_configured());
         assert_eq!(state.width, 1440);

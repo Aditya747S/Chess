@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = dirname(scriptDir);
-const sourcePath = join(repoRoot, "src/data/openingTraining.json");
+const sourcePath = join(repoRoot, "native/crates/trainer/data/openingTraining.json");
 const outputPath = join(repoRoot, "src-tauri/resources/openings/opening-training-book.pgn");
 
 const entries = JSON.parse(await readFile(sourcePath, "utf8"));

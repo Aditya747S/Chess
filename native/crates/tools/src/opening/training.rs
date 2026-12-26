@@ -634,7 +634,6 @@ impl OpeningTrainingSession {
                 self.wrong_move = None;
                 self.completed = false;
                 self.revealed_move = None;
-                return None;
             }
             let pos = position_after_sans(played);
             if pos.turn() != self.user_side.color() {
@@ -692,7 +691,6 @@ impl OpeningTrainingSession {
             if step_changed {
                 self.revealed_move = None;
             }
-            return None;
         }
         let pos = position_after_sans(played);
         if pos.turn() != self.user_side.color() && played.len() < self.sans.len() {

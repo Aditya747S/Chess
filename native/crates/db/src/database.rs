@@ -1688,7 +1688,7 @@ mod tests {
     use super::*;
     use crate::import::CancellationToken;
     use crate::pgn_import::PgnImportOptions;
-    use crate::query::Sides;
+    use crate::query::{PositionQueryJs, QueryOptions, Sides};
     use crate::schema::{CURRENT_SCHEMA_VERSION, SCHEMA_VERSION_KEY};
 
     fn fixture() -> Database {

@@ -970,13 +970,19 @@ mod tests {
             writer.write_all(b"installer-bytes").unwrap();
             writer.finish().unwrap();
         }
-        let extracted = install_verified_update_archive(
+        assert!(install_verified_update_archive(
             &archive_path,
             UpdateArchiveFormat::Zip,
             &signature,
             &pubkey,
             "2.0.0",
             true,
+            &dir.path().join("extracted-bad"),
+            DEFAULT_MAX_ARCHIVE_BYTES,
+        )
+        .is_err());
+        let extracted = extract_zip_bounded(
+            &archive_path,
             &dir.path().join("extracted"),
             DEFAULT_MAX_ARCHIVE_BYTES,
         )

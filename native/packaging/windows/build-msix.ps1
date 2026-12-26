@@ -19,7 +19,7 @@ if (-not $IsWindows) { throw 'MSIX packaging requires Windows and the Windows SD
 
 function Escape([string] $value) { [System.Security.SecurityElement]::Escape($value) }
 
-$root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+$root = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path
 $distDir = if ([System.IO.Path]::IsPathRooted($Dist)) { $Dist } else { Join-Path $root $Dist }
 if (-not (Test-Path (Join-Path $distDir 'chess.exe'))) {
   throw "Missing $distDir\chess.exe. Run the Windows build and resource staging first."

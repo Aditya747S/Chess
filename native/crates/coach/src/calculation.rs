@@ -730,10 +730,15 @@ impl AssistedCalculationSession {
 
     /// Board drop-target interaction: only when a pocket drop role is selected.
     pub fn drop_on_square(&mut self, to: &str, best_lines: &[EngineLine]) -> bool {
-        let Some(role) = self.drop_role.take() else {
+        let Some(role) = self.drop_role else {
             return false;
         };
-        self.add_drop(role, to, best_lines)
+        if self.add_drop(role, to, best_lines) {
+            self.drop_role = None;
+            true
+        } else {
+            false
+        }
     }
 
     /// Copy current line with move numbers, matching `copyLine`.
@@ -1019,6 +1024,7 @@ pub fn evaluate_calculated_line(
                 continue;
             };
             let Some(piece_role) = pos.role_at(from_sq) else {
+                broken = true;
                 illegal_count += 1;
                 let uci = format!("{from}{to}");
                 entries.push(CalcMoveEntry {
@@ -1270,7 +1276,7 @@ impl CalculationTrainingSession {
         let Some(pending) = self.pending_promotion.take() else {
             return;
         };
-        self.play_move(RawMove::promotion(
+        self.push_raw(RawMove::promotion(
             square_name(pending.from),
             square_name(pending.to),
             role,
@@ -1287,7 +1293,7 @@ impl CalculationTrainingSession {
 
     /// Board drop interaction with a selected pocket piece.
     pub fn drop_on_square(&mut self, to: &str) -> bool {
-        let Some(role) = self.drop_role.take() else {
+        let Some(role) = self.drop_role else {
             return false;
         };
         let Ok(pos) = parse_position(&self.current_real_fen(), self.variant.as_deref()) else {
@@ -1306,7 +1312,8 @@ impl CalculationTrainingSession {
             )
         });
         if legal {
-            self.play_move(RawMove::drop_move(role, to));
+            self.push_raw(RawMove::drop_move(role, to));
+            self.drop_role = None;
         }
         legal
     }
@@ -1338,7 +1345,7 @@ impl CalculationTrainingSession {
             )
         });
         if legal {
-            self.play_move(RawMove::drop_move(role, to));
+            self.push_raw(RawMove::drop_move(role, to));
             self.drop_role = None;
         }
         legal
@@ -1622,6 +1629,7 @@ mod tests {
         let shapes = crazy.hint_shapes(&drop_lines);
         assert_eq!(shapes[0].orig, "d4");
         assert_eq!(shapes[0].piece.as_ref().unwrap().role, Role::Queen);
+        crazy.set_drop_role(Some(Role::Queen));
         assert!(crazy.drop_on_square("d4", &drop_lines));
         assert_eq!(crazy.current().uci, "Q@d4");
         assert_eq!(crazy.current().from, "@queen");

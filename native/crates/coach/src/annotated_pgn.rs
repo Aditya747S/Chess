@@ -605,9 +605,12 @@ pub fn annotate_game(
             detect_sacrifices && is_best && leaves_piece_hanging && moved_piece_worth >= 3;
         let classification = classify(cp_loss, is_best, sharp, sacrificial, thresholds);
         let nag = classification.nag();
-        let mut nags: Vec<u16> = ply.nags.clone();
-        nags.sort_unstable();
-        nags.dedup();
+        let mut nags: Vec<u16> = Vec::with_capacity(ply.nags.len() + 1);
+        for existing in &ply.nags {
+            if !nags.contains(existing) {
+                nags.push(*existing);
+            }
+        }
         if let Some(nag) = nag {
             if !nags.contains(&nag) {
                 nags.push(nag);
@@ -849,12 +852,9 @@ pub struct AnnotationThresholds {
 fn played_score_of(input: &NotationAnnotationInput<'_>) -> Option<ScoreValue> {
     let lines = input.lines.unwrap_or(&[]);
     let line = lines.iter().find(|item| {
-        (input.played_uci.is_some()
-            && item.first_uci().is_some_and(|first| {
-                !first.is_empty()
-                    && !input.played_uci.unwrap_or("").is_empty()
-                    && prefix4(first) == prefix4(input.played_uci.unwrap_or(""))
-            }))
+        (input
+            .played_uci
+            .is_some_and(|uci| !uci.is_empty() && item.first_uci() == Some(uci)))
             || (item.first_san() == Some(input.played_san) && !input.played_san.is_empty())
     });
     if let Some(line) = line {
@@ -918,13 +918,14 @@ pub fn compute_move_annotations(
             estimated_elo: crate::lucas::move_elo(dif),
             classification,
             elo_factor: crate::lucas::elo_factor(classification),
-            wdl: entry.fen.map(|fen| {
-                crate::lucas::cp_to_wdl(
+            wdl: match entry.fen {
+                Some(fen) => Some(crate::lucas::cp_to_wdl(
                     f64::from(played_info.cp),
                     played_info.mate,
                     fen,
-                )
-            }),
+                )),
+                None => best_line.wdl,
+            },
             indices: entry.fen.map(|fen| {
                 crate::lucas::analysis_indices(
                     fen,

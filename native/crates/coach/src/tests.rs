@@ -490,7 +490,11 @@ fn explain_all_moves_and_probe_plans() {
         None,
     )
     .unwrap();
-    let black_line = engine_line_from_info(&info, &black).unwrap();
+    let black_info = engine::AnalysisInfo {
+        pv: vec!["e7e5".into()],
+        ..info.clone()
+    };
+    let black_line = engine_line_from_info(&black_info, &black).unwrap();
     assert_eq!(black_line.score, cp(-30));
 
     let parsed = parse_explain_info(
@@ -964,7 +968,7 @@ fn settings_report_layout_and_deep_analysis() {
             256
         ),
         vec![
-            EngineOption::new("threads", "4"),
+            EngineOption::new("Threads", "4"),
             EngineOption::new("Hash", "256"),
             EngineOption::new("UCI_Variant", "antichess")
         ]

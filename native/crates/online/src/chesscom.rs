@@ -866,8 +866,8 @@ mod tests {
     #[test]
     fn decodes_tcn_moves_and_promotions() {
         // e2e4 is FV (e2 code? square b2=9 -> 'J'? use source encoding positions).
-        // Encoding: e2 = index 12 -> PIECE_ENCODING[12] = 'm'; e4 = index 28 -> 'A'.
-        let (from, to, promotion) = decode_tcn("mA").unwrap();
+        // Encoding: e2 = index 12 -> PIECE_ENCODING[12] = 'm'; e4 = index 28 -> 'C'.
+        let (from, to, promotion) = decode_tcn("mC").unwrap();
         assert_eq!(from, Square::E2);
         assert_eq!(to, Square::E4);
         assert_eq!(promotion, None);

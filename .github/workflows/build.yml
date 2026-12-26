@@ -67,7 +67,7 @@ jobs:
             build-essential g++ cmake ninja-build pkg-config file \
             libssl-dev libfontconfig1-dev libfreetype6-dev \
             libxkbcommon-dev libxkbcommon-x11-dev \
-            libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libxcb1-dev libxcb-randr0-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
             libxcb-xkb-dev libx11-dev libx11-xcb-dev libxcursor-dev libxrandr-dev libxi-dev \
             libwayland-dev libwayland-bin wayland-protocols \
             libasound2-dev libvulkan1 libvulkan-dev mesa-vulkan-drivers \
@@ -193,7 +193,7 @@ jobs:
             build-essential g++ cmake curl wget file pkg-config \
             libssl-dev libfontconfig1-dev libfreetype6-dev \
             libxkbcommon-dev libxkbcommon-x11-dev \
-            libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libxcb1-dev libxcb-randr0-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
             libxcb-xkb-dev libx11-dev libx11-xcb-dev libxcursor-dev libxrandr-dev libxi-dev \
             libwayland-dev libwayland-bin wayland-protocols \
             libasound2-dev libvulkan1 libvulkan-dev mesa-vulkan-drivers \
@@ -256,7 +256,7 @@ jobs:
             ASSET="${entry#*:}"
             TMP="$RUNNER_TEMP/$SLOT"
             DEST="$GITHUB_WORKSPACE/dist/engines/linux/$SLOT"
-            rm -rf "$TMP" && mkdir -p "$TMP" "$DEST"
+            rm -rf "$TMP" "$DEST" && mkdir -p "$TMP" "$DEST"
             curl -fL "$CHESS_ENGINES_BASE/$ASSET" -o "$TMP/$ASSET"
             tar -xf "$TMP/$ASSET" -C "$TMP"
             cp -a "$TMP/." "$DEST/"
@@ -358,14 +358,15 @@ jobs:
           # shortcut: fpm packages are unsigned and do not declare distro-specific deps; good enough for GitHub release artifacts.
           RPM_ARCH="${{ matrix.arch }}"
           if [ "$RPM_ARCH" = "amd64" ]; then RPM_ARCH=x86_64; elif [ "$RPM_ARCH" = "arm64" ]; then RPM_ARCH=aarch64; fi
+          OUT_DIR="$PWD/out"
           fpm -s dir -t deb -n chess -v "$VERSION" --architecture "${{ matrix.arch }}" \
             --description "Desktop chess workbench" --license "GPL-3.0-only" \
             --url "https://github.com/${{ github.repository }}" \
-            -C "$PKGROOT" -p "out/Chess_${VERSION}_${{ matrix.arch }}.deb" .
+            -C "$PKGROOT" -p "$OUT_DIR/Chess_${VERSION}_${{ matrix.arch }}.deb" .
           fpm -s dir -t rpm -n chess -v "$VERSION" --architecture "$RPM_ARCH" \
             --description "Desktop chess workbench" --license "GPL-3.0-only" \
             --url "https://github.com/${{ github.repository }}" \
-            -C "$PKGROOT" -p "out/Chess-${VERSION}-1.${RPM_ARCH}.rpm" .
+            -C "$PKGROOT" -p "$OUT_DIR/Chess-${VERSION}-1.${RPM_ARCH}.rpm" .
 
       - name: Upload Linux package artifacts
         uses: actions/upload-artifact@v6
@@ -588,6 +589,7 @@ jobs:
             $lc0Exe = Get-ChildItem -Path $out -Recurse -Filter "lc0.exe" | Select-Object -First 1
             if (-not $lc0Exe) { throw "lc0.exe missing for $slot" }
             $dest = Join-Path $env:GITHUB_WORKSPACE "dist/engines/windows/$slot"
+            if (Test-Path $dest) { Remove-Item $dest -Recurse -Force }
             New-Item -ItemType Directory -Force -Path $dest | Out-Null
             Copy-Item (Join-Path $lc0Exe.DirectoryName "*") $dest -Recurse -Force
             if (-not (Test-Path (Join-Path $dest $env:LC0_NETWORK_NAME))) {
@@ -702,7 +704,7 @@ jobs:
           $outFile = "Chess_${version}_${{ matrix.arch }}-setup.exe"
           $distDir = (Resolve-Path "dist").Path
           $icon = (Resolve-Path "src-tauri/icons/icon.ico").Path
-          & $makensis "/DOUTFILE=$outFile" "/DDISTDIR=$distDir" "/DICON=$icon" "native/packaging/windows/installer.nsi"
+          & $makensis "/DOUTFILE=$outFile" "/DDIST_DIR=$distDir" "/DICON=$icon" "native/packaging/windows/installer.nsi"
           if ($LASTEXITCODE -ne 0) { throw "makensis failed with exit code $LASTEXITCODE" }
 
       - name: Sign Windows NSIS updater artifact
@@ -902,7 +904,7 @@ jobs:
               ASSET="${entry#*:}"
               TMP="$RUNNER_TEMP/$SLOT"
               DEST="dist/engines/darwin/$SLOT"
-              rm -rf "$TMP" && mkdir -p "$TMP" "$DEST"
+              rm -rf "$TMP" "$DEST" && mkdir -p "$TMP" "$DEST"
               curl -fL "$CHESS_ENGINES_BASE/$ASSET" -o "$TMP/$ASSET"
               tar -xf "$TMP/$ASSET" -C "$TMP"
               cp -a "$TMP/." "$DEST/"
@@ -918,6 +920,7 @@ jobs:
           else
             curl -fL "https://github.com/LeelaChessZero/lc0/releases/download/v0.32.0/lc0-v0.32.0-macos_12.6.1" -o "$RUNNER_TEMP/lc0"
             for slot in lc0-cpu lc0-gpu; do
+              rm -rf "dist/engines/darwin/$slot"
               mkdir -p "dist/engines/darwin/$slot"
               cp "$RUNNER_TEMP/lc0" "dist/engines/darwin/$slot/lc0"
               chmod +x "dist/engines/darwin/$slot/lc0"
@@ -1092,6 +1095,9 @@ jobs:
     needs: build-macos
     runs-on: macos-latest
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
       - name: Setup Node.js
         uses: actions/setup-node@v6
         with:

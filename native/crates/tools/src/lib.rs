@@ -184,6 +184,45 @@ pub fn format_time_control(tc: &str) -> String {
     trimmed.to_owned()
 }
 
+/// Classifies a time control string matching v0.3.3 `src/utils/timeControl.ts`.
+pub fn get_time_control(website: Option<&str>, time_control: &str) -> &'static str {
+    if time_control.starts_with("1/") {
+        return "daily";
+    }
+    if time_control == "-" {
+        return "correspondence";
+    }
+    let mut parts = time_control.split('+');
+    let initial = parts
+        .next()
+        .and_then(|s| s.parse::<f64>().ok())
+        .unwrap_or(f64::NAN);
+    let increment = parts
+        .next()
+        .and_then(|s| s.parse::<f64>().ok())
+        .unwrap_or(0.0);
+    let total = initial + increment * 40.0;
+    if website == Some("Chess.com") {
+        if total < 180.0 {
+            "bullet"
+        } else if total <= 500.0 {
+            "blitz"
+        } else {
+            "rapid"
+        }
+    } else if total < 30.0 {
+        "ultra_bullet"
+    } else if total < 180.0 {
+        "bullet"
+    } else if total < 480.0 {
+        "blitz"
+    } else if total < 1500.0 {
+        "rapid"
+    } else {
+        "classical"
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

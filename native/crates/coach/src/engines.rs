@@ -161,8 +161,8 @@ pub fn dry_run_options(
 pub fn variant_from_options(options: &[EngineOption]) -> Variant {
     options
         .iter()
-        .find(|option| option.name.eq_ignore_ascii_case("UCI_Variant"))
-        .and_then(|option| Variant::from_name(&option.value))
+        .filter(|option| option.name.eq_ignore_ascii_case("UCI_Variant"))
+        .find_map(|option| Variant::from_name(&option.value))
         .unwrap_or(Variant::Standard)
 }
 

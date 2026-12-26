@@ -1128,6 +1128,7 @@ pub enum NotationDockTab {
     ScoreSheet,
     OpeningsBook,
     Database,
+    Practice,
     Annotate,
     Info,
 }
@@ -1335,6 +1336,7 @@ pub fn render_notation_dock_v3(
         .child(tab_item("dock-tab-scoresheet", t("Board.Tabs.ScoreSheet"), NotationDockTab::ScoreSheet))
         .child(tab_item("dock-tab-book", t("Training.OpeningBook"), NotationDockTab::OpeningsBook))
         .child(tab_item("dock-tab-database", t("Board.Tabs.Database"), NotationDockTab::Database))
+        .child(tab_item("dock-tab-practice", t("Board.Tabs.Practice"), NotationDockTab::Practice))
         .child(tab_item("dock-tab-annotate", t("Board.Tabs.Annotate"), NotationDockTab::Annotate))
         .child(tab_item("dock-tab-info", t("Board.Tabs.Info"), NotationDockTab::Info));
 
@@ -1348,6 +1350,9 @@ pub fn render_notation_dock_v3(
         }
         NotationDockTab::Database => {
             render_openings_book_panel(book_state, tokens, metrics, scale, on_action.clone())
+        }
+        NotationDockTab::Practice => {
+            render_opening_book_panel(model, book_state, tokens, metrics, scale, on_action.clone())
         }
         NotationDockTab::Annotate => {
             render_annotation_panel(annotation_state, tokens, metrics, scale, on_action.clone())

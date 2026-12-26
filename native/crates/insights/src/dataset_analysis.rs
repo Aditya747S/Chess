@@ -787,7 +787,7 @@ pub fn is_game_analyzed(moves_pgn: &str) -> bool {
             index += 1;
         }
         if index == ws_start {
-            from = found + 6;
+            from += found + 6;
             continue;
         }
         if index < bytes.len() && matches!(bytes[index], b'#' | b'+' | b'-') {
@@ -796,7 +796,7 @@ pub fn is_game_analyzed(moves_pgn: &str) -> bool {
         if index < bytes.len() && bytes[index].is_ascii_digit() {
             return true;
         }
-        from = found + 6;
+        from += found + 6;
     }
     false
 }

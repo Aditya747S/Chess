@@ -2853,7 +2853,7 @@ impl ShellView {
             }
             KeyAction::PracticeTab => {
                 self.chrome.last_action = Some(ui::i18n::t("Board.Tabs.Practice").to_owned());
-                self.run_command(ShellCommand::SetBoardDock(NotationDockTab::OpeningsBook), window, cx);
+                self.run_command(ShellCommand::SetBoardDock(NotationDockTab::Practice), window, cx);
             }
             KeyAction::AnalysisTab => {
                 self.chrome.last_action = Some(ui::i18n::t("Board.Tabs.Analysis").to_owned());
@@ -2861,7 +2861,7 @@ impl ShellView {
             }
             KeyAction::DatabaseTab => {
                 self.chrome.last_action = Some(ui::i18n::t("Board.Tabs.Database").to_owned());
-                self.run_command(ShellCommand::SetBoardDock(NotationDockTab::OpeningsBook), window, cx);
+                self.run_command(ShellCommand::SetBoardDock(NotationDockTab::Database), window, cx);
             }
             KeyAction::AnnotateTab => {
                 self.chrome.last_action = Some(ui::i18n::t("Board.Tabs.Annotate").to_owned());
@@ -2915,8 +2915,7 @@ impl ShellView {
                     KeyAction::SelectTab9 => 8,
                     _ => 0,
                 };
-                if let Some(tab) = self.workspace.tabs().get(idx).cloned() {
-                    self.workspace.select_tab(&tab.value);
+                if self.workspace.select_tab_number(idx + 1) {
                     self.sync_workspace_session(cx);
                     cx.notify();
                 }
@@ -3756,11 +3755,6 @@ impl ShellView {
             return;
         }
 
-        if key == "f11" {
-            self.toggle_fullscreen_board(window, cx);
-            cx.stop_propagation();
-            return;
-        }
         if key == "f1" && event.keystroke.modifiers.control {
             let _ = self.run_command(ShellCommand::ToggleRibbon, window, cx);
             cx.stop_propagation();
@@ -3792,10 +3786,15 @@ impl ShellView {
             modifiers.shift,
             modifiers.alt,
         );
+        let is_repertoire = self.workspace.active_tab().is_some_and(|tab| {
+            tab.game_origin
+                .file()
+                .is_some_and(|file| file.metadata.kind == crate::tabs::FileType::Repertoire)
+        });
         let context = KeyContext {
             route_is_workbench: self.navigation.is_board_route(),
             active_tab: self.workspace.active_tab().map(|tab| tab.kind),
-            is_repertoire: false,
+            is_repertoire,
             focus: FocusKind::Normal,
             recording_keybind: self.keybind_recording.is_some(),
         };

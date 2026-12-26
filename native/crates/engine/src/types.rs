@@ -144,7 +144,7 @@ impl fmt::Display for ExitReason {
     }
 }
 
-pub const DEFAULT_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+pub const DEFAULT_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(20);
 pub const DEFAULT_STOP_TIMEOUT: Duration = Duration::from_secs(2);
 /// v0.3.3 kill behaviour: send `quit` and force-kill immediately, never wait
 /// for a busy engine to honour `quit`. Kept configurable for callers that want

@@ -1330,7 +1330,7 @@ pub fn compute_assisted_calculation(
             };
             let cp = normalize_score(line.score, pos.turn());
             let key = uci.get(0..4).unwrap_or(uci).to_owned();
-            engine_score_by_uci.entry(key).or_insert(cp);
+            engine_score_by_uci.insert(key, cp);
             if cp > best_engine_cp {
                 best_engine_cp = cp;
             }

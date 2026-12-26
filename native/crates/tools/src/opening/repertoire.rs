@@ -249,7 +249,8 @@ mod tests {
         assert_eq!(synced.positions.len(), initial.len());
 
         let c5_fen = tree.node(c5).pos.to_fen();
-        assert!(both.iter().any(|card| card.fen == c5_fen));
+        // `c5` is a leaf node in `sample_tree()` with no reply moves, so it is excluded.
+        assert!(!both.iter().any(|card| card.fen == c5_fen));
         assert!(!c5_fen.is_empty());
     }
 

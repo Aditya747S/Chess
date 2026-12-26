@@ -67,7 +67,7 @@ function validateSignature(signatureB64, artifactPath, version) {
     throw new Error(`signature for ${artifactPath} is not base64`);
   }
   const rawText = Buffer.from(signatureB64, "base64").toString("utf8");
-  const lines = rawText.trim().split("\n");
+  const lines = rawText.trim().split(/\r?\n/);
   if (lines.length < 4 || !lines[0].startsWith("untrusted comment:")) {
     throw new Error(`signature for ${artifactPath} is not a minisign signature`);
   }

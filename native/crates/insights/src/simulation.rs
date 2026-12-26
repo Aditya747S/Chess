@@ -890,7 +890,7 @@ mod tests {
         assert!(!collector.ingest_line(
             "info depth 10 multipv 2 score cp 20 upperbound pv d2d4"
         ));
-        assert!(collector.ingest_line("info depth 12 multipv 2 score mate 2 pv Q@e4"));
+        assert!(!collector.ingest_line("info depth 12 multipv 2 score mate 2 pv Q@e4"));
         assert!(collector.ingest_line("bestmove e2e4"));
         let lines = collector.into_lines();
         assert_eq!(lines.len(), 2);

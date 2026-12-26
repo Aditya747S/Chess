@@ -139,6 +139,7 @@ function countGames(path) {
 
 /** Ensures every shipped collection has a _listaGM.txt entry. */
 function ensureGmListEntries(entries) {
+  if (!existsSync(GM_DIR)) return entries;
   const missing = [];
   for (const name of readdirSync(GM_DIR)) {
     if (!name.toLowerCase().endsWith(".xgm")) continue;

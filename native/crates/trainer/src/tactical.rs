@@ -420,6 +420,10 @@ pub fn normalize_tactical_repetition(
         .filter(|value| value.is_finite())
         .map(js_to_u32)
         .unwrap_or(1);
+    let repeat_cursor = clamp_index(
+        object.get("repeatCursor"),
+        repeat_queue.len().max(1),
+    );
     TacticalRepetitionState {
         version: TACTICAL_REPETITION_VERSION,
         order: order.to_vec(),
@@ -435,15 +439,7 @@ pub fn normalize_tactical_repetition(
         errored,
         phase,
         repeat_queue,
-        repeat_cursor: clamp_index(
-            object.get("repeatCursor"),
-            object
-                .get("repeatQueue")
-                .and_then(Value::as_array)
-                .map(Vec::len)
-                .unwrap_or(0)
-                .max(1),
-        ),
+        repeat_cursor,
         reinforcement,
         reinforced_at: object
             .get("reinforcedAt")

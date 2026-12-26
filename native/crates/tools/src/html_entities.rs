@@ -51,7 +51,7 @@ fn decode_entity_body(body: &str) -> Option<String> {
         return None;
     }
     if let Some(rest) = body.strip_prefix('#') {
-        let code = if let Some(hex) = rest.strip_prefix(['x', 'X']) {
+        let code = if let Some(hex) = rest.strip_prefix('x') {
             u32::from_str_radix(hex, 16).ok()?
         } else {
             rest.parse::<u32>().ok()?

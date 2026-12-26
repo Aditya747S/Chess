@@ -768,6 +768,12 @@ impl Process {
         config: &EngineConfig,
         pid_slot: Arc<AtomicU32>,
     ) -> io::Result<(Self, ChildStdout, ChildStderr)> {
+        if config.path.as_os_str().is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "<no path selected>",
+            ));
+        }
         let mut command = ProcessCommand::new(&config.path);
         command
             .args(&config.args)
@@ -780,6 +786,21 @@ impl Process {
             .filter(|parent| !parent.as_os_str().is_empty())
         {
             command.current_dir(parent);
+            #[cfg(target_os = "linux")]
+            {
+                let lib_dir = std::fs::canonicalize(parent).unwrap_or_else(|_| {
+                    std::env::current_dir()
+                        .map(|cwd| cwd.join(parent))
+                        .unwrap_or_else(|_| parent.to_path_buf())
+                });
+                let existing = std::env::var_os("LD_LIBRARY_PATH").unwrap_or_default();
+                let mut value = lib_dir.into_os_string();
+                if !existing.is_empty() {
+                    value.push(":");
+                    value.push(existing);
+                }
+                command.env("LD_LIBRARY_PATH", value);
+            }
         }
         #[cfg(unix)]
         {

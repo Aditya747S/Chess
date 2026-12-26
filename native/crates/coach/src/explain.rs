@@ -556,7 +556,9 @@ pub fn positional_fallback_rows(fen: &str, variant: Option<&str>) -> Vec<Explain
     let Ok(pos) = parse_position(fen, variant) else {
         return Vec::new();
     };
-    list_move_descriptors(&pos, variant)
+    let mut descriptors = list_move_descriptors(&pos, variant);
+    descriptors.sort_by_key(|desc| !desc.tags.contains(&"checkmate"));
+    descriptors
         .into_iter()
         .take(24)
         .map(|desc| {
@@ -977,9 +979,10 @@ pub fn plan_probe_engine_variant(
             .split_whitespace()
             .nth(2)
             .is_some_and(|c| c != "-" && c.bytes().any(|b| !matches!(b, b'K' | b'Q' | b'k' | b'q')));
+        let variant_text = variant.to_string();
         let chess960 = position.needs_uci_chess960()
             || shredder_castling
-            || is_chess960_variant(Some(&variant.to_string()));
+            || is_chess960_variant(Some(variant_text.as_str()));
         options.retain(|option| !option.name_matches("uci_chess960"));
         options.push(EngineOption::new(
             "UCI_Chess960",

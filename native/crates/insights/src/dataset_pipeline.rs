@@ -421,7 +421,11 @@ where
             moves: ucis.clone(),
             annotate_novelties: false,
             reversed: true,
-            engine_options: Vec::new(),
+            engine_options: crate::dataset_analysis::build_engine_uci_options(
+                None,
+                f64::from(config.cores_per_analysis),
+                config.ram_per_analysis_mb as f64,
+            ),
         };
         let result = match analyze(&request) {
             Ok(result) => result,

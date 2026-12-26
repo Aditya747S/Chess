@@ -1153,7 +1153,8 @@ pub fn chart_evaluation(
         return Some(2.0 / (1.0 + (-0.004 * cp).exp()) - 1.0);
     }
     if !has_children {
-        let Ok(pos) = crate::engines::parse_position(fen, None) else {
+        let variant_name = variant.map(chess_core::Variant::key);
+        let Ok(pos) = crate::engines::parse_position(fen, variant_name) else {
             return None;
         };
         if pos.is_checkmate() {
