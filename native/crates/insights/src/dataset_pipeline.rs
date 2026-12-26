@@ -204,12 +204,12 @@ pub fn can_start_dataset_analysis(
 
 /// Modal `engineForGame`: split engines picks by standard/variant, otherwise
 /// the single selected engine handles everything.
-pub fn engine_for_game(
+pub fn engine_for_game<'a>(
     game: &NormalizedGame,
-    selected_engine: &str,
-    variant_engine: &str,
+    selected_engine: &'a str,
+    variant_engine: &'a str,
     split_engines: bool,
-) -> &str {
+) -> &'a str {
     if split_engines {
         if variant_key(Some(&game_variant_name(game))) == "standard" {
             selected_engine

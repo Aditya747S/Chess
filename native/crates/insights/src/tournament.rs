@@ -5,7 +5,6 @@
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
-use chess_core::Variant;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -886,11 +885,12 @@ pub fn generate_swiss_round(
         .enumerate()
         .map(|(index, (a, b))| {
             let a_is_white = prefer_swiss_white(&colors, &seed, &a, &b);
+            let (white, black) = if a_is_white { (a, b) } else { (b, a) };
             TournamentPairing {
                 round,
                 board: index as u32 + 1,
-                white: if a_is_white { a } else { b },
-                black: if a_is_white { b } else { a },
+                white,
+                black,
                 result: PairingResult::Pending,
             }
         })
