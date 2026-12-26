@@ -55,14 +55,23 @@ pub enum KeyAction {
     CloseTab,
     CycleTabNext,
     CycleTabPrev,
+    #[serde(rename = "SELECT_TAB_1")]
     SelectTab1,
+    #[serde(rename = "SELECT_TAB_2")]
     SelectTab2,
+    #[serde(rename = "SELECT_TAB_3")]
     SelectTab3,
+    #[serde(rename = "SELECT_TAB_4")]
     SelectTab4,
+    #[serde(rename = "SELECT_TAB_5")]
     SelectTab5,
+    #[serde(rename = "SELECT_TAB_6")]
     SelectTab6,
+    #[serde(rename = "SELECT_TAB_7")]
     SelectTab7,
+    #[serde(rename = "SELECT_TAB_8")]
     SelectTab8,
+    #[serde(rename = "SELECT_TAB_9")]
     SelectTab9,
     NewWindow,
     OpenSettings,

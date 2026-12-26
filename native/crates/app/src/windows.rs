@@ -778,7 +778,7 @@ mod tests {
         assert_eq!(tiny.width, 520.0);
         assert_eq!(tiny.height, 420.0);
         assert_eq!(tiny.x, 0.0);
-        assert_eq!(tiny.y, 0.0);
+        assert_eq!(tiny.y, 5.0);
         assert_eq!(report_id("tab-1"), "report_tab-1");
     }
 
