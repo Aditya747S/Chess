@@ -789,7 +789,7 @@ pub fn import_lucas_databases(
         return Ok(LucasImportResult::default());
     }
 
-    let mut db = if db_path.exists() {
+    let db = if db_path.exists() {
         Database::open_existing(db_path)?
     } else {
         Database::create(

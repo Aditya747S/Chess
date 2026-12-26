@@ -10,7 +10,7 @@ use std::io::Read;
 use std::ops::ControlFlow;
 
 use aix_chess_compression::{
-    CompressionLevel, Decode, Decoder, EncodedGame, Encoder, GameEvent,
+    CompressionLevel, Decoder, Encode, EncodedGame, Encoder, GameEvent,
 };
 use chrono::{NaiveDate, TimeZone, Utc};
 use pgn_reader::{Nag, RawComment, RawTag, Reader, SanPlus as PgnSanPlus, Skip, Visitor};
@@ -658,7 +658,7 @@ where
     fn begin_movetext(&mut self, tags: Self::Tags) -> ControlFlow<Self::Output, Self::Movetext> {
         match GameInProcessing::new(tags, CompressionLevel::Low) {
             Ok(game) => ControlFlow::Continue(game),
-            Err(error) if self.options.continue_on_invalid_move => {
+            Err(_error) if self.options.continue_on_invalid_move => {
                 self.stats.skipped += 1;
                 ControlFlow::Break(Ok(()))
             }

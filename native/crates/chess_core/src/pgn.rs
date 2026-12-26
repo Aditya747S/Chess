@@ -618,7 +618,7 @@ mod tests {
         let text = "[Variant \"Horde\"]\n\n1. b6 *\n";
         let game = parse_pgn(text).unwrap().remove(0);
         assert_eq!(game.variant, Variant::Horde);
-        assert!(game.node(GameTree::ROOT).pos.piece_at(shakmaty::Square::E1).is_none());
+        assert!(game.node(GameTree::ROOT).pos.board().king_of(shakmaty::Color::White).is_none());
         let written = write_pgn(&game);
         assert!(written.contains("[Variant \"Horde\"]"), "{written}");
         let again = parse_pgn(&written).unwrap().remove(0);

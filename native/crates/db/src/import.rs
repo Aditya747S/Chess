@@ -111,7 +111,7 @@ impl ImportProgress {
 
     /// Returns true and transitions to [`ImportPhase::Cancelled`] when the
     /// token is set. The caller stops after its current bounded batch.
-    pub fn check_cancelled(&mut self, token: &impl Cancellation) -> bool {
+    pub fn check_cancelled(&mut self, token: &(impl Cancellation + ?Sized)) -> bool {
         if token.is_cancelled() {
             self.phase = ImportPhase::Cancelled;
             true

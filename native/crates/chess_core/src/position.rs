@@ -561,7 +561,7 @@ mod tests {
         after.play(mv).unwrap();
         assert_eq!(after.piece_at(Square::G1).unwrap().role, Role::King);
         assert_eq!(after.piece_at(Square::F1).unwrap().role, Role::Rook);
-        assert_eq!(after.parse_uci("g1h1").unwrap(), mv);
+        assert_eq!(pos.parse_uci("g1h1").unwrap(), mv);
     }
 
     #[test]
@@ -709,7 +709,7 @@ mod tests {
     #[test]
     fn horde_has_no_white_king_and_variant_endings() {
         let pos = GamePosition::start(Variant::Horde);
-        assert!(pos.piece_at(Square::E1).is_none());
+        assert!(pos.board().king_of(Color::White).is_none());
         assert_eq!(pos.board().white().count(), 36);
         assert!(!pos.legal_moves().is_empty());
         assert_eq!(

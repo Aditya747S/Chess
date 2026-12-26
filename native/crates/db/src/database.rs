@@ -22,7 +22,7 @@ use r2d2::{CustomizeConnection, Pool, PooledConnection};
 use shakmaty::fen::{Epd, Fen as ShakmatyFen};
 use shakmaty::san::SanPlus;
 use shakmaty::uci::UciMove;
-use shakmaty::{CastlingMode, Chess, EnPassantMode, Position};
+use shakmaty::{CastlingMode, Chess, EnPassantMode};
 
 use crate::atomic::publish_new_file;
 use crate::codec::{decode_movetext, decode_variant_pgn, parse_single_game, restore_movetext, write_tags, StoredGame};
@@ -34,7 +34,7 @@ use crate::models::{
 };
 use crate::query::{
     build_game_filters, game_sort_expression, name_search_filters, position_filters, sql_literal,
-    GameQuery, GameSort, PageRequest, PlayerQuery, PlayerSort, PositionQueryJs, QueryOptions,
+    GameQuery, GameSort, PageRequest, PlayerQuery, PlayerSort,
     QueryResponse, SortDirection, SqlFilter, SqlParam, TournamentQuery, TournamentSort,
     STANDARD_MOVEDATA_SQL, MAX_PAGE_SIZE,
 };
@@ -770,7 +770,7 @@ impl Database {
         after_id: Option<i32>,
         limit: usize,
     ) -> Result<Vec<i32>> {
-        let mut filter = build_game_filters(query);
+        let filter = build_game_filters(query);
         let mut params = sql_params(&filter);
         let mut where_sql = filter.where_sql();
         if where_sql.is_empty() {
@@ -1608,6 +1608,7 @@ pub fn read_player_game_info(
 // r2d2 pool wrapper
 // -------------------------------------------------------------------------
 
+#[derive(Debug)]
 struct ExtensionCustomizer {
     extension_path: Option<PathBuf>,
 }
