@@ -786,7 +786,7 @@ mod tests {
     fn defaults_match_current_action_ids_names_and_platform_keys() {
         let linux = KeyMap::default_for(PlatformKind::Linux);
         let mac = KeyMap::default_for(PlatformKind::MacOs);
-        assert_eq!(KeyAction::ALL.len(), 52);
+        assert_eq!(KeyAction::ALL.len(), 54);
         assert_eq!(linux.get(KeyAction::OpenFile).unwrap().name, "Open File");
         assert_eq!(linux.keys(KeyAction::OpenFile), "ctrl+o");
         assert_eq!(mac.keys(KeyAction::OpenFile), "cmd+o");

@@ -743,7 +743,11 @@ mod tests {
         let mut node = MosaicNode::row(
             MosaicNode::Leaf(PaneId::Left),
             MosaicNode::column(
-                MosaicNode::Leaf(PaneId::Clocks),
+                MosaicNode::row(
+                    MosaicNode::Leaf(PaneId::Clocks),
+                    MosaicNode::Leaf(PaneId::Material),
+                    50.0,
+                ),
                 MosaicNode::Leaf(PaneId::TopRight),
                 50.0,
             ),

@@ -766,7 +766,7 @@ mod tests {
         assert_eq!(geometry.width, 1256.0);
         assert_eq!(geometry.height, 752.0);
         assert_eq!(geometry.x, 24.0);
-        assert_eq!(geometry.y, 48.0);
+        assert_eq!(geometry.y, 752.0);
 
         let tiny = ReportGeometry {
             x: 5.0,

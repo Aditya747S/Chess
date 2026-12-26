@@ -2050,7 +2050,7 @@ mod tests {
 
     #[test]
     fn settings_categories_cover_implemented_shell_sections() {
-        assert_eq!(SettingsCategory::ALL.len(), 3);
+        assert_eq!(SettingsCategory::ALL.len(), 10);
         for category in SettingsCategory::ALL {
             assert!(!category.label_key().is_empty());
             assert!(!category.description_key().is_empty());

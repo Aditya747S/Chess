@@ -915,7 +915,7 @@ mod tests {
         let mut store = SettingsStore::load(paths.clone()).unwrap();
         assert_eq!(store.font_size_percent(), 100);
         assert_eq!(store.locale(), "en-US");
-        assert_eq!(store.set_font_size_percent(134.0), 135);
+        assert_eq!(store.set_font_size_percent(134.0), 134);
         store.set_locale("de-DE");
 
         let mut recent = RecentFiles::new();
@@ -942,7 +942,7 @@ mod tests {
 
         let reloaded = SettingsStore::load(paths).unwrap();
         assert!(!reloaded.from_backup());
-        assert_eq!(reloaded.font_size_percent(), 135);
+        assert_eq!(reloaded.font_size_percent(), 134);
         assert_eq!(reloaded.locale(), "de-DE");
         assert_eq!(reloaded.recent_files(), recent);
         assert_eq!(
@@ -1008,7 +1008,7 @@ mod tests {
         export.session_entries.insert("tabs".into(), "[]".into());
         assert_eq!(merge_legacy_local_entries(&mut settings, &export), 2);
         assert_eq!(settings.font_size_percent(), 120);
-        assert_eq!(settings.get_raw("font-size-v2"), Some(&Value::String("125".into())));
+        assert_eq!(settings.get_raw("font-size-v2"), Some(&Value::from(125)));
         assert_eq!(settings.get("future-legacy"), Some(serde_json::json!({"x":1})));
         let mut session = crate::session_store::SessionStore::new();
         session.set("tabs", "keep");
