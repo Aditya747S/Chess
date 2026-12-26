@@ -1564,7 +1564,7 @@ mod tests {
         );
         let mut run = create_tournament_run(
             {
-                let mut p = TournamentPlan {
+                let p = TournamentPlan {
                     format: TournamentFormat::Custom,
                     engines: vec!["A".into(), "B".into()],
                     human_players: None,

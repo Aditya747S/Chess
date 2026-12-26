@@ -19,7 +19,6 @@ duckdb = ["codec", "dep:duckdb", "dep:r2d2"]
 
 [dependencies]
 bzip2 = { version = "0.4.3", optional = true }
-chess_core.workspace = true
 chrono = { version = "0.4.23", optional = true }
 pgn-reader.workspace = true
 rusqlite.workspace = true

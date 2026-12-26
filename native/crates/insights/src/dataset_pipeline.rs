@@ -558,7 +558,7 @@ mod tests {
     use super::*;
     use db::Outcome;
     use crate::dataset_analysis::DatasetGoMode;
-    use coach::model::{EngineLine, EngineOption};
+    use coach::model::EngineLine;
     use coach::score::ScoreValue;
 
     fn game(id: i32, moves: &str) -> NormalizedGame {

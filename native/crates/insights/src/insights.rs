@@ -844,8 +844,8 @@ mod tests {
         assert_eq!(ply.engine.as_deref(), Some("Stockfish 17"));
         assert_eq!(ply.best_move.as_deref(), Some("e2e4"));
         assert_eq!(ply.best_san.as_deref(), Some("e4"));
-        assert_eq!(ply.wdl, Some(vec![450.0, 400.0, 150.0]));
-        assert_eq!(ply.wdl_engine, Some(vec![500.0, 300.0, 200.0]));
+        assert_eq!(ply.wdl, Some([450.0, 400.0, 150.0]));
+        assert_eq!(ply.wdl_engine, Some([500.0, 300.0, 200.0]));
         assert_eq!(ply.class.as_deref(), Some("mistake"));
         assert_eq!(ply.elo_factor, Some(6));
         assert_eq!(ply.move_elo, Some(1800));

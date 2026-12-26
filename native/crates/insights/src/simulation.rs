@@ -957,7 +957,7 @@ mod tests {
     #[test]
     fn crazyhouse_drop_and_repetition_key_keep_variant_state() {
         let fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR[Q] w KQkq - 0 1";
-        let mut position = pos(fen, Variant::Crazyhouse);
+        let position = pos(fen, Variant::Crazyhouse);
         let next = parse_game_position_and_apply_moves(fen, &["Q@d4".to_string()], Variant::Crazyhouse).unwrap();
         assert_eq!(next.turn(), Color::Black);
         assert!(!next.to_fen().contains("[Q]"));
