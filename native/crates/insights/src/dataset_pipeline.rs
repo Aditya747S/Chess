@@ -39,6 +39,16 @@ pub enum DatasetPipelineError {
     Dataset(#[from] DatasetError),
 }
 
+impl DatasetPipelineError {
+    pub fn translation_key(&self) -> Option<&'static str> {
+        match self {
+            Self::NotFeasible(_) => Some("Insights.Dataset.Error.NotFeasible"),
+            Self::NoEngine => Some("Insights.Dataset.Error.NoEngine"),
+            Self::Dataset(error) => error.translation_key(),
+        }
+    }
+}
+
 /// Streaming dataset scan state (`buckets`, seen count and monotonic percent).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

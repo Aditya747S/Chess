@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>Chess</string>
+  <key>CFBundleDisplayName</key><string>Chess</string>
+  <key>CFBundleIdentifier</key><string>app.chess.desktop</string>
+  <key>CFBundleVersion</key><string>@VERSION@</string>
+  <key>CFBundleShortVersionString</key><string>@VERSION@</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleExecutable</key><string>chess</string>
+  <key>CFBundleIconFile</key><string>icon.icns</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>LSMinimumSystemVersion</key><string>12.0</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.board-games</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <!-- Only standard HTTPS/TLS is used, which is exempt from export regulations. -->
+  <key>ITSAppUsesNonExemptEncryption</key><false/>
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key><string>app.chess.desktop</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>CFBundleURLSchemes</key>
+      <array>
+        <string>chess</string>
+      </array>
+    </dict>
+  </array>
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key><string>Chess PGN</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>LSItemContentTypes</key>
+      <array>
+        <string>org.chess.pgn</string>
+        <string>public.plain-text</string>
+      </array>
+    </dict>
+  </array>
+  <key>UTExportedTypeDeclarations</key>
+  <array>
+    <dict>
+      <key>UTTypeIdentifier</key><string>org.chess.pgn</string>
+      <key>UTTypeDescription</key><string>Portable Game Notation</string>
+      <key>UTTypeConformsTo</key>
+      <array>
+        <string>public.plain-text</string>
+      </array>
+      <key>UTTypeTagSpecification</key>
+      <dict>
+        <key>public.filename-extension</key>
+        <array>
+          <string>pgn</string>
+        </array>
+        <key>public.mime-type</key>
+        <array>
+          <string>application/vnd.chess-pgn</string>
+          <string>application/x-chess-pgn</string>
+        </array>
+      </dict>
+    </dict>
+  </array>
+</dict>
+</plist>

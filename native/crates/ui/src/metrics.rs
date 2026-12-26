@@ -200,65 +200,65 @@ impl ControlMetrics {
         (height.baseline_px() - line).max(0.0) * 0.5 * self.factor()
     }
 
-    // ---------- Buttons (Mantine rem heights at old 125%) ----------
+    // ---------- Buttons (compact flat desktop, v0.3.3-proportioned) ----------
 
     pub fn button_padding(&self) -> EdgeInsets {
         EdgeInsets::xy(
-            MetricOrigin::Rem(1.125).resolved_px(self.scale),
-            self.centered_padding_y(TextRole::Button, MetricOrigin::Rem(2.25)),
+            MetricOrigin::Rem(0.625).resolved_px(self.scale),
+            self.centered_padding_y(TextRole::Button, MetricOrigin::Rem(1.75)),
         )
     }
 
     pub fn button_height(&self) -> f32 {
-        self.centered_height(TextRole::Button, MetricOrigin::Rem(2.25))
+        self.centered_height(TextRole::Button, MetricOrigin::Rem(1.75))
     }
 
     pub fn compact_button_padding(&self) -> EdgeInsets {
+        EdgeInsets::xy(
+            MetricOrigin::Rem(0.4375).resolved_px(self.scale),
+            self.centered_padding_y(TextRole::Button, MetricOrigin::Rem(1.5)),
+        )
+    }
+
+    pub fn compact_button_height(&self) -> f32 {
+        self.centered_height(TextRole::Button, MetricOrigin::Rem(1.5))
+    }
+
+    /// Mantine `xs` button tier, between compact and default.
+    pub fn medium_button_padding(&self) -> EdgeInsets {
         EdgeInsets::xy(
             MetricOrigin::Rem(0.5).resolved_px(self.scale),
             self.centered_padding_y(TextRole::Button, MetricOrigin::Rem(1.625)),
         )
     }
 
-    pub fn compact_button_height(&self) -> f32 {
-        self.centered_height(TextRole::Button, MetricOrigin::Rem(1.625))
-    }
-
-    /// Mantine `xs` button tier, between compact and default (1.875rem).
-    pub fn medium_button_padding(&self) -> EdgeInsets {
-        EdgeInsets::xy(
-            MetricOrigin::Rem(0.75).resolved_px(self.scale),
-            self.centered_padding_y(TextRole::Button, MetricOrigin::Rem(1.875)),
-        )
-    }
-
     pub fn medium_button_height(&self) -> f32 {
-        self.centered_height(TextRole::Button, MetricOrigin::Rem(1.875))
+        self.centered_height(TextRole::Button, MetricOrigin::Rem(1.625))
     }
 
     pub fn mini_button_padding(&self) -> EdgeInsets {
         EdgeInsets::xy(
-            MetricOrigin::Rem(0.4375).resolved_px(self.scale),
-            self.centered_padding_y(TextRole::Button, MetricOrigin::Rem(1.375)),
+            MetricOrigin::Rem(0.375).resolved_px(self.scale),
+            self.centered_padding_y(TextRole::Button, MetricOrigin::Rem(1.25)),
         )
     }
 
     pub fn mini_button_height(&self) -> f32 {
-        self.centered_height(TextRole::Button, MetricOrigin::Rem(1.375))
+        self.centered_height(TextRole::Button, MetricOrigin::Rem(1.25))
     }
 
     // ---------- Inputs ----------
 
     pub fn input_padding(&self) -> EdgeInsets {
         EdgeInsets::xy(
-            MetricOrigin::Rem(0.75).resolved_px(self.scale),
-            MetricOrigin::Rem(0.375).resolved_px(self.scale),
+            MetricOrigin::Rem(0.5).resolved_px(self.scale),
+            MetricOrigin::Rem(0.25).resolved_px(self.scale),
         )
     }
 
     pub fn input_height(&self) -> f32 {
         let padding = self.input_padding();
-        let min_height = MetricOrigin::Rem(2.25).resolved_px(self.scale);
+        let min_height = MetricOrigin::Rem(1.75).resolved_px(self.scale);
         self.control_height(TextRole::Body, padding.top, min_height)
     }
 
@@ -322,7 +322,25 @@ impl ControlMetrics {
     }
 
     pub fn ribbon_tab_padding(&self) -> EdgeInsets {
+        // v0.3.3: padding 0 18px
         EdgeInsets::xy(18.0 * self.factor(), 0.0)
+    }
+
+    pub fn ribbon_panel_padding(&self) -> EdgeInsets {
+        // v0.3.3: padding 7px 12px
+        let s = self.factor();
+        EdgeInsets::new(7.0 * s, 12.0 * s, 7.0 * s, 12.0 * s)
+    }
+
+    pub fn ribbon_panel_min_height(&self) -> f32 {
+        // v0.3.3: min-height 120px
+        120.0 * self.factor()
+    }
+
+    pub fn ribbon_group_padding(&self) -> EdgeInsets {
+        // v0.3.3: padding 3px 16px
+        let s = self.factor();
+        EdgeInsets::new(3.0 * s, 16.0 * s, 3.0 * s, 16.0 * s)
     }
 
     pub fn ribbon_style_button_height(&self) -> f32 {
@@ -977,15 +995,21 @@ mod tests {
         approx(metrics.spacing.mantine_xl, 40.0);
 
         let c = metrics.controls;
-        approx(c.button_height(), 45.0); // Mantine sm 2.25rem * 20
-        approx(c.compact_button_height(), 32.5); // compact-sm 1.625rem * 20
-        approx(c.mini_button_height(), 27.5); // compact-xs 1.375rem * 20
-        approx(c.input_height(), 45.0);
+        approx(c.button_height(), 35.0); // compact desktop 1.75rem * 20
+        approx(c.compact_button_height(), 30.0); // 1.5rem * 20
+        approx(c.mini_button_height(), 25.0); // 1.25rem * 20
+        approx(c.input_height(), 35.1875); // body line box + 5px padding, 35px floor
         approx(c.menu_item_height(), 34.0);
         approx(c.menu_label_height(), 26.75);
         approx(c.tab_height(), 27.6);
         approx(c.ribbon_tab_height(), 36.0);
         approx(c.ribbon_tabs_height(), 40.0);
+        approx(c.ribbon_tab_padding().left, 18.0);
+        approx(c.ribbon_panel_padding().left, 12.0);
+        approx(c.ribbon_panel_padding().top, 7.0);
+        approx(c.ribbon_panel_min_height(), 120.0);
+        approx(c.ribbon_group_padding().left, 16.0);
+        approx(c.ribbon_group_padding().top, 3.0);
         approx(c.ribbon_style_button_height(), 28.0);
         approx(c.ribbon_small_height(), 26.0);
         approx(c.title_bar_height(), 32.0);
@@ -1043,7 +1067,7 @@ mod tests {
         let input_pad = c.input_padding();
         approx(
             c.input_height(),
-            (c.text_height(TextRole::Body) + 2.0 * input_pad.top).max(45.0),
+            (c.text_height(TextRole::Body) + 2.0 * input_pad.top).max(35.0),
         );
         // New baseline typography in metrics: Body is 16.25px, not old 13px.
         approx(c.text_height(TextRole::Body), 16.25 * 1.55);

@@ -79,12 +79,25 @@ pub fn render_accounts_list(
 ) -> Div {
     let accounts = read_account_summaries(settings);
     let mut panel = card(tokens, metrics)
+        .rounded(px(tokens.radii.lg))
+        .border_aero(tokens.border_subtle)
+        .gap(px(metrics.spacing.sm))
         .flex_1()
         .w_full()
         .h_full()
         .min_h_0()
         .overflow_hidden()
-        .child(section_title(t("Workbench.Accounts"), tokens, scale))
+        .child(
+            gpui_ui::h_flex()
+                .w_full()
+                .justify_between()
+                .items_center()
+                .pb(px(metrics.spacing.xs))
+                .border_b_1()
+                .border_color(rgba(tokens.border_subtle))
+                .child(section_title(t("Workbench.Accounts"), tokens, scale))
+                .child(soft_count_pill(accounts.len().to_string(), tokens, metrics, scale)),
+        )
         .child(mono_row(
             tokens,
             metrics,
@@ -94,7 +107,7 @@ pub fn render_accounts_list(
         ));
 
     if accounts.is_empty() {
-        return panel.child(empty_state(
+        return panel.child(calm_empty_panel(
             "Workbench.Accounts",
             "Workbench.UserAccounts",
             tokens,
@@ -131,11 +144,13 @@ pub fn render_accounts_detail(
     let accounts = read_account_summaries(settings);
     let Some(first) = accounts.first() else {
         return card(tokens, metrics)
+            .rounded(px(tokens.radii.lg))
+            .border_aero(tokens.border_subtle)
             .flex_1()
             .w_full()
             .h_full()
             .min_h_0()
-            .child(empty_state(
+            .child(calm_empty_panel(
                 "Workbench.UserAccounts",
                 "Workbench.Accounts",
                 tokens,
@@ -145,19 +160,31 @@ pub fn render_accounts_detail(
     };
 
     let mut detail = card(tokens, metrics)
+        .rounded(px(tokens.radii.lg))
+        .border_aero(tokens.border_subtle)
+        .gap(px(metrics.spacing.sm))
         .flex_1()
         .w_full()
         .h_full()
         .min_h_0()
         .overflow_hidden()
-        .child(section_title(
-            first
-                .player
-                .clone()
-                .unwrap_or_else(|| t("Workbench.UserAccounts")),
-            tokens,
-            scale,
-        ));
+        .child(
+            gpui_ui::h_flex()
+                .w_full()
+                .justify_between()
+                .items_center()
+                .pb(px(metrics.spacing.xs))
+                .border_b_1()
+                .border_color(rgba(tokens.border_subtle))
+                .child(section_title(
+                    first
+                        .player
+                        .clone()
+                        .unwrap_or_else(|| t("Workbench.UserAccounts")),
+                    tokens,
+                    scale,
+                )),
+        );
 
     if let Some(username) = &first.lichess_username {
         detail = detail.child(row(
@@ -176,9 +203,8 @@ pub fn render_accounts_detail(
                 scale,
             )
         } else {
-            badge(
+            soft_count_pill(
                 t("Home.Accounts.Casual"),
-                tokens.ink_muted,
                 tokens,
                 metrics,
                 scale,
@@ -669,6 +695,72 @@ pub fn set_download_to_date(state: &mut AccountsUiState, date: String) { state.d
 // Local interactive building blocks
 // ---------------------------------------------------------------------------
 
+fn soft_count_pill(
+    text: impl Into<SharedString>,
+    tokens: &ThemeTokens,
+    metrics: &LayoutMetrics,
+    scale: FontScale,
+) -> Div {
+    div()
+        .px(px(metrics.spacing.sm))
+        .py(px(metrics.spacing.xxs))
+        .rounded(px(tokens.radii.md))
+        .border_aero(tokens.border_subtle)
+        .bg_aero(tokens.surface_subtle)
+        .text_role(TextRole::Caption, scale)
+        .text_aero(tokens.ink_muted)
+        .font_weight(FontWeight::MEDIUM)
+        .whitespace_nowrap()
+        .child(text.into())
+}
+
+fn calm_empty_panel(
+    title_key: &'static str,
+    detail_key: &'static str,
+    tokens: &ThemeTokens,
+    metrics: &LayoutMetrics,
+    scale: FontScale,
+) -> Div {
+    div()
+        .w_full()
+        .flex_1()
+        .min_h_0()
+        .rounded(px(tokens.radii.md))
+        .border_aero(tokens.border_subtle)
+        .bg_aero(tokens.surface_subtle)
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .child(empty_state(title_key, detail_key, tokens, metrics, scale))
+}
+
+fn modal_header(
+    title: impl Into<SharedString>,
+    tokens: &ThemeTokens,
+    metrics: &LayoutMetrics,
+    scale: FontScale,
+) -> Div {
+    gpui_ui::h_flex()
+        .w_full()
+        .justify_between()
+        .items_center()
+        .pb(px(metrics.spacing.sm))
+        .border_b_1()
+        .border_color(rgba(tokens.border_subtle))
+        .child(section_title(title, tokens, scale))
+}
+
+fn modal_footer(tokens: &ThemeTokens, metrics: &LayoutMetrics) -> Div {
+    gpui_ui::h_flex()
+        .w_full()
+        .justify_end()
+        .gap(px(metrics.spacing.sm))
+        .pt(px(metrics.spacing.sm))
+        .border_t_1()
+        .border_color(rgba(tokens.border_subtle))
+}
+
 fn action_button(
     id: impl Into<SharedString>,
     text: impl Into<SharedString>,
@@ -684,17 +776,17 @@ fn action_button(
         tokens.surface_subtle
     };
     let fg = if primary {
-        Color::rgba(255, 255, 255, 1.0)
+        tokens.on_accent
     } else {
         tokens.ink
     };
     let border = if primary {
         tokens.accent
     } else {
-        tokens.border
+        tokens.border_subtle
     };
     let hover = rgba(if primary {
-        tokens.accent
+        tokens.accent_hover
     } else {
         tokens.hover
     });
@@ -702,7 +794,7 @@ fn action_button(
         .id(id.into())
         .px(px(metrics.spacing.md))
         .py(px(metrics.spacing.xs))
-        .rounded(px(tokens.radii.sm))
+        .rounded(px(tokens.radii.md))
         .border_aero(border)
         .bg_aero(bg)
         .text_role(TextRole::Compact, scale)
@@ -725,9 +817,9 @@ fn chip_button(
     on_click: impl Fn() + 'static,
 ) -> gpui::Stateful<Div> {
     let border = if active {
-        tokens.accent
+        tokens.accent_border
     } else {
-        tokens.border
+        tokens.border_subtle
     };
     let bg = if active {
         tokens.accent_soft
@@ -735,7 +827,7 @@ fn chip_button(
         tokens.surface_subtle
     };
     let fg = if active {
-        tokens.accent
+        tokens.accent_ink
     } else {
         tokens.ink_muted
     };
@@ -744,7 +836,7 @@ fn chip_button(
         .id(id.into())
         .px(px(metrics.spacing.sm))
         .py(px(metrics.spacing.xxs))
-        .rounded(px(tokens.radii.sm))
+        .rounded(px(tokens.radii.md))
         .border_aero(border)
         .bg_aero(bg)
         .text_role(TextRole::Caption, scale)
@@ -819,14 +911,43 @@ fn summary_tile(
         .gap(px(metrics.spacing.xxs))
         .px(px(metrics.spacing.md))
         .py(px(metrics.spacing.sm))
-        .rounded(px(tokens.radii.sm))
-        .border_aero(tokens.border)
+        .rounded(px(tokens.radii.md))
+        .border_aero(tokens.border_subtle)
         .bg_aero(tokens.surface_subtle)
         .child(muted(title, tokens, scale))
         .child(
             label(value, TextRole::Label, scale, value_color)
                 .font_weight(FontWeight::SEMIBOLD)
                 .truncate(),
+        )
+}
+
+fn labeled_input(
+    field_label: impl Into<SharedString>,
+    value: impl Into<SharedString>,
+    placeholder: impl Into<SharedString>,
+    tokens: &ThemeTokens,
+    metrics: &LayoutMetrics,
+    scale: FontScale,
+) -> Div {
+    let value: SharedString = value.into();
+    let is_empty = value.is_empty();
+    gpui_ui::v_flex()
+        .w_full()
+        .min_w_0()
+        .gap(px(metrics.spacing.xxs))
+        .child(muted(field_label, tokens, scale))
+        .child(
+            gpui_ui::adaptive_input_frame(tokens, metrics)
+                .w_full()
+                .min_w_0()
+                .rounded(px(tokens.radii.md))
+                .border_aero(tokens.border_subtle)
+                .child(if is_empty {
+                    muted(placeholder, tokens, scale)
+                } else {
+                    label(value, TextRole::Body, scale, tokens.ink).truncate()
+                }),
         )
 }
 
@@ -847,14 +968,16 @@ pub fn render_accounts_list_v3(
         .justify_between()
         .items_center()
         .gap(px(metrics.spacing.sm))
+        .pb(px(metrics.spacing.xs))
+        .border_b_1()
+        .border_color(rgba(tokens.border_subtle))
         .child(
             gpui_ui::h_flex()
                 .items_center()
                 .gap(px(metrics.spacing.sm))
                 .child(section_title(t("Workbench.Accounts"), tokens, scale))
-                .child(badge(
+                .child(soft_count_pill(
                     state.accounts.len().to_string(),
-                    tokens.ink_muted,
                     tokens,
                     metrics,
                     scale,
@@ -871,6 +994,9 @@ pub fn render_accounts_list_v3(
         ));
 
     let panel = card(tokens, metrics)
+        .rounded(px(tokens.radii.lg))
+        .border_aero(tokens.border_subtle)
+        .gap(px(metrics.spacing.sm))
         .flex_1()
         .w_full()
         .h_full()
@@ -889,6 +1015,9 @@ pub fn render_accounts_list_v3(
                 .justify_center()
                 .gap(px(metrics.spacing.sm))
                 .p(px(metrics.spacing.lg))
+                .rounded(px(tokens.radii.md))
+                .border_aero(tokens.border_subtle)
+                .bg_aero(tokens.surface_subtle)
                 .child(section_title(
                     t("Home.Accounts.Empty.Title"),
                     tokens,
@@ -912,11 +1041,12 @@ pub fn render_accounts_list_v3(
     }
 
     let mut list = gpui_ui::v_flex()
+        .id("accounts-list-scroll")
         .w_full()
         .flex_1()
         .min_h_0()
         .gap(px(metrics.spacing.sm))
-        .overflow_hidden();
+        .overflow_y_scroll();
 
     for (idx, account) in state.accounts.iter().enumerate() {
         let selected = idx == state.selected_index;
@@ -938,25 +1068,25 @@ pub fn render_accounts_list_v3(
                 scale,
             )
         } else {
-            badge(
+            soft_count_pill(
                 t("Home.Accounts.Casual"),
-                tokens.ink_muted,
                 tokens,
                 metrics,
                 scale,
             )
         };
 
+        let hover = rgba(tokens.hover);
         let mut card_item = gpui_ui::v_flex()
             .id(SharedString::from(format!("account-card-{idx}")))
             .w_full()
             .gap(px(metrics.spacing.xs))
             .p(px(metrics.spacing.md))
-            .rounded(px(tokens.radii.sm))
+            .rounded(px(tokens.radii.md))
             .border_aero(if selected {
-                tokens.accent
+                tokens.accent_border
             } else {
-                tokens.border
+                tokens.border_subtle
             })
             .bg_aero(if selected {
                 tokens.accent_soft
@@ -964,69 +1094,67 @@ pub fn render_accounts_list_v3(
                 tokens.surface
             })
             .cursor_pointer()
+            .hover(move |s| s.bg(hover))
             .on_click(move |_, _, _| select_cb(AccountsAction::SelectAccount(idx)))
             .child(
                 gpui_ui::h_flex()
                     .w_full()
-                    .justify_between()
+                    .min_w_0()
+                    .flex_wrap()
                     .items_center()
-                    .gap(px(metrics.spacing.sm))
+                    .gap(px(metrics.spacing.xs))
+                    .child(badge(
+                        account.platform.short_label(),
+                        platform_color,
+                        tokens,
+                        metrics,
+                        scale,
+                    ))
                     .child(
-                        gpui_ui::h_flex()
-                            .min_w_0()
-                            .items_center()
-                            .gap(px(metrics.spacing.xs))
-                            .child(badge(
-                                account.platform.short_label(),
-                                platform_color,
-                                tokens,
-                                metrics,
-                                scale,
-                            ))
-                            .child(
-                                label(
-                                    account.username.clone(),
-                                    TextRole::Label,
-                                    scale,
-                                    tokens.ink,
-                                )
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .truncate(),
-                            )
-                            .child(auth_badge),
+                        label(
+                            account.username.clone(),
+                            TextRole::Label,
+                            scale,
+                            tokens.ink,
+                        )
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .min_w_0()
+                        .truncate(),
                     )
-                    .child(
-                        gpui_ui::h_flex()
-                            .flex_none()
-                            .gap(px(metrics.spacing.xs))
-                            .child(chip_button(
-                                format!("acc-refresh-{idx}"),
-                                t("Home.Accounts.UpdateStats"),
-                                false,
-                                tokens,
-                                metrics,
-                                scale,
-                                move || refresh_cb(AccountsAction::RefreshAccount(idx)),
-                            ))
-                            .child(chip_button(
-                                format!("acc-download-{idx}"),
-                                t("Common.Download"),
-                                false,
-                                tokens,
-                                metrics,
-                                scale,
-                                move || download_cb(AccountsAction::OpenDownloadGames(idx)),
-                            ))
-                            .child(chip_button(
-                                format!("acc-remove-{idx}"),
-                                t("Common.Remove"),
-                                false,
-                                tokens,
-                                metrics,
-                                scale,
-                                move || remove_cb(AccountsAction::OpenConfirmRemove(idx)),
-                            )),
-                    ),
+                    .child(auth_badge),
+            )
+            .child(
+                gpui_ui::h_flex()
+                    .w_full()
+                    .flex_wrap()
+                    .gap(px(metrics.spacing.xs))
+                    .child(chip_button(
+                        format!("acc-refresh-{idx}"),
+                        t("Home.Accounts.UpdateStats"),
+                        false,
+                        tokens,
+                        metrics,
+                        scale,
+                        move || refresh_cb(AccountsAction::RefreshAccount(idx)),
+                    ))
+                    .child(chip_button(
+                        format!("acc-download-{idx}"),
+                        t("Home.Accounts.DownloadGames"),
+                        false,
+                        tokens,
+                        metrics,
+                        scale,
+                        move || download_cb(AccountsAction::OpenDownloadGames(idx)),
+                    ))
+                    .child(chip_button(
+                        format!("acc-remove-{idx}"),
+                        t("Common.Remove"),
+                        false,
+                        tokens,
+                        metrics,
+                        scale,
+                        move || remove_cb(AccountsAction::OpenConfirmRemove(idx)),
+                    )),
             );
 
         for stat in account.stats.iter().take(4) {
@@ -1117,6 +1245,9 @@ pub fn render_personal_card_v3(
         .justify_between()
         .items_center()
         .gap(px(metrics.spacing.sm))
+        .pb(px(metrics.spacing.xs))
+        .border_b_1()
+        .border_color(rgba(tokens.border_subtle))
         .child(
             gpui_ui::h_flex()
                 .min_w_0()
@@ -1192,6 +1323,9 @@ pub fn render_personal_card_v3(
     };
 
     card(tokens, metrics)
+        .rounded(px(tokens.radii.lg))
+        .border_aero(tokens.border_subtle)
+        .gap(px(metrics.spacing.sm))
         .flex_1()
         .w_full()
         .h_full()
@@ -1368,10 +1502,12 @@ fn render_overview_panel(
         });
 
     let mut panel = gpui_ui::v_flex()
+        .id("personal-overview-scroll")
         .w_full()
         .flex_1()
         .min_h_0()
         .gap(px(metrics.spacing.sm))
+        .overflow_y_scroll()
         .child(filters)
         .child(tc_filters)
         .child(
@@ -1714,10 +1850,12 @@ fn render_openings_panel(
     }
 
     let mut panel = gpui_ui::v_flex()
+        .id("personal-openings-scroll")
         .w_full()
         .flex_1()
         .min_h_0()
         .gap(px(metrics.spacing.sm))
+        .overflow_y_scroll()
         .child(color_toggle)
         .child(crumbs);
 
@@ -1741,10 +1879,10 @@ fn render_openings_panel(
                 .id(SharedString::from(format!("opening-row-{idx}")))
                 .w_full()
                 .gap(px(metrics.spacing.xxs))
-                .px(px(metrics.spacing.sm))
-                .py(px(metrics.spacing.xs))
-                .rounded(px(tokens.radii.sm))
-                .border_aero(tokens.border)
+                .px(px(metrics.spacing.md))
+                .py(px(metrics.spacing.sm))
+                .rounded(px(tokens.radii.md))
+                .border_aero(tokens.border_subtle)
                 .bg_aero(tokens.surface_subtle)
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))
@@ -1809,19 +1947,19 @@ pub fn render_account_modal(
     let chesscom_cb = on_action.clone();
     let oauth_cb = on_action;
 
-    card(tokens, metrics)
-        .w(px(420.0))
-        .gap(px(metrics.spacing.md))
-        .child(section_title(t("Home.Accounts.Add"), tokens, scale))
-        .child(row(
+    let content = div()
+        .id("account-modal-body")
+        .w_full()
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .child(gpui_ui::v_flex().w_full().gap(px(metrics.spacing.md))
+        .child(labeled_input(
+            t("Home.Accounts.PlayerName"),
+            draft.player_alias.clone(),
+            t("Home.Accounts.PlayerName.Desc"),
             tokens,
             metrics,
-            t("Home.Accounts.PlayerName"),
-            if draft.player_alias.is_empty() {
-                t("Home.Accounts.PlayerName.Desc")
-            } else {
-                draft.player_alias.clone()
-            },
             scale,
         ))
         .child(
@@ -1855,15 +1993,12 @@ pub fn render_account_modal(
                         )),
                 ),
         )
-        .child(row(
+        .child(labeled_input(
+            t("Home.Accounts.Username"),
+            draft.username.clone(),
+            t("Home.Accounts.EnterUsername"),
             tokens,
             metrics,
-            t("Home.Accounts.Username"),
-            if draft.username.is_empty() {
-                t("Home.Accounts.EnterUsername")
-            } else {
-                draft.username.clone()
-            },
             scale,
         ))
         .child(
@@ -1871,8 +2006,11 @@ pub fn render_account_modal(
                 .w_full()
                 .justify_between()
                 .items_center()
+                .gap(px(metrics.spacing.sm))
                 .child(
                     gpui_ui::v_flex()
+                        .flex_1()
+                        .min_w_0()
                         .gap(px(metrics.spacing.xxs))
                         .child(label(
                             t("Home.Accounts.LoginWithBrowser"),
@@ -1899,12 +2037,20 @@ pub fn render_account_modal(
                     scale,
                     move || oauth_cb(AccountsAction::ToggleModalOAuth),
                 )),
-        )
+        ));
+
+    card(tokens, metrics)
+        .w(px(460.0))
+        .max_w_full()
+        .max_h(px(680.0))
+        .overflow_hidden()
+        .rounded(px(tokens.radii.lg))
+        .border_aero(tokens.border_subtle)
+        .gap(px(metrics.spacing.md))
+        .child(modal_header(t("Home.Accounts.Add"), tokens, metrics, scale))
+        .child(content)
         .child(
-            gpui_ui::h_flex()
-                .w_full()
-                .justify_end()
-                .gap(px(metrics.spacing.xs))
+            modal_footer(tokens, metrics)
                 .child(action_button(
                     "modal-account-cancel",
                     t("Common.Cancel"),
@@ -1980,14 +2126,9 @@ pub fn render_download_games_modal(
     let cancel_cb = on_action.clone();
     let submit_cb = on_action;
 
-    let mut modal = card(tokens, metrics)
-        .w(px(460.0))
-        .gap(px(metrics.spacing.sm))
-        .child(section_title(
-            t("Home.Accounts.DownloadGames"),
-            tokens,
-            scale,
-        ))
+    let mut content = gpui_ui::v_flex()
+        .w_full()
+        .gap(px(metrics.spacing.md))
         .child(muted(t("Board.Variant"), tokens, scale))
         .child(variant_chips)
         .child(muted(t("Board.Database.TimeControl"), tokens, scale))
@@ -2020,62 +2161,74 @@ pub fn render_download_games_modal(
             gpui_ui::h_flex()
                 .w_full()
                 .gap(px(metrics.spacing.sm))
-                .child(summary_tile(
+                .child(div().flex_1().min_w_0().child(labeled_input(
                     t("Common.From"),
-                    if draft.from_date.is_empty() {
-                        t("Common.PickDate")
-                    } else {
-                        draft.from_date.clone()
-                    },
-                    tokens.ink,
+                    draft.from_date.clone(),
+                    t("Common.PickDate"),
                     tokens,
                     metrics,
                     scale,
-                ))
-                .child(summary_tile(
+                )))
+                .child(div().flex_1().min_w_0().child(labeled_input(
                     t("Common.To"),
-                    if draft.to_date.is_empty() {
-                        t("Common.PickDate")
-                    } else {
-                        draft.to_date.clone()
-                    },
-                    tokens.ink,
+                    draft.to_date.clone(),
+                    t("Common.PickDate"),
                     tokens,
                     metrics,
                     scale,
-                )),
+                ))),
         );
 
     if let Some(progress) = draft.progress {
-        modal = modal.child(progress_bar(progress, tokens, tokens.accent)).child(muted(
+        content = content.child(progress_bar(progress, tokens, tokens.accent)).child(muted(
             format!("{} {}%", t("Common.Downloading"), (progress.clamp(0.0, 1.0) * 100.0).round()),
             tokens,
             scale,
         ));
     }
 
-    modal.child(
-        gpui_ui::h_flex()
-            .w_full()
-            .justify_end()
-            .gap(px(metrics.spacing.xs))
-            .child(action_button(
-                "dl-cancel-btn",
-                t("Common.Cancel"),
-                false,
-                tokens,
-                metrics,
-                scale,
-                move || cancel_cb(AccountsAction::CloseModal),
-            ))
-            .child(action_button(
-                "dl-submit-btn",
-                t("Common.Download"),
-                true,
-                tokens,
-                metrics,
-                scale,
-                move || submit_cb(AccountsAction::SubmitDownloadGames),
-            )),
-    )
+    let body = div()
+        .id("download-games-modal-body")
+        .w_full()
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .child(content);
+
+    card(tokens, metrics)
+        .w(px(500.0))
+        .max_w_full()
+        .max_h(px(720.0))
+        .overflow_hidden()
+        .rounded(px(tokens.radii.lg))
+        .border_aero(tokens.border_subtle)
+        .gap(px(metrics.spacing.md))
+        .child(modal_header(
+            t("Home.Accounts.DownloadGames"),
+            tokens,
+            metrics,
+            scale,
+        ))
+        .child(body)
+        .child(
+            modal_footer(tokens, metrics)
+                .child(action_button(
+                    "dl-cancel-btn",
+                    t("Common.Cancel"),
+                    false,
+                    tokens,
+                    metrics,
+                    scale,
+                    move || cancel_cb(AccountsAction::CloseModal),
+                ))
+                .child(action_button(
+                    "dl-submit-btn",
+                    t("Common.Download"),
+                    true,
+                    tokens,
+                    metrics,
+                    scale,
+                    move || submit_cb(AccountsAction::SubmitDownloadGames),
+                )),
+        )
 }

@@ -108,6 +108,17 @@ pub enum PuzzleCsvError {
     Io { line: usize, reason: String },
 }
 
+impl PuzzleCsvError {
+    pub const fn translation_key(&self) -> &'static str {
+        match self {
+            Self::MissingField { .. } => "Trainer.Error.PuzzleMissingField",
+            Self::Invalid { .. } => "Trainer.Error.PuzzleInvalid",
+            Self::LineTooLong { .. } => "Trainer.Error.LineTooLong",
+            Self::Io { .. } => "Trainer.Error.Io",
+        }
+    }
+}
+
 impl Puzzle {
     /// Parses one Lichess CSV record:
     /// `PuzzleId,FEN,Moves,Rating,RatingDeviation,Popularity,NbPlays,Themes,GameUrl,OpeningTags`.

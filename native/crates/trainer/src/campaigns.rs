@@ -571,6 +571,42 @@ pub fn build_campaigns(source: &CampaignSource) -> CampaignSet {
     }
 }
 
+/// Pure loader matching `loadCampaigns` with a host text reader callback.
+pub fn load_campaigns_with(
+    mut read_text: impl FnMut(&str) -> Option<String>,
+) -> CampaignSet {
+    let mate_texts: Vec<String> = ["mate1.lst", "mate2.lst", "mate3.lst", "mate4.lst"]
+        .iter()
+        .filter_map(|name| read_text(&format!("{TRAINING_DATA_ROOT}/mate/{name}")))
+        .collect();
+    let ending_texts: Vec<String> = ["endings0.ini", "endings1.ini", "endingsM.ini"]
+        .iter()
+        .filter_map(|name| read_text(&format!("{TRAINING_DATA_ROOT}/{name}")))
+        .collect();
+    let tactic_texts: Vec<String> = TACTIC_FILES
+        .iter()
+        .filter_map(|name| read_text(&format!("{TRAINING_DATA_ROOT}/tactics/{name}")))
+        .collect();
+    let opening_text =
+        read_text("/training/path-to-2000/list_level_openings.txt").unwrap_or_default();
+    let everest_texts: Vec<String> = EVEREST_FILES
+        .iter()
+        .map(|name| {
+            read_text(&format!(
+                "{TRAINING_DATA_ROOT}/library/IntFiles/Everest/{name}"
+            ))
+            .unwrap_or_default()
+        })
+        .collect();
+    build_campaigns(&CampaignSource {
+        mate_texts,
+        ending_texts,
+        tactic_texts,
+        opening_text,
+        everest_texts: Some(everest_texts),
+    })
+}
+
 pub fn campaign_list(campaigns: &CampaignSet) -> [&Campaign; 4] {
     [&campaigns.map, &campaigns.railway, &campaigns.everest, &campaigns.washer]
 }
@@ -1158,6 +1194,46 @@ mod tests {
         queue = record_wash_cycle(&queue, "map-0", true);
         queue = record_wash_cycle(&queue, "map-0", true);
         assert!(queue.items.is_empty());
+    }
+
+    #[test]
+    fn callback_loader_storage_and_next_campaign_helpers() {
+        let set = load_campaigns_with(|path| {
+            if path.ends_with("list_level_openings.txt") {
+                Some("1|e2e4 e7e5 g1f3 b8c6".to_owned())
+            } else {
+                None
+            }
+        });
+        assert_eq!(campaign_list(&set).len(), 4);
+        let mut progress = CampaignProgress::new();
+        progress = record_campaign_attempt(&progress, "railway-0", true, 0);
+        assert_eq!(
+            load_campaign_progress(&save_campaign_progress(&progress)),
+            progress
+        );
+        let washer = build_washer_campaign(
+            &[TaskSeed { fen: MATE_FEN.into(), solution: vec!["a1a8".into()], label: None }],
+            &[],
+            &[],
+        );
+        let queue = enqueue_wash(
+            &WashQueue::default(),
+            WashItem {
+                node_id: "washer-0".into(),
+                campaign: "washer".into(),
+                label: "Cycle 1".into(),
+                cycles: 0,
+            },
+        );
+        assert_eq!(
+            resolve_campaign_start_node(&washer, &CampaignProgress::new(), &queue, None).as_deref(),
+            Some("washer-0")
+        );
+        assert_eq!(load_wash_queue(&save_wash_queue(&queue)), queue);
+        let mut done = CampaignProgress::new();
+        done = record_campaign_attempt(&done, "washer-0", true, 0);
+        assert_eq!(next_campaign_after_node(&washer, &done, "washer-0"), None);
     }
 
 }

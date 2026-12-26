@@ -182,6 +182,23 @@ pub fn collection_file_url(collection: &TacticsCollection, file: &str) -> String
     format!("{root}/{encoded}")
 }
 
+/// Loads one collection using the host's text reader; mirrors the async
+/// `loadTacticsCollection` error behaviour (any missing file yields empty).
+pub fn load_tactics_collection_with(
+    collection: &TacticsCollection,
+    mut read_text: impl FnMut(&str) -> Option<String>,
+) -> Vec<TacticPuzzle> {
+    let mut texts = Vec::with_capacity(collection.files.len());
+    for file in &collection.files {
+        let url = collection_file_url(collection, file);
+        let Some(text) = read_text(&url) else {
+            return Vec::new();
+        };
+        texts.push(text);
+    }
+    load_tactics_collection_from_texts(collection, &texts)
+}
+
 /// Synchronous form of `loadTacticsCollection` for already-read files.
 pub fn load_tactics_collection_from_texts(
     collection: &TacticsCollection,
@@ -391,6 +408,18 @@ pub fn library_collections_from_manifest(raw: &Value) -> Vec<TacticsCollection> 
 
 pub fn library_collections(raw: &Value) -> Vec<TacticsCollection> {
     let mut collections = library_collections_from_manifest(raw);
+    collections.push(tactic0_collection());
+    collections
+}
+
+/// Pure loader matching `loadLibraryCollections` with a host JSON reader.
+pub fn load_library_collections_with(
+    mut read_json: impl FnMut(&str) -> Option<String>,
+) -> Vec<TacticsCollection> {
+    let mut collections = read_json(LIBRARY_TACTICS_URL)
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .map(|raw| library_collections_from_manifest(&raw))
+        .unwrap_or_default();
     collections.push(tactic0_collection());
     collections
 }
@@ -677,12 +706,23 @@ mod tests {
         let loaded = load_tactics_collection_from_texts(&collection, &[text.to_owned()]);
         assert_eq!(loaded.len(), 1);
         assert_eq!(loaded[0].id, "mate-1:0:0");
+        let with_reader = load_tactics_collection_with(&collection, |url| {
+            url.ends_with("/Mate in 1.fns").then(|| text.to_owned())
+        });
+        assert_eq!(with_reader.len(), 1);
+        assert!(load_tactics_collection_with(&collection, |_| None).is_empty());
         let tactic0 = tactic0_collection();
         let t0 = load_tactics_collection_from_texts(
             &tactic0,
             &["6k1/5ppp/5PPP/8/8/8/8/3R2K1 w - - 0 1|d1d8|1. Rd8#|tag|3".to_owned()],
         );
         assert_eq!(t0.len(), 1);
+        let library = load_library_collections_with(|url| {
+            assert_eq!(url, LIBRARY_TACTICS_URL);
+            Some(r#"{"files":[{"path":"Pin/Mate in 2.fns","label":"Pin"}]}"#.to_owned())
+        });
+        assert_eq!(library.len(), 2);
+        assert_eq!(library[1].id, "library:tactic0");
     }
 
     struct TacticPuzzleCollectionHelper;

@@ -67,6 +67,17 @@ pub fn aero_box_shadows(stack: ShadowStack) -> Vec<gpui::BoxShadow> {
     out
 }
 
+/// 2px translucent focus ring matching aero.css `box-shadow: 0 0 0 2px var(--ui-focus-ring)`.
+pub(crate) fn focus_ring_shadows(tokens: &ThemeTokens) -> Vec<gpui::BoxShadow> {
+    vec![gpui::BoxShadow {
+        color: color_hsla(tokens.focus_ring),
+        offset: point(px(0.0), px(0.0)),
+        blur_radius: px(0.0),
+        spread_radius: px(2.0),
+        inset: false,
+    }]
+}
+
 pub(crate) fn child_id(parent: &ElementId, name: impl Into<SharedString>) -> ElementId {
     ElementId::NamedChild(std::sync::Arc::new(parent.clone()), name.into())
 }

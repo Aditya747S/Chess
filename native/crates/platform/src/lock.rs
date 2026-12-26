@@ -10,6 +10,9 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt;
+
 use crate::error::PlatformError;
 
 /// Name used in the app data directory.
@@ -32,7 +35,11 @@ impl InstanceLock {
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or_else(|| Path::new("."));
         fs::create_dir_all(parent).map_err(|e| PlatformError::io(parent, e))?;
-        match OpenOptions::new().write(true).create_new(true).open(path) {
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        options.mode(0o600);
+        match options.open(path) {
             Ok(mut file) => {
                 let seconds = SystemTime::now()
                     .duration_since(UNIX_EPOCH)
@@ -104,6 +111,19 @@ mod tests {
         assert!(!path.exists());
         let second = InstanceLock::try_acquire(&path).unwrap();
         assert_eq!(second.path(), path.as_path());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn lock_file_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(INSTANCE_LOCK_FILE);
+        let _lock = InstanceLock::try_acquire(&path).unwrap();
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
     }
 
     #[test]

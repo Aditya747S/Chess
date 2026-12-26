@@ -362,6 +362,17 @@ pub enum SoundFileError {
     Internal,
 }
 
+impl SoundFileError {
+    /// Locale key for the user-facing sound-loading failure.
+    pub const fn translation_key(self) -> &'static str {
+        match self {
+            SoundFileError::NotFound => "Tools.Sound.NotFound",
+            SoundFileError::Forbidden => "Tools.Sound.Forbidden",
+            SoundFileError::Internal => "Tools.Sound.Internal",
+        }
+    }
+}
+
 impl std::fmt::Display for SoundFileError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {

@@ -364,10 +364,10 @@ mod tests {
         assert!(mini.height < compact.height);
         assert!(compact.height < medium.height);
         assert!(medium.height < default.height);
-        approx(default.height, 45.0);
-        approx(compact.height, 32.5);
-        approx(medium.height, 37.5);
-        approx(mini.height, 27.5);
+        approx(default.height, 35.0);
+        approx(compact.height, 30.0);
+        approx(medium.height, 32.5);
+        approx(mini.height, 25.0);
         for size in [
             ControlSize::Mini,
             ControlSize::Compact,

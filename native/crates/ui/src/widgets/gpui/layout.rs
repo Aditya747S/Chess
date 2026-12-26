@@ -61,6 +61,7 @@ pub fn paper(tokens: &ThemeTokens, metrics: &LayoutMetrics) -> Div {
 pub fn panel(tokens: &ThemeTokens, metrics: &LayoutMetrics) -> Div {
     div()
         .min_w_0()
+        .min_h_0()
         .rounded(px(metrics.radii.md))
         .bg(color_rgba(tokens.surface))
         .border_1()
@@ -71,6 +72,7 @@ pub fn panel(tokens: &ThemeTokens, metrics: &LayoutMetrics) -> Div {
 pub fn card(tokens: &ThemeTokens, metrics: &LayoutMetrics) -> Div {
     v_flex()
         .min_w_0()
+        .min_h_0()
         .rounded(px(metrics.radii.lg))
         .bg(color_rgba(tokens.surface))
         .border_1()

@@ -35,4 +35,14 @@ impl ToolsError {
     pub fn message(message: impl Into<String>) -> Self {
         Self::Message(message.into())
     }
+
+    /// Locale key for fixed tool errors; free-form diagnostics keep their
+    /// source text (`Message` / `Position`).
+    pub fn translation_key(&self) -> Option<&'static str> {
+        match self {
+            Self::NoOpeningFound => Some("Tools.Error.NoOpeningFound"),
+            Self::Polyglot(_) => Some("online.error.polyglot_invalid"),
+            _ => None,
+        }
+    }
 }

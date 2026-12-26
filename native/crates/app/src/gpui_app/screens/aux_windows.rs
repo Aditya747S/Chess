@@ -4,7 +4,7 @@
 //! `DatasetAnalysis`, `RatedGame`, `EloPlay`).
 
 use engine::{AnalysisInfo, Score};
-use gpui::{Div, div, prelude::*, px, relative};
+use gpui::{Div, FontWeight, div, prelude::*, px, relative};
 use ui::gpui_ui::{self, AeroStyleExt};
 use ui::metrics::LayoutMetrics;
 use ui::theme::{Color, ThemeTokens};
@@ -13,7 +13,7 @@ use ui::typography::{FontScale, TextRole};
 use crate::gpui_app::AuxWindowKind;
 
 use super::analysis_panel::{ExplainMoveItem, ReportMoveRow, ReportPanelState};
-use super::{badge, card, mono_row, muted, rgba, row, section_title, t};
+use super::{card, mono_row, muted, rgba, row, section_title, t};
 
 /// Live engine snapshot backing the detached evaluation window.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -65,6 +65,84 @@ pub fn render_aux_window(
     render_aux_window_with_data(kind, title, &AuxWindowData::default(), tokens, metrics, scale)
 }
 
+fn soft_badge(
+    text: impl Into<gpui::SharedString>,
+    color: Color,
+    tokens: &ThemeTokens,
+    metrics: &LayoutMetrics,
+    scale: FontScale,
+) -> Div {
+    div()
+        .px(px(metrics.spacing.sm))
+        .py(px(metrics.spacing.xxs))
+        .rounded(px(tokens.radii.sm))
+        .border_aero(color.with_alpha(0.32))
+        .bg_aero(color.with_alpha(0.08))
+        .text_role(TextRole::Caption, scale)
+        .text_aero(color)
+        .font_weight(FontWeight::MEDIUM)
+        .whitespace_nowrap()
+        .child(text.into())
+}
+
+fn status_badge(
+    text: impl Into<gpui::SharedString>,
+    color: Color,
+    tokens: &ThemeTokens,
+    metrics: &LayoutMetrics,
+    scale: FontScale,
+) -> Div {
+    gpui_ui::h_flex()
+        .gap(px(metrics.spacing.xs))
+        .px(px(metrics.spacing.sm))
+        .py(px(metrics.spacing.xxs))
+        .rounded(px(tokens.radii.sm))
+        .border_aero(tokens.border_subtle)
+        .bg_aero(tokens.surface_subtle)
+        .child(
+            div()
+                .w(px(6.0))
+                .h(px(6.0))
+                .rounded(px(999.0))
+                .bg_aero(color),
+        )
+        .child(
+            div()
+                .text_role(TextRole::Caption, scale)
+                .text_aero(tokens.ink)
+                .font_weight(FontWeight::MEDIUM)
+                .whitespace_nowrap()
+                .child(text.into()),
+        )
+}
+
+fn metric_tile(
+    label_text: impl Into<gpui::SharedString>,
+    value_text: impl Into<gpui::SharedString>,
+    tokens: &ThemeTokens,
+    metrics: &LayoutMetrics,
+    scale: FontScale,
+) -> Div {
+    gpui_ui::v_flex()
+        .flex_1()
+        .min_w_0()
+        .gap(px(metrics.spacing.xxs))
+        .p(px(metrics.spacing.md))
+        .rounded(px(tokens.radii.md))
+        .border_aero(tokens.border_subtle)
+        .bg_aero(tokens.surface_subtle)
+        .child(muted(label_text, tokens, scale))
+        .child(
+            div()
+                .font_mono()
+                .text_role(TextRole::BodyLarge, scale)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_aero(tokens.ink)
+                .truncate()
+                .child(value_text.into()),
+        )
+}
+
 /// Renders the structured body for an auxiliary GPUI window backed by live
 /// `coach`, `insights`, `trainer`, and `engine` snapshots.
 pub fn render_aux_window_with_data(
@@ -75,7 +153,17 @@ pub fn render_aux_window_with_data(
     metrics: &LayoutMetrics,
     scale: FontScale,
 ) -> Div {
-    let mut body = card(tokens, metrics).flex_1().min_h_0().w_full();
+    let mut body = card(tokens, metrics)
+        .id(gpui::SharedString::from(format!("aux-window-scroll-{title}")))
+        .flex_1()
+        .min_h_0()
+        .min_w_0()
+        .w_full()
+        .rounded(px(tokens.radii.lg))
+        .border_aero(tokens.border_subtle)
+        .p(px(metrics.spacing.lg))
+        .gap(px(metrics.spacing.sm))
+        .overflow_y_scroll();
 
     match kind {
         AuxWindowKind::DetachedEval => {
@@ -99,36 +187,41 @@ pub fn render_aux_window_with_data(
                 .unwrap_or_else(|| "—".to_owned());
 
             body = body
-                .child(badge(status_text, status_color, tokens, metrics, scale))
-                .child(mono_row(
-                    tokens,
-                    metrics,
-                    t("DeepAnalysis.Depth"),
-                    if snap.depth > 0 {
-                        snap.depth.to_string()
-                    } else {
-                        "—".to_owned()
-                    },
-                    scale,
-                ))
-                .child(mono_row(
-                    tokens,
-                    metrics,
-                    t("GoMode.Nodes"),
-                    if snap.nodes > 0 {
-                        format_nodes(snap.nodes)
-                    } else {
-                        "—".to_owned()
-                    },
-                    scale,
-                ))
-                .child(mono_row(
-                    tokens,
-                    metrics,
-                    t("Insights.Score"),
-                    score_text,
-                    scale,
-                ));
+                .child(status_badge(status_text, status_color, tokens, metrics, scale))
+                .child(
+                    gpui_ui::h_flex()
+                        .w_full()
+                        .gap(px(metrics.spacing.sm))
+                        .child(metric_tile(
+                            t("Insights.Score"),
+                            score_text,
+                            tokens,
+                            metrics,
+                            scale,
+                        ))
+                        .child(metric_tile(
+                            t("DeepAnalysis.Depth"),
+                            if snap.depth > 0 {
+                                snap.depth.to_string()
+                            } else {
+                                "—".to_owned()
+                            },
+                            tokens,
+                            metrics,
+                            scale,
+                        ))
+                        .child(metric_tile(
+                            t("GoMode.Nodes"),
+                            if snap.nodes > 0 {
+                                format_nodes(snap.nodes)
+                            } else {
+                                "—".to_owned()
+                            },
+                            tokens,
+                            metrics,
+                            scale,
+                        )),
+                );
 
             if snap.running && snap.nps > 0 {
                 body = body.child(mono_row(
@@ -146,9 +239,9 @@ pub fn render_aux_window_with_data(
                     .child(
                         div()
                             .w_full()
-                            .h(px(metrics.controls.button_height() * 0.45))
+                            .h(px(metrics.controls.button_height() * 0.42))
                             .rounded(px(tokens.radii.sm))
-                            .border_aero(tokens.border)
+                            .border_aero(tokens.border_subtle)
                             .overflow_hidden()
                             .flex()
                             .flex_row()
@@ -162,9 +255,9 @@ pub fn render_aux_window_with_data(
                                 div()
                                     .w(relative(d.max(0) as f32 / total))
                                     .h_full()
-                                    .bg_aero(Color::rgb(134, 142, 150)),
+                                    .bg_aero(Color::rgb(148, 156, 166)),
                             )
-                            .child(div().flex_1().h_full().bg_aero(Color::rgb(24, 28, 34))),
+                            .child(div().flex_1().h_full().bg_aero(Color::rgb(28, 33, 41))),
                     )
                     .child(mono_row(
                         tokens,
@@ -178,7 +271,13 @@ pub fn render_aux_window_with_data(
             if snap.pv_lines.is_empty() {
                 body = body.child(muted(t("Board.Analysis.InactiveEngine"), tokens, scale));
             } else {
-                body = body.child(section_title(t("Board.Analysis.Multipv"), tokens, scale));
+                let mut pv_card = gpui_ui::v_flex()
+                    .w_full()
+                    .gap(px(metrics.spacing.xxs))
+                    .p(px(metrics.spacing.xs))
+                    .rounded(px(tokens.radii.md))
+                    .border_aero(tokens.border_subtle)
+                    .bg_aero(tokens.surface_subtle);
                 for (i, line) in snap.pv_lines.iter().enumerate() {
                     let s = line
                         .score
@@ -191,7 +290,7 @@ pub fn render_aux_window_with_data(
                         .cloned()
                         .collect::<Vec<_>>()
                         .join(" ");
-                    body = body.child(mono_row(
+                    pv_card = pv_card.child(mono_row(
                         tokens,
                         metrics,
                         format!("{}. {s}", i + 1),
@@ -199,6 +298,9 @@ pub fn render_aux_window_with_data(
                         scale,
                     ));
                 }
+                body = body
+                    .child(section_title(t("Board.Analysis.Multipv"), tokens, scale))
+                    .child(pv_card);
             }
         }
         AuxWindowKind::Report { tab_id } => {
@@ -231,39 +333,49 @@ pub fn render_aux_window_with_data(
                         gpui_ui::h_flex()
                             .w_full()
                             .gap(px(metrics.spacing.sm))
-                            .child(mono_row(
-                                tokens,
-                                metrics,
+                            .child(metric_tile(
                                 t("Common.White"),
                                 format!(
                                     "{:.1}% · {:.0} ACPL",
                                     report.white_accuracy, report.white_acpl
                                 ),
-                                scale,
-                            ))
-                            .child(mono_row(
                                 tokens,
                                 metrics,
+                                scale,
+                            ))
+                            .child(metric_tile(
                                 t("Common.Black"),
                                 format!(
                                     "{:.1}% · {:.0} ACPL",
                                     report.black_accuracy, report.black_acpl
                                 ),
+                                tokens,
+                                metrics,
                                 scale,
                             )),
                     );
 
-                for summary in &report.summary {
-                    body = body.child(mono_row(
-                        tokens,
-                        metrics,
-                        summary.label.clone(),
-                        format!("{} / {}", summary.white_count, summary.black_count),
-                        scale,
-                    ));
+                if !report.summary.is_empty() {
+                    let mut summary_box = gpui_ui::v_flex()
+                        .w_full()
+                        .gap(px(metrics.spacing.xxs))
+                        .p(px(metrics.spacing.xs))
+                        .rounded(px(tokens.radii.md))
+                        .border_aero(tokens.border_subtle)
+                        .bg_aero(tokens.surface_subtle);
+                    for summary in &report.summary {
+                        summary_box = summary_box.child(mono_row(
+                            tokens,
+                            metrics,
+                            summary.label.clone(),
+                            format!("{} / {}", summary.white_count, summary.black_count),
+                            scale,
+                        ));
+                    }
+                    body = body.child(summary_box);
                 }
 
-                for mv in report.moves.iter().take(12) {
+                for mv in report.moves.iter() {
                     body = body.child(report_move_row(mv, tokens, metrics, scale));
                 }
             } else {
@@ -332,42 +444,42 @@ pub fn render_aux_window_with_data(
                             .w_full()
                             .flex_wrap()
                             .gap(px(metrics.spacing.xs))
-                            .child(badge(
+                            .child(soft_badge(
                                 t("ExplainMoves.Quality.Best"),
                                 tokens.success,
                                 tokens,
                                 metrics,
                                 scale,
                             ))
-                            .child(badge(
+                            .child(soft_badge(
                                 t("ExplainMoves.Quality.Sacrifice"),
                                 tokens.accent,
                                 tokens,
                                 metrics,
                                 scale,
                             ))
-                            .child(badge(
+                            .child(soft_badge(
                                 t("ExplainMoves.Quality.Good"),
                                 tokens.ink,
                                 tokens,
                                 metrics,
                                 scale,
                             ))
-                            .child(badge(
+                            .child(soft_badge(
                                 t("ExplainMoves.Quality.Inaccuracy"),
                                 tokens.warning,
                                 tokens,
                                 metrics,
                                 scale,
                             ))
-                            .child(badge(
+                            .child(soft_badge(
                                 t("ExplainMoves.Quality.Mistake"),
                                 Color::rgb(230, 126, 34),
                                 tokens,
                                 metrics,
                                 scale,
                             ))
-                            .child(badge(
+                            .child(soft_badge(
                                 t("ExplainMoves.Quality.Blunder"),
                                 tokens.danger,
                                 tokens,
@@ -377,8 +489,15 @@ pub fn render_aux_window_with_data(
                     )
                     .child(muted(t("ExplainMoves.FallbackNotice"), tokens, scale));
             } else {
-                for mv in data.explain_moves.iter().take(12) {
-                    body = body.child(mono_row(
+                let mut list_card = gpui_ui::v_flex()
+                    .w_full()
+                    .gap(px(metrics.spacing.xxs))
+                    .p(px(metrics.spacing.xs))
+                    .rounded(px(tokens.radii.md))
+                    .border_aero(tokens.border_subtle)
+                    .bg_aero(tokens.surface_subtle);
+                for mv in data.explain_moves.iter() {
+                    list_card = list_card.child(mono_row(
                         tokens,
                         metrics,
                         format!("{} ({})", mv.san, mv.reason),
@@ -386,6 +505,7 @@ pub fn render_aux_window_with_data(
                         scale,
                     ));
                 }
+                body = body.child(list_card);
             }
         }
         AuxWindowKind::GmTraining => {
@@ -450,14 +570,14 @@ pub fn render_aux_window_with_data(
                         .w_full()
                         .flex_wrap()
                         .gap(px(metrics.spacing.xs))
-                        .child(badge(
+                        .child(soft_badge(
                             t("Calculation.Hint.Piece"),
                             tokens.accent,
                             tokens,
                             metrics,
                             scale,
                         ))
-                        .child(badge(
+                        .child(soft_badge(
                             t("Calculation.Hint.Move"),
                             tokens.success,
                             tokens,
@@ -524,14 +644,15 @@ pub fn render_aux_window_with_data(
                     div()
                         .w_full()
                         .h(px(6.0))
-                        .rounded(px(tokens.radii.sm))
-                        .border_aero(tokens.border)
+                        .rounded(px(999.0))
+                        .border_aero(tokens.border_subtle)
                         .bg_aero(tokens.surface_subtle)
                         .overflow_hidden()
                         .child(
                             div()
                                 .w(relative(progress_ratio))
                                 .h_full()
+                                .rounded(px(999.0))
                                 .bg_aero(tokens.accent),
                         ),
                 )
@@ -587,20 +708,25 @@ pub fn render_aux_window_with_data(
                     .into_owned(),
                     scale,
                 ))
-                .child(mono_row(
-                    tokens,
-                    metrics,
-                    t("DatasetAnalysis.EstimatedTime"),
-                    est.formatted,
-                    scale,
-                ))
-                .child(mono_row(
-                    tokens,
-                    metrics,
-                    t("Common.Size"),
-                    insights::DATASET_PAGE_SIZE.to_string(),
-                    scale,
-                ))
+                .child(
+                    gpui_ui::h_flex()
+                        .w_full()
+                        .gap(px(metrics.spacing.sm))
+                        .child(metric_tile(
+                            t("DatasetAnalysis.EstimatedTime"),
+                            est.formatted,
+                            tokens,
+                            metrics,
+                            scale,
+                        ))
+                        .child(metric_tile(
+                            t("Common.Size"),
+                            insights::DATASET_PAGE_SIZE.to_string(),
+                            tokens,
+                            metrics,
+                            scale,
+                        )),
+                )
                 .child(muted(t("Workbench.Databases"), tokens, scale));
         }
         AuxWindowKind::RatedGame => {
@@ -638,10 +764,11 @@ pub fn render_aux_window_with_data(
         .child(
             gpui_ui::h_flex()
                 .w_full()
-                .p(px(metrics.spacing.md))
-                .rounded(px(tokens.radii.md))
+                .px(px(metrics.spacing.lg))
+                .py(px(metrics.spacing.md))
+                .rounded(px(tokens.radii.lg))
                 .bg_aero(tokens.surface)
-                .border_aero(tokens.border)
+                .border_aero(tokens.border_subtle)
                 .child(section_title(title.to_owned(), tokens, scale))
                 .text_role(TextRole::Title, scale),
         )
@@ -660,17 +787,20 @@ fn report_move_row(
         format!("{}...", mv.move_number)
     };
     let border_color = if mv.critical {
-        tokens.warning
+        tokens.warning.with_alpha(0.55)
     } else {
-        tokens.border
+        tokens.border_subtle
     };
+    let hover = rgba(tokens.hover.with_alpha(0.55));
     gpui_ui::h_flex()
         .w_full()
         .justify_between()
         .px(px(metrics.spacing.sm))
-        .py(px(metrics.spacing.xxs))
+        .py(px(metrics.spacing.xs))
+        .rounded(px(tokens.radii.xs))
         .border_b_1()
         .border_color(rgba(border_color))
+        .hover(move |s| s.bg(hover))
         .child(
             super::label(
                 format!("{prefix} {} ({})", mv.san, mv.quality_label),

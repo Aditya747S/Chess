@@ -196,6 +196,12 @@ pub enum EloRangeError {
     InvalidRange,
 }
 
+impl EloRangeError {
+    pub const fn translation_key(self) -> &'static str {
+        "Trainer.Error.EloRangeMinMax"
+    }
+}
+
 pub fn is_valid_range(range: EloRange) -> bool {
     range.min <= range.max
 }
@@ -858,6 +864,25 @@ pub fn parse_elo_game_index(raw: &Value) -> Vec<EloGameIndexEntry> {
     entries
 }
 
+pub fn load_elo_game_index_with(
+    flavour: EloGameFlavour,
+    mut read_json: impl FnMut(&str) -> Option<String>,
+) -> Vec<EloGameIndexEntry> {
+    read_json(&format!("{ELO_GAMES_ROOT}/{}/index.json", flavour.id()))
+        .map(|text| load_elo_game_index_from_json(&text))
+        .unwrap_or_default()
+}
+
+pub fn load_elo_games_with(
+    flavour: EloGameFlavour,
+    level: i32,
+    mut read_json: impl FnMut(&str) -> Option<String>,
+) -> Vec<EloGameRecord> {
+    read_json(&format!("{ELO_GAMES_ROOT}/{}/{level}.json", flavour.id()))
+        .map(|text| load_elo_game_records_from_json(&text))
+        .unwrap_or_default()
+}
+
 pub fn opponent_elo_for(record: &EloGameRecord, player_side: EloGameSide) -> Option<i32> {
     match player_side {
         EloGameSide::White => record.black_elo,
@@ -1189,6 +1214,21 @@ mod tests {
             load_elo_game_index_from_json(r#"{"levels":[{"level":15,"count":3}]}"#),
             vec![EloGameIndexEntry { level: 15, count: 3 }]
         );
+    }
+
+    #[test]
+    fn callback_game_loaders_use_flavour_paths() {
+        let index = load_elo_game_index_with(EloGameFlavour::Fide, |path| {
+            assert_eq!(path, "/training/elo/fide/index.json");
+            Some(r#"{"levels":[{"level":15,"count":2}]}"#.to_owned())
+        });
+        assert_eq!(index, vec![EloGameIndexEntry { level: 15, count: 2 }]);
+        let games = load_elo_games_with(EloGameFlavour::Lichess, 15, |path| {
+            assert_eq!(path, "/training/elo/lichess/15.json");
+            Some(r#"[{"m":"e2e4","w":"A","b":"B","we":1500,"be":1600,"r":"*","o":"","s":"white"}]"#.to_owned())
+        });
+        assert_eq!(games.len(), 1);
+        assert!(load_elo_games_with(EloGameFlavour::Fics, 15, |_| None).is_empty());
     }
 
 }

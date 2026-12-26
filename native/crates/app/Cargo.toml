@@ -11,6 +11,8 @@ path = "src/main.rs"
 required-features = ["gpui-app"]
 
 [features]
+tools-vision = ["tools/vision"]
+tools-gaviota = ["tools/gaviota"]
 default = []
 # Optional GPUI shell. The default library stays GPUI-free so pure state
 # modules compile and test offline without resolving GPUI or gpui-component.
@@ -23,6 +25,7 @@ gpui-app = [
   "dep:online",
   "dep:tools",
   "dep:trainer",
+  "dep:tokio",
   "dep:gpui",
   "dep:gpui_platform",
   "dep:gpui-component",
@@ -43,6 +46,7 @@ insights = { workspace = true, optional = true }
 online = { workspace = true, optional = true }
 tools = { workspace = true, optional = true }
 trainer = { workspace = true, optional = true }
+tokio = { version = "1.33", features = ["full"], optional = true }
 gpui = { workspace = true, optional = true }
 gpui_platform = { workspace = true, optional = true }
 gpui-component = { workspace = true, optional = true }

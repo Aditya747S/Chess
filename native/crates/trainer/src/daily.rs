@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use chess_core::{GamePosition, Variant};
+use chess_core::{GamePosition, Role, Square, Variant};
 use serde::{Deserialize, Serialize};
 
 use crate::formats::{GameRecord, parse_fns, parse_games_mfn};
@@ -171,6 +171,25 @@ pub fn pick_miniature<'a>(
     }
     let index = (hash_string(&format!("miniature:{key}")) as usize) % short.len();
     short.get(index).copied()
+}
+
+/// Auto-queen move built from board squares, matching the daily/challenge
+/// modal `moveUci` helper.
+pub fn move_uci_auto_queen(fen: &str, orig: &str, dest: &str) -> Option<String> {
+    let mut pos = GamePosition::from_fen(fen).ok()?;
+    let from = orig.parse::<Square>().ok()?;
+    let to = dest.parse::<Square>().ok()?;
+    let promotion = pos
+        .piece_at(from)
+        .is_some_and(|piece| piece.role == Role::Pawn)
+        && matches!(to.rank().to_u32(), 0 | 7);
+    let suffix = if promotion { "q" } else { "" };
+    let uci = format!("{from}{to}{suffix}");
+    let mv = pos.parse_uci(&uci).ok()?;
+    if !pos.is_legal(mv) {
+        return None;
+    }
+    Some(pos.uci(mv))
 }
 
 /// Centipawn loss for a daily-test move (best/after are for the mover).
@@ -480,6 +499,12 @@ mod tests {
         let attempt = strength_attempt_for("2026-01-01", &[0, 50, 400], 3);
         assert_eq!(attempt.avg_cp_loss, 150);
         assert!((attempt.solve_rate - 2.0 / 3.0).abs() < 1e-12);
+        assert_eq!(move_uci_auto_queen(START, "e2", "e4").as_deref(), Some("e2e4"));
+        assert!(move_uci_auto_queen(START, "e2", "e5").is_none());
+        assert_eq!(
+            move_uci_auto_queen("4k3/P7/8/8/8/8/8/4K3 w - - 0 1", "a7", "a8").as_deref(),
+            Some("a7a8q")
+        );
         let mut challenge = Challenge101State::default();
         assert_eq!(challenge.record_answer(2, true), 20);
         assert_eq!(challenge.record_answer(4, false), 40);

@@ -213,6 +213,7 @@ pub enum RibbonCommand {
     Navigate(&'static str),
     NewAnalysis,
     NewGame,
+    NewGameVariant(&'static str),
     PositionSetup,
     ToggleRibbon,
     ToggleStatusBar,
@@ -223,7 +224,7 @@ pub enum RibbonCommand {
     Key(KeyAction),
     /// Open/create a training tab. Value is `TabType::as_str()`.
     NewTraining(&'static str),
-    /// Open a play tab with a named mode (rated/sparring/friend/handicap/elo/blitz/long/custom).
+    /// Open a play tab with a named mode (rated/sparring/friend/handicap/elo/blitz/long/custom/setup/tutor).
     NewPlayMode(&'static str),
     /// Toggle a named shell setting (board sounds, promote queen, auto-flip, etc.).
     ToggleSetting(&'static str),
@@ -237,12 +238,48 @@ pub enum RibbonCommand {
     EngineAction(&'static str),
     /// File action (open/save/export/copy-game/insert-null-move).
     FileAction(&'static str),
+    /// Set board coordinate label style (`off`, `outside`, `all`).
+    SetCoordinateStyle(&'static str),
+    /// Persist a string setting (table background, clock style, ...).
+    SetSetting(&'static str, &'static str),
+    /// Select a board background image (board-image-v3).
+    SetBoardImage(&'static str),
+    /// Select a 2D piece set (piece-set-v3).
+    SetPieceSet(&'static str),
+    /// Cycle the coach mistake threshold (30/50/80/100/150/200/300 cp).
+    CycleCoachThreshold,
+    /// Apply a named built-in theme preset.
+    ApplyThemePreset(&'static str),
+    /// Set the accent color from a hex string.
+    SetAccentTheme(&'static str),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RibbonItemKind {
+    /// Big stacked icon + label button (`.ribbonBig`).
+    Large,
+    /// Big stacked icon + label with `▾` chevron that opens a dropdown menu.
+    LargeDropdown,
+    /// Compact horizontal icon + label row (packed in columns of 3).
+    Small,
+    /// Compact horizontal checkbox tick toggle row (packed in columns of 3).
+    Checkbox,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RibbonItemDef {
     pub label_key: &'static str,
     pub command: RibbonCommand,
+    pub kind: RibbonItemKind,
+    /// Key used to resolve the ribbon icon SVG (normally `label_key`).
+    pub icon_key: &'static str,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RibbonMenuItemDef {
+    pub label_key: &'static str,
+    pub command: RibbonCommand,
+    pub icon_key: &'static str,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -251,10 +288,78 @@ pub struct RibbonGroupDef {
     pub items: &'static [RibbonItemDef],
 }
 
-const fn item(label_key: &'static str, command: RibbonCommand) -> RibbonItemDef {
+const fn large(label_key: &'static str, command: RibbonCommand) -> RibbonItemDef {
     RibbonItemDef {
         label_key,
         command,
+        kind: RibbonItemKind::Large,
+        icon_key: label_key,
+    }
+}
+
+const fn large_icon(
+    label_key: &'static str,
+    command: RibbonCommand,
+    icon_key: &'static str,
+) -> RibbonItemDef {
+    RibbonItemDef {
+        label_key,
+        command,
+        kind: RibbonItemKind::Large,
+        icon_key,
+    }
+}
+
+const fn drop(label_key: &'static str, command: RibbonCommand) -> RibbonItemDef {
+    RibbonItemDef {
+        label_key,
+        command,
+        kind: RibbonItemKind::LargeDropdown,
+        icon_key: label_key,
+    }
+}
+
+const fn drop_icon(
+    label_key: &'static str,
+    command: RibbonCommand,
+    icon_key: &'static str,
+) -> RibbonItemDef {
+    RibbonItemDef {
+        label_key,
+        command,
+        kind: RibbonItemKind::LargeDropdown,
+        icon_key,
+    }
+}
+
+const fn small(label_key: &'static str, command: RibbonCommand) -> RibbonItemDef {
+    RibbonItemDef {
+        label_key,
+        command,
+        kind: RibbonItemKind::Small,
+        icon_key: label_key,
+    }
+}
+
+const fn small_icon(
+    label_key: &'static str,
+    command: RibbonCommand,
+    icon_key: &'static str,
+) -> RibbonItemDef {
+    RibbonItemDef {
+        label_key,
+        command,
+        kind: RibbonItemKind::Small,
+        icon_key,
+    }
+}
+
+const fn check(label_key: &'static str, command: RibbonCommand) -> RibbonItemDef {
+    RibbonItemDef {
+        label_key,
+        command,
+        kind: RibbonItemKind::Checkbox,
+        icon_key: label_key,
     }
 }
 
@@ -262,278 +367,449 @@ const fn group(label_key: &'static str, items: &'static [RibbonItemDef]) -> Ribb
     RibbonGroupDef { label_key, items }
 }
 
-macro_rules! items {
-    ($(($key:literal, $cmd:expr)),* $(,)?) => {
-        &[$(item($key, $cmd)),*]
-    };
+const fn menu_item(
+    label_key: &'static str,
+    command: RibbonCommand,
+    icon_key: &'static str,
+) -> RibbonMenuItemDef {
+    RibbonMenuItemDef {
+        label_key,
+        command,
+        icon_key,
+    }
 }
 
-static HOME_CLIPBOARD: &[RibbonItemDef] = items![
-    ("Workbench.CopyPGN", RibbonCommand::Key(KeyAction::CopyPgn)),
-    ("Workbench.CopyGame", RibbonCommand::FileAction("copy-game")),
-    ("Workbench.SaveGame", RibbonCommand::Key(KeyAction::SaveFile)),
-    ("Workbench.OpenPGN", RibbonCommand::Key(KeyAction::OpenFile)),
-];
-static HOME_GAME: &[RibbonItemDef] = items![
-    ("Workbench.NewGame", RibbonCommand::NewGame),
-    ("Workbench.PositionSetup", RibbonCommand::PositionSetup),
-    ("Workbench.CancelMove", RibbonCommand::Key(KeyAction::PreviousMove)),
-    ("Workbench.FlipBoard", RibbonCommand::Key(KeyAction::SwapOrientation)),
-    ("Workbench.FirstMove", RibbonCommand::Key(KeyAction::GoToStart)),
-    ("Workbench.NextMove", RibbonCommand::Key(KeyAction::NextMove)),
-    ("Workbench.LastMove", RibbonCommand::Key(KeyAction::GoToEnd)),
-];
-static HOME_GAME_CONTROL: &[RibbonItemDef] = items![
-    ("Workbench.Resign", RibbonCommand::OpenModal("resign")),
-    ("Workbench.OfferDraw", RibbonCommand::OpenModal("offer-draw")),
-    ("Workbench.EngineLogs", RibbonCommand::OpenModal("engine-logs")),
-];
-static HOME_TIME: &[RibbonItemDef] = items![
-    ("Workbench.InfiniteAnalysis", RibbonCommand::NewAnalysis),
-    ("Workbench.BlitzGame", RibbonCommand::NewGame),
-    ("Workbench.LongGame", RibbonCommand::NewGame),
-    ("Workbench.CustomTime", RibbonCommand::NewGame),
+static NEW_GAME_MENU: &[RibbonMenuItemDef] = &[
+    menu_item("Workbench.NewGame", RibbonCommand::NewGame, "Workbench.NewGame"),
+    menu_item(
+        "Workbench.GameSetup",
+        RibbonCommand::NewPlayMode("setup"),
+        "Workbench.GameSetup",
+    ),
+    menu_item("Chess960", RibbonCommand::NewGameVariant("chess960"), "Workbench.NewGame"),
+    menu_item(
+        "Giveaway (Antichess)",
+        RibbonCommand::NewGameVariant("antichess"),
+        "Workbench.NewGame",
+    ),
+    menu_item("Atomic", RibbonCommand::NewGameVariant("atomic"), "Workbench.NewGame"),
+    menu_item(
+        "Crazyhouse",
+        RibbonCommand::NewGameVariant("crazyhouse"),
+        "Workbench.NewGame",
+    ),
+    menu_item("Horde", RibbonCommand::NewGameVariant("horde"), "Workbench.NewGame"),
+    menu_item(
+        "King of the Hill",
+        RibbonCommand::NewGameVariant("kingOfTheHill"),
+        "Workbench.NewGame",
+    ),
+    menu_item(
+        "Racing Kings",
+        RibbonCommand::NewGameVariant("racingKings"),
+        "Workbench.NewGame",
+    ),
+    menu_item(
+        "Three-check",
+        RibbonCommand::NewGameVariant("threeCheck"),
+        "Workbench.NewGame",
+    ),
 ];
 
-static INSERT_MOVES: &[RibbonItemDef] = items![
-    ("Workbench.First", RibbonCommand::Key(KeyAction::GoToStart)),
-    ("Common.Back", RibbonCommand::Key(KeyAction::PreviousMove)),
-    ("Common.Forward", RibbonCommand::Key(KeyAction::NextMove)),
-    ("Workbench.Last", RibbonCommand::Key(KeyAction::GoToEnd)),
+static COORDINATES_MENU: &[RibbonMenuItemDef] = &[
+    menu_item(
+        "Workbench.Coordinates.Off",
+        RibbonCommand::SetCoordinateStyle("off"),
+        "Workbench.Coordinates",
+    ),
+    menu_item(
+        "Workbench.Coordinates.Edge",
+        RibbonCommand::SetCoordinateStyle("outside"),
+        "Workbench.Coordinates",
+    ),
+    menu_item(
+        "Workbench.Coordinates.AllSquares",
+        RibbonCommand::SetCoordinateStyle("all"),
+        "Workbench.Coordinates",
+    ),
 ];
-static INSERT_ANNOTATIONS: &[RibbonItemDef] = items![
-    ("Workbench.AnnotateMove", RibbonCommand::Key(KeyAction::AnnotateTab)),
-    ("Workbench.ClearShapes", RibbonCommand::Key(KeyAction::ClearShapes)),
-    (
+
+static COLOR_PRESETS_MENU: &[RibbonMenuItemDef] = &[
+    menu_item("Aero Blue", RibbonCommand::SetBoardImage("aero-blue.svg"), "Workbench.ColorPresets"),
+    menu_item("Blue Marble", RibbonCommand::SetBoardImage("blue-marble.jpg"), "Workbench.ColorPresets"),
+    menu_item("Brown", RibbonCommand::SetBoardImage("brown.png"), "Workbench.ColorPresets"),
+    menu_item("Green Plastic", RibbonCommand::SetBoardImage("green-plastic.png"), "Workbench.ColorPresets"),
+    menu_item("Maple", RibbonCommand::SetBoardImage("maple.jpg"), "Workbench.ColorPresets"),
+    menu_item("Olive", RibbonCommand::SetBoardImage("olive.jpg"), "Workbench.ColorPresets"),
+    menu_item("Marble", RibbonCommand::SetBoardImage("marble.jpg"), "Workbench.ColorPresets"),
+    menu_item("Leather", RibbonCommand::SetBoardImage("leather.jpg"), "Workbench.ColorPresets"),
+];
+
+static CUSTOM_COLORS_MENU: &[RibbonMenuItemDef] = &[
+    menu_item("Blue", RibbonCommand::SetBoardImage("blue.png"), "Workbench.CustomColors"),
+    menu_item("Green", RibbonCommand::SetBoardImage("green.png"), "Workbench.CustomColors"),
+    menu_item("Brown", RibbonCommand::SetBoardImage("brown.png"), "Workbench.CustomColors"),
+    menu_item("Purple", RibbonCommand::SetBoardImage("purple.png"), "Workbench.CustomColors"),
+    menu_item("Grey", RibbonCommand::SetBoardImage("gray.svg"), "Workbench.CustomColors"),
+];
+
+static CUSTOM_TEXTURE_MENU: &[RibbonMenuItemDef] = &[
+    menu_item("Leather", RibbonCommand::SetBoardImage("leather.jpg"), "Workbench.CustomTexture"),
+    menu_item("Maple", RibbonCommand::SetBoardImage("maple.jpg"), "Workbench.CustomTexture"),
+    menu_item("Metal", RibbonCommand::SetBoardImage("metal.jpg"), "Workbench.CustomTexture"),
+    menu_item("Marble", RibbonCommand::SetBoardImage("marble.jpg"), "Workbench.CustomTexture"),
+    menu_item("Olive", RibbonCommand::SetBoardImage("olive.jpg"), "Workbench.CustomTexture"),
+    menu_item("Canvas", RibbonCommand::SetBoardImage("canvas2.jpg"), "Workbench.CustomTexture"),
+];
+
+static TABLE_MENU: &[RibbonMenuItemDef] = &[
+    menu_item("Default", RibbonCommand::SetSetting("table-background", "default"), "Workbench.TableBackground"),
+    menu_item("Dark", RibbonCommand::SetSetting("table-background", "dark"), "Workbench.TableBackground"),
+    menu_item("Wood", RibbonCommand::SetSetting("table-background", "wood"), "Workbench.TableBackground"),
+    menu_item("Green", RibbonCommand::SetSetting("table-background", "green"), "Workbench.TableBackground"),
+    menu_item("Blue", RibbonCommand::SetSetting("table-background", "blue"), "Workbench.TableBackground"),
+];
+
+static PIECES_MENU: &[RibbonMenuItemDef] = &[
+    menu_item("Alpha", RibbonCommand::SetPieceSet("alpha"), "Workbench.Pieces"),
+    menu_item("Anarcandy", RibbonCommand::SetPieceSet("anarcandy"), "Workbench.Pieces"),
+    menu_item("Blindfold", RibbonCommand::SetPieceSet("blindfold"), "Workbench.Pieces"),
+    menu_item("California", RibbonCommand::SetPieceSet("california"), "Workbench.Pieces"),
+    menu_item("Cardinal", RibbonCommand::SetPieceSet("cardinal"), "Workbench.Pieces"),
+    menu_item("Cburnett", RibbonCommand::SetPieceSet("cburnett"), "Workbench.Pieces"),
+    menu_item("Chess7", RibbonCommand::SetPieceSet("chess7"), "Workbench.Pieces"),
+    menu_item("Chessnut", RibbonCommand::SetPieceSet("chessnut"), "Workbench.Pieces"),
+    menu_item("Companion", RibbonCommand::SetPieceSet("companion"), "Workbench.Pieces"),
+    menu_item("Disguised", RibbonCommand::SetPieceSet("disguised"), "Workbench.Pieces"),
+    menu_item("Dubrovny", RibbonCommand::SetPieceSet("dubrovny"), "Workbench.Pieces"),
+    menu_item("Fantasy", RibbonCommand::SetPieceSet("fantasy"), "Workbench.Pieces"),
+    menu_item("Fresca", RibbonCommand::SetPieceSet("fresca"), "Workbench.Pieces"),
+    menu_item("Gioco", RibbonCommand::SetPieceSet("gioco"), "Workbench.Pieces"),
+    menu_item(
+        "Workbench.AddPieceDesign",
+        RibbonCommand::OpenModal("piece-sets"),
+        "Workbench.PieceSets2D",
+    ),
+];
+
+static ACCENT_MENU: &[RibbonMenuItemDef] = &[
+    menu_item("Blue", RibbonCommand::SetAccentTheme("#2563a8"), "Settings.Appearance.AccentColor"),
+    menu_item("Teal", RibbonCommand::SetAccentTheme("#0f766e"), "Settings.Appearance.AccentColor"),
+    menu_item("Purple", RibbonCommand::SetAccentTheme("#7c3aed"), "Settings.Appearance.AccentColor"),
+    menu_item("Green", RibbonCommand::SetAccentTheme("#15803d"), "Settings.Appearance.AccentColor"),
+    menu_item("Orange", RibbonCommand::SetAccentTheme("#c2410c"), "Settings.Appearance.AccentColor"),
+    menu_item("Red", RibbonCommand::SetAccentTheme("#dc2626"), "Settings.Appearance.AccentColor"),
+];
+
+static PRESETS_MENU: &[RibbonMenuItemDef] = &[
+    menu_item("Default", RibbonCommand::ApplyThemePreset("default"), "Workbench.Presets"),
+    menu_item("Midnight", RibbonCommand::ApplyThemePreset("midnight"), "Workbench.Presets"),
+    menu_item("Sepia", RibbonCommand::ApplyThemePreset("sepia"), "Workbench.Presets"),
+];
+
+static CLOCK_STYLE_MENU: &[RibbonMenuItemDef] = &[
+    menu_item("Classic", RibbonCommand::SetSetting("clock-style", "classic"), "Workbench.ClockStyle"),
+    menu_item("Modern", RibbonCommand::SetSetting("clock-style", "modern"), "Workbench.ClockStyle"),
+    menu_item("Minimal", RibbonCommand::SetSetting("clock-style", "minimal"), "Workbench.ClockStyle"),
+];
+
+/// Dropdown menu entries for a ribbon item label key (empty slice when the
+/// item has no dropdown).
+pub fn ribbon_dropdown(label_key: &str) -> &'static [RibbonMenuItemDef] {
+    match label_key {
+        "Workbench.NewGame" => NEW_GAME_MENU,
+        "Workbench.Coordinates" | "Workbench.BoardCoordinates" => COORDINATES_MENU,
+        "Workbench.ColorPresets" | "Workbench.BoardColorPresets" => COLOR_PRESETS_MENU,
+        "Workbench.CustomColors" => CUSTOM_COLORS_MENU,
+        "Workbench.CustomTexture" => CUSTOM_TEXTURE_MENU,
+        "Workbench.TableBackground" => TABLE_MENU,
+        "Workbench.Pieces" | "Workbench.PieceSets2D" => PIECES_MENU,
+        "Settings.Appearance.AccentColor" | "Workbench.Accent" => ACCENT_MENU,
+        "Workbench.Presets" | "Workbench.WorkbenchStyle" => PRESETS_MENU,
+        "Workbench.ClockStyle" => CLOCK_STYLE_MENU,
+        _ => &[],
+    }
+}
+
+static HOME_CLIPBOARD: &[RibbonItemDef] = &[
+    large("Workbench.CopyPGN", RibbonCommand::Key(KeyAction::CopyPgn)),
+    small("Workbench.CopyGame", RibbonCommand::FileAction("copy-game")),
+    small("Workbench.SaveGame", RibbonCommand::Key(KeyAction::SaveFile)),
+    small("Workbench.OpenPGN", RibbonCommand::Key(KeyAction::OpenFile)),
+];
+static HOME_GAME: &[RibbonItemDef] = &[
+    drop("Workbench.NewGame", RibbonCommand::NewGame),
+    large("Workbench.PositionSetup", RibbonCommand::PositionSetup),
+    large("Workbench.CancelMove", RibbonCommand::Key(KeyAction::PreviousMove)),
+    large("Workbench.FlipBoard", RibbonCommand::Key(KeyAction::SwapOrientation)),
+    small("Workbench.FirstMove", RibbonCommand::Key(KeyAction::GoToStart)),
+    small("Workbench.NextMove", RibbonCommand::Key(KeyAction::NextMove)),
+    small("Workbench.LastMove", RibbonCommand::Key(KeyAction::GoToEnd)),
+];
+static HOME_GAME_CONTROL: &[RibbonItemDef] = &[
+    small("Workbench.Resign", RibbonCommand::OpenModal("resign")),
+    small("Workbench.OfferDraw", RibbonCommand::OpenModal("offer-draw")),
+    small("Workbench.EngineLogs", RibbonCommand::OpenModal("engine-logs")),
+];
+static HOME_TIME: &[RibbonItemDef] = &[
+    large("Workbench.InfiniteAnalysis", RibbonCommand::NewAnalysis),
+    large("Workbench.BlitzGame", RibbonCommand::NewPlayMode("blitz")),
+    large("Workbench.LongGame", RibbonCommand::NewPlayMode("long")),
+    large("Workbench.CustomTime", RibbonCommand::NewPlayMode("custom")),
+];
+
+static INSERT_MOVES: &[RibbonItemDef] = &[
+    large("Workbench.First", RibbonCommand::Key(KeyAction::GoToStart)),
+    large("Common.Back", RibbonCommand::Key(KeyAction::PreviousMove)),
+    large("Common.Forward", RibbonCommand::Key(KeyAction::NextMove)),
+    large("Workbench.Last", RibbonCommand::Key(KeyAction::GoToEnd)),
+];
+static INSERT_ANNOTATIONS: &[RibbonItemDef] = &[
+    large("Workbench.AnnotateMove", RibbonCommand::Key(KeyAction::AnnotateTab)),
+    large("Workbench.ClearShapes", RibbonCommand::Key(KeyAction::ClearShapes)),
+    large(
         "Workbench.InsertNullMove",
-        RibbonCommand::FileAction("insert-null-move")
+        RibbonCommand::FileAction("insert-null-move"),
     ),
-    (
+    small(
         "Workbench.Brilliant",
-        RibbonCommand::Key(KeyAction::AnnotationBrilliant)
+        RibbonCommand::Key(KeyAction::AnnotationBrilliant),
     ),
-    (
+    small(
         "Workbench.Good",
-        RibbonCommand::Key(KeyAction::AnnotationGood)
+        RibbonCommand::Key(KeyAction::AnnotationGood),
     ),
-    (
+    small(
         "Workbench.Mistake",
-        RibbonCommand::Key(KeyAction::AnnotationMistake)
+        RibbonCommand::Key(KeyAction::AnnotationMistake),
     ),
 ];
-static INSERT_LIBRARY: &[RibbonItemDef] = items![
-    ("Workbench.NewAnalysis", RibbonCommand::NewAnalysis),
-    ("Workbench.GameInfo", RibbonCommand::OpenModal("game-info")),
+static INSERT_LIBRARY: &[RibbonItemDef] = &[
+    large("Workbench.NewAnalysis", RibbonCommand::NewAnalysis),
+    small("Workbench.GameInfo", RibbonCommand::OpenModal("game-info")),
 ];
 
-static BOARD_BOARD: &[RibbonItemDef] = items![
-    ("Workbench.FlipBoard", RibbonCommand::Key(KeyAction::SwapOrientation)),
-    ("Workbench.BoardSounds", RibbonCommand::ToggleSetting("board-sounds")),
-    (
+static BOARD_BOARD: &[RibbonItemDef] = &[
+    drop("Workbench.Coordinates", RibbonCommand::SetCoordinateStyle("outside")),
+    large("Workbench.FlipBoard", RibbonCommand::Key(KeyAction::SwapOrientation)),
+    check("Workbench.BoardSounds", RibbonCommand::ToggleSetting("board-sounds")),
+    check(
         "Workbench.AlwaysPromoteToQ",
-        RibbonCommand::ToggleSetting("always-promote-queen")
+        RibbonCommand::ToggleSetting("always-promote-queen"),
     ),
 ];
-static BOARD_DESIGN: &[RibbonItemDef] = items![
-    ("Workbench.PieceSets2D", RibbonCommand::OpenModal("piece-sets")),
-    (
-        "Workbench.BoardColorPresets",
-        RibbonCommand::OpenModal("board-presets")
-    ),
-    (
-        "Workbench.SurfacePresets3D",
-        RibbonCommand::OpenModal("surface-presets")
-    ),
+static BOARD_DESIGN: &[RibbonItemDef] = &[
+    drop("Workbench.ColorPresets", RibbonCommand::SetBoardImage("aero-blue.svg")),
+    drop("Workbench.CustomColors", RibbonCommand::SetBoardImage("blue.png")),
+    drop("Workbench.CustomTexture", RibbonCommand::SetBoardImage("leather.jpg")),
+    drop("Workbench.TableBackground", RibbonCommand::SetSetting("table-background", "default")),
+    drop("Workbench.Pieces", RibbonCommand::SetPieceSet("merida")),
 ];
-static BOARD_VIEW: &[RibbonItemDef] = items![
-    ("Workbench.Board2D", RibbonCommand::ToggleSetting("board-2d")),
-    ("Workbench.Board3D", RibbonCommand::ToggleSetting("board-3d")),
-    ("Workbench.ClearMarks", RibbonCommand::Key(KeyAction::ClearShapes)),
+static BOARD_VIEW: &[RibbonItemDef] = &[
+    large("Workbench.Board3D", RibbonCommand::ToggleSetting("board-2d")),
+    large("Workbench.ClearMarks", RibbonCommand::Key(KeyAction::ClearShapes)),
 ];
 
-static TRAINING_LEVELS: &[RibbonItemDef] = items![
-    ("Workbench.RatedGame", RibbonCommand::NewPlayMode("rated")),
-    ("Workbench.Sparring", RibbonCommand::NewPlayMode("sparring")),
-    ("Workbench.FriendMode", RibbonCommand::NewPlayMode("friend")),
-    ("Workbench.HandicapAndFun", RibbonCommand::NewPlayMode("handicap")),
-    ("Workbench.HandicapPosition", RibbonCommand::OpenModal("handicap-position")),
-    ("Workbench.PlayTutor", RibbonCommand::NewPlayMode("tutor")),
-    ("Workbench.PlayElo", RibbonCommand::NewPlayMode("elo")),
+static TRAINING_LEVELS: &[RibbonItemDef] = &[
+    large("Workbench.RatedGame", RibbonCommand::NewPlayMode("rated")),
+    large("Workbench.Sparring", RibbonCommand::NewPlayMode("sparring")),
+    small("Workbench.FriendMode", RibbonCommand::NewPlayMode("friend")),
+    small("Workbench.HandicapAndFun", RibbonCommand::NewPlayMode("handicap")),
+    small("Workbench.HandicapPosition", RibbonCommand::OpenModal("handicap-position")),
+    small("Workbench.PlayElo", RibbonCommand::NewPlayMode("elo")),
+    small("Gm.Open", RibbonCommand::NewTraining("gm")),
 ];
-static TRAINING_NEW: &[RibbonItemDef] = items![
-    ("Training.BoardVision", RibbonCommand::NewTraining("vision")),
-    ("PathTo2000.Title", RibbonCommand::NewTraining("path")),
-    ("Campaign.Open", RibbonCommand::NewTraining("campaign")),
-    ("Home.Card.Puzzle.Title", RibbonCommand::NewTraining("puzzles")),
-    ("Gm.Title", RibbonCommand::NewTraining("gm")),
+static TRAINING_NEW: &[RibbonItemDef] = &[
+    small("Training.BoardVision", RibbonCommand::NewTraining("vision")),
+    small("PathTo2000.Title", RibbonCommand::NewTraining("path")),
+    small("Campaign.Open", RibbonCommand::NewTraining("campaign")),
 ];
-static TRAINING_CALC: &[RibbonItemDef] = items![(
+static TRAINING_CALC: &[RibbonItemDef] = &[large(
     "Workbench.CalculationTraining",
-    RibbonCommand::NewTraining("puzzles")
+    RibbonCommand::NewTraining("calculation"),
 )];
-static TRAINING_GAMES: &[RibbonItemDef] = items![
-    ("Workbench.ThemeBlitz", RibbonCommand::NewTraining("puzzles")),
-    ("Workbench.OpeningTraining", RibbonCommand::NewTraining("analysis")),
-    ("Workbench.EndgameTraining", RibbonCommand::NewTraining("mateCourse")),
+static TRAINING_GAMES: &[RibbonItemDef] = &[
+    small("Workbench.ThemeBlitz", RibbonCommand::NewTraining("themeBlitz")),
+    small("Workbench.OpeningTraining", RibbonCommand::NewTraining("opening")),
+    small("Workbench.EndgameTraining", RibbonCommand::NewTraining("endgame")),
 ];
-static TRAINING_TACTICS: &[RibbonItemDef] = items![
-    ("Training.TacticalTraining", RibbonCommand::NewTraining("tactics")),
-    ("Workbench.AttackTraining", RibbonCommand::NewTraining("tactics")),
-    ("Workbench.DefenceTraining", RibbonCommand::NewTraining("tactics")),
-    ("Workbench.CheckTraining", RibbonCommand::NewTraining("tactics")),
-    ("Training.StsTraining", RibbonCommand::NewTraining("sts")),
-    ("Training.MateCourse", RibbonCommand::NewTraining("mateCourse")),
-    ("Training.Mate15Title", RibbonCommand::NewTraining("mate15")),
-    ("Training.MateIn1Half", RibbonCommand::NewTraining("mateHalf")),
+static TRAINING_TACTICS: &[RibbonItemDef] = &[
+    small("Workbench.AttackTraining", RibbonCommand::NewTraining("tactics")),
+    small("Workbench.DefenceTraining", RibbonCommand::NewTraining("tactics")),
+    small("Workbench.CheckTraining", RibbonCommand::NewTraining("tactics")),
+    small("Training.StsTraining", RibbonCommand::NewTraining("sts")),
+    small("Training.Mate15Title", RibbonCommand::NewTraining("mate15")),
 ];
 
-static COACH_GUIDANCE: &[RibbonItemDef] = items![
-    ("Workbench.Hint", RibbonCommand::OpenModal("coach-hint")),
-    ("Workbench.Suggestion", RibbonCommand::OpenModal("coach-suggestion")),
-    ("Workbench.ExplainMoves", RibbonCommand::OpenModal("explain-moves")),
-    (
+static COACH_GUIDANCE: &[RibbonItemDef] = &[
+    large("Workbench.Hint", RibbonCommand::OpenModal("coach-hint")),
+    large("Workbench.Suggestion", RibbonCommand::OpenModal("coach-suggestion")),
+    large_icon(
+        "Workbench.ExplainMoves",
+        RibbonCommand::OpenModal("explain-moves"),
+        "Workbench.GameInfo",
+    ),
+    large(
         "Workbench.AssistedCalculation",
-        RibbonCommand::OpenModal("assisted-calculation")
+        RibbonCommand::OpenModal("assisted-calculation"),
     ),
 ];
-static COACH_OVERLAYS: &[RibbonItemDef] = items![
-    ("Workbench.Threat", RibbonCommand::ToggleSetting("threat-overlay")),
-    (
+static COACH_OVERLAYS: &[RibbonItemDef] = &[
+    large("Workbench.Threat", RibbonCommand::ToggleSetting("threat-overlay")),
+    large_icon(
+        "Coach.Threshold",
+        RibbonCommand::CycleCoachThreshold,
+        "Workbench.Mistake",
+    ),
+    check(
         "Workbench.CoachIsWatching",
-        RibbonCommand::ToggleSetting("coach-watching")
+        RibbonCommand::ToggleSetting("coach-watching"),
     ),
-    (
+    check(
         "Workbench.DynamicHints",
-        RibbonCommand::ToggleSetting("dynamic-hints")
+        RibbonCommand::ToggleSetting("dynamic-hints"),
     ),
-    ("Workbench.Spy", RibbonCommand::ToggleSetting("spy-overlay")),
-    (
+    check("Workbench.Spy", RibbonCommand::ToggleSetting("spy-overlay")),
+    check(
         "Workbench.OpeningHints",
-        RibbonCommand::ToggleSetting("opening-hints")
+        RibbonCommand::ToggleSetting("opening-hints"),
     ),
-    (
+    check(
         "Workbench.ThreatenedSquares",
-        RibbonCommand::ToggleSetting("threatened-squares")
+        RibbonCommand::ToggleSetting("threatened-squares"),
     ),
-    ("Workbench.ShowPlans", RibbonCommand::ToggleSetting("show-plans")),
+    check("Workbench.ShowPlans", RibbonCommand::ToggleSetting("show-plans")),
 ];
-static COACH_REPERTOIRE: &[RibbonItemDef] = items![
-    ("Workbench.Practice", RibbonCommand::Key(KeyAction::PracticeTab)),
-    ("Workbench.Repertoires", RibbonCommand::Navigate("/files")),
-    ("Workbench.PlayTutor", RibbonCommand::NewPlayMode("tutor")),
+static COACH_REPERTOIRE: &[RibbonItemDef] = &[
+    large("Workbench.Practice", RibbonCommand::Key(KeyAction::PracticeTab)),
+    large("Workbench.Repertoires", RibbonCommand::Navigate("/files")),
 ];
+static COACH_TUTOR: &[RibbonItemDef] = &[large(
+    "Workbench.PlayTutor",
+    RibbonCommand::NewPlayMode("tutor"),
+)];
 
-static ANALYSIS_ANALYSIS: &[RibbonItemDef] = items![
-    ("Workbench.DeepAnalysis", RibbonCommand::EngineAction("deep-analysis")),
-    ("Workbench.AnalyzeDataset", RibbonCommand::OpenModal("analyze-dataset")),
-    ("Workbench.FullAnalysis", RibbonCommand::Key(KeyAction::GenerateReport)),
-    ("Workbench.ExplainMoves", RibbonCommand::OpenModal("explain-moves")),
-    (
+static ANALYSIS_ANALYSIS: &[RibbonItemDef] = &[
+    large("Workbench.DeepAnalysis", RibbonCommand::EngineAction("deep-analysis")),
+    large("Workbench.AnalyzeDataset", RibbonCommand::OpenModal("analyze-dataset")),
+    large("Workbench.FullAnalysis", RibbonCommand::Key(KeyAction::GenerateReport)),
+    large("Workbench.ExplainMoves", RibbonCommand::OpenModal("explain-moves")),
+    small(
         "Workbench.StartStopEngine",
-        RibbonCommand::Key(KeyAction::ToggleAllEngines)
+        RibbonCommand::Key(KeyAction::ToggleAllEngines),
     ),
-    ("Workbench.ThreatCheck", RibbonCommand::EngineAction("threat-check")),
-    (
+    small(
+        "Workbench.ThreatCheck",
+        RibbonCommand::ToggleSetting("threat-overlay"),
+    ),
+    small(
         "Workbench.ToggleEngineArrows",
-        RibbonCommand::ToggleSetting("engine-arrows")
+        RibbonCommand::ToggleSetting("engine-arrows"),
     ),
 ];
-static ANALYSIS_BOOKS: &[RibbonItemDef] = items![
-    ("Workbench.OpeningsBook", RibbonCommand::OpenModal("openings-book")),
-    ("Workbench.DatabaseManager", RibbonCommand::Navigate("/databases")),
-    ("Workbench.OpeningTraining", RibbonCommand::OpenModal("opening-training")),
+static ANALYSIS_BOOKS: &[RibbonItemDef] = &[
+    large("Workbench.OpeningsBook", RibbonCommand::OpenModal("openings-book")),
+    small("Workbench.DatabaseManager", RibbonCommand::Navigate("/databases")),
+    small("Workbench.OpeningTraining", RibbonCommand::NewTraining("opening")),
 ];
-static ANALYSIS_OUTPUT: &[RibbonItemDef] = items![
-    ("Workbench.CopyPGN", RibbonCommand::Key(KeyAction::CopyPgn)),
-    ("Workbench.SavePGN", RibbonCommand::Key(KeyAction::SaveFile)),
-    ("Workbench.ManageEngines", RibbonCommand::Navigate("/engines")),
+static ANALYSIS_OUTPUT: &[RibbonItemDef] = &[
+    small("Workbench.CopyPGN", RibbonCommand::Key(KeyAction::CopyPgn)),
+    small("Workbench.SavePGN", RibbonCommand::Key(KeyAction::SaveFile)),
+    small("Workbench.ManageEngines", RibbonCommand::Navigate("/engines")),
 ];
 
-static ENGINE_ENGINES: &[RibbonItemDef] = items![
-    ("Workbench.EngineManager", RibbonCommand::Navigate("/engines")),
-    ("Workbench.GoStop", RibbonCommand::Key(KeyAction::ToggleAllEngines)),
-    ("Workbench.EngineLogs", RibbonCommand::OpenModal("engine-logs")),
-    ("Kibitzers.Title", RibbonCommand::OpenModal("kibitzers")),
+static ENGINE_ENGINES: &[RibbonItemDef] = &[
+    large("Workbench.EngineManager", RibbonCommand::Navigate("/engines")),
+    large("Workbench.GoStop", RibbonCommand::Key(KeyAction::ToggleAllEngines)),
+    large("Kibitzers.Title", RibbonCommand::OpenModal("kibitzers")),
 ];
-static ENGINE_EVENTS: &[RibbonItemDef] = items![
-    ("Workbench.EngineMatch", RibbonCommand::OpenModal("engine-match")),
-    ("Workbench.Tournament", RibbonCommand::OpenModal("tournament")),
+static ENGINE_EVENTS: &[RibbonItemDef] = &[
+    large("Workbench.EngineMatch", RibbonCommand::OpenModal("engine-match")),
+    large("Workbench.Tournament", RibbonCommand::OpenModal("tournament")),
 ];
-static ENGINE_LIVE: &[RibbonItemDef] = items![(
+static ENGINE_LIVE: &[RibbonItemDef] = &[small(
     "Workbench.ToggleEngineArrows",
-    RibbonCommand::ToggleSetting("engine-arrows")
+    RibbonCommand::ToggleSetting("engine-arrows"),
 )];
-static ENGINE_TOOLS: &[RibbonItemDef] = items![(
+static ENGINE_TOOLS: &[RibbonItemDef] = &[small(
     "Workbench.EPDTestSuite",
-    RibbonCommand::OpenModal("epd-suite")
+    RibbonCommand::NewTraining("testSuite"),
 )];
 
-static LIBRARY_FILES: &[RibbonItemDef] = items![
-    ("Workbench.FilesBrowser", RibbonCommand::Navigate("/files")),
-    ("Training.EndgameLibrary", RibbonCommand::OpenModal("endgame-library")),
-    ("Workbench.PuzzleCollections", RibbonCommand::Navigate("/files")),
+static LIBRARY_FILES: &[RibbonItemDef] = &[
+    large("Workbench.FilesBrowser", RibbonCommand::Navigate("/files")),
+    large(
+        "Training.EndgameLibrary",
+        RibbonCommand::NewTraining("endgameLibrary"),
+    ),
+    small("Workbench.PuzzleCollections", RibbonCommand::Navigate("/files")),
 ];
-static LIBRARY_DATABASES: &[RibbonItemDef] = items![
-    ("Workbench.Databases", RibbonCommand::Navigate("/databases")),
-    ("Workbench.OpeningsBook", RibbonCommand::OpenModal("openings-book")),
-    ("Workbench.BoardWorkspace", RibbonCommand::Navigate("/")),
-    ("Workbench.GameInfo", RibbonCommand::OpenModal("game-info")),
+static LIBRARY_DATABASES: &[RibbonItemDef] = &[
+    large("Workbench.Databases", RibbonCommand::Navigate("/databases")),
+    large("Workbench.OpeningsBook", RibbonCommand::OpenModal("openings-book")),
+    small("Workbench.BoardWorkspace", RibbonCommand::Navigate("/")),
+    small_icon(
+        "Workbench.EditGameData",
+        RibbonCommand::OpenModal("game-info"),
+        "Workbench.GameInfo",
+    ),
 ];
 
-static USERS_ACCOUNTS: &[RibbonItemDef] = items![(
+static USERS_ACCOUNTS: &[RibbonItemDef] = &[large(
     "Workbench.UserAccounts",
-    RibbonCommand::Navigate("/accounts")
+    RibbonCommand::Navigate("/accounts"),
 )];
-static USERS_PREFERENCES: &[RibbonItemDef] = items![
-    ("Workbench.Settings", RibbonCommand::Navigate("/settings")),
-    ("Workbench.About", RibbonCommand::About),
+static USERS_PREFERENCES: &[RibbonItemDef] = &[
+    large("Workbench.Settings", RibbonCommand::Navigate("/settings")),
+    large("Workbench.About", RibbonCommand::About),
 ];
 
-static VIEW_PANES: &[RibbonItemDef] = items![
-    ("Workbench.Clocks", RibbonCommand::TogglePane("clocks")),
-    (
+static VIEW_PANES: &[RibbonItemDef] = &[
+    check("Workbench.Clocks", RibbonCommand::TogglePane("clocks")),
+    check(
         "Workbench.GameSetupNotation",
-        RibbonCommand::TogglePane("game-setup-notation")
+        RibbonCommand::TogglePane("game-setup-notation"),
     ),
-    (
+    check(
         "Workbench.MovesControls",
-        RibbonCommand::TogglePane("moves-controls")
+        RibbonCommand::TogglePane("moves-controls"),
     ),
-    (
+    check(
         "Workbench.MaterialBalance",
-        RibbonCommand::TogglePane("material")
+        RibbonCommand::TogglePane("material"),
     ),
-    (
+    check(
         "Workbench.EvaluationChart",
-        RibbonCommand::TogglePane("eval-chart")
+        RibbonCommand::TogglePane("eval-chart"),
     ),
-    (
+    check(
         "Workbench.HideEvalBar",
-        RibbonCommand::TogglePane("eval-bar")
+        RibbonCommand::TogglePane("eval-bar"),
     ),
-    (
-        "Workbench.ShowLine",
-        RibbonCommand::ToggleSetting("show-engine-line")
-    ),
-    (
+    check(
         "Workbench.AutoFlipBoard",
-        RibbonCommand::ToggleSetting("auto-flip-board")
+        RibbonCommand::ToggleSetting("auto-flip-board"),
     ),
-    ("Workbench.StatusBar", RibbonCommand::ToggleStatusBar),
-    (
+    check("Workbench.StatusBar", RibbonCommand::ToggleStatusBar),
+    check(
         "Workbench.AnalysisBoard",
-        RibbonCommand::TogglePane("analysis-board")
+        RibbonCommand::TogglePane("analysis-board"),
     ),
 ];
-static VIEW_LAYOUT: &[RibbonItemDef] = items![
-    ("Workbench.StandardLayout", RibbonCommand::LayoutPreset("standard")),
-    ("Workbench.RestoreFontSize", RibbonCommand::RestoreFontSize),
-    ("Workbench.FullScreen", RibbonCommand::ToggleFullscreen),
+static VIEW_LAYOUT: &[RibbonItemDef] = &[
+    large("Workbench.StandardLayout", RibbonCommand::LayoutPreset("standard")),
+    large("Workbench.RestoreFontSize", RibbonCommand::RestoreFontSize),
+    large("Workbench.FullScreen", RibbonCommand::ToggleFullscreen),
 ];
-static VIEW_STYLE: &[RibbonItemDef] = items![
-    ("Workbench.WorkbenchStyle", RibbonCommand::Navigate("/settings")),
-    ("Workbench.DarkTheme", RibbonCommand::ToggleTheme),
-    ("Workbench.LightTheme", RibbonCommand::ToggleTheme),
+static VIEW_STYLE: &[RibbonItemDef] = &[
+    drop_icon(
+        "Settings.Appearance.AccentColor",
+        RibbonCommand::ApplyThemePreset("default"),
+        "Settings.Appearance.AccentColor",
+    ),
+    drop("Workbench.Presets", RibbonCommand::ApplyThemePreset("default")),
+    drop("Workbench.ClockStyle", RibbonCommand::SetSetting("clock-style", "classic")),
+    large("Workbench.LightTheme", RibbonCommand::ToggleTheme),
 ];
 
 static HOME_GROUPS: &[RibbonGroupDef] = &[
@@ -563,6 +839,7 @@ static COACH_GROUPS: &[RibbonGroupDef] = &[
     group("Workbench.Guidance", COACH_GUIDANCE),
     group("Workbench.Overlays", COACH_OVERLAYS),
     group("Workbench.Repertoire", COACH_REPERTOIRE),
+    group("Tutor.Title", COACH_TUTOR),
 ];
 static ANALYSIS_GROUPS: &[RibbonGroupDef] = &[
     group("Workbench.Analysis", ANALYSIS_ANALYSIS),
@@ -589,9 +866,8 @@ static VIEW_GROUPS: &[RibbonGroupDef] = &[
     group("Workbench.Style", VIEW_STYLE),
 ];
 
-/// Skeleton ribbon groups for one tab, matching the v0.3.3 group and item
-/// labels. Items whose screens are not ported yet report unavailability or
-/// route through the pure keymap.
+/// Ribbon groups for one tab, matching the v0.3.3 Workbench.tsx groups and
+/// items (kinds, icons and real shell commands).
 pub fn ribbon_groups(tab: RibbonTab) -> &'static [RibbonGroupDef] {
     match tab {
         RibbonTab::Home => HOME_GROUPS,
@@ -1365,6 +1641,14 @@ impl ShellChromeState {
             "print-evaluation" => "Menu.File.PrintEvaluation",
             "print-scoresheet" => "Menu.File.PrintScoresheet",
             "check-update" => "Menu.Help.CheckUpdate",
+            "resign" => "Workbench.Resign",
+            "offer-draw" => "Workbench.OfferDraw",
+            "game-setup" => "Workbench.GameSetup",
+            "handicap-position" => "Workbench.HandicapPosition",
+            "deep-analysis" => "Workbench.DeepAnalysis",
+            "table-background" => "Workbench.TableBackground",
+            "custom-colors" => "Workbench.CustomColors",
+            "custom-texture" => "Workbench.CustomTexture",
             _ => "Board.Tabs.Info",
         };
         self.modal = Some(ShellModal::Named { id, title_key });
@@ -1375,7 +1659,7 @@ impl ShellChromeState {
         let slot = match name {
             "board-sounds" => &mut self.board_sounds,
             "always-promote-queen" => &mut self.always_promote_queen,
-            "board-2d" => &mut self.board_2d,
+            "board-2d" | "board-3d" => &mut self.board_2d,
             "auto-flip-board" => &mut self.auto_flip_board,
             "engine-arrows" => &mut self.engine_arrows,
             "threat-overlay" => &mut self.threat_overlay,
@@ -1395,7 +1679,8 @@ impl ShellChromeState {
     pub fn toggle_pane(&mut self, name: &str) -> Option<bool> {
         let slot = match name {
             "clocks" => &mut self.pane_clocks,
-            "game-setup-notation" | "moves-controls" => &mut self.pane_game_setup_notation,
+            "game-setup-notation" => &mut self.pane_game_setup_notation,
+            "moves-controls" => &mut self.pane_moves_controls,
             "material" => &mut self.pane_material,
             "eval-chart" => &mut self.pane_eval_chart,
             "eval-bar" => &mut self.pane_eval_bar,

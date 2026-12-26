@@ -17,6 +17,7 @@ pub const DATABASES_SUBDIR: &str = "db";
 pub const ENGINES_SUBDIR: &str = "engines";
 pub const PUZZLES_SUBDIR: &str = "puzzles";
 pub const OPENINGS_SUBDIR: &str = "openings";
+pub const TRAINING_RESOURCES_SUBDIR: &str = "training-resources";
 pub const DOCUMENT_SUBDIR: &str = "Chess";
 
 /// Persisted paths directly created by the current Rust backend.
@@ -227,6 +228,11 @@ impl AppDirs {
         self.app_data.join(OPENINGS_SUBDIR)
     }
 
+    /// `getTrainingResourcesDir` in v0.3.3 `src/utils/trainingResources.ts`.
+    pub fn training_resources_dir(&self) -> PathBuf {
+        self.app_data.join(TRAINING_RESOURCES_SUBDIR)
+    }
+
     pub fn default_document_dir(&self) -> PathBuf {
         self.documents.join(DOCUMENT_SUBDIR)
     }
@@ -363,6 +369,12 @@ impl AppPaths {
         self.dirs.app_data.join(crate::lock::INSTANCE_LOCK_FILE)
     }
 
+    pub fn instance_endpoint_file(&self) -> PathBuf {
+        self.dirs
+            .app_data
+            .join(crate::instance::INSTANCE_ENDPOINT_FILE)
+    }
+
     /// Creates the standard app-owned directories (does not create custom dirs
     /// unless they are the resolved targets).
     pub fn ensure_standard_dirs(&self) -> Result<(), PlatformError> {
@@ -427,6 +439,10 @@ mod tests {
         assert_eq!(dirs.engines_dir(), dirs.app_data.join("engines"));
         assert_eq!(dirs.puzzles_dir(), dirs.app_data.join("puzzles"));
         assert_eq!(dirs.openings_dir(), dirs.app_data.join("openings"));
+        assert_eq!(
+            dirs.training_resources_dir(),
+            dirs.app_data.join("training-resources")
+        );
         assert_eq!(dirs.default_document_dir(), home.join("Documents/Chess"));
         assert_eq!(
             dirs.analysis_projects_file(),

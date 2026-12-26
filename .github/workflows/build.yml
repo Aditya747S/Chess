@@ -3,8 +3,11 @@ name: Build Chess (native)
 on:
   workflow_dispatch:
   push:
+    branches:
+      - main
     tags:
       - "v*"
+  pull_request:
 
 permissions:
   contents: write
@@ -19,17 +22,107 @@ env:
   FAIRY_SHA: 4779441312a5ddfbee5e340ce46a6b95d23cd421
   RECKLESS_REF: v0.9.0
   CHESS_ENGINES_BASE: https://github.com/Aditya747S/Chess-Engines/releases/download/v0.1.0
-  RELEASE_BODY: "Desktop builds for Chess 0.4.0 (native GPUI): Linux (.deb/.rpm/.AppImage/.flatpak + portable), Windows (portable .zip, NSIS -setup.exe, .msi, .msix, .msixbundle), macOS (.dmg, .app.tar.gz, .zip), and source archives (.zip & .tar.gz)."
+  TAURI_CLI_VERSION: "2.12.4"
+  CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+  RELEASE_BODY: "Desktop builds for Chess 0.4.0 (native GPUI): Linux (.deb/.rpm/.AppImage/.flatpak + portable), Windows (portable .zip, NSIS -setup.exe, .msi, .msix, .msixbundle), macOS (.dmg, .app.tar.gz, .zip), updater metadata (latest.json + minisign signatures), SHA256SUMS.txt, and source archives (.zip & .tar.gz)."
 
 jobs:
+  # Fast source/asset guardrails. Runs for pushes, PRs, tags and manual runs.
+  checks:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 26
+
+      - name: Validate version, updater metadata and packaging associations
+        run: node native/packaging/check-config.mjs
+
+      - name: Validate i18n keys, locale completeness and placeholders
+        run: node native/packaging/check-i18n.mjs
+
+      - name: Validate no raw font sizes in screens
+        run: node native/packaging/check-raw-font-sizes.mjs
+
+      - name: Validate bundled runtime assets
+        run: node native/packaging/check-assets.mjs
+
+  # Pure crate tests + optional-feature tests (DuckDB/aix, Candle vision, Gaviota, GPUI).
+  test:
+    needs: checks
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Install Linux system dependencies
+        run: |
+          sudo apt-get update
+          # GPUI (X11/Wayland/fontconfig/Vulkan), Candle, DuckDB/aix, Gaviota, audio.
+          sudo apt-get install -y \
+            build-essential g++ cmake ninja-build pkg-config file \
+            libssl-dev libfontconfig1-dev libfreetype6-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev \
+            libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libxcb-xkb-dev libx11-dev libx11-xcb-dev libxcursor-dev libxrandr-dev libxi-dev \
+            libwayland-dev libwayland-bin wayland-protocols \
+            libasound2-dev libvulkan1 libvulkan-dev mesa-vulkan-drivers \
+            clang libclang-dev zlib1g-dev p7zip-full
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 26
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "./native -> target"
+          key: test
+
+      - name: Fetch/resolve native workspace dependencies
+        run: cargo fetch --manifest-path native/Cargo.toml
+
+      - name: Test pure crates (default features, no GPUI/optional feature omission)
+        run: |
+          cargo test --manifest-path native/Cargo.toml \
+            -p chess_core -p engine -p trainer -p coach -p online -p tools \
+            -p insights -p db -p platform -p ui -p app
+
+      - name: Test DuckDB/aix database layer
+        run: cargo test --manifest-path native/Cargo.toml -p db --features duckdb
+
+      - name: Test vision/Candle and Gaviota tools
+        run: cargo test --manifest-path native/Cargo.toml -p tools --features vision,gaviota
+
+      - name: Test GPUI UI crate
+        run: cargo test --manifest-path native/Cargo.toml -p ui --features gpui-ui
+
+      - name: Test full native app library with all required features
+        run: cargo test --manifest-path native/Cargo.toml -p app --features gpui-app,duckdb,tools-vision,tools-gaviota --lib
+
   # Creates the GitHub Release once, so parallel jobs do not race to create it.
   release:
+    needs: checks
+    if: github.event_name != 'pull_request' && (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-24.04
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 26
 
       - name: Resolve tag and create release
         id: tag
@@ -95,17 +188,19 @@ jobs:
       - name: Install Linux system dependencies
         run: |
           sudo apt-get update
-          # GPUI/native build deps (replaces old Tauri/webkit deps).
+          # GPUI/native build deps, Candle/DuckDB/aix, Gaviota, audio and packaging.
           sudo apt-get install -y \
-            build-essential curl wget file pkg-config \
+            build-essential g++ cmake curl wget file pkg-config \
             libssl-dev libfontconfig1-dev libfreetype6-dev \
             libxkbcommon-dev libxkbcommon-x11-dev \
             libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
-            libx11-dev libx11-xcb-dev libwayland-dev libasound2-dev \
-            libvulkan-dev mesa-vulkan-drivers \
+            libxcb-xkb-dev libx11-dev libx11-xcb-dev libxcursor-dev libxrandr-dev libxi-dev \
+            libwayland-dev libwayland-bin wayland-protocols \
+            libasound2-dev libvulkan1 libvulkan-dev mesa-vulkan-drivers \
             p7zip-full \
             flatpak flatpak-builder \
-            meson ninja-build zlib1g-dev clang libclang-dev
+            meson ninja-build zlib1g-dev clang libclang-dev \
+            ruby ruby-dev rubygems rpm
 
       - name: Setup Node.js
         uses: actions/setup-node@v6
@@ -120,6 +215,9 @@ jobs:
         with:
           workspaces: "./native -> target"
           key: ${{ matrix.aix_target }}
+
+      - name: Fetch/resolve native workspace dependencies
+        run: cargo fetch --manifest-path native/Cargo.toml
 
       - name: Download Linux aixchess DuckDB extension
         env:
@@ -220,26 +318,13 @@ jobs:
           install -Dm755 "$REC_BIN" "$DEST/reckless"
 
       - name: Build Chess (native)
-        run: cargo build --release --keep-going --manifest-path native/Cargo.toml -p app --features gpui-app
+        run: cargo build --release --keep-going --manifest-path native/Cargo.toml -p app --features gpui-app,duckdb,tools-vision,tools-gaviota
 
       - name: Assemble Linux package
         run: |
           set -euxo pipefail
           node ./scripts/generate-training-manifest.mjs
-          mkdir -p dist
-          cp native/target/release/chess dist/chess
-          cp aixchess.duckdb_extension dist/aixchess.duckdb_extension
-          cp -r sound dist/sound
-          if [ -d src-tauri/resources/vision ]; then cp -r src-tauri/resources/vision dist/vision; fi
-          if [ -d src-tauri/resources/openings ]; then cp -r src-tauri/resources/openings dist/openings; fi
-          mkdir -p dist/public
-          if [ -d public ]; then cp -r public/. dist/public/; fi
-          if [ -d src-tauri/resources/gaviota ]; then cp -r src-tauri/resources/gaviota dist/gaviota; fi
-          mkdir -p dist/engines
-          cp src-tauri/data/engine-catalog.json dist/engines/catalog.json
-          # flatten staged linux engines into dist/engines for portable package
-          if [ -d dist/engines/linux ]; then cp -r dist/engines/linux/. dist/engines/; rm -rf dist/engines/linux; fi
-          chmod +x dist/chess
+          node native/packaging/prepare-dist.mjs --platform linux --binary native/target/release/chess
 
       - name: Package Linux portable archive
         run: |
@@ -250,31 +335,26 @@ jobs:
       - name: Package Linux .deb/.rpm (best-effort)
         run: |
           set -euxo pipefail
-          sudo apt-get install -y ruby ruby-dev rubygems rpm
           sudo gem install --no-document fpm
           VERSION=$(node -p "require('./package.json').version")
           PKGROOT="$RUNNER_TEMP/pkgroot"
           rm -rf "$PKGROOT"
-          mkdir -p "$PKGROOT/usr/bin" "$PKGROOT/usr/lib/chess" "$PKGROOT/usr/share/applications" "$PKGROOT/usr/share/icons/hicolor/128x128/apps"
+          mkdir -p "$PKGROOT/usr/bin" "$PKGROOT/usr/lib/chess" "$PKGROOT/usr/share/applications" \
+            "$PKGROOT/usr/share/icons/hicolor/32x32/apps" \
+            "$PKGROOT/usr/share/icons/hicolor/64x64/apps" \
+            "$PKGROOT/usr/share/icons/hicolor/128x128/apps" \
+            "$PKGROOT/usr/share/icons/hicolor/256x256/apps"
           cp dist/chess "$PKGROOT/usr/bin/chess"
-          cp dist/aixchess.duckdb_extension "$PKGROOT/usr/lib/chess/aixchess.duckdb_extension"
-          cp -r dist/sound "$PKGROOT/usr/lib/chess/sound"
-          cp -r dist/engines "$PKGROOT/usr/lib/chess/engines"
-          if [ -d dist/public ]; then cp -r dist/public "$PKGROOT/usr/lib/chess/public"; fi
-          if [ -d dist/vision ]; then cp -r dist/vision "$PKGROOT/usr/lib/chess/vision"; fi
-          if [ -d dist/openings ]; then cp -r dist/openings "$PKGROOT/usr/lib/chess/openings"; fi
-          if [ -d dist/gaviota ]; then cp -r dist/gaviota "$PKGROOT/usr/lib/chess/gaviota"; fi
-          cp src-tauri/icons/128x128.png "$PKGROOT/usr/share/icons/hicolor/128x128/apps/app.chess.desktop.png"
-          cat > "$PKGROOT/usr/share/applications/app.chess.desktop.desktop" <<'DESK'
-          [Desktop Entry]
-          Name=Chess
-          Comment=Desktop chess workbench
-          Exec=chess
-          Icon=app.chess.desktop
-          Terminal=false
-          Type=Application
-          Categories=Game;BoardGame;
-          DESK
+          install -Dm644 dist/aixchess.duckdb_extension "$PKGROOT/usr/lib/chess/aixchess.duckdb_extension"
+          for dir in sound engines public openings gaviota vision icons fonts; do
+            if [ -d "dist/$dir" ]; then cp -a "dist/$dir" "$PKGROOT/usr/lib/chess/$dir"; fi
+          done
+          install -Dm644 native/packaging/linux/app.chess.desktop.desktop \
+            "$PKGROOT/usr/share/applications/app.chess.desktop.desktop"
+          install -Dm644 src-tauri/icons/32x32.png "$PKGROOT/usr/share/icons/hicolor/32x32/apps/app.chess.desktop.png"
+          install -Dm644 src-tauri/icons/64x64.png "$PKGROOT/usr/share/icons/hicolor/64x64/apps/app.chess.desktop.png"
+          install -Dm644 src-tauri/icons/128x128.png "$PKGROOT/usr/share/icons/hicolor/128x128/apps/app.chess.desktop.png"
+          install -Dm644 src-tauri/icons/128x128@2x.png "$PKGROOT/usr/share/icons/hicolor/256x256/apps/app.chess.desktop.png"
           # shortcut: fpm packages are unsigned and do not declare distro-specific deps; good enough for GitHub release artifacts.
           RPM_ARCH="${{ matrix.arch }}"
           if [ "$RPM_ARCH" = "amd64" ]; then RPM_ARCH=x86_64; elif [ "$RPM_ARCH" = "arm64" ]; then RPM_ARCH=aarch64; fi
@@ -316,53 +396,60 @@ jobs:
           fi
           APPDIR="$RUNNER_TEMP/Chess.AppDir"
           rm -rf "$APPDIR"
-          mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/lib/chess" "$APPDIR/usr/share/applications" "$APPDIR/usr/share/icons/hicolor/128x128/apps"
+          mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/lib/chess" "$APPDIR/usr/share/applications" \
+            "$APPDIR/usr/share/icons/hicolor/32x32/apps" \
+            "$APPDIR/usr/share/icons/hicolor/64x64/apps" \
+            "$APPDIR/usr/share/icons/hicolor/128x128/apps" \
+            "$APPDIR/usr/share/icons/hicolor/256x256/apps"
           cp dist/chess "$APPDIR/usr/bin/chess"
           chmod +x "$APPDIR/usr/bin/chess"
-          cp dist/aixchess.duckdb_extension "$APPDIR/usr/lib/chess/aixchess.duckdb_extension"
-          cp -r dist/sound "$APPDIR/usr/lib/chess/sound"
-          cp -r dist/engines "$APPDIR/usr/lib/chess/engines"
-          if [ -d dist/public ]; then cp -r dist/public "$APPDIR/usr/lib/chess/public"; fi
-          if [ -d dist/vision ]; then cp -r dist/vision "$APPDIR/usr/lib/chess/vision"; fi
-          if [ -d dist/openings ]; then cp -r dist/openings "$APPDIR/usr/lib/chess/openings"; fi
-          if [ -d dist/gaviota ]; then cp -r dist/gaviota "$APPDIR/usr/lib/chess/gaviota"; fi
-          cp src-tauri/icons/128x128.png "$APPDIR/usr/share/icons/hicolor/128x128/apps/app.chess.desktop.png"
+          install -Dm644 dist/aixchess.duckdb_extension "$APPDIR/usr/lib/chess/aixchess.duckdb_extension"
+          for dir in sound engines public openings gaviota vision icons fonts; do
+            if [ -d "dist/$dir" ]; then cp -a "dist/$dir" "$APPDIR/usr/lib/chess/$dir"; fi
+          done
+          install -Dm644 native/packaging/linux/app.chess.desktop.desktop "$APPDIR/app.chess.desktop.desktop"
+          install -Dm644 native/packaging/linux/app.chess.desktop.desktop "$APPDIR/usr/share/applications/app.chess.desktop.desktop"
+          install -Dm644 src-tauri/icons/32x32.png "$APPDIR/usr/share/icons/hicolor/32x32/apps/app.chess.desktop.png"
+          install -Dm644 src-tauri/icons/64x64.png "$APPDIR/usr/share/icons/hicolor/64x64/apps/app.chess.desktop.png"
+          install -Dm644 src-tauri/icons/128x128.png "$APPDIR/usr/share/icons/hicolor/128x128/apps/app.chess.desktop.png"
+          install -Dm644 src-tauri/icons/128x128@2x.png "$APPDIR/usr/share/icons/hicolor/256x256/apps/app.chess.desktop.png"
           cp src-tauri/icons/128x128.png "$APPDIR/app.chess.desktop.png"
           ln -sf app.chess.desktop.png "$APPDIR/.DirIcon"
-          cat > "$APPDIR/app.chess.desktop.desktop" <<'DESK'
-          [Desktop Entry]
-          Name=Chess
-          Comment=Desktop chess workbench
-          Exec=chess
-          Icon=app.chess.desktop
-          Terminal=false
-          Type=Application
-          Categories=Game;BoardGame;
-          DESK
-          cp "$APPDIR/app.chess.desktop.desktop" "$APPDIR/usr/share/applications/app.chess.desktop.desktop"
-          cat > "$APPDIR/AppRun" <<'APPRUN'
-          #!/bin/sh
-          HERE="$(dirname "$(readlink -f "$0")")"
-          exec "$HERE/usr/bin/chess" "$@"
-          APPRUN
+          cp native/packaging/linux/AppRun "$APPDIR/AppRun"
           chmod +x "$APPDIR/AppRun"
           TOOL="$RUNNER_TEMP/appimagetool-${TOOL_ARCH}.AppImage"
           curl -fL "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${TOOL_ARCH}.AppImage" -o "$TOOL"
           chmod +x "$TOOL"
           VERSION=$(node -p "require('./package.json').version")
           ARCH="$TOOL_ARCH" "$TOOL" --appimage-extract-and-run "$APPDIR" "out/Chess_${VERSION}_${APPIMAGE_ARCH}.AppImage"
+          chmod +x "out/Chess_${VERSION}_${APPIMAGE_ARCH}.AppImage"
+
+      - name: Sign Linux AppImage updater artifact
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TAURI_CLI_VERSION: ${{ env.TAURI_CLI_VERSION }}
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./package.json').version")
+          if [ "${{ matrix.arch }}" = "arm64" ]; then APPIMAGE_ARCH=aarch64; else APPIMAGE_ARCH=amd64; fi
+          node native/packaging/update-manifest.mjs sign "out/Chess_${VERSION}_${APPIMAGE_ARCH}.AppImage" --version "$VERSION"
 
       - name: Upload Linux AppImage artifact
         uses: actions/upload-artifact@v6
         with:
           name: Chess-appimage-${{ matrix.arch }}
-          path: out/Chess_*.AppImage
+          path: |
+            out/Chess_*.AppImage
+            out/Chess_*.AppImage.sig
 
       - name: Attach Linux AppImage to GitHub Release
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.release.outputs.tag }}
-          files: out/Chess_*.AppImage
+          files: |
+            out/Chess_*.AppImage
+            out/Chess_*.AppImage.sig
 
       - name: Upload Linux portable artifact
         uses: actions/upload-artifact@v6
@@ -383,67 +470,24 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak install --user -y flathub org.gnome.Platform//50 org.gnome.Sdk//50
-          mkdir -p flatpak-build/bin flatpak-build/share/icons/hicolor/128x128/apps flatpak-build/share/applications flatpak-build/lib/chess/engines
+          rm -rf flatpak-build
+          mkdir -p flatpak-build/bin flatpak-build/lib/chess flatpak-build/share/applications \
+            flatpak-build/share/icons/hicolor/32x32/apps \
+            flatpak-build/share/icons/hicolor/64x64/apps \
+            flatpak-build/share/icons/hicolor/128x128/apps \
+            flatpak-build/share/icons/hicolor/256x256/apps
           cp dist/chess flatpak-build/bin/chess
-          cp dist/aixchess.duckdb_extension flatpak-build/lib/chess/aixchess.duckdb_extension
-          cp -r dist/sound flatpak-build/lib/chess/sound
-          if [ -d dist/engines ]; then
-            cp -r dist/engines/. flatpak-build/lib/chess/engines/
-          fi
-          if [ -d dist/public ]; then cp -r dist/public flatpak-build/lib/chess/public; fi
-          if [ -d dist/vision ]; then cp -r dist/vision flatpak-build/lib/chess/vision; fi
-          if [ -d dist/openings ]; then cp -r dist/openings flatpak-build/lib/chess/openings; fi
-          if [ -d dist/gaviota ]; then cp -r dist/gaviota flatpak-build/lib/chess/gaviota; fi
-          cp src-tauri/icons/128x128.png flatpak-build/share/icons/hicolor/128x128/apps/app.chess.desktop.png
-          cat > flatpak-build/share/applications/app.chess.desktop.desktop <<'EOF'
-          [Desktop Entry]
-          Name=Chess
-          Comment=Desktop chess workbench
-          Exec=chess
-          Icon=app.chess.desktop
-          Terminal=false
-          Type=Application
-          Categories=Game;BoardGame;
-          EOF
-          cat > flatpak-build/app.chess.desktop.json <<'EOF'
-          {
-            "app-id": "app.chess.desktop",
-            "runtime": "org.gnome.Platform",
-            "runtime-version": "50",
-            "sdk": "org.gnome.Sdk",
-            "command": "chess",
-            "finish-args": [
-              "--share=ipc",
-              "--share=network",
-              "--socket=fallback-x11",
-              "--socket=wayland",
-              "--socket=pulseaudio",
-              "--device=dri",
-              "--filesystem=home"
-            ],
-            "modules": [
-              {
-                "name": "chess",
-                "buildsystem": "simple",
-                "build-commands": [
-                  "install -Dm755 bin/chess /app/bin/chess",
-                  "install -Dm644 lib/chess/aixchess.duckdb_extension /app/lib/chess/aixchess.duckdb_extension",
-                  "cp -r lib/chess/sound /app/lib/chess/sound",
-                  "cp -r lib/chess/engines /app/lib/chess/engines",
-                  "if [ -d lib/chess/public ]; then cp -r lib/chess/public /app/lib/chess/public; fi",
-                  "if [ -d lib/chess/vision ]; then cp -r lib/chess/vision /app/lib/chess/vision; fi",
-                  "if [ -d lib/chess/openings ]; then cp -r lib/chess/openings /app/lib/chess/openings; fi",
-                  "if [ -d lib/chess/gaviota ]; then cp -r lib/chess/gaviota /app/lib/chess/gaviota; fi",
-                  "install -Dm644 share/applications/app.chess.desktop.desktop /app/share/applications/app.chess.desktop.desktop",
-                  "install -Dm644 share/icons/hicolor/128x128/apps/app.chess.desktop.png /app/share/icons/hicolor/128x128/apps/app.chess.desktop.png"
-                ],
-                "sources": [
-                  { "type": "dir", "path": "." }
-                ]
-              }
-            ]
-          }
-          EOF
+          install -Dm644 dist/aixchess.duckdb_extension flatpak-build/lib/chess/aixchess.duckdb_extension
+          for dir in sound engines public openings gaviota vision icons fonts; do
+            if [ -d "dist/$dir" ]; then cp -a "dist/$dir" "flatpak-build/lib/chess/$dir"; fi
+          done
+          install -Dm644 native/packaging/linux/app.chess.desktop.desktop \
+            flatpak-build/share/applications/app.chess.desktop.desktop
+          install -Dm644 src-tauri/icons/32x32.png flatpak-build/share/icons/hicolor/32x32/apps/app.chess.desktop.png
+          install -Dm644 src-tauri/icons/64x64.png flatpak-build/share/icons/hicolor/64x64/apps/app.chess.desktop.png
+          install -Dm644 src-tauri/icons/128x128.png flatpak-build/share/icons/hicolor/128x128/apps/app.chess.desktop.png
+          install -Dm644 src-tauri/icons/128x128@2x.png flatpak-build/share/icons/hicolor/256x256/apps/app.chess.desktop.png
+          cp native/packaging/linux/app.chess.desktop.json flatpak-build/app.chess.desktop.json
           flatpak-builder --user --force-clean --repo=flatpak-repo flatpak-out flatpak-build/app.chess.desktop.json
           mkdir -p out
           flatpak build-bundle flatpak-repo out/Chess_${{ matrix.arch }}.flatpak app.chess.desktop
@@ -498,6 +542,9 @@ jobs:
         with:
           workspaces: "./native -> target"
           key: ${{ matrix.aix_target }}
+
+      - name: Fetch/resolve native workspace dependencies
+        run: cargo fetch --manifest-path native/Cargo.toml
 
       - name: Download platform aixchess DuckDB extension
         env:
@@ -597,14 +644,18 @@ jobs:
           New-Item -ItemType Directory -Force -Path $dest | Out-Null
           Copy-Item $exe.FullName (Join-Path $dest "reckless.exe") -Force
 
+      - name: Prepare Windows MSVC runtime
+        shell: pwsh
+        run: ./scripts/prepare-windows-runtime.ps1 -Architecture ${{ matrix.arch }}
+
       - name: Build Chess (native)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           if ("${{ matrix.arch }}" -eq "arm64") {
-            cargo build --release --keep-going --manifest-path native/Cargo.toml -p app --features gpui-app --target aarch64-pc-windows-msvc
+            cargo build --release --keep-going --manifest-path native/Cargo.toml -p app --features gpui-app,duckdb,tools-vision,tools-gaviota --target aarch64-pc-windows-msvc
           } else {
-            cargo build --release --keep-going --manifest-path native/Cargo.toml -p app --features gpui-app
+            cargo build --release --keep-going --manifest-path native/Cargo.toml -p app --features gpui-app,duckdb,tools-vision,tools-gaviota
           }
 
       - name: Assemble Windows package
@@ -612,22 +663,10 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           node ./scripts/generate-training-manifest.mjs
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Copy-Item "${{ matrix.target_dir }}/chess.exe" dist/chess.exe -Force
-          Copy-Item "aixchess.duckdb_extension" dist/aixchess.duckdb_extension -Force
-          Copy-Item "sound" dist/sound -Recurse -Force
-          if (Test-Path "src-tauri/resources/vision") { Copy-Item "src-tauri/resources/vision" dist/vision -Recurse -Force }
-          if (Test-Path "src-tauri/resources/openings") { Copy-Item "src-tauri/resources/openings" dist/openings -Recurse -Force }
-          New-Item -ItemType Directory -Force -Path dist/public | Out-Null
-          if (Test-Path "public") { Copy-Item "public/*" dist/public -Recurse -Force }
-          if (Test-Path "src-tauri/resources/gaviota") { Copy-Item "src-tauri/resources/gaviota" dist/gaviota -Recurse -Force }
-          New-Item -ItemType Directory -Force -Path dist/engines | Out-Null
-          Copy-Item "src-tauri/data/engine-catalog.json" dist/engines/catalog.json -Force
-          # Flatten staged engines (ENGINE_DEST_DIR=dist/engines/windows) to match native layout.
-          if (Test-Path "dist/engines/windows") {
-            Copy-Item "dist/engines/windows/*" dist/engines -Recurse -Force
-            Remove-Item "dist/engines/windows" -Recurse -Force
-          }
+          node native/packaging/prepare-dist.mjs --platform windows `
+            --binary "${{ matrix.target_dir }}/chess.exe" `
+            --runtime-dir "src-tauri/target/windows-runtime/${{ matrix.arch }}" `
+            --release-dir "${{ matrix.target_dir }}"
 
       - name: Package portable ZIP
         shell: pwsh
@@ -661,43 +700,38 @@ jobs:
           if (-not (Test-Path $makensis)) { throw "makensis.exe not found at $makensis" }
           $version = node -p "require('./package.json').version"
           $outFile = "Chess_${version}_${{ matrix.arch }}-setup.exe"
-          $nsi = @"
-          !include "MUI2.nsh"
-          Name "Chess"
-          OutFile "$outFile"
-          InstallDir "`$LOCALAPPDATA\Programs\Chess"
-          RequestExecutionLevel user
-          !insertmacro MUI_PAGE_DIRECTORY
-          !insertmacro MUI_PAGE_INSTFILES
-          !insertmacro MUI_UNPAGE_CONFIRM
-          !insertmacro MUI_UNPAGE_INSTFILES
-          !insertmacro MUI_LANGUAGE "English"
-          Section "Chess"
-            SetOutPath "`$INSTDIR"
-            File /r "dist\*.*"
-            CreateShortCut "`$SMPROGRAMS\Chess.lnk" "`$INSTDIR\chess.exe"
-            WriteUninstaller "`$INSTDIR\Uninstall.exe"
-          SectionEnd
-          Section "Uninstall"
-            Delete "`$SMPROGRAMS\Chess.lnk"
-            RMDir /r "`$INSTDIR"
-          SectionEnd
-          "@
-          Set-Content -Path "installer.nsi" -Value $nsi -Encoding UTF8
-          & $makensis /V2 installer.nsi
+          $distDir = (Resolve-Path "dist").Path
+          $icon = (Resolve-Path "src-tauri/icons/icon.ico").Path
+          & $makensis "/DOUTFILE=$outFile" "/DDISTDIR=$distDir" "/DICON=$icon" "native/packaging/windows/installer.nsi"
           if ($LASTEXITCODE -ne 0) { throw "makensis failed with exit code $LASTEXITCODE" }
+
+      - name: Sign Windows NSIS updater artifact
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TAURI_CLI_VERSION: ${{ env.TAURI_CLI_VERSION }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = node -p "require('./package.json').version"
+          node native/packaging/update-manifest.mjs sign "Chess_${version}_${{ matrix.arch }}-setup.exe" --version $version
+          if ($LASTEXITCODE -ne 0) { throw "updater signing failed" }
 
       - name: Upload NSIS installer artifact
         uses: actions/upload-artifact@v6
         with:
           name: Chess-nsis-${{ matrix.arch }}
-          path: Chess_*_${{ matrix.arch }}-setup.exe
+          path: |
+            Chess_*_${{ matrix.arch }}-setup.exe
+            Chess_*_${{ matrix.arch }}-setup.exe.sig
 
       - name: Attach NSIS installer to GitHub Release
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.release.outputs.tag }}
-          files: Chess_*_${{ matrix.arch }}-setup.exe
+          files: |
+            Chess_*_${{ matrix.arch }}-setup.exe
+            Chess_*_${{ matrix.arch }}-setup.exe.sig
 
       - name: Package Windows MSI installer
         shell: pwsh
@@ -710,22 +744,8 @@ jobs:
           $version = node -p "require('./package.json').version"
           $wixArch = if ("${{ matrix.arch }}" -eq "arm64") { "arm64" } else { "x64" }
           $distDir = (Resolve-Path "dist").Path
-          $wxs = @"
-          <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-            <Package Name="Chess" Manufacturer="Chess" Version="$version.0" UpgradeCode="6E3A6C8B-5D41-4A10-9F70-6C2B3D9E4A11" Scope="perUser">
-              <MediaTemplate EmbedCab="yes" />
-              <StandardDirectory Id="LocalAppDataFolder">
-                <Directory Id="INSTALLFOLDER" Name="Chess" />
-              </StandardDirectory>
-              <ComponentGroup Id="AppFiles" Directory="INSTALLFOLDER">
-                <Files Include="$distDir\**" />
-              </ComponentGroup>
-              <Feature Id="Main">
-                <ComponentGroupRef Id="AppFiles" />
-              </Feature>
-            </Package>
-          </Wix>
-          "@
+          $template = Get-Content "native/packaging/windows/installer.wxs" -Raw
+          $wxs = $template.Replace("@VERSION@", $version).Replace("@DIST_DIR@", [System.Security.SecurityElement]::Escape($distDir))
           Set-Content -Path "installer.wxs" -Value $wxs -Encoding UTF8
           wix.exe build -arch $wixArch installer.wxs -o "Chess_${version}_${{ matrix.arch }}_en-US.msi"
           if ($LASTEXITCODE -ne 0) { throw "wix build failed with exit code $LASTEXITCODE" }
@@ -750,57 +770,7 @@ jobs:
           MSIX_IDENTITY_NAME: ${{ vars.MSIX_IDENTITY_NAME }}
           MSIX_PUBLISHER: ${{ vars.MSIX_PUBLISHER }}
           MSIX_PUBLISHER_DISPLAY_NAME: ${{ vars.MSIX_PUBLISHER_DISPLAY_NAME }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $version = node -p "require('./package.json').version"
-          $identityName = if ($env:MSIX_IDENTITY_NAME) { $env:MSIX_IDENTITY_NAME } else { "app.chess.desktop" }
-          $publisher = if ($env:MSIX_PUBLISHER) { $env:MSIX_PUBLISHER } else { "CN=Chess" }
-          $publisherDisplay = if ($env:MSIX_PUBLISHER_DISPLAY_NAME) { $env:MSIX_PUBLISHER_DISPLAY_NAME } else { "Chess" }
-          $msixArch = if ("${{ matrix.arch }}" -eq "arm64") { "arm64" } else { "x64" }
-          $stage = Join-Path $env:RUNNER_TEMP "msix-stage"
-          if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
-          New-Item -ItemType Directory -Force -Path "$stage/Assets" | Out-Null
-          Copy-Item "dist/*" $stage -Recurse -Force
-          Copy-Item "src-tauri/icons/128x128.png" "$stage/Assets/StoreLogo.png" -Force
-          Copy-Item "src-tauri/icons/128x128.png" "$stage/Assets/Square150x150Logo.png" -Force
-          Copy-Item "src-tauri/icons/128x128.png" "$stage/Assets/Square44x44Logo.png" -Force
-          $manifest = @"
-          <?xml version="1.0" encoding="utf-8"?>
-          <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
-                   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
-                   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-                   IgnorableNamespaces="uap rescap">
-            <Identity Name="$identityName" Publisher="$publisher" Version="$version.0" ProcessorArchitecture="$msixArch" />
-            <Properties>
-              <DisplayName>Chess</DisplayName>
-              <PublisherDisplayName>$publisherDisplay</PublisherDisplayName>
-              <Logo>Assets\StoreLogo.png</Logo>
-            </Properties>
-            <Dependencies>
-              <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0" />
-            </Dependencies>
-            <Resources><Resource Language="en-us" /></Resources>
-            <Applications>
-              <Application Id="Chess" Executable="chess.exe" EntryPoint="Windows.FullTrustApplication">
-                <uap:VisualElements DisplayName="Chess" Description="Desktop chess workbench" BackgroundColor="transparent"
-                  Square150x150Logo="Assets\Square150x150Logo.png" Square44x44Logo="Assets\Square44x44Logo.png" />
-              </Application>
-            </Applications>
-            <Capabilities><rescap:Capability Name="runFullTrust" /></Capabilities>
-          </Package>
-          "@
-          Set-Content -Path "$stage/AppxManifest.xml" -Value $manifest -Encoding UTF8
-          $makeAppx = (Get-Command makeappx.exe -ErrorAction SilentlyContinue)?.Source
-          if (-not $makeAppx) {
-            $makeAppx = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Filter makeappx.exe -Recurse -ErrorAction SilentlyContinue |
-              Where-Object { $_.Directory.Name -eq 'x64' } |
-              Sort-Object FullName -Descending |
-              Select-Object -First 1 -ExpandProperty FullName
-          }
-          if (-not $makeAppx) { throw 'MakeAppx.exe not found.' }
-          New-Item -ItemType Directory -Force -Path "msix-out" | Out-Null
-          & $makeAppx pack /o /d $stage /p "msix-out/Chess_${version}_${{ matrix.arch }}.msix"
-          if ($LASTEXITCODE -ne 0) { throw "makeappx failed with exit code $LASTEXITCODE" }
+        run: ./native/packaging/windows/build-msix.ps1 -Architecture ${{ matrix.arch }} -Dist dist
 
       - name: Upload MSIX artifact
         uses: actions/upload-artifact@v6
@@ -894,6 +864,9 @@ jobs:
         with:
           workspaces: "./native -> target"
           key: ${{ matrix.aix_target }}
+
+      - name: Fetch/resolve native workspace dependencies
+        run: cargo fetch --manifest-path native/Cargo.toml
 
       - name: Download platform aixchess DuckDB extension
         env:
@@ -1011,67 +984,78 @@ jobs:
           fi
 
       - name: Build Chess (native)
-        run: cargo build --release --keep-going --manifest-path native/Cargo.toml -p app --features gpui-app --target ${{ matrix.rust_targets }}
+        run: cargo build --release --keep-going --manifest-path native/Cargo.toml -p app --features gpui-app,duckdb,tools-vision,tools-gaviota --target ${{ matrix.rust_targets }}
 
       - name: Assemble macOS package
         run: |
           set -euxo pipefail
           node ./scripts/generate-training-manifest.mjs
-          mkdir -p dist
-          cp "native/target/${{ matrix.rust_targets }}/release/chess" dist/chess
-          cp aixchess.duckdb_extension dist/aixchess.duckdb_extension
-          cp -r sound dist/sound
-          if [ -d src-tauri/resources/vision ]; then cp -r src-tauri/resources/vision dist/vision; fi
-          if [ -d src-tauri/resources/openings ]; then cp -r src-tauri/resources/openings dist/openings; fi
-          mkdir -p dist/public
-          if [ -d public ]; then cp -r public/. dist/public/; fi
-          if [ -d src-tauri/resources/gaviota ]; then cp -r src-tauri/resources/gaviota dist/gaviota; fi
-          mkdir -p dist/engines
-          cp src-tauri/data/engine-catalog.json dist/engines/catalog.json
-          # Flatten staged engines (ENGINE_DEST_DIR=dist/engines/darwin) to match native layout.
-          if [ -d dist/engines/darwin ]; then cp -r dist/engines/darwin/. dist/engines/; rm -rf dist/engines/darwin; fi
-          chmod +x dist/chess
+          node native/packaging/prepare-dist.mjs --platform darwin --binary "native/target/${{ matrix.rust_targets }}/release/chess"
 
-      - name: Package macOS app bundle and zip
+      - name: Build macOS app bundle
         run: |
           set -euxo pipefail
-          APP="out/Chess.app"
-          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/engines"
-          cp dist/chess "$APP/Contents/MacOS/chess"
-          cp dist/aixchess.duckdb_extension "$APP/Contents/Resources/aixchess.duckdb_extension"
-          cp -r dist/sound "$APP/Contents/Resources/sound"
-          if [ -d dist/vision ]; then cp -r dist/vision "$APP/Contents/Resources/vision"; fi
-          if [ -d dist/openings ]; then cp -r dist/openings "$APP/Contents/Resources/openings"; fi
-          if [ -d dist/public ]; then cp -r dist/public "$APP/Contents/Resources/public"; fi
-          if [ -d dist/gaviota ]; then cp -r dist/gaviota "$APP/Contents/Resources/gaviota"; fi
-          if [ -d dist/engines ]; then cp -r dist/engines/. "$APP/Contents/Resources/engines/"; fi
-          cp src-tauri/icons/icon.icns "$APP/Contents/Resources/icon.icns"
           VERSION=$(node -p "require('./package.json').version")
-          cat > "$APP/Contents/Info.plist" <<PLIST
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0">
-          <dict>
-            <key>CFBundleName</key><string>Chess</string>
-            <key>CFBundleDisplayName</key><string>Chess</string>
-            <key>CFBundleIdentifier</key><string>app.chess.desktop</string>
-            <key>CFBundleVersion</key><string>${VERSION}</string>
-            <key>CFBundleShortVersionString</key><string>${VERSION}</string>
-            <key>CFBundlePackageType</key><string>APPL</string>
-            <key>CFBundleExecutable</key><string>chess</string>
-            <key>CFBundleIconFile</key><string>icon.icns</string>
-            <key>LSMinimumSystemVersion</key><string>12.0</string>
-            <key>NSHighResolutionCapable</key><true/>
-          </dict>
-          </plist>
-          PLIST
-          # Ad-hoc sign (acceptable; no Apple Developer cert in CI).
+          bash native/packaging/macos/build-app.sh \
+            --dist dist --app out/Chess.app --version "$VERSION" \
+            --entitlements src-tauri/Entitlements.plist
+
+      - name: Sign and notarize macOS app
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          APP="out/Chess.app"
+          if [ -n "${APPLE_CERTIFICATE:-}" ]; then
+            KEYCHAIN="$RUNNER_TEMP/apple-signing.keychain-db"
+            security create-keychain -p "" "$KEYCHAIN"
+            security set-keychain-settings -lut 21600 "$KEYCHAIN"
+            security unlock-keychain -p "" "$KEYCHAIN"
+            echo "$APPLE_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/apple.p12"
+            security import "$RUNNER_TEMP/apple.p12" -k "$KEYCHAIN" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "" "$KEYCHAIN"
+            security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+            rm -f "$RUNNER_TEMP/apple.p12"
+            echo "APPLE_SIGNING_KEYCHAIN=$KEYCHAIN" >> "$GITHUB_ENV"
+            codesign --force --deep --options runtime --entitlements src-tauri/Entitlements.plist --sign "$APPLE_SIGNING_IDENTITY" "$APP"
+            codesign --verify --deep --strict --verbose=2 "$APP"
+            if [ -n "${APPLE_ID:-}" ] && [ -n "${APPLE_TEAM_ID:-}" ]; then
+              ditto -c -k --keepParent "$APP" "$RUNNER_TEMP/notarize.zip"
+              xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait
+              xcrun stapler staple "$APP"
+              xcrun stapler validate "$APP"
+            fi
+          else
+            echo "No Apple certificate configured; ad-hoc signing with repo entitlements."
+            codesign --force --deep --entitlements src-tauri/Entitlements.plist --sign "-" "$APP"
+            codesign --verify --deep --strict --verbose=2 "$APP"
+          fi
+
+      - name: Package macOS zip, app.tar.gz and dmg
+        run: |
+          set -euxo pipefail
+          VERSION=$(node -p "require('./package.json').version")
           MAC_ARCH="${{ matrix.arch }}"
           if [ "$MAC_ARCH" = "arm64" ]; then MAC_ARCH="aarch64"; fi
-          codesign --force --deep --sign - "$APP" || true
-          ditto -c -k --sequesterRsrc --keepParent "$APP" "out/Chess_${VERSION}_${MAC_ARCH}_macos.zip"
+          ditto -c -k --sequesterRsrc --keepParent out/Chess.app "out/Chess_${VERSION}_${MAC_ARCH}_macos.zip"
           tar -C out -czf "out/Chess_${MAC_ARCH}.app.tar.gz" Chess.app
-          hdiutil create -volname "Chess" -srcfolder "$APP" -ov -format UDZO "out/Chess_${VERSION}_${MAC_ARCH}.dmg"
+          hdiutil create -volname "Chess" -srcfolder out/Chess.app -ov -format UDZO "out/Chess_${VERSION}_${MAC_ARCH}.dmg"
+
+      - name: Sign macOS updater artifact
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TAURI_CLI_VERSION: ${{ env.TAURI_CLI_VERSION }}
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./package.json').version")
+          if [ "${{ matrix.arch }}" = "arm64" ]; then MAC_ARCH=aarch64; else MAC_ARCH=x64; fi
+          node native/packaging/update-manifest.mjs sign "out/Chess_${MAC_ARCH}.app.tar.gz" --version "$VERSION"
 
       - name: Upload macOS artifact
         uses: actions/upload-artifact@v6
@@ -1080,6 +1064,7 @@ jobs:
           path: |
             out/Chess_*_macos.zip
             out/Chess_*.app.tar.gz
+            out/Chess_*.app.tar.gz.sig
             out/Chess_*.dmg
 
       - name: Attach macOS artifacts to GitHub Release
@@ -1089,7 +1074,15 @@ jobs:
           files: |
             out/Chess_*_macos.zip
             out/Chess_*.app.tar.gz
+            out/Chess_*.app.tar.gz.sig
             out/Chess_*.dmg
+
+      - name: Remove macOS signing keychain
+        if: always()
+        run: |
+          if [ -n "${APPLE_SIGNING_KEYCHAIN:-}" ]; then
+            security delete-keychain "$APPLE_SIGNING_KEYCHAIN" || true
+          fi
 
   # Mac App Store package. Enable with the MAS_ENABLED repository variable.
   # Produces a signed .pkg for App Store Connect; it is not attached to the
@@ -1099,20 +1092,137 @@ jobs:
     needs: build-macos
     runs-on: macos-latest
     steps:
-      - name: Download macOS artifact
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 26
+
+      - name: Download macOS arm64 artifact
         uses: actions/download-artifact@v7
         with:
           name: Chess-macos-arm64
           path: out
 
-      - name: Extract Chess.app and build .pkg
+      - name: Import Apple MAS signing certificates
+        env:
+          MAS_CERTIFICATE: ${{ secrets.MAS_CERTIFICATE }}
+          MAS_CERTIFICATE_PASSWORD: ${{ secrets.MAS_CERTIFICATE_PASSWORD }}
+          MAS_INSTALLER_CERTIFICATE: ${{ secrets.MAS_INSTALLER_CERTIFICATE }}
+          MAS_INSTALLER_CERTIFICATE_PASSWORD: ${{ secrets.MAS_INSTALLER_CERTIFICATE_PASSWORD }}
         run: |
-          set -euxo pipefail
+          set -euo pipefail
+          KEYCHAIN="$RUNNER_TEMP/mas-signing.keychain-db"
+          security create-keychain -p "" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "" "$KEYCHAIN"
+          echo "$MAS_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/mas.p12"
+          security import "$RUNNER_TEMP/mas.p12" -k "$KEYCHAIN" -P "$MAS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          echo "$MAS_INSTALLER_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/mas-installer.p12"
+          security import "$RUNNER_TEMP/mas-installer.p12" -k "$KEYCHAIN" -P "$MAS_INSTALLER_CERTIFICATE_PASSWORD" -T /usr/bin/productbuild
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "" "$KEYCHAIN"
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          rm -f "$RUNNER_TEMP/mas.p12" "$RUNNER_TEMP/mas-installer.p12"
+          security find-identity -v -p codesigning "$KEYCHAIN"
+          echo "MAS_SIGNING_KEYCHAIN=$KEYCHAIN" >> "$GITHUB_ENV"
+
+      - name: Prepare App Store bundle inputs and sign sandboxed app
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          MAS_PROVISIONING_PROFILE: ${{ secrets.MAS_PROVISIONING_PROFILE }}
+          MAS_SIGNING_IDENTITY: ${{ secrets.MAS_SIGNING_IDENTITY }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/mas"
+          echo "$MAS_PROVISIONING_PROFILE" | base64 --decode > "$RUNNER_TEMP/mas/embedded.provisionprofile"
+          sed "s/__TEAM_ID__/${APPLE_TEAM_ID}/g" src-tauri/Entitlements-MAS.plist > "$RUNNER_TEMP/mas/Entitlements.plist"
           tar -xzf out/Chess_aarch64.app.tar.gz -C out
-          productbuild --component out/Chess.app /Applications out/Chess_aarch64_mas.pkg
+          APP="out/Chess.app"
+          cp "$RUNNER_TEMP/mas/embedded.provisionprofile" "$APP/Contents/embedded.provisionprofile"
+          codesign --force --deep --options runtime --entitlements "$RUNNER_TEMP/mas/Entitlements.plist" --sign "$MAS_SIGNING_IDENTITY" "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+
+      - name: Build signed .pkg
+        env:
+          MAS_INSTALLER_IDENTITY: ${{ secrets.MAS_INSTALLER_IDENTITY }}
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./package.json').version")
+          PKG="Chess_${VERSION}_arm64.pkg"
+          xcrun productbuild --sign "$MAS_INSTALLER_IDENTITY" --component out/Chess.app /Applications "$PKG"
+          echo "PKG=$PKG" >> "$GITHUB_ENV"
+
+      - name: Upload to App Store Connect
+        env:
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${APPLE_API_KEY_ID:-}" ]; then
+            echo "No App Store Connect API key; skipping upload."
+            exit 0
+          fi
+          mkdir -p private_keys
+          printf '%s' "$APPLE_API_KEY" > "private_keys/AuthKey_${APPLE_API_KEY_ID}.p8"
+          xcrun altool --upload-app --type macos --file "$PKG" --apiKey "$APPLE_API_KEY_ID" --apiIssuer "$APPLE_API_ISSUER"
 
       - name: Upload MAS .pkg artifact
         uses: actions/upload-artifact@v6
         with:
           name: Chess-macos-mas-pkg
-          path: out/*.pkg
+          path: "*.pkg"
+
+      - name: Remove MAS signing keychain
+        if: always()
+        run: security delete-keychain "${MAS_SIGNING_KEYCHAIN:-$RUNNER_TEMP/mas-signing.keychain-db}" || true
+
+  # Produces latest.json (Tauri updater schema), signatures already attached by
+  # platform jobs, and combined SHA256SUMS.txt for every release artifact.
+  release-metadata:
+    needs: [release, source-archives, build-linux, build-windows, bundle-msix, build-macos]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 26
+
+      - name: Download release artifacts
+        uses: actions/download-artifact@v7
+        with:
+          pattern: Chess-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate latest.json and SHA256SUMS.txt
+        env:
+          RELEASE_NOTES: ${{ env.RELEASE_BODY }}
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./package.json').version")
+          node native/packaging/update-manifest.mjs manifest \
+            --dir release-assets \
+            --version "$VERSION" \
+            --tag "${{ needs.release.outputs.tag }}" \
+            --repo "${{ github.repository }}" \
+            --out release-assets/latest.json \
+            --checksums release-assets/SHA256SUMS.txt
+
+      - name: Upload release metadata artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: Chess-release-metadata
+          path: |
+            release-assets/latest.json
+            release-assets/SHA256SUMS.txt
+
+      - name: Attach latest.json and SHA256SUMS.txt to GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ needs.release.outputs.tag }}
+          files: |
+            release-assets/latest.json
+            release-assets/SHA256SUMS.txt

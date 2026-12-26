@@ -49,6 +49,17 @@ pub enum SimulationError {
     Config(String),
 }
 
+impl SimulationError {
+    pub fn translation_key(&self) -> Option<&'static str> {
+        match self {
+            Self::Fen(_) | Self::Core(_) | Self::Config(_) => None,
+            Self::Uci(_) => Some("Insights.Simulation.Error.Uci"),
+            Self::Engine(_) => Some("Insights.Simulation.Error.Engine"),
+            Self::Cancelled => Some("Insights.Simulation.Error.Cancelled"),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SimulationConfig {
     pub fen: String,

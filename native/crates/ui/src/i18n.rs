@@ -500,25 +500,25 @@ mod tests {
     use std::collections::{BTreeMap, BTreeSet};
 
     const EXPECTED_COUNTS: [(Locale, usize); Locale::COUNT] = [
-        (Locale::EnUs, 2669),
-        (Locale::EnGb, 2669),
-        (Locale::PtPt, 2740),
-        (Locale::ZhCn, 2669),
-        (Locale::RuRu, 2810),
-        (Locale::UkUa, 2809),
-        (Locale::BeBy, 2809),
-        (Locale::NbNo, 2669),
-        (Locale::PlPl, 2809),
-        (Locale::EsEs, 2739),
-        (Locale::ItIt, 2739),
-        (Locale::FrFr, 2740),
-        (Locale::TrTr, 2669),
-        (Locale::KoKr, 2669),
-        (Locale::ZhTw, 2669),
-        (Locale::DeDe, 2669),
-        (Locale::CsCz, 2809),
-        (Locale::ArEg, 2943),
-        (Locale::HiIn, 2669),
+        (Locale::EnUs, 2914),
+        (Locale::EnGb, 2914),
+        (Locale::PtPt, 2985),
+        (Locale::ZhCn, 2914),
+        (Locale::RuRu, 3055),
+        (Locale::UkUa, 3054),
+        (Locale::BeBy, 3054),
+        (Locale::NbNo, 2914),
+        (Locale::PlPl, 3054),
+        (Locale::EsEs, 2984),
+        (Locale::ItIt, 2984),
+        (Locale::FrFr, 2985),
+        (Locale::TrTr, 2914),
+        (Locale::KoKr, 2914),
+        (Locale::ZhTw, 2914),
+        (Locale::DeDe, 2914),
+        (Locale::CsCz, 3054),
+        (Locale::ArEg, 3188),
+        (Locale::HiIn, 2914),
     ];
 
     const PLURAL_SUFFIXES: [&str; 6] = ["zero", "one", "two", "few", "many", "other"];
@@ -560,7 +560,7 @@ mod tests {
     #[test]
     fn every_english_key_exists_in_every_locale() {
         let english = load_locale(Locale::EnUs).expect("en-US");
-        assert_eq!(english.len(), 2669);
+        assert_eq!(english.len(), 2914);
         for locale in Locale::ALL {
             let catalog = load_locale(locale).unwrap_or_else(|err| panic!("{err}"));
             for key in english.keys() {

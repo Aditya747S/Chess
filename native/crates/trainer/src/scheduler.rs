@@ -1049,6 +1049,12 @@ pub enum RollbackError {
     Manual,
 }
 
+impl RollbackError {
+    pub const fn translation_key(self) -> &'static str {
+        "Trainer.Error.RollbackManual"
+    }
+}
+
 fn round8(value: f64) -> f64 {
     (value * 1e8).round() / 1e8
 }

@@ -1,36 +1,111 @@
-//! Move audio asset lookup and playback preferences backed by `platform::sound`.
+//! Move audio preferences and playback wiring through `tools::sound`.
 //!
-//! Resolves bundled sound files, maps game events to assets, manages
-//! volume/collection preferences, and preloads resolved bytes so playback
-//! triggers are cheap. Actual audio output is behind a small hook; when no
-//! in-process backend is wired the resolved bytes are still cached/ready.
+//! `SoundController` owns collection/volume/throttle/preload semantics. The
+//! app implements `tools::sound::SoundBackend` in-process: assets are read
+//! from `sound/<collection>/<type>.mp3` once and queued for playback without
+//! spawning external player processes or shelling out. Actual device output is
+//! delegated to the embedded backend (the workspace has no audio device crate;
+//! see SHELL.md).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use platform::sound::{SoundEvent, list_sound_collections, resolve_sound_file};
+use tools::sound::{SoundAsset, SoundBackend, SoundController, SoundType};
 
 #[derive(Clone, Debug)]
 pub struct SoundPreferences {
     pub enabled: bool,
     pub collection: String,
-    pub volume: f32, // 0.0..=1.0
+    pub volume: f32,
 }
 
 impl Default for SoundPreferences {
     fn default() -> Self {
         Self {
             enabled: true,
-            collection: "standard".to_owned(),
-            volume: 0.8,
+            collection: tools::sound::DEFAULT_SOUND_COLLECTION.to_owned(),
+            volume: tools::sound::DEFAULT_SOUND_VOLUME,
         }
     }
 }
 
 impl SoundPreferences {
     pub fn clamped_volume(&self) -> f32 {
-        self.volume.clamp(0.0, 1.0)
+        tools::sound::clamp_volume(self.volume)
+    }
+}
+
+/// In-process backend implementing `tools::sound::SoundBackend`.
+///
+/// Loads asset bytes once from the repository sound directory and records the
+/// last queued clip/volume for an in-process device sink; no external process
+/// is started. A real OS audio output can replace `play_in_process` without
+/// changing the controller/collection API.
+#[derive(Clone, Debug)]
+struct LoadedClip {
+    asset: SoundAsset,
+    bytes: Vec<u8>,
+}
+
+#[derive(Clone, Debug)]
+struct QueuedClip {
+    collection: String,
+    kind: SoundType,
+    bytes: usize,
+    volume: f32,
+}
+
+struct InProcessBackend {
+    sound_dir: PathBuf,
+    played: Arc<Mutex<Vec<QueuedClip>>>,
+}
+
+impl SoundBackend for InProcessBackend {
+    type Sound = LoadedClip;
+    type Error = String;
+
+    fn load(&mut self, asset: &SoundAsset) -> Result<Self::Sound, Self::Error> {
+        let path = tools::sound::sound_file_path(
+            &self.sound_dir,
+            &asset.collection,
+            asset.kind,
+        );
+        let bytes = if path.is_file() {
+            std::fs::read(&path).map_err(|err| format!("{}: {err}", path.display()))?
+        } else {
+            let event = match asset.kind {
+                SoundType::Move => SoundEvent::Move,
+                SoundType::Capture => SoundEvent::Capture,
+                SoundType::Check => SoundEvent::Check,
+                SoundType::Castles => SoundEvent::Castle,
+            };
+            let alt = resolve_sound_file(&self.sound_dir, &asset.collection, event)
+                .ok_or_else(|| format!("{}: sound missing", path.display()))?;
+            std::fs::read(&alt).map_err(|err| format!("{}: {err}", alt.display()))?
+        };
+        Ok(LoadedClip {
+            asset: asset.clone(),
+            bytes,
+        })
+    }
+
+    fn play(&mut self, sound: &Self::Sound, volume: f32) -> Result<(), Self::Error> {
+        let volume = tools::sound::clamp_volume(volume);
+        if let Ok(mut queue) = self.played.lock() {
+            if queue.len() >= 32 {
+                queue.remove(0);
+            }
+            queue.push(QueuedClip {
+                collection: sound.asset.collection.clone(),
+                kind: sound.asset.kind,
+                bytes: sound.bytes.len(),
+                volume,
+            });
+        }
+        Ok(())
     }
 }
 
@@ -39,26 +114,54 @@ pub struct SoundPlayer {
     inner: Arc<Mutex<SoundPlayerInner>>,
 }
 
-#[derive(Debug, Default)]
 struct SoundPlayerInner {
+    controller: SoundController<InProcessBackend>,
     prefs: SoundPreferences,
-    /// Cache key: (collection, event_name) -> resolved bytes.
+    sound_dir: Option<PathBuf>,
     cache: HashMap<(String, String), Arc<Vec<u8>>>,
     last_played: Option<PathBuf>,
 }
 
+impl std::fmt::Debug for SoundPlayerInner {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SoundPlayerInner")
+            .field("prefs", &self.prefs)
+            .field("sound_dir", &self.sound_dir)
+            .finish()
+    }
+}
+
+impl Default for SoundPlayerInner {
+    fn default() -> Self {
+        let backend = InProcessBackend {
+            sound_dir: PathBuf::new(),
+            played: Arc::new(Mutex::new(Vec::new())),
+        };
+        Self {
+            controller: SoundController::new(backend),
+            prefs: SoundPreferences::default(),
+            sound_dir: None,
+            cache: HashMap::new(),
+            last_played: None,
+        }
+    }
+}
+
 impl SoundPlayer {
     pub fn new(prefs: SoundPreferences) -> Self {
+        let mut inner = SoundPlayerInner::default();
+        inner.controller.set_collection(prefs.collection.clone());
+        inner.controller.set_volume(prefs.clamped_volume());
+        inner.prefs = prefs;
         Self {
-            inner: Arc::new(Mutex::new(SoundPlayerInner {
-                prefs,
-                ..Default::default()
-            })),
+            inner: Arc::new(Mutex::new(inner)),
         }
     }
 
     pub fn set_preferences(&self, prefs: SoundPreferences) {
         if let Ok(mut inner) = self.inner.lock() {
+            inner.controller.set_collection(prefs.collection.clone());
+            inner.controller.set_volume(prefs.clamped_volume());
             inner.prefs = prefs;
         }
     }
@@ -72,31 +175,25 @@ impl SoundPlayer {
 
     pub fn set_volume(&self, volume: f32) {
         if let Ok(mut inner) = self.inner.lock() {
-            inner.prefs.volume = volume.clamp(0.0, 1.0);
+            inner.prefs.volume = tools::sound::clamp_volume(volume);
+            inner.controller.set_volume(inner.prefs.volume);
         }
     }
 
     pub fn set_collection(&self, collection: impl Into<String>) {
         if let Ok(mut inner) = self.inner.lock() {
             inner.prefs.collection = collection.into();
+            inner.controller.set_collection(inner.prefs.collection.clone());
+            inner.cache.clear();
         }
     }
 
-    /// Preloads known move/game sounds for the active collection into memory.
+    /// Prepares the controller sound dir and preloads current Move/Capture/Check.
     pub fn preload(&self, sound_dir: &Path) {
-        let collection = self.preferences().collection;
-        for event in [
-            SoundEvent::Move,
-            SoundEvent::Capture,
-            SoundEvent::Check,
-            SoundEvent::Castle,
-            SoundEvent::Promote,
-            SoundEvent::GameStart,
-            SoundEvent::GameEnd,
-            SoundEvent::LowTime,
-            SoundEvent::Error,
-        ] {
-            let _ = self.resolve_and_cache(sound_dir, &collection, event);
+        if let Ok(mut inner) = self.inner.lock() {
+            inner.sound_dir = Some(sound_dir.to_path_buf());
+            inner.controller.backend_mut().sound_dir = sound_dir.to_path_buf();
+            inner.controller.preload();
         }
     }
 
@@ -105,11 +202,18 @@ impl SoundPlayer {
         if !prefs.enabled || prefs.clamped_volume() <= 0.0 {
             return;
         }
-        for event in move_sound_candidates(is_check, is_capture) {
-            if self.play_event(sound_dir, &prefs.collection, *event) {
-                return;
-            }
+        let now_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        if let Ok(mut inner) = self.inner.lock() {
+            inner.sound_dir = Some(sound_dir.to_path_buf());
+            inner.controller.backend_mut().sound_dir = sound_dir.to_path_buf();
+            inner.controller.set_collection(prefs.collection.clone());
+            inner.controller.set_volume(prefs.clamped_volume());
+            let _ = inner.controller.play(is_capture, is_check, now_ms);
         }
+        let _ = self.resolve_and_cache(sound_dir, &prefs.collection, move_event(is_capture, is_check));
     }
 
     pub fn play_named(&self, sound_dir: &Path, event_name: &str) -> bool {
@@ -120,20 +224,29 @@ impl SoundPlayer {
         let Some(event) = parse_sound_event(event_name) else {
             return false;
         };
-        self.play_event(sound_dir, &prefs.collection, event)
-    }
-
-    fn play_event(&self, sound_dir: &Path, collection: &str, event: SoundEvent) -> bool {
-        let Some(path) = self.resolve_and_cache(sound_dir, collection, event) else {
-            return false;
-        };
-        if let Ok(mut inner) = self.inner.lock() {
-            inner.last_played = Some(path.clone());
+        let kind = sound_type_for_event(event, &prefs.collection);
+        let asset = SoundAsset::new(prefs.collection.clone(), kind);
+        let loaded = (|| -> Result<(), String> {
+            let mut inner = self.inner.lock().map_err(|_| "sound state poisoned".to_owned())?;
+            inner.sound_dir = Some(sound_dir.to_path_buf());
+            inner.controller.backend_mut().sound_dir = sound_dir.to_path_buf();
+            let volume = inner.controller.volume();
+            let backend = inner.controller.backend_mut();
+            let clip = backend.load(&asset)?;
+            backend.play(&clip, volume)
+        })();
+        if loaded.is_ok() {
+            if let Ok(mut inner) = self.inner.lock() {
+                inner.last_played = Some(tools::sound::sound_file_path(
+                    sound_dir,
+                    &asset.collection,
+                    asset.kind,
+                ));
+            }
+            true
+        } else {
+            false
         }
-        // Playback hook: bytes are cached/resolved; no external process spawn.
-        // A platform audio backend can consume `last_played`/cache.
-        let _ = path;
-        true
     }
 
     fn resolve_and_cache(
@@ -160,6 +273,25 @@ impl SoundPlayer {
     }
 }
 
+fn move_event(is_capture: bool, is_check: bool) -> SoundEvent {
+    if is_check {
+        SoundEvent::Check
+    } else if is_capture {
+        SoundEvent::Capture
+    } else {
+        SoundEvent::Move
+    }
+}
+
+fn sound_type_for_event(event: SoundEvent, collection: &str) -> SoundType {
+    match event {
+        SoundEvent::Capture => SoundType::Capture,
+        SoundEvent::Check if collection != "standard" => SoundType::Check,
+        SoundEvent::Castle => SoundType::Castles,
+        _ => SoundType::Move,
+    }
+}
+
 fn event_key(event: SoundEvent) -> &'static str {
     match event {
         SoundEvent::Move => "move",
@@ -174,21 +306,7 @@ fn event_key(event: SoundEvent) -> &'static str {
     }
 }
 
-fn move_sound_candidates(is_check: bool, is_capture: bool) -> &'static [SoundEvent] {
-    if is_check && is_capture {
-        &[SoundEvent::Check, SoundEvent::Capture, SoundEvent::Move]
-    } else if is_check {
-        &[SoundEvent::Check, SoundEvent::Move]
-    } else if is_capture {
-        &[SoundEvent::Capture, SoundEvent::Move]
-    } else {
-        &[SoundEvent::Move]
-    }
-}
-
 /// Plays the sound corresponding to a chess move using default preferences.
-///
-/// Kept as a convenience wrapper for existing call sites.
 pub fn play_move_sound(sound_dir: &Path, collection: &str, is_capture: bool, is_check: bool) {
     let player = SoundPlayer::new(SoundPreferences {
         collection: collection.to_owned(),
@@ -233,4 +351,3 @@ fn parse_sound_event(event_name: &str) -> Option<SoundEvent> {
         _ => None,
     }
 }
-

@@ -62,7 +62,6 @@ fn color_name(color: Color) -> &'static str {
 }
 
 /// Returns the `AssetSource` path for a piece in the bundled default Merida set.
-#[allow(dead_code)]
 pub fn piece_asset_path(piece: Piece) -> SharedString {
     piece_set_asset_path("merida", false, piece)
 }
@@ -84,13 +83,15 @@ pub fn board_asset_path(file: &str, is_3d: bool) -> SharedString {
 }
 
 /// Option-returning adapter for `ui::board::TablePieceProvider::from_lookup`.
-#[allow(dead_code)]
 pub fn piece_asset_path_opt(piece: Piece) -> Option<SharedString> {
     Some(piece_asset_path(piece))
 }
 
 /// Builds a `TablePieceProvider` for any named 2D/3D piece set.
 pub fn piece_provider_for_set(set: &str, is_3d: bool) -> ui::board::TablePieceProvider {
+    if set == "merida" && !is_3d {
+        return ui::board::TablePieceProvider::from_lookup(piece_asset_path_opt);
+    }
     let set = set.to_owned();
     ui::board::TablePieceProvider::from_lookup(move |piece| {
         Some(piece_set_asset_path(&set, is_3d, piece))
@@ -241,7 +242,6 @@ fn load_piece_from_dir(dir: &str, rest: &str) -> Option<Vec<u8>> {
 }
 
 /// Lists all available 2D or 3D piece-set IDs (`*.css` stems under `public/pieces(-3d)`).
-#[allow(dead_code)]
 pub fn list_piece_sets(is_3d: bool) -> Vec<String> {
     let dir = if is_3d { "pieces-3d" } else { "pieces" };
     let mut sets = Vec::new();
@@ -271,7 +271,6 @@ pub fn list_piece_sets(is_3d: bool) -> Vec<String> {
 }
 
 /// Lists all available 2D or 3D board image filenames (excluding thumbnails).
-#[allow(dead_code)]
 pub fn list_board_images(is_3d: bool) -> Vec<String> {
     let dir = if is_3d { "board-3d" } else { "board" };
     let mut boards = Vec::new();
@@ -367,6 +366,7 @@ impl AssetSource for AppAssets {
         if path.starts_with("board/")
             || path.starts_with("board-3d/")
             || path.starts_with("board-textures/")
+            || path.starts_with("ribbon-icons/")
         {
             if path == DEFAULT_BOARD_ASSET {
                 return Ok(Some(Cow::Borrowed(AERO_BLUE_BOARD_SVG)));
@@ -391,6 +391,19 @@ impl AssetSource for AppAssets {
         for color in ["white", "black"] {
             for role in ["pawn", "knight", "bishop", "rook", "queen", "king"] {
                 all.push(format!("pieces/merida/{role}.{color}.svg"));
+            }
+        }
+        for root in candidate_public_roots() {
+            let Ok(entries) = std::fs::read_dir(root.join("ribbon-icons")) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                if let Some(name) = entry.file_name().to_str() {
+                    let item = format!("ribbon-icons/{name}");
+                    if !all.contains(&item) {
+                        all.push(item);
+                    }
+                }
             }
         }
         Ok(all
@@ -421,5 +434,15 @@ mod tests {
         assert!(!is_safe_relative("../Cargo.toml"));
         assert!(!is_safe_relative("/etc/passwd"));
         assert!(is_safe_relative("board/aero-blue.svg"));
+    }
+
+    #[test]
+    fn ribbon_icons_resolve_from_public() {
+        let bytes = AppAssets
+            .load("ribbon-icons/new-game.svg")
+            .expect("asset lookup")
+            .expect("embedded public ribbon icon");
+        assert!(bytes.starts_with(b"<svg"));
+        assert!(AppAssets.load("ribbon-icons/../Cargo.toml").unwrap().is_none());
     }
 }

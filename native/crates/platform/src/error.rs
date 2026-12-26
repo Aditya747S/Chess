@@ -24,10 +24,27 @@ pub enum PlatformError {
     LockHeld(PathBuf),
     #[error("timed out waiting for data lock at {0}")]
     LockTimeout(PathBuf),
-    #[error("legacy storage extraction is not implemented for {0}")]
-    UnsupportedStorage(String),
+    #[error("no legacy storage found for {provider} (probed: {probed})")]
+    StorageNotFound {
+        provider: &'static str,
+        probed: String,
+    },
+    #[error("legacy storage for {provider} at {path} could not be decoded: {reason}")]
+    StorageCorrupt {
+        provider: &'static str,
+        path: PathBuf,
+        reason: String,
+    },
     #[error("invalid settings: {0}")]
     InvalidSettings(String),
+    #[error("invalid URL: {0}")]
+    InvalidUrl(String),
+    #[error("signature verification failed: {0}")]
+    Verification(String),
+    #[error("archive error: {0}")]
+    Archive(String),
+    #[error("operation unavailable: {0}")]
+    Unavailable(String),
 }
 
 impl PlatformError {

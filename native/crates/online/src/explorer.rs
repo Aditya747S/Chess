@@ -4,7 +4,6 @@
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::download_options::DownloadSpeed;
 use crate::util::{form_url_encode, format_iso8601_utc, parse_timestamp, year_month_from_epoch_ms};
 
 pub use crate::download_options::DownloadSpeed as LichessGameSpeed;

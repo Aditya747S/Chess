@@ -119,10 +119,10 @@ pub fn apply_component_theme(cx: &mut App, tokens: &ThemeTokens, scale: FontScal
         c.list_active_border = hsla(tokens.accent);
         c.slider_bar = hsla(tokens.accent);
         c.slider_thumb = hsla(tokens.accent);
-        c.scrollbar = hsla(tokens.surface);
+        c.scrollbar = gpui::transparent_black();
         c.scrollbar_thumb = hsla(tokens.scrollbar);
         c.scrollbar_thumb_hover = hsla(tokens.scrollbar_hover);
-        c.overlay = hsla(Color::rgba(0, 0, 0, 0.56));
+        c.overlay = hsla(tokens.overlay);
         c.window_border = hsla(tokens.border);
         c.success = hsla(tokens.success);
         c.success_foreground = hsla(white);
@@ -137,30 +137,31 @@ pub fn apply_component_theme(cx: &mut App, tokens: &ThemeTokens, scale: FontScal
         c.group_box = hsla(tokens.surface);
         c.list_head = hsla(tokens.surface);
         c.sidebar = hsla(tokens.chrome);
-        c.tab = hsla(tokens.surface);
+        // Tabs: v0.3.3-like - bar sits on chrome, active tab merges into surface.
+        c.tab = hsla(tokens.chrome);
         c.table = hsla(tokens.surface);
-        c.table_head = hsla(tokens.surface);
-        c.table_foot = hsla(tokens.surface);
+        c.table_head = hsla(tokens.surface_subtle);
+        c.table_foot = hsla(tokens.surface_subtle);
         c.title_bar = hsla(tokens.chrome);
-        c.status_bar = hsla(tokens.surface_subtle);
+        c.status_bar = hsla(tokens.chrome);
         c.list_even = hsla(tokens.surface_subtle);
         c.skeleton = hsla(tokens.surface_subtle);
-        c.tab_bar = hsla(tokens.surface_subtle);
+        c.tab_bar = hsla(tokens.chrome);
         c.tab_bar_segmented = hsla(tokens.surface_subtle);
         c.table_even = hsla(tokens.surface_subtle);
         c.button_hover = hsla(tokens.hover);
         c.button_active = hsla(tokens.active);
         c.drop_target = hsla(tokens.accent_soft);
         c.sidebar_accent = hsla(tokens.accent_soft);
-        c.tab_active = hsla(tokens.accent_soft);
+        c.tab_active = hsla(tokens.surface);
         c.table_active = hsla(tokens.accent_soft);
         c.table_hover = hsla(tokens.hover);
         c.button_foreground = hsla(tokens.ink);
         c.group_box_foreground = hsla(tokens.ink);
         c.sidebar_foreground = hsla(tokens.ink);
         c.tab_active_foreground = hsla(tokens.accent_ink);
-        c.table_head_foreground = hsla(tokens.ink);
-        c.table_foot_foreground = hsla(tokens.ink);
+        c.table_head_foreground = hsla(tokens.ink_muted);
+        c.table_foot_foreground = hsla(tokens.ink_muted);
         c.tab_foreground = hsla(tokens.ink_muted);
         c.sidebar_border = hsla(tokens.border);
         c.table_row_border = hsla(tokens.border);
@@ -320,26 +321,29 @@ pub fn adaptive_button(
     tokens: &ThemeTokens,
     metrics: &LayoutMetrics,
 ) -> Stateful<Div> {
-    let (bg, hover_bg, fg, border) = match variant {
+    let (bg, hover_bg, fg, border, hover_border) = match variant {
         ButtonVariant::Default => (
             Some(tokens.surface),
             Some(tokens.hover),
             tokens.ink,
             Some(tokens.border),
+            Some(tokens.accent_border),
         ),
         ButtonVariant::Filled => (
             Some(tokens.accent),
             Some(tokens.accent_hover),
             Color::rgb(255, 255, 255),
             Some(tokens.accent),
+            Some(tokens.accent_hover),
         ),
         ButtonVariant::Light => (
             Some(tokens.accent_soft),
             Some(tokens.hover),
             tokens.accent_ink,
             Some(tokens.accent_border),
+            Some(tokens.accent_border),
         ),
-        ButtonVariant::Subtle => (None, Some(tokens.hover), tokens.ink_muted, None),
+        ButtonVariant::Subtle => (None, Some(tokens.hover), tokens.ink_muted, None, None),
     };
 
     let padding = metrics.controls.button_padding();
@@ -367,7 +371,13 @@ pub fn adaptive_button(
     };
     if let Some(hover_bg) = hover_bg {
         let hover = gpui::rgba(hover_bg.to_rgba_u32());
-        element = element.hover(move |style| style.bg(hover));
+        let hover_border_color = hover_border
+            .or(border)
+            .map(|color| gpui::rgba(color.to_rgba_u32()))
+            .unwrap_or_else(gpui::transparent_black);
+        element = element
+            .cursor_pointer()
+            .hover(move |style| style.bg(hover).border_color(hover_border_color));
     }
     element
 }

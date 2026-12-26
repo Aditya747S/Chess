@@ -348,6 +348,19 @@ pub fn endgame_library_from_texts(texts: &EndgameTexts) -> Vec<EndgameSource> {
     sources
 }
 
+/// Pure loader matching `loadEndgameLibrary` with a host text reader.
+pub fn load_endgame_library_with(
+    mut read_text: impl FnMut(&str) -> Option<String>,
+) -> Vec<EndgameSource> {
+    let mut texts = EndgameTexts::new();
+    for file in ENDGAME_SOURCE_FILES {
+        if let Some(text) = read_text(file.url) {
+            texts.insert(file.id, text);
+        }
+    }
+    endgame_library_from_texts(&texts)
+}
+
 pub fn search_endgame_entries<'a>(
     sections: &'a [EndgameSection],
     query: &str,
@@ -407,7 +420,7 @@ mod tests {
         ]
         .join("\n");
         let mut texts = EndgameTexts::new();
-        texts.insert(EndgameSourceId::Endings0, fixture);
+        texts.insert(EndgameSourceId::Endings0, fixture.clone());
         let sources = endgame_library_from_texts(&texts);
         assert_eq!(sources.len(), 1);
         assert_eq!(sources[0].id, EndgameSourceId::Endings0);
@@ -423,5 +436,10 @@ mod tests {
         assert_eq!(search_endgame_entries(sections, "nothing").len(), 0);
         assert!(!is_playable_fen("not-a-fen"));
         assert!(is_playable_fen("8/8/8/8/8/8/8/K6k w - - 0 1"));
+        let sources = load_endgame_library_with(|url| {
+            (url == "/training/endings0.ini").then(|| fixture.clone())
+        });
+        assert_eq!(sources.len(), 1);
+        assert_eq!(endgame_entry_title(&sources[0].sections[0].entries[0], 0), "Position 1");
     }
 }

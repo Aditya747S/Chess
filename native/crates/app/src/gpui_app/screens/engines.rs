@@ -5,10 +5,10 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use engine::{EngineConfig, EngineId};
-use gpui::{Div, FontWeight, prelude::*, px};
+use gpui::{Div, FontWeight, div, prelude::*, px};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use ui::gpui_ui::{self, ButtonVariant};
+use ui::gpui_ui::{self, AeroStyleExt, ButtonVariant};
 use ui::metrics::LayoutMetrics;
 use ui::theme::ThemeTokens;
 use ui::typography::{FontScale, TextRole};
@@ -20,7 +20,7 @@ use super::{badge, card, empty_state, label, mono_row, muted, rgba, row, section
 pub struct StoredEngineOption {
     #[serde(default)]
     pub name: String,
-    #[serde(rename = "type", default)]
+    #[serde(rename = "type", default, skip_serializing_if = "String::is_empty")]
     pub kind: String,
     #[serde(default)]
     pub value: serde_json::Value,
@@ -221,8 +221,10 @@ pub fn save_engine_summaries(engines_json: &Path, engines: &[StoredEngineSummary
     if let Some(parent) = engines_json.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("create engines dir: {e}"))?;
     }
-    let raw = serde_json::to_string_pretty(engines).map_err(|e| format!("serialize engines: {e}"))?;
-    fs::write(engines_json, raw).map_err(|e| format!("write engines.json: {e}"))
+    // Atomic write + `.previous` backup matching v0.3.3 enginesFileStorage.
+    platform::atomic::atomic_write_json(engines_json, engines)
+        .map(|_| ())
+        .map_err(|e| format!("write engines.json: {e}"))
 }
 
 fn next_engine_id() -> String {
@@ -342,25 +344,21 @@ pub fn apply_engines_action_full(state: &mut EnginesUiState, engines_json: &Path
         }
         
         EnginesAction::SetCloudMultiPv { id, value } => {
-            let mut entries = load_engine_summaries(engines_json);
-            if let Some(e) = entries.iter_mut().find(|e| e.id == id) {
-                e.multipv = Some(value.clamp(1, 5));
-                if let Some(s) = e.settings.iter_mut().find(|s| s.name.eq_ignore_ascii_case("MultiPV")) { s.value = json!(value.clamp(1,5)); }
-                else { e.settings.push(StoredEngineOption { name: "MultiPV".into(), kind: "spin".into(), value: json!(value.clamp(1,5)), min: Some(1), max: Some(5), options: vec![] }); }
-                let _ = save_engine_summaries(engines_json, &entries);
-            }
+            let clamped = value.clamp(1, 5);
+            update_engine(engines_json, &id, |e| {
+                e.multipv = Some(clamped);
+                if let Some(s) = e.settings.iter_mut().find(|s| s.name.eq_ignore_ascii_case("MultiPV")) { s.value = json!(clamped); }
+                else { e.settings.push(StoredEngineOption { name: "MultiPV".into(), kind: "spin".into(), value: json!(clamped), min: Some(1), max: Some(5), options: vec![] }); }
+            });
         }
         EnginesAction::SetGoMode { id, mode } => {
-            let mut entries = load_engine_summaries(engines_json);
-            if let Some(e) = entries.iter_mut().find(|e| e.id == id) { e.go = Some(mode); let _ = save_engine_summaries(engines_json, &entries); }
+            update_engine(engines_json, &id, |e| { e.go = Some(mode); });
         }
         EnginesAction::SetUciOption { id, name, value } => {
-            let mut entries = load_engine_summaries(engines_json);
-            if let Some(e) = entries.iter_mut().find(|e| e.id == id) {
+            update_engine(engines_json, &id, |e| {
                 if let Some(s) = e.settings.iter_mut().find(|s| s.name == name) { s.value = value; }
                 else { e.settings.push(StoredEngineOption { name, kind: "string".into(), value, min: None, max: None, options: vec![] }); }
-                let _ = save_engine_summaries(engines_json, &entries);
-            }
+            });
         }
         
         EnginesAction::SaveJson => {
@@ -374,8 +372,14 @@ pub fn apply_engines_action_full(state: &mut EnginesUiState, engines_json: &Path
         }
         
         EnginesAction::OpenFunEngine => {
+            if state.add_path.trim().is_empty() {
+                state.add_tab = AddEngineTab::Local;
+                state.modal = EngineModal::AddEngine { tab: AddEngineTab::Local };
+                state.status = Some(t("Engines.Add.BinaryFile.Desc"));
+                return;
+            }
             let mut entries = load_engine_summaries(engines_json);
-            let name = if state.add_name.trim().is_empty() { "New Engine".to_owned() } else { state.add_name.trim().to_owned() };
+            let name = if state.add_name.trim().is_empty() { autodetect_engine_name(state.add_path.trim()) } else { state.add_name.trim().to_owned() };
             let mut engine = StoredEngineSummary {
                 id: next_engine_id(),
                 name: name.clone(),
@@ -464,6 +468,72 @@ fn filtered_engines<'a>(entries: &'a [StoredEngineSummary], search: &str) -> Vec
     }).collect()
 }
 
+fn soft_count_pill(
+    text: impl Into<gpui::SharedString>,
+    tokens: &ThemeTokens,
+    metrics: &LayoutMetrics,
+    scale: FontScale,
+) -> Div {
+    div()
+        .px(px(metrics.spacing.sm))
+        .py(px(metrics.spacing.xxs))
+        .rounded(px(tokens.radii.md))
+        .border_aero(tokens.border_subtle)
+        .bg_aero(tokens.surface_subtle)
+        .text_role(TextRole::Caption, scale)
+        .text_aero(tokens.ink_muted)
+        .font_weight(FontWeight::MEDIUM)
+        .whitespace_nowrap()
+        .child(text.into())
+}
+
+fn calm_empty_panel(
+    title_key: &'static str,
+    detail_key: &'static str,
+    tokens: &ThemeTokens,
+    metrics: &LayoutMetrics,
+    scale: FontScale,
+) -> Div {
+    div()
+        .w_full()
+        .flex_1()
+        .min_h_0()
+        .rounded(px(tokens.radii.md))
+        .border_aero(tokens.border_subtle)
+        .bg_aero(tokens.surface_subtle)
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .child(empty_state(title_key, detail_key, tokens, metrics, scale))
+}
+
+fn modal_header(
+    title: impl Into<gpui::SharedString>,
+    tokens: &ThemeTokens,
+    metrics: &LayoutMetrics,
+    scale: FontScale,
+) -> Div {
+    gpui_ui::h_flex()
+        .w_full()
+        .justify_between()
+        .items_center()
+        .pb(px(metrics.spacing.sm))
+        .border_b_1()
+        .border_color(rgba(tokens.border_subtle))
+        .child(section_title(title, tokens, scale))
+}
+
+fn modal_footer(tokens: &ThemeTokens, metrics: &LayoutMetrics) -> Div {
+    gpui_ui::h_flex()
+        .w_full()
+        .justify_end()
+        .gap(px(metrics.spacing.sm))
+        .pt(px(metrics.spacing.sm))
+        .border_t_1()
+        .border_color(rgba(tokens.border_subtle))
+}
+
 pub fn render_engines_list(
     engines_json: &Path,
     engines_loaded: usize,
@@ -473,11 +543,25 @@ pub fn render_engines_list(
     scale: FontScale,
 ) -> Div {
     let entries = load_engine_summaries(engines_json);
-    let mut panel = card(tokens, metrics).flex_1().w_full().h_full().min_h_0().overflow_hidden()
-        .child(section_title(t("Workbench.Engines"), tokens, scale))
+    let mut panel = card(tokens, metrics)
+        .rounded(px(tokens.radii.lg))
+        .border_aero(tokens.border_subtle)
+        .gap(px(metrics.spacing.sm))
+        .flex_1().w_full().h_full().min_h_0().overflow_hidden()
+        .child(
+            gpui_ui::h_flex()
+                .w_full()
+                .justify_between()
+                .items_center()
+                .pb(px(metrics.spacing.xs))
+                .border_b_1()
+                .border_color(rgba(tokens.border_subtle))
+                .child(section_title(t("Workbench.Engines"), tokens, scale))
+                .child(soft_count_pill(format!("{engines_loaded}/{}", entries.len()), tokens, metrics, scale)),
+        )
         .child(mono_row(tokens, metrics, t("Workbench.Engines"), format!("{engines_loaded}/{}", entries.len()), scale));
     if entries.is_empty() {
-        return panel.child(empty_state("Engines.Title", "Board.Analysis.NoEngineHint", tokens, metrics, scale));
+        return panel.child(calm_empty_panel("Engines.Title", "Board.Analysis.NoEngineHint", tokens, metrics, scale));
     }
     for (index, entry) in entries.iter().enumerate() {
         let is_selected = selected == Some(index);
@@ -500,23 +584,43 @@ pub fn render_engines_list_interactive(
     let entries = load_engine_summaries(engines_json);
     let filtered = filtered_engines(&entries, &state.search);
     let toolbar = gpui_ui::h_flex().w_full().min_w_0().gap(px(metrics.spacing.xs))
-        .child(gpui_ui::adaptive_input_frame(tokens, metrics).flex_1().min_w_0().child(if state.search.is_empty() { muted(t("Common.Search"), tokens, scale) } else { label(state.search.clone(), TextRole::Body, scale, tokens.ink).truncate() }))
+        .child(gpui_ui::adaptive_input_frame(tokens, metrics).flex_1().min_w_0().rounded(px(tokens.radii.md)).border_aero(tokens.border_subtle).child(if state.search.is_empty() { muted(t("Common.Search"), tokens, scale) } else { label(state.search.clone(), TextRole::Body, scale, tokens.ink).truncate() }))
         .child(action_button("eng-open-folder", t("Common.OpenFolder"), ButtonVariant::Default, EnginesAction::OpenFolder, &on_action, tokens, metrics))
-        .child(action_button("eng-add-new", format!("+ {}", t("Engines.Add.Title")), ButtonVariant::Filled, EnginesAction::OpenAddModal(state.add_tab), &on_action, tokens, metrics))
-        .child(action_button("eng-add-fun", t("Engines.Fun.Title"), ButtonVariant::Default, EnginesAction::OpenFunEngine, &on_action, tokens, metrics));
+        .child(action_button("eng-add-new", format!("+ {}", t("Engines.Add.Title")), ButtonVariant::Filled, EnginesAction::OpenAddModal(state.add_tab), &on_action, tokens, metrics));
 
-    let mut panel = card(tokens, metrics).flex_1().w_full().h_full().min_h_0().overflow_hidden()
-        .child(gpui_ui::h_flex().w_full().justify_between().child(section_title(t("Engines.Title"), tokens, scale)).child(muted(format!("{engines_loaded}/{}", entries.len()), tokens, scale)))
+    let mut panel = card(tokens, metrics)
+        .rounded(px(tokens.radii.lg))
+        .border_aero(tokens.border_subtle)
+        .gap(px(metrics.spacing.sm))
+        .flex_1().w_full().h_full().min_h_0().overflow_hidden()
+        .child(
+            gpui_ui::h_flex()
+                .w_full()
+                .justify_between()
+                .items_center()
+                .pb(px(metrics.spacing.xs))
+                .border_b_1()
+                .border_color(rgba(tokens.border_subtle))
+                .child(section_title(t("Engines.Title"), tokens, scale))
+                .child(soft_count_pill(format!("{engines_loaded}/{}", entries.len()), tokens, metrics, scale)),
+        )
         .child(toolbar);
     if let Some(status) = &state.status { panel = panel.child(muted(status.clone(), tokens, scale)); }
     if filtered.is_empty() {
         let (title_key, detail_key) = if entries.is_empty() { ("Engines.Empty.NoInstalled", "Engines.Empty.AddHint") } else { ("Common.NoResults", "Board.Analysis.NoEngineHint") };
-        return panel.child(empty_state(title_key, detail_key, tokens, metrics, scale));
+        return panel.child(calm_empty_panel(title_key, detail_key, tokens, metrics, scale));
     }
     let hover = rgba(tokens.hover);
     let active_bg = rgba(tokens.accent_soft);
-    let active_border = rgba(tokens.accent);
-    let subtle_border = rgba(tokens.border);
+    let active_border = rgba(tokens.accent_border);
+    let subtle_border = rgba(tokens.border_subtle);
+    let mut list = gpui_ui::v_flex()
+        .id("engines-list-scroll")
+        .w_full()
+        .flex_1()
+        .min_h_0()
+        .gap(px(metrics.spacing.xs))
+        .overflow_y_scroll();
     for (idx, entry) in filtered {
         let is_selected = state.selected_id.as_deref() == Some(entry.id.as_str());
         let is_missing = entry.is_missing();
@@ -529,28 +633,32 @@ pub fn render_engines_list_interactive(
             (None, Some(ver)) => format!("{kind_label} · {ver}"),
             (None, None) => kind_label,
         };
-        let mut badges = gpui_ui::h_flex().gap(px(metrics.spacing.xs)).child(muted(meta, tokens, scale));
-        if !entry.is_enabled() { badges = badges.child(badge(t("Common.Off"), tokens.ink_muted, tokens, metrics, scale)); }
+        let mut badges = gpui_ui::h_flex().gap(px(metrics.spacing.xs)).items_center().child(muted(meta, tokens, scale));
+        if !entry.is_enabled() { badges = badges.child(soft_count_pill(t("Common.Off"), tokens, metrics, scale)); }
         if is_missing { badges = badges.child(badge(t("Common.Error"), tokens.warning, tokens, metrics, scale)); }
         if entry.loaded.unwrap_or(false) { badges = badges.child(badge(t("Common.Installed"), tokens.success, tokens, metrics, scale)); }
         let item = gpui_ui::v_flex().id(("eng-card", idx)).w_full().min_w_0().gap(px(metrics.spacing.xxs))
-            .px(px(metrics.spacing.md)).py(px(metrics.spacing.sm)).rounded(px(tokens.radii.sm)).border_1()
+            .px(px(metrics.spacing.md)).py(px(metrics.spacing.sm)).rounded(px(tokens.radii.md)).border_1()
             .border_color(if is_selected { active_border } else { subtle_border })
             .bg(if is_selected { active_bg } else { gpui::rgba(0x0000_0000) })
+            .cursor_pointer()
             .hover(move |s| s.bg(hover))
             .on_click(move |_, _, _| { cb_select(EnginesAction::SelectEngine(eng_id.clone())); })
-            .child(label(entry.name.clone(), TextRole::Body, scale, tokens.ink).font_weight(if is_selected { FontWeight::SEMIBOLD } else { FontWeight::NORMAL }).truncate())
+            .child(label(entry.name.clone(), TextRole::Body, scale, tokens.ink).font_weight(if is_selected { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM }).truncate())
             .child(badges);
-        panel = panel.child(item);
+        list = list.child(item);
     }
-    panel
+    panel.child(list)
 }
 
 fn render_uci_option_control(
     engine_id: &str, opt: &StoredEngineOption, idx: usize,
     on_action: &Rc<dyn Fn(EnginesAction)>, tokens: &ThemeTokens, metrics: &LayoutMetrics, scale: FontScale,
 ) -> Div {
-    let mut row_el = gpui_ui::h_flex().w_full().justify_between().gap(px(metrics.spacing.sm))
+    let hover = rgba(tokens.hover);
+    let mut row_el = gpui_ui::h_flex().w_full().justify_between().items_center().gap(px(metrics.spacing.sm))
+        .px(px(metrics.spacing.sm)).py(px(metrics.spacing.xxs)).rounded(px(tokens.radii.md))
+        .hover(move |s| s.bg(hover))
         .child(muted(opt.name.clone(), tokens, scale));
     match opt.kind.as_str() {
         "check" => {
@@ -563,12 +671,12 @@ fn render_uci_option_control(
             let inc = opt.max.map_or(current + 1, |m| (current + 1).min(m));
             row_el = row_el.child(gpui_ui::h_flex().gap(px(metrics.spacing.xs))
                 .child(action_button(("uci-spin-dec", idx), "-", ButtonVariant::Default, EnginesAction::SetUciOption { id: engine_id.to_owned(), name: opt.name.clone(), value: json!(dec) }, on_action, tokens, metrics))
-                .child(muted(current.to_string(), tokens, scale))
+                .child(soft_count_pill(current.to_string(), tokens, metrics, scale))
                 .child(action_button(("uci-spin-inc", idx), "+", ButtonVariant::Default, EnginesAction::SetUciOption { id: engine_id.to_owned(), name: opt.name.clone(), value: json!(inc) }, on_action, tokens, metrics)));
         }
         "combo" => {
             let current = opt.value.as_str().unwrap_or("").to_owned();
-            let mut choices = gpui_ui::h_flex().gap(px(metrics.spacing.xs)).flex_wrap();
+            let mut choices = gpui_ui::h_flex().flex_1().min_w_0().justify_end().gap(px(metrics.spacing.xs)).flex_wrap();
             for (c_idx, choice) in opt.options.iter().enumerate() {
                 choices = choices.child(action_button(("uci-combo", idx * 100 + c_idx), choice.clone(), if *choice == current { ButtonVariant::Filled } else { ButtonVariant::Default }, EnginesAction::SetUciOption { id: engine_id.to_owned(), name: opt.name.clone(), value: serde_json::Value::String(choice.clone()) }, on_action, tokens, metrics));
             }
@@ -587,10 +695,27 @@ pub fn render_engine_detail(
 ) -> Div {
     let entries = load_engine_summaries(engines_json);
     let Some(entry) = selected.and_then(|idx| entries.get(idx)).or_else(|| entries.first()) else {
-        return card(tokens, metrics).flex_1().w_full().h_full().min_h_0().child(empty_state("Engines.Settings.NoEngine", "Board.Analysis.NoEngineHint", tokens, metrics, scale));
+        return card(tokens, metrics)
+            .rounded(px(tokens.radii.lg))
+            .border_aero(tokens.border_subtle)
+            .flex_1().w_full().h_full().min_h_0()
+            .child(calm_empty_panel("Engines.Settings.NoEngine", "Board.Analysis.NoEngineHint", tokens, metrics, scale));
     };
-    let mut detail = card(tokens, metrics).flex_1().w_full().h_full().min_h_0().overflow_hidden()
-        .child(section_title(entry.name.clone(), tokens, scale))
+    let mut detail = card(tokens, metrics)
+        .rounded(px(tokens.radii.lg))
+        .border_aero(tokens.border_subtle)
+        .gap(px(metrics.spacing.sm))
+        .flex_1().w_full().h_full().min_h_0().overflow_hidden()
+        .child(
+            gpui_ui::h_flex()
+                .w_full()
+                .justify_between()
+                .items_center()
+                .pb(px(metrics.spacing.xs))
+                .border_b_1()
+                .border_color(rgba(tokens.border_subtle))
+                .child(section_title(entry.name.clone(), tokens, scale)),
+        )
         .child(mono_row(tokens, metrics, t("Common.Name"), entry.name.clone(), scale))
         .child(mono_row(tokens, metrics, t("Files.FileType"), entry.kind.clone(), scale));
     if let Some(version) = &entry.version { detail = detail.child(mono_row(tokens, metrics, t("Common.Version"), version.clone(), scale)); }
@@ -606,16 +731,38 @@ pub fn render_engine_detail_interactive(
     let entries = load_engine_summaries(engines_json);
     let selected = state.selected_id.as_deref().and_then(|id| entries.iter().enumerate().find(|(_, e)| e.id == id)).or_else(|| entries.iter().enumerate().next());
     let Some((index, entry)) = selected else {
-        return card(tokens, metrics).flex_1().w_full().h_full().min_h_0().child(empty_state("Engines.Settings.NoEngine", "Board.Analysis.NoEngineHint", tokens, metrics, scale));
+        return card(tokens, metrics)
+            .rounded(px(tokens.radii.lg))
+            .border_aero(tokens.border_subtle)
+            .flex_1().w_full().h_full().min_h_0()
+            .child(calm_empty_panel("Engines.Settings.NoEngine", "Board.Analysis.NoEngineHint", tokens, metrics, scale));
     };
-    let mut panel = card(tokens, metrics).flex_1().w_full().h_full().min_h_0().overflow_hidden()
-        .child(gpui_ui::h_flex().w_full().justify_between().gap(px(metrics.spacing.sm))
-            .child(section_title(entry.name.clone(), tokens, scale))
-            .child(gpui_ui::h_flex().gap(px(metrics.spacing.xs))
-                .child(badge(if entry.kind == "cloud" { t("Engines.Add.Cloud") } else { t("Common.Local") }, tokens.accent, tokens, metrics, scale))
-                .child(badge(if entry.is_enabled() { t("Common.On") } else { t("Common.Off") }, if entry.is_enabled() { tokens.success } else { tokens.ink_muted }, tokens, metrics, scale))));
-    if let Some(status) = &state.status { panel = panel.child(muted(status.clone(), tokens, scale)); }
-    if let Some(test) = &state.test_result { panel = panel.child(muted(test.clone(), tokens, scale)); }
+    let header = gpui_ui::h_flex()
+        .w_full()
+        .justify_between()
+        .items_center()
+        .gap(px(metrics.spacing.sm))
+        .pb(px(metrics.spacing.xs))
+        .border_b_1()
+        .border_color(rgba(tokens.border_subtle))
+        .child(section_title(entry.name.clone(), tokens, scale))
+        .child(gpui_ui::h_flex().gap(px(metrics.spacing.xs))
+            .child(badge(if entry.kind == "cloud" { t("Engines.Add.Cloud") } else { t("Common.Local") }, tokens.accent, tokens, metrics, scale))
+            .child(if entry.is_enabled() {
+                badge(t("Common.On"), tokens.success, tokens, metrics, scale)
+            } else {
+                soft_count_pill(t("Common.Off"), tokens, metrics, scale)
+            }));
+
+    let mut body = gpui_ui::v_flex()
+        .id("engine-detail-scroll")
+        .w_full()
+        .flex_1()
+        .min_h_0()
+        .gap(px(metrics.spacing.xs))
+        .overflow_y_scroll();
+    if let Some(status) = &state.status { body = body.child(muted(status.clone(), tokens, scale)); }
+    if let Some(test) = &state.test_result { body = body.child(muted(test.clone(), tokens, scale)); }
 
     if entry.kind == "cloud" {
         let current_mpv = entry.multipv.unwrap_or(1).clamp(1, 5);
@@ -623,13 +770,20 @@ pub fn render_engine_detail_interactive(
         for v in 1..=5u8 {
             mpv_row = mpv_row.child(action_button(("cloud-mpv", v as usize), v.to_string(), if current_mpv == v { ButtonVariant::Filled } else { ButtonVariant::Default }, EnginesAction::SetCloudMultiPv { id: entry.id.clone(), value: v }, &on_action, tokens, metrics));
         }
-        panel = panel.child(mono_row(tokens, metrics, t("Common.Name"), entry.name.clone(), scale)).child(mpv_row);
-        if let Some(url) = &entry.url { panel = panel.child(mono_row(tokens, metrics, t("Import.GameURL"), url.clone(), scale)); }
-        return panel.child(gpui_ui::h_flex().w_full().justify_end().child(action_button("cloud-remove", t("Common.Remove"), ButtonVariant::Default, EnginesAction::RequestDelete(index), &on_action, tokens, metrics)));
+        body = body.child(mono_row(tokens, metrics, t("Common.Name"), entry.name.clone(), scale)).child(mpv_row);
+        if let Some(url) = &entry.url { body = body.child(mono_row(tokens, metrics, t("Import.GameURL"), url.clone(), scale)); }
+        return card(tokens, metrics)
+            .rounded(px(tokens.radii.lg))
+            .border_aero(tokens.border_subtle)
+            .gap(px(metrics.spacing.sm))
+            .flex_1().w_full().h_full().min_h_0().overflow_hidden()
+            .child(header)
+            .child(body)
+            .child(modal_footer(tokens, metrics).child(action_button("cloud-remove", t("Common.Remove"), ButtonVariant::Default, EnginesAction::RequestDelete(index), &on_action, tokens, metrics)));
     }
 
-    if entry.is_missing() { panel = panel.child(badge(t("Common.RequirePath"), tokens.warning, tokens, metrics, scale)); }
-    panel = panel
+    if entry.is_missing() { body = body.child(badge(t("Common.RequirePath"), tokens.warning, tokens, metrics, scale)); }
+    body = body
         .child(mono_row(tokens, metrics, t("Common.Name"), entry.name.clone(), scale))
         .child(mono_row(tokens, metrics, t("Common.Version"), entry.version.clone().unwrap_or_else(|| "?".to_owned()), scale))
         .child(mono_row(tokens, metrics, "ELO", entry.display_elo(), scale))
@@ -637,32 +791,50 @@ pub fn render_engine_detail_interactive(
 
     let current_go = entry.go.as_ref().map(|g| g.kind.as_str()).unwrap_or("Infinite");
     let go_modes = [("Infinite", t("GoMode.Infinite")), ("Depth", t("GoMode.Depth")), ("Nodes", t("GoMode.Nodes")), ("Time", t("GoMode.Time"))];
-    let mut go_bar = gpui_ui::h_flex().w_full().flex_wrap().gap(px(metrics.spacing.xs)).child(muted(t("Engines.Settings.SearchSettings"), tokens, scale));
+    let mut go_bar = gpui_ui::h_flex().w_full().flex_wrap().items_center().gap(px(metrics.spacing.xs)).child(muted(t("Engines.Settings.SearchSettings"), tokens, scale));
     for (idx2, (mode_key, mode_label)) in go_modes.iter().enumerate() {
-        go_bar = go_bar.child(action_button(("eng-gomode", idx2), mode_label.clone(), if current_go.eq_ignore_ascii_case(mode_key) { ButtonVariant::Filled } else { ButtonVariant::Default }, EnginesAction::SetGoMode { id: entry.id.clone(), mode: StoredGoMode { kind: (*mode_key).to_owned(), value: entry.go.as_ref().and_then(|g| g.value).or(Some(20)) } }, &on_action, tokens, metrics));
+        let existing = entry.go.as_ref().filter(|g| g.kind.eq_ignore_ascii_case(mode_key)).and_then(|g| g.value);
+        let mode = match *mode_key {
+            "Infinite" => StoredGoMode::infinite(),
+            "Depth" => StoredGoMode::depth(existing.unwrap_or(20)),
+            "Nodes" => StoredGoMode::nodes(existing.unwrap_or(1_000_000)),
+            "Time" => StoredGoMode::time_ms(existing.unwrap_or(1_000)),
+            _ => StoredGoMode::infinite(),
+        };
+        go_bar = go_bar.child(action_button(("eng-gomode", idx2), mode_label.clone(), if current_go.eq_ignore_ascii_case(mode_key) { ButtonVariant::Filled } else { ButtonVariant::Default }, EnginesAction::SetGoMode { id: entry.id.clone(), mode }, &on_action, tokens, metrics));
     }
-    panel = panel.child(go_bar);
+    body = body.child(go_bar);
 
     if !entry.settings.is_empty() {
-        let mut opts = gpui_ui::v_flex().w_full().gap(px(metrics.spacing.xs)).child(section_title(t("Engines.Settings.AdvancedSettings"), tokens, scale));
+        let mut opts = gpui_ui::v_flex().w_full().gap(px(metrics.spacing.xs))
+            .pt(px(metrics.spacing.sm)).border_t_1().border_color(rgba(tokens.border_subtle))
+            .child(section_title(t("Engines.Settings.AdvancedSettings"), tokens, scale));
         for (i, opt) in entry.settings.iter().enumerate() { opts = opts.child(render_uci_option_control(&entry.id, opt, i, &on_action, tokens, metrics, scale)); }
-        panel = panel.child(opts);
+        body = body.child(opts);
     } else {
-        panel = panel.child(muted("No UCI options stored. Use Edit JSON / Reset to configure.", tokens, scale));
+        body = body.child(muted("No UCI options stored. Use Edit JSON / Reset to configure.", tokens, scale));
     }
 
-    panel.child(gpui_ui::h_flex().w_full().flex_wrap().gap(px(metrics.spacing.xs)).pt(px(metrics.spacing.sm))
-        .child(action_button("eng-edit-json", t("Engines.Settings.EditJSON"), ButtonVariant::Default, EnginesAction::OpenEditJson, &on_action, tokens, metrics))
-        .child(action_button("eng-reset", t("Engines.Settings.Reset"), ButtonVariant::Default, EnginesAction::ResetEngine(entry.id.clone()), &on_action, tokens, metrics))
-        .child(action_button("eng-duplicate", t("Common.Duplicate"), ButtonVariant::Default, EnginesAction::DuplicateEngine(entry.id.clone()), &on_action, tokens, metrics))
-        .child(action_button("eng-kibitzers", t("Kibitzers.Title"), ButtonVariant::Light, EnginesAction::OpenKibitzers, &on_action, tokens, metrics))
-        .child(action_button("eng-remove", t("Common.Remove"), ButtonVariant::Subtle, EnginesAction::RequestDelete(index), &on_action, tokens, metrics)))
+    card(tokens, metrics)
+        .rounded(px(tokens.radii.lg))
+        .border_aero(tokens.border_subtle)
+        .gap(px(metrics.spacing.sm))
+        .flex_1().w_full().h_full().min_h_0().overflow_hidden()
+        .child(header)
+        .child(body)
+        .child(gpui_ui::h_flex().w_full().flex_wrap().gap(px(metrics.spacing.xs))
+            .pt(px(metrics.spacing.sm)).border_t_1().border_color(rgba(tokens.border_subtle))
+            .child(action_button("eng-edit-json", t("Engines.Settings.EditJSON"), ButtonVariant::Default, EnginesAction::OpenEditJson, &on_action, tokens, metrics))
+            .child(action_button("eng-reset", t("Engines.Settings.Reset"), ButtonVariant::Default, EnginesAction::ResetEngine(entry.id.clone()), &on_action, tokens, metrics))
+            .child(action_button("eng-duplicate", t("Common.Duplicate"), ButtonVariant::Default, EnginesAction::DuplicateEngine(entry.id.clone()), &on_action, tokens, metrics))
+            .child(action_button("eng-kibitzers", t("Kibitzers.Title"), ButtonVariant::Light, EnginesAction::OpenKibitzers, &on_action, tokens, metrics))
+            .child(action_button("eng-remove", t("Common.Remove"), ButtonVariant::Subtle, EnginesAction::RequestDelete(index), &on_action, tokens, metrics)))
 }
 
 fn input_row(label_text: &str, value: &str, _placeholder: &str, tokens: &ThemeTokens, metrics: &LayoutMetrics, scale: FontScale) -> Div {
     gpui_ui::v_flex().w_full().gap(px(metrics.spacing.xxs))
         .child(muted(label_text.to_owned(), tokens, scale))
-        .child(gpui_ui::adaptive_input_frame(tokens, metrics).w_full().child(if value.is_empty() { muted(_placeholder.to_owned(), tokens, scale) } else { label(value.to_owned(), TextRole::Body, scale, tokens.ink).truncate() }))
+        .child(gpui_ui::adaptive_input_frame(tokens, metrics).w_full().rounded(px(tokens.radii.md)).border_aero(tokens.border_subtle).child(if value.is_empty() { muted(_placeholder.to_owned(), tokens, scale) } else { label(value.to_owned(), TextRole::Body, scale, tokens.ink).truncate() }))
 }
 
 pub fn render_add_engine_modal(
@@ -683,10 +855,12 @@ pub fn render_add_engine_modal(
             let catalog = if state.catalog.is_empty() { default_engine_catalog() } else { state.catalog.clone() };
             for (i, entry) in catalog.iter().enumerate() {
                 col = col.child(gpui_ui::h_flex().w_full().justify_between().items_center().gap(px(metrics.spacing.sm))
-                    .child(gpui_ui::v_flex().gap(px(metrics.spacing.xxs))
-                        .child(label(format!("{} {}", entry.name, entry.version), TextRole::Body, scale, tokens.ink))
+                    .px(px(metrics.spacing.md)).py(px(metrics.spacing.sm)).rounded(px(tokens.radii.md))
+                    .border_aero(tokens.border_subtle).bg_aero(tokens.surface_subtle)
+                    .child(gpui_ui::v_flex().min_w_0().flex_1().gap(px(metrics.spacing.xxs))
+                        .child(label(format!("{} {}", entry.name, entry.version), TextRole::Body, scale, tokens.ink).font_weight(FontWeight::SEMIBOLD))
                         .child(muted(format!("ELO {} · {} {}", entry.elo, entry.os, entry.arch), tokens, scale)))
-                    .child(muted(entry.download_url.clone(), tokens, scale)));
+                    .child(muted(entry.download_url.clone(), tokens, scale).flex_none()));
                 let _ = i;
             }
             col.child(muted("Use Edit JSON to add downloaded engine path after install.", tokens, scale))
@@ -708,43 +882,130 @@ pub fn render_add_engine_modal(
                 .child(action_button("eng-add-json", t("Engines.Settings.EditJSON"), ButtonVariant::Default, EnginesAction::OpenEditJson, &on_action, tokens, metrics))),
     };
 
-    let mut modal = card(tokens, metrics).w(px(560.0)).gap(px(metrics.spacing.md))
-        .child(section_title(t("Engines.Add.Title"), tokens, scale))
+    let mut body_col = gpui_ui::v_flex()
+        .w_full()
+        .gap(px(metrics.spacing.md))
         .child(tabs)
         .child(body);
-    if let Some(status) = &state.status { modal = modal.child(muted(status.clone(), tokens, scale)); }
-    modal.child(gpui_ui::h_flex().w_full().justify_end().child(action_button("eng-add-close", t("Common.Close"), ButtonVariant::Default, EnginesAction::CloseModal, &on_action, tokens, metrics)))
+    if let Some(status) = &state.status { body_col = body_col.child(muted(status.clone(), tokens, scale)); }
+    let body_scroll = div()
+        .id("eng-add-modal-body")
+        .w_full()
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .child(body_col);
+    card(tokens, metrics)
+        .w(px(620.0))
+        .max_w_full()
+        .max_h(px(720.0))
+        .overflow_hidden()
+        .rounded(px(tokens.radii.lg))
+        .border_aero(tokens.border_subtle)
+        .gap(px(metrics.spacing.md))
+        .child(modal_header(t("Engines.Add.Title"), tokens, metrics, scale))
+        .child(body_scroll)
+        .child(modal_footer(tokens, metrics).child(action_button("eng-add-close", t("Common.Close"), ButtonVariant::Default, EnginesAction::CloseModal, &on_action, tokens, metrics)))
 }
 
 pub fn render_engine_json_modal(state: &EnginesUiState, on_action: Rc<dyn Fn(EnginesAction)>, tokens: &ThemeTokens, metrics: &LayoutMetrics, scale: FontScale) -> Div {
-    card(tokens, metrics).w(px(640.0)).gap(px(metrics.spacing.md))
-        .child(section_title(t("Engines.Settings.EditJSON"), tokens, scale))
-        .child(muted("Edit engines.json and Save. (Host wires text editing.)", tokens, scale))
-        .child(gpui_ui::adaptive_input_frame(tokens, metrics).w_full().h(px(260.0)).p(px(metrics.spacing.sm)).child(label(if state.json_draft.is_empty() { "[]".to_owned() } else { state.json_draft.clone() }, TextRole::Caption, scale, tokens.ink)))
-        .child(gpui_ui::h_flex().w_full().justify_end().gap(px(metrics.spacing.xs))
+    let body = div()
+        .id("eng-json-modal-body")
+        .w_full()
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .child(
+            gpui_ui::v_flex()
+                .w_full()
+                .gap(px(metrics.spacing.sm))
+                .child(muted("Edit engines.json and Save.", tokens, scale))
+                .child(
+                    div()
+                        .id("eng-json-scroll")
+                        .w_full()
+                        .min_h(px(260.0))
+                        .max_h(px(440.0))
+                        .overflow_y_scroll()
+                        .p(px(metrics.spacing.sm))
+                        .rounded(px(tokens.radii.md))
+                        .border_aero(tokens.border_subtle)
+                        .bg_aero(tokens.surface_subtle)
+                        .child(
+                            label(if state.json_draft.is_empty() { "[]".to_owned() } else { state.json_draft.clone() }, TextRole::Caption, scale, tokens.ink)
+                                .w_full()
+                                .min_w_0()
+                                .whitespace_normal(),
+                        ),
+                ),
+        );
+    card(tokens, metrics)
+        .w(px(680.0))
+        .max_w_full()
+        .max_h(px(720.0))
+        .overflow_hidden()
+        .rounded(px(tokens.radii.lg))
+        .border_aero(tokens.border_subtle)
+        .gap(px(metrics.spacing.md))
+        .child(modal_header(t("Engines.Settings.EditJSON"), tokens, metrics, scale))
+        .child(body)
+        .child(modal_footer(tokens, metrics)
             .child(action_button("eng-json-cancel", t("Common.Cancel"), ButtonVariant::Default, EnginesAction::CloseModal, &on_action, tokens, metrics))
             .child(action_button("eng-json-save", t("Common.Save"), ButtonVariant::Filled, EnginesAction::SaveJson, &on_action, tokens, metrics)))
 }
 
 pub fn render_engine_delete_modal(index: usize, on_action: Rc<dyn Fn(EnginesAction)>, tokens: &ThemeTokens, metrics: &LayoutMetrics, scale: FontScale) -> Div {
-    card(tokens, metrics).w(px(420.0)).gap(px(metrics.spacing.md))
-        .child(section_title(t("Common.Remove"), tokens, scale))
-        .child(muted("Remove this engine from engines.json?", tokens, scale))
-        .child(gpui_ui::h_flex().w_full().justify_end().gap(px(metrics.spacing.xs))
+    let body = div()
+        .id("eng-del-modal-body")
+        .w_full()
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .child(muted("Remove this engine from engines.json?", tokens, scale));
+    card(tokens, metrics)
+        .w(px(420.0))
+        .max_h(px(420.0))
+        .overflow_hidden()
+        .rounded(px(tokens.radii.lg))
+        .border_aero(tokens.border_subtle)
+        .gap(px(metrics.spacing.md))
+        .child(modal_header(t("Common.Remove"), tokens, metrics, scale))
+        .child(body)
+        .child(modal_footer(tokens, metrics)
             .child(action_button("eng-del-cancel", t("Common.Cancel"), ButtonVariant::Default, EnginesAction::CloseModal, &on_action, tokens, metrics))
             .child(action_button("eng-del-confirm", t("Common.Remove"), ButtonVariant::Filled, EnginesAction::ConfirmDelete(index), &on_action, tokens, metrics)))
 }
 
 pub fn render_kibitzers_modal(state: &EnginesUiState, engines_json: &Path, on_action: Rc<dyn Fn(EnginesAction)>, tokens: &ThemeTokens, metrics: &LayoutMetrics, scale: FontScale) -> Div {
     let entries = load_engine_summaries(engines_json);
-    let mut modal = card(tokens, metrics).w(px(480.0)).gap(px(metrics.spacing.sm))
-        .child(section_title(t("Kibitzers.Title"), tokens, scale))
-        .child(muted(t("Kibitzers.SelectEngines"), tokens, scale));
+    let mut list = gpui_ui::v_flex().w_full().gap(px(metrics.spacing.xs));
     for (i, e) in entries.iter().enumerate() {
         let selected = state.kibitzer_ids.iter().any(|id| id == &e.id);
-        modal = modal.child(action_button(("kib", i), format!("{} {}", if selected { "✓" } else { " " }, e.name), if selected { ButtonVariant::Light } else { ButtonVariant::Default }, EnginesAction::ToggleKibitzer(e.id.clone()), &on_action, tokens, metrics));
+        list = list.child(action_button(("kib", i), format!("{} {}", if selected { "✓" } else { " " }, e.name), if selected { ButtonVariant::Light } else { ButtonVariant::Default }, EnginesAction::ToggleKibitzer(e.id.clone()), &on_action, tokens, metrics));
     }
-    modal.child(gpui_ui::h_flex().w_full().justify_between().gap(px(metrics.spacing.xs))
-        .child(action_button("kib-clear", t("Kibitzers.None"), ButtonVariant::Default, EnginesAction::RemoveAllKibitzers, &on_action, tokens, metrics))
-        .child(action_button("kib-close", t("Common.Close"), ButtonVariant::Filled, EnginesAction::CloseModal, &on_action, tokens, metrics)))
+    if entries.is_empty() {
+        list = list.child(muted(t("DeepAnalysis.NoLocalEngines"), tokens, scale));
+    }
+    let body = div()
+        .id("kibitzers-modal-body")
+        .w_full()
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .child(gpui_ui::v_flex().w_full().gap(px(metrics.spacing.sm))
+            .child(muted(t("Kibitzers.SelectEngines"), tokens, scale))
+            .child(list));
+    card(tokens, metrics)
+        .w(px(520.0))
+        .max_h(px(640.0))
+        .overflow_hidden()
+        .rounded(px(tokens.radii.lg))
+        .border_aero(tokens.border_subtle)
+        .gap(px(metrics.spacing.md))
+        .child(modal_header(t("Kibitzers.Title"), tokens, metrics, scale))
+        .child(body)
+        .child(gpui_ui::h_flex().w_full().justify_between().gap(px(metrics.spacing.sm))
+            .pt(px(metrics.spacing.sm)).border_t_1().border_color(rgba(tokens.border_subtle))
+            .child(action_button("kib-clear", t("Kibitzers.None"), ButtonVariant::Default, EnginesAction::RemoveAllKibitzers, &on_action, tokens, metrics))
+            .child(action_button("kib-close", t("Common.Close"), ButtonVariant::Filled, EnginesAction::CloseModal, &on_action, tokens, metrics)))
 }

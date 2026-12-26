@@ -16,7 +16,7 @@ use ui::metrics::LayoutMetrics;
 use ui::theme::{Color, ThemeTokens};
 use ui::typography::{FontScale, TextRole};
 
-use super::{badge, card, empty_state, label, mono_row, muted, rgba, row, section_title, t};
+use super::{card, empty_state, label, mono_row, muted, rgba, row, section_title, t};
 
 /// Active tab inside the Analysis panel.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -450,10 +450,12 @@ fn action_button<F>(
 where
     F: Fn(AnalysisPanelAction, &mut Window, &mut App) + Clone + 'static,
 {
-    let bg = if active {
+    let bg = if disabled {
+        tokens.surface_subtle
+    } else if active {
         tokens.accent
     } else {
-        tokens.surface_subtle
+        tokens.surface
     };
     let fg = if disabled {
         tokens.ink_subtle
@@ -462,10 +464,28 @@ where
     } else {
         tokens.ink
     };
-    let border = if active { tokens.accent } else { tokens.border };
-    let hover = rgba(tokens.hover);
+    let border = if disabled {
+        tokens.border_subtle
+    } else if active {
+        tokens.accent
+    } else {
+        tokens.border_subtle
+    };
+    let hover_bg = if active {
+        rgba(tokens.accent_hover)
+    } else {
+        rgba(tokens.hover)
+    };
+    let hover_border = if active {
+        rgba(tokens.accent_hover)
+    } else {
+        rgba(tokens.border)
+    };
     let base = div()
         .id(id.into())
+        .flex()
+        .items_center()
+        .justify_center()
         .px(px(metrics.spacing.sm))
         .py(px(metrics.spacing.xxs))
         .rounded(px(tokens.radii.sm))
@@ -484,11 +504,126 @@ where
         base
     } else {
         base.cursor_pointer()
-            .hover(move |s| s.bg(hover))
+            .hover(move |s| s.bg(hover_bg).border_color(hover_border))
             .on_click(move |_, window, cx| {
                 on_action(action.clone(), window, cx);
             })
     }
+}
+
+fn ghost_action_button<F>(
+    id: impl Into<gpui::ElementId>,
+    text: impl Into<gpui::SharedString>,
+    active: bool,
+    tokens: &ThemeTokens,
+    metrics: &LayoutMetrics,
+    scale: FontScale,
+    action: AnalysisPanelAction,
+    on_action: F,
+) -> impl IntoElement
+where
+    F: Fn(AnalysisPanelAction, &mut Window, &mut App) + Clone + 'static,
+{
+    let bg = if active {
+        tokens.accent_soft
+    } else {
+        Color::rgba(0, 0, 0, 0.0)
+    };
+    let fg = if active {
+        tokens.accent_ink
+    } else {
+        tokens.ink_muted
+    };
+    let border = if active {
+        tokens.accent_border
+    } else {
+        Color::rgba(0, 0, 0, 0.0)
+    };
+    let hover_bg = if active {
+        rgba(tokens.accent_soft)
+    } else {
+        rgba(tokens.hover)
+    };
+    let hover_border = if active {
+        rgba(tokens.accent_border)
+    } else {
+        rgba(tokens.border_subtle)
+    };
+    div()
+        .id(id.into())
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .px(px(metrics.spacing.xs))
+        .py(px(metrics.spacing.xxs))
+        .rounded(px(tokens.radii.sm))
+        .border_aero(border)
+        .bg_aero(bg)
+        .text_role(TextRole::Caption, scale)
+        .font_weight(if active {
+            FontWeight::SEMIBOLD
+        } else {
+            FontWeight::MEDIUM
+        })
+        .text_aero(fg)
+        .whitespace_nowrap()
+        .hover(move |s| s.bg(hover_bg).border_color(hover_border))
+        .on_click(move |_, window, cx| {
+            on_action(action.clone(), window, cx);
+        })
+        .child(text.into())
+}
+
+fn soft_pill(
+    text: impl Into<gpui::SharedString>,
+    color: Color,
+    tokens: &ThemeTokens,
+    metrics: &LayoutMetrics,
+    scale: FontScale,
+) -> Div {
+    div()
+        .px(px(metrics.spacing.sm))
+        .py(px(metrics.spacing.xxs))
+        .rounded(px(tokens.radii.sm))
+        .border_aero(color.with_alpha(0.32))
+        .bg_aero(color.with_alpha(0.08))
+        .text_role(TextRole::Caption, scale)
+        .text_aero(color)
+        .font_weight(FontWeight::MEDIUM)
+        .whitespace_nowrap()
+        .child(text.into())
+}
+
+fn status_pill(
+    text: impl Into<gpui::SharedString>,
+    color: Color,
+    tokens: &ThemeTokens,
+    metrics: &LayoutMetrics,
+    scale: FontScale,
+) -> Div {
+    gpui_ui::h_flex()
+        .gap(px(metrics.spacing.xs))
+        .px(px(metrics.spacing.sm))
+        .py(px(metrics.spacing.xxs))
+        .rounded(px(tokens.radii.sm))
+        .border_aero(tokens.border_subtle)
+        .bg_aero(tokens.surface_subtle)
+        .child(
+            div()
+                .w(px(6.0))
+                .h(px(6.0))
+                .rounded(px(999.0))
+                .bg_aero(color),
+        )
+        .child(
+            div()
+                .text_role(TextRole::Caption, scale)
+                .text_aero(tokens.ink)
+                .font_weight(FontWeight::MEDIUM)
+                .whitespace_nowrap()
+                .child(text.into()),
+        )
 }
 
 fn quality_color(quality: MoveQuality, tokens: &ThemeTokens) -> Color {
@@ -532,25 +667,40 @@ where
         .first()
         .map(|e| e.name.clone())
         .unwrap_or_else(|| t("Board.Analysis.Engines"));
-    let status_color = if state.engines.iter().any(|e| e.running) {
-        tokens.success
+    let next_engine_id = if has_engines {
+        let selected = state.selected_engine_id.as_deref();
+        let current_idx = state
+            .engines
+            .iter()
+            .position(|e| Some(e.id.as_str()) == selected)
+            .unwrap_or(0);
+        let next_idx = (current_idx + 1) % state.engines.len();
+        Some(state.engines[next_idx].id.clone())
     } else {
-        tokens.ink_muted
+        None
     };
 
     let mut toolbar = gpui_ui::h_flex()
         .w_full()
         .min_w_0()
+        .flex_none()
+        .items_center()
         .gap(px(metrics.spacing.xs))
-        .pb(px(metrics.spacing.xs))
+        .px(px(metrics.spacing.sm))
+        .py(px(metrics.spacing.xs))
+        .bg_aero(tokens.surface_subtle)
         .border_b_1()
-        .border_color(rgba(tokens.border))
-        .child(badge(
+        .border_color(rgba(tokens.border_subtle))
+        .child(action_button(
+            "ap-tab-engines",
             active_engine_name,
-            status_color,
+            state.active_tab == AnalysisTab::Engines,
+            false,
             tokens,
             metrics,
             scale,
+            AnalysisPanelAction::SelectTab(AnalysisTab::Engines),
+            on_action.clone(),
         ))
         .child(action_button(
             "ap-go-stop",
@@ -565,17 +715,6 @@ where
             metrics,
             scale,
             AnalysisPanelAction::ToggleAllEngines,
-            on_action.clone(),
-        ))
-        .child(action_button(
-            "ap-tab-engines",
-            t("Board.Analysis.Engines"),
-            state.active_tab == AnalysisTab::Engines,
-            false,
-            tokens,
-            metrics,
-            scale,
-            AnalysisPanelAction::SelectTab(AnalysisTab::Engines),
             on_action.clone(),
         ))
         .child(action_button(
@@ -628,23 +767,7 @@ where
         } else {
             tokens.accent
         };
-        toolbar = toolbar.child(badge(variant_tag, badge_color, tokens, metrics, scale));
-    }
-
-    if let Some(first_id) = state.selected_engine_id.clone().or_else(|| {
-        state.engines.first().map(|e| e.id.clone())
-    }) {
-        toolbar = toolbar.child(action_button(
-            "ap-engine-select",
-            t("Engines.Settings.SearchSettings"),
-            false,
-            !has_engines,
-            tokens,
-            metrics,
-            scale,
-            AnalysisPanelAction::SelectEngine(first_id),
-            on_action.clone(),
-        ));
+        toolbar = toolbar.child(soft_pill(variant_tag, badge_color, tokens, metrics, scale));
     }
 
     toolbar = toolbar.child(action_button(
@@ -658,44 +781,65 @@ where
         AnalysisPanelAction::OpenEnginesManager,
         on_action.clone(),
     ));
+    toolbar = toolbar.child(action_button(
+        "ap-engine-select",
+        t("Appearance.SelectEngine"),
+        false,
+        !has_engines,
+        tokens,
+        metrics,
+        scale,
+        AnalysisPanelAction::SelectEngine(
+            next_engine_id.unwrap_or_else(String::new),
+        ),
+        on_action.clone(),
+    ));
 
-    let mut panel = card(tokens, metrics)
+    let mut panel = gpui_ui::v_flex()
         .w_full()
         .h_full()
         .min_h_0()
         .overflow_hidden()
-        .p(px(metrics.spacing.sm))
-        .gap(px(metrics.spacing.xs))
         .child(toolbar);
+    let mut content = gpui_ui::v_flex()
+        .id("analysis-panel-scroll")
+        .w_full()
+        .flex_1()
+        .min_h_0()
+        .gap(px(metrics.spacing.sm))
+        .p(px(metrics.spacing.sm))
+        .overflow_y_scroll();
 
     match state.active_tab {
         AnalysisTab::Engines => {
-            if !state.engines.is_empty() {
-                let mut summary_strip = gpui_ui::h_flex()
-                    .w_full()
-                    .gap(px(metrics.spacing.xs))
-                    .py(px(metrics.spacing.xxs));
-                let shorten = state.engines.len() > 2;
+            if state.engines.len() > 1 {
+                let palette = [tokens.accent, tokens.success, tokens.danger, tokens.warning];
+                let mut summary_cards = gpui_ui::h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(metrics.spacing.xs));
+                let shorten = state.engines.len() > 3;
                 for (idx, eng) in state.engines.iter().enumerate() {
-                    let short_name = if (shorten && eng.name.len() > 3) || eng.name.len() > 12 {
+                    let short_name = if (shorten && eng.name.len() > 3) || eng.name.len() > 10 {
                         engine_initials(&eng.name)
                     } else {
                         eng.name.clone()
                     };
                     let mut chip = gpui_ui::h_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .items_center()
+                        .justify_center()
                         .gap(px(metrics.spacing.xs))
-                        .px(px(metrics.spacing.sm))
-                        .py(px(metrics.spacing.xxs))
+                        .px(px(metrics.spacing.xs))
+                        .py(px(metrics.spacing.xs))
                         .rounded(px(tokens.radii.sm))
-                        .border_aero(if idx == 0 {
-                            tokens.accent
-                        } else {
-                            tokens.border
-                        })
-                        .bg_aero(tokens.surface_subtle)
+                        .border_aero(tokens.border_subtle)
+                        .bg_aero(tokens.surface)
                         .child(
-                            label(short_name, TextRole::Caption, scale, tokens.ink)
-                                .font_weight(FontWeight::SEMIBOLD),
+                            label(short_name, TextRole::Caption, scale, palette[idx % palette.len()])
+                                .font_weight(FontWeight::BOLD)
+                                .truncate(),
                         );
                     if let Some(score) = eng.best_score() {
                         chip = chip.child(render_score_bubble(
@@ -710,15 +854,47 @@ where
                             on_action.clone(),
                         ));
                     } else {
-                        chip = chip.child(muted("—", tokens, scale));
+                        chip = chip.child(
+                            div()
+                                .font_mono()
+                                .text_role(TextRole::Caption, scale)
+                                .text_aero(tokens.ink_muted)
+                                .child("???"),
+                        );
                     }
-                    summary_strip = summary_strip.child(chip);
+                    summary_cards = summary_cards.child(chip);
                 }
-                panel = panel.child(summary_strip);
+                content = content.child(
+                    gpui_ui::h_flex()
+                        .w_full()
+                        .min_w_0()
+                        .items_center()
+                        .gap(px(metrics.spacing.sm))
+                        .p(px(metrics.spacing.xs))
+                        .rounded(px(tokens.radii.md))
+                        .border_aero(tokens.border_subtle)
+                        .bg_aero(tokens.surface)
+                        .child(action_button(
+                            "ap-summary-toggle",
+                            if any_enabled { "⏸" } else { "▶" },
+                            any_enabled,
+                            false,
+                            tokens,
+                            metrics,
+                            scale,
+                            AnalysisPanelAction::ToggleAllEngines,
+                            on_action.clone(),
+                        ))
+                        .child(summary_cards),
+                );
             }
 
-            if state.tablebase_state.category.is_some() || state.tablebase_state.loading {
-                panel = panel.child(render_tablebase_info(
+            if state.tablebase_state.expanded
+                || state.tablebase_state.category.is_some()
+                || state.tablebase_state.loading
+                || state.tablebase_state.error.is_some()
+            {
+                content = content.child(render_tablebase_info(
                     &state.tablebase_state,
                     tokens,
                     metrics,
@@ -728,7 +904,7 @@ where
             }
 
             if state.engines.is_empty() {
-                panel = panel.child(empty_state(
+                content = content.child(empty_state(
                     "Board.Analysis.Engines",
                     "Appearance.NoEngineLoaded",
                     tokens,
@@ -737,7 +913,7 @@ where
                 ));
             } else {
                 for (idx, eng) in state.engines.iter().enumerate() {
-                    panel = panel.child(render_best_moves_card(
+                    content = content.child(render_best_moves_card(
                         idx,
                         eng,
                         state.eval_display,
@@ -751,7 +927,7 @@ where
         }
         AnalysisTab::Report => {
             if state.report_state.modal_open {
-                panel = panel.child(render_report_modal(
+                content = content.child(render_report_modal(
                     &state.report_state,
                     &state.engines,
                     tokens,
@@ -760,7 +936,7 @@ where
                     on_action.clone(),
                 ));
             } else {
-                panel = panel.child(render_report_panel(
+                content = content.child(render_report_panel(
                     &state.report_state,
                     tokens,
                     metrics,
@@ -770,7 +946,7 @@ where
             }
         }
         AnalysisTab::MonteCarlo => {
-            panel = panel.child(render_montecarlo_panel(
+            content = content.child(render_montecarlo_panel(
                 &state.montecarlo_state,
                 &state.engines,
                 tokens,
@@ -780,11 +956,11 @@ where
             ));
         }
         AnalysisTab::Logs => {
-            panel = panel.child(render_logs_panel(state, tokens, metrics, scale, on_action));
+            content = content.child(render_logs_panel(state, tokens, metrics, scale, on_action));
         }
     }
 
-    panel
+    panel.child(content)
 }
 
 /// Renders a polarity-colored `ScoreBubble` with click-to-toggle CP/WDL and a
@@ -813,22 +989,24 @@ where
             let total = (w + d + l).max(1) as f32;
             let wr = (w.max(0) as f32 / total).clamp(0.0, 1.0);
             let dr = (d.max(0) as f32 / total).clamp(0.0, 1.0);
+            let hover_border = rgba(tokens.accent_border);
             return div()
                 .id(id.into())
                 .cursor_pointer()
                 .w(bubble_w)
                 .h(px(metrics.controls.button_height() * 0.72))
                 .rounded(px(tokens.radii.sm))
-                .border_aero(tokens.border)
+                .border_aero(tokens.border_subtle)
                 .overflow_hidden()
                 .flex()
                 .flex_row()
+                .hover(move |s| s.border_color(hover_border))
                 .on_click(move |_, window, cx| {
                     on_action(AnalysisPanelAction::ToggleEvalDisplay, window, cx);
                 })
                 .child(div().w(relative(wr)).h_full().bg_aero(Color::rgb(242, 245, 249)))
-                .child(div().w(relative(dr)).h_full().bg_aero(Color::rgb(134, 142, 150)))
-                .child(div().flex_1().h_full().bg_aero(Color::rgb(24, 28, 34)));
+                .child(div().w(relative(dr)).h_full().bg_aero(Color::rgb(148, 156, 166)))
+                .child(div().flex_1().h_full().bg_aero(Color::rgb(28, 33, 41)));
         }
     }
 
@@ -836,13 +1014,14 @@ where
     let bg = if positive {
         Color::rgb(244, 247, 251)
     } else {
-        Color::rgb(18, 23, 30)
+        Color::rgb(22, 27, 35)
     };
     let fg = if positive {
-        Color::rgb(18, 23, 30)
+        Color::rgb(22, 27, 35)
     } else {
         Color::rgb(244, 247, 251)
     };
+    let hover_border = rgba(tokens.accent_border);
     div()
         .id(id.into())
         .cursor_pointer()
@@ -850,11 +1029,12 @@ where
         .px(px(metrics.spacing.xs))
         .py(px(metrics.spacing.xxs))
         .rounded(px(tokens.radii.sm))
-        .border_aero(tokens.border)
+        .border_aero(tokens.border_subtle)
         .bg_aero(bg)
         .flex()
         .items_center()
         .justify_center()
+        .hover(move |s| s.border_color(hover_border))
         .on_click(move |_, window, cx| {
             on_action(AnalysisPanelAction::ToggleEvalDisplay, window, cx);
         })
@@ -882,14 +1062,14 @@ pub fn render_best_moves_card<F>(
 where
     F: Fn(AnalysisPanelAction, &mut Window, &mut App) + Clone + 'static,
 {
-    let header = gpui_ui::h_flex()
-        .w_full()
+    let mut engine_title_row = gpui_ui::h_flex()
+        .flex_1()
         .min_w_0()
+        .items_center()
         .gap(px(metrics.spacing.xs))
-        .child(action_button(
+        .child(ghost_action_button(
             format!("bm-expand-{idx}"),
             if engine.expanded { "▾" } else { "▸" },
-            false,
             false,
             tokens,
             metrics,
@@ -897,106 +1077,124 @@ where
             AnalysisPanelAction::ToggleEngineExpanded(engine.id.clone()),
             on_action.clone(),
         ))
-        .child(section_title(engine.name.clone(), tokens, scale))
-        .child(div().flex_1())
-        .child(action_button(
-            format!("bm-toggle-{idx}"),
-            if engine.enabled {
-                t("Common.Stop")
-            } else {
-                t("Appearance.Go")
-            },
-            engine.enabled,
-            false,
+        .child(
+            section_title(engine.name.clone(), tokens, scale)
+                .flex_1()
+                .min_w_0(),
+        );
+    if let Some(score) = engine.best_score() {
+        engine_title_row = engine_title_row.child(render_score_bubble(
+            format!("bm-score-{idx}"),
+            score,
+            engine.wdl,
+            eval_display,
+            true,
             tokens,
             metrics,
             scale,
-            AnalysisPanelAction::ToggleEngineEnabled(engine.id.clone()),
-            on_action.clone(),
-        ))
-        .child(action_button(
-            format!("bm-threat-{idx}"),
-            t("Appearance.CheckOpponentThreat"),
-            engine.threat,
-            false,
-            tokens,
-            metrics,
-            scale,
-            AnalysisPanelAction::ToggleEngineThreat(engine.id.clone()),
-            on_action.clone(),
-        ))
-        .child(action_button(
-            format!("bm-detach-{idx}"),
-            if engine.is_detached {
-                t("Engines.Unpin")
-            } else {
-                t("Engines.Pin")
-            },
-            engine.is_detached,
-            false,
-            tokens,
-            metrics,
-            scale,
-            AnalysisPanelAction::ToggleEngineDetach(engine.id.clone()),
-            on_action.clone(),
-        ))
-        .child(action_button(
-            format!("bm-settings-{idx}"),
-            t("Workbench.Settings"),
-            engine.settings_open,
-            false,
-            tokens,
-            metrics,
-            scale,
-            AnalysisPanelAction::ToggleEngineSettings(engine.id.clone()),
             on_action.clone(),
         ));
+    }
+
+    let header = gpui_ui::h_flex()
+        .w_full()
+        .min_w_0()
+        .items_center()
+        .gap(px(metrics.spacing.sm))
+        .child(engine_title_row)
+        .child(
+            gpui_ui::h_flex()
+                .flex_none()
+                .items_center()
+                .gap(px(metrics.spacing.xxs))
+                .child(action_button(
+                    format!("bm-toggle-{idx}"),
+                    if engine.enabled { "⏸" } else { "▶" },
+                    engine.enabled,
+                    false,
+                    tokens,
+                    metrics,
+                    scale,
+                    AnalysisPanelAction::ToggleEngineEnabled(engine.id.clone()),
+                    on_action.clone(),
+                ))
+                .child(ghost_action_button(
+                    format!("bm-threat-{idx}"),
+                    "◎",
+                    engine.threat,
+                    tokens,
+                    metrics,
+                    scale,
+                    AnalysisPanelAction::ToggleEngineThreat(engine.id.clone()),
+                    on_action.clone(),
+                ))
+                .child(ghost_action_button(
+                    format!("bm-detach-{idx}"),
+                    if engine.is_detached { "⇲" } else { "⇱" },
+                    engine.is_detached,
+                    tokens,
+                    metrics,
+                    scale,
+                    AnalysisPanelAction::ToggleEngineDetach(engine.id.clone()),
+                    on_action.clone(),
+                ))
+                .child(ghost_action_button(
+                    format!("bm-settings-{idx}"),
+                    "⚙",
+                    engine.settings_open,
+                    tokens,
+                    metrics,
+                    scale,
+                    AnalysisPanelAction::ToggleEngineSettings(engine.id.clone()),
+                    on_action.clone(),
+                )),
+        );
 
     let progress_ratio = (engine.progress / 100.0).clamp(0.0, 1.0);
     let progress_bar = div()
         .w_full()
-        .h(px(4.0))
-        .rounded(px(tokens.radii.sm))
-        .bg_aero(tokens.surface_subtle)
+        .h(px(3.0))
+        .rounded(px(999.0))
+        .bg_aero(tokens.border_subtle)
         .overflow_hidden()
         .child(
             div()
                 .w(relative(progress_ratio))
                 .h_full()
+                .rounded(px(999.0))
                 .bg_aero(if engine.running {
                     tokens.accent
                 } else {
-                    tokens.ink_muted
+                    tokens.ink_subtle
                 }),
         );
 
     let mut body = gpui_ui::v_flex()
         .w_full()
         .min_w_0()
-        .gap(px(metrics.spacing.xs))
-        .p(px(metrics.spacing.sm))
-        .rounded(px(tokens.radii.md))
-        .border_aero(tokens.border)
-        .bg_aero(tokens.surface_subtle)
+        .gap(px(metrics.spacing.sm))
+        .p(px(metrics.spacing.md))
+        .rounded(px(tokens.radii.lg))
+        .border_aero(tokens.border_subtle)
+        .bg_aero(tokens.surface)
         .child(header)
         .child(progress_bar);
 
     if engine.running {
         body = body.child(
-            label(
-                format!(
+            div()
+                .font_mono()
+                .text_role(TextRole::Caption, scale)
+                .text_aero(tokens.ink_muted)
+                .truncate()
+                .child(format!(
                     "{} {}  ·  {} {}  ·  {} n/s",
                     t("GoMode.Depth"),
                     engine.depth,
                     t("GoMode.Nodes"),
                     format_nodes(engine.nodes),
                     format_nodes(engine.nps),
-                ),
-                TextRole::Caption,
-                scale,
-                tokens.ink_muted,
-            )
-            .truncate(),
+                )),
         );
     }
 
@@ -1022,28 +1220,43 @@ where
                 scale,
             ));
         } else {
+            let mut lines_wrap = gpui_ui::v_flex()
+                .w_full()
+                .min_w_0()
+                .gap(px(metrics.spacing.xxs));
+            let line_count = engine.pv_lines.len();
             for (line_idx, line) in engine.pv_lines.iter().enumerate() {
                 let score = line.score.unwrap_or(Score::Cp(0));
                 let mut moves_row = gpui_ui::h_flex()
                     .flex_1()
                     .min_w_0()
-                    .gap(px(metrics.spacing.xs))
+                    .gap(px(metrics.spacing.xxs))
                     .overflow_hidden();
                 for (mv_idx, mv_text) in line.pv.iter().take(8).enumerate() {
                     let mv_uci = mv_text.clone();
                     let engine_id = engine.id.clone();
                     let on_mv = on_action.clone();
-                    let hover = rgba(tokens.hover);
+                    let chip_hover = rgba(tokens.accent_soft);
                     moves_row = moves_row.child(
                         div()
                             .id(format!("pv-{idx}-{line_idx}-{mv_idx}"))
                             .cursor_pointer()
-                            .px(px(metrics.spacing.xxs))
-                            .rounded(px(tokens.radii.sm))
-                            .hover(move |s| s.bg(hover))
+                            .px(px(metrics.spacing.xs))
+                            .py(px(1.5))
+                            .rounded(px(tokens.radii.xs))
+                            .hover(move |s| s.bg(chip_hover))
                             .font_mono()
                             .text_role(TextRole::Compact, scale)
-                            .text_aero(tokens.ink)
+                            .font_weight(if mv_idx == 0 {
+                                FontWeight::SEMIBOLD
+                            } else {
+                                FontWeight::NORMAL
+                            })
+                            .text_aero(if mv_idx == 0 {
+                                tokens.ink
+                            } else {
+                                tokens.ink_muted
+                            })
                             .on_click(move |_, window, cx| {
                                 on_mv(
                                     AnalysisPanelAction::PlayPvMove {
@@ -1057,28 +1270,35 @@ where
                             .child(mv_text.clone()),
                     );
                 }
-                body = body.child(
-                    gpui_ui::h_flex()
-                        .w_full()
-                        .min_w_0()
-                        .gap(px(metrics.spacing.sm))
-                        .py(px(metrics.spacing.xxs))
+                let row_hover = rgba(tokens.hover.with_alpha(0.55));
+                let mut pv_row = gpui_ui::h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .gap(px(metrics.spacing.sm))
+                    .px(px(metrics.spacing.xs))
+                    .py(px(metrics.spacing.xs))
+                    .rounded(px(tokens.radii.sm))
+                    .hover(move |s| s.bg(row_hover))
+                    .child(render_score_bubble(
+                        format!("bm-sb-{idx}-{line_idx}"),
+                        score,
+                        engine.wdl,
+                        eval_display,
+                        true,
+                        tokens,
+                        metrics,
+                        scale,
+                        on_action.clone(),
+                    ))
+                    .child(moves_row);
+                if line_idx + 1 < line_count {
+                    pv_row = pv_row
                         .border_b_1()
-                        .border_color(rgba(tokens.border))
-                        .child(render_score_bubble(
-                            format!("bm-sb-{idx}-{line_idx}"),
-                            score,
-                            engine.wdl,
-                            eval_display,
-                            true,
-                            tokens,
-                            metrics,
-                            scale,
-                            on_action.clone(),
-                        ))
-                        .child(moves_row),
-                );
+                        .border_color(rgba(tokens.border_subtle));
+                }
+                lines_wrap = lines_wrap.child(pv_row);
             }
+            body = body.child(lines_wrap);
         }
     }
 
@@ -1100,6 +1320,9 @@ where
 {
     let go_row = gpui_ui::h_flex()
         .w_full()
+        .min_w_0()
+        .flex_wrap()
+        .items_center()
         .gap(px(metrics.spacing.xs))
         .child(label(
             t("DeepAnalysis.SearchLimit"),
@@ -1155,6 +1378,9 @@ where
 
     let mut lines_row = gpui_ui::h_flex()
         .w_full()
+        .min_w_0()
+        .flex_wrap()
+        .items_center()
         .gap(px(metrics.spacing.xs))
         .child(label(
             t("Engines.Settings.NumOfLines"),
@@ -1179,6 +1405,9 @@ where
 
     let mut cores_row = gpui_ui::h_flex()
         .w_full()
+        .min_w_0()
+        .flex_wrap()
+        .items_center()
         .gap(px(metrics.spacing.xs))
         .child(label(
             t("Engines.Settings.NumOfThreads"),
@@ -1205,6 +1434,9 @@ where
 
     let mut hash_row = gpui_ui::h_flex()
         .w_full()
+        .min_w_0()
+        .flex_wrap()
+        .items_center()
         .gap(px(metrics.spacing.xs))
         .child(label(
             t("Engines.Settings.SizeOfHash"),
@@ -1234,6 +1466,12 @@ where
 
     let footer = gpui_ui::h_flex()
         .w_full()
+        .min_w_0()
+        .flex_wrap()
+        .items_center()
+        .pt(px(metrics.spacing.xs))
+        .border_t_1()
+        .border_color(rgba(tokens.border_subtle))
         .gap(px(metrics.spacing.xs))
         .child(action_button(
             format!("es-sync-{}", engine.id),
@@ -1272,11 +1510,11 @@ where
 
     gpui_ui::v_flex()
         .w_full()
-        .gap(px(metrics.spacing.xs))
-        .p(px(metrics.spacing.sm))
-        .rounded(px(tokens.radii.sm))
-        .border_aero(tokens.border)
-        .bg_aero(tokens.surface)
+        .gap(px(metrics.spacing.sm))
+        .p(px(metrics.spacing.md))
+        .rounded(px(tokens.radii.md))
+        .border_aero(tokens.border_subtle)
+        .bg_aero(tokens.surface_subtle)
         .child(mono_row(
             tokens,
             metrics,
@@ -1334,8 +1572,7 @@ where
 
     let mut panel = gpui_ui::v_flex()
         .w_full()
-        .flex_1()
-        .min_h_0()
+        .min_w_0()
         .gap(px(metrics.spacing.xs))
         .child(header);
 
@@ -1351,17 +1588,20 @@ where
     } else {
         let mut list = gpui_ui::v_flex()
             .w_full()
-            .flex_1()
-            .min_h_0()
             .gap(px(metrics.spacing.xxs))
-            .p(px(metrics.spacing.sm))
-            .rounded(px(tokens.radii.sm))
-            .border_aero(tokens.border)
-            .bg_aero(tokens.surface_subtle)
-            .overflow_hidden();
+            .p(px(metrics.spacing.md))
+            .rounded(px(tokens.radii.md))
+            .border_aero(tokens.border_subtle)
+            .bg_aero(tokens.surface_subtle);
+        let line_hover = rgba(tokens.hover.with_alpha(0.5));
         for line in visible.iter().rev().take(40).rev() {
             list = list.child(
                 div()
+                    .w_full()
+                    .px(px(metrics.spacing.xs))
+                    .py(px(1.5))
+                    .rounded(px(tokens.radii.xs))
+                    .hover(move |s| s.bg(line_hover))
                     .font_mono()
                     .text_role(TextRole::Compact, scale)
                     .text_aero(tokens.ink_muted)
@@ -1436,8 +1676,7 @@ where
 
     let mut body = gpui_ui::v_flex()
         .w_full()
-        .flex_1()
-        .min_h_0()
+        .min_w_0()
         .gap(px(metrics.spacing.sm))
         .child(header);
 
@@ -1479,7 +1718,7 @@ where
                         AnalysisPanelAction::OpenFullReport,
                         on_action.clone(),
                     ))
-                    .child(badge(
+                    .child(soft_pill(
                         format!("≥150 × {}", report.critical_count),
                         tokens.warning,
                         tokens,
@@ -1523,12 +1762,20 @@ fn accuracy_card(
         .flex_1()
         .min_w_0()
         .gap(px(metrics.spacing.xxs))
-        .p(px(metrics.spacing.sm))
-        .rounded(px(tokens.radii.md))
-        .border_aero(tokens.border)
-        .bg_aero(tokens.surface_subtle)
+        .p(px(metrics.spacing.md))
+        .rounded(px(tokens.radii.lg))
+        .border_aero(tokens.border_subtle)
+        .bg_aero(tokens.surface)
         .child(muted(side_label, tokens, scale))
-        .child(section_title(acc_text, tokens, scale))
+        .child(
+            div()
+                .font_mono()
+                .text_role(TextRole::BodyLarge, scale)
+                .font_weight(FontWeight::BOLD)
+                .text_aero(tokens.ink)
+                .truncate()
+                .child(acc_text),
+        )
         .child(muted(cpl_text, tokens, scale))
 }
 
@@ -1572,6 +1819,9 @@ where
 
     let go_row = gpui_ui::h_flex()
         .w_full()
+        .min_w_0()
+        .flex_wrap()
+        .items_center()
         .gap(px(metrics.spacing.xs))
         .child(label(
             t("DeepAnalysis.SearchLimit"),
@@ -1616,6 +1866,9 @@ where
 
     let toggles = gpui_ui::h_flex()
         .w_full()
+        .min_w_0()
+        .flex_wrap()
+        .items_center()
         .gap(px(metrics.spacing.xs))
         .child(action_button(
             "rm-reversed",
@@ -1680,7 +1933,9 @@ where
 
     card(tokens, metrics)
         .w_full()
-        .gap(px(metrics.spacing.sm))
+        .rounded(px(tokens.radii.lg))
+        .border_aero(tokens.border_subtle)
+        .gap(px(metrics.spacing.md))
         .child(section_title(t("Board.Analysis.GenerateReport"), tokens, scale))
         .child(engine_row)
         .child(go_row)
@@ -1702,6 +1957,9 @@ where
 {
     let phase_bar = gpui_ui::h_flex()
         .w_full()
+        .min_w_0()
+        .flex_wrap()
+        .items_center()
         .gap(px(metrics.spacing.xs))
         .child(action_button(
             "gr-ph-all",
@@ -1823,16 +2081,15 @@ where
 
     let mut container = gpui_ui::v_flex()
         .w_full()
-        .flex_1()
-        .min_h_0()
+        .min_w_0()
         .gap(px(metrics.spacing.xs))
         .child(phase_bar)
         .child(
             div()
                 .w_full()
                 .h(px(metrics.controls.button_height() * 2.2))
-                .rounded(px(tokens.radii.sm))
-                .border_aero(tokens.border)
+                .rounded(px(tokens.radii.md))
+                .border_aero(tokens.border_subtle)
                 .bg_aero(tokens.surface_subtle)
                 .overflow_hidden()
                 .child(chart),
@@ -1841,7 +2098,11 @@ where
     if !report.summary.is_empty() {
         let mut summary_tbl = gpui_ui::v_flex()
             .w_full()
-            .gap(px(metrics.spacing.xxs));
+            .gap(px(metrics.spacing.xxs))
+            .p(px(metrics.spacing.xs))
+            .rounded(px(tokens.radii.md))
+            .border_aero(tokens.border_subtle)
+            .bg_aero(tokens.surface);
         for s in &report.summary {
             summary_tbl = summary_tbl.child(mono_row(
                 tokens,
@@ -1870,8 +2131,7 @@ where
     } else {
         let mut moves_tbl = gpui_ui::v_flex()
             .w_full()
-            .gap(px(metrics.spacing.xxs))
-            .overflow_hidden();
+            .gap(px(metrics.spacing.xxs));
         for mv in filtered.iter().take(24) {
             let prefix = if mv.is_white {
                 format!("{}.", mv.move_number)
@@ -1898,15 +2158,15 @@ fn wdl_bar(white: u32, draw: u32, black: u32, tokens: &ThemeTokens, metrics: &La
     let dr = draw as f32 / total;
     div()
         .w_full()
-        .h(px(metrics.controls.button_height() * 0.5))
+        .h(px(metrics.controls.button_height() * 0.45))
         .rounded(px(tokens.radii.sm))
-        .border_aero(tokens.border)
+        .border_aero(tokens.border_subtle)
         .overflow_hidden()
         .flex()
         .flex_row()
         .child(div().w(relative(wr)).h_full().bg_aero(Color::rgb(242, 245, 249)))
-        .child(div().w(relative(dr)).h_full().bg_aero(Color::rgb(134, 142, 150)))
-        .child(div().flex_1().h_full().bg_aero(Color::rgb(24, 28, 34)))
+        .child(div().w(relative(dr)).h_full().bg_aero(Color::rgb(148, 156, 166)))
+        .child(div().flex_1().h_full().bg_aero(Color::rgb(28, 33, 41)))
 }
 
 /// Renders the `MonteCarloPanel` with controls, simulate/cancel button,
@@ -1924,6 +2184,9 @@ where
 {
     let mut eng_row = gpui_ui::h_flex()
         .w_full()
+        .min_w_0()
+        .flex_wrap()
+        .items_center()
         .gap(px(metrics.spacing.xs))
         .child(label(
             t("Workbench.Engine"),
@@ -1949,6 +2212,9 @@ where
 
     let mut games_row = gpui_ui::h_flex()
         .w_full()
+        .min_w_0()
+        .flex_wrap()
+        .items_center()
         .gap(px(metrics.spacing.xs))
         .child(label(t("Common.Games"), TextRole::Caption, scale, tokens.ink_muted))
         .child(div().flex_1());
@@ -1968,6 +2234,9 @@ where
 
     let mut time_row = gpui_ui::h_flex()
         .w_full()
+        .min_w_0()
+        .flex_wrap()
+        .items_center()
         .gap(px(metrics.spacing.xs))
         .child(label(
             t("Board.Analysis.MovetimeMs"),
@@ -1992,6 +2261,9 @@ where
 
     let mut pv_temp_row = gpui_ui::h_flex()
         .w_full()
+        .min_w_0()
+        .flex_wrap()
+        .items_center()
         .gap(px(metrics.spacing.xs))
         .child(label(
             t("Board.Analysis.Multipv"),
@@ -2069,8 +2341,7 @@ where
 
     let mut panel = gpui_ui::v_flex()
         .w_full()
-        .flex_1()
-        .min_h_0()
+        .min_w_0()
         .gap(px(metrics.spacing.xs))
         .child(section_title(t("Board.Analysis.MonteCarlo"), tokens, scale))
         .child(eng_row)
@@ -2097,14 +2368,13 @@ where
                 mc.active_variant.label()
             )
         };
-        panel = panel.child(
-            label(warning_text, TextRole::Caption, scale, tokens.warning)
-                .px(px(metrics.spacing.xs))
-                .py(px(metrics.spacing.xxs))
-                .rounded(px(tokens.radii.sm))
-                .border_aero(tokens.warning)
-                .bg_aero(tokens.surface_subtle),
-        );
+        panel = panel.child(soft_pill(
+            warning_text,
+            tokens.warning,
+            tokens,
+            metrics,
+            scale,
+        ));
     }
 
     let total = mc.white_wins + mc.draws + mc.black_wins;
@@ -2186,10 +2456,9 @@ where
     let mut header = gpui_ui::h_flex()
         .w_full()
         .gap(px(metrics.spacing.xs))
-        .child(action_button(
+        .child(ghost_action_button(
             "tb-toggle",
             if tb.expanded { "▾" } else { "▸" },
-            false,
             false,
             tokens,
             metrics,
@@ -2200,7 +2469,7 @@ where
         .child(section_title(t("Board.Analysis.Tablebase"), tokens, scale));
 
     if tb.loading {
-        header = header.child(badge(
+        header = header.child(soft_pill(
             t("Common.Loading"),
             tokens.ink_muted,
             tokens,
@@ -2208,14 +2477,14 @@ where
             scale,
         ));
     } else if let Some(err) = &tb.error {
-        header = header.child(badge(err.clone(), tokens.danger, tokens, metrics, scale));
+        header = header.child(soft_pill(err.clone(), tokens.danger, tokens, metrics, scale));
     } else if let Some(cat) = tb.category {
         let color = match cat {
             TablebaseCategory::Win => tokens.success,
             TablebaseCategory::Loss => tokens.danger,
             _ => tokens.ink_muted,
         };
-        header = header.child(badge(
+        header = header.child(soft_pill(
             outcome_text(cat, tb.turn_white),
             color,
             tokens,
@@ -2233,16 +2502,19 @@ where
 
     let mut box_div = gpui_ui::v_flex()
         .w_full()
-        .gap(px(metrics.spacing.xs))
-        .p(px(metrics.spacing.sm))
-        .rounded(px(tokens.radii.md))
-        .border_aero(tokens.border)
-        .bg_aero(tokens.surface_subtle)
+        .gap(px(metrics.spacing.sm))
+        .p(px(metrics.spacing.md))
+        .rounded(px(tokens.radii.lg))
+        .border_aero(tokens.border_subtle)
+        .bg_aero(tokens.surface)
         .child(header);
 
     if tb.expanded && !tb.moves.is_empty() {
         let mut grid = gpui_ui::h_flex()
             .w_full()
+            .pt(px(metrics.spacing.xs))
+            .border_t_1()
+            .border_color(rgba(tokens.border_subtle))
             .flex_wrap()
             .gap(px(metrics.spacing.xs));
         for (i, mv) in tb.moves.iter().enumerate() {
@@ -2292,6 +2564,9 @@ where
 {
     let mut eng_row = gpui_ui::h_flex()
         .w_full()
+        .min_w_0()
+        .flex_wrap()
+        .items_center()
         .gap(px(metrics.spacing.xs))
         .child(label(
             t("ExplainMoves.Engine"),
@@ -2353,16 +2628,18 @@ where
     }
 
     let mut panel = gpui_ui::v_flex()
+        .id("explain-moves-scroll")
         .w_full()
         .flex_1()
         .min_h_0()
         .gap(px(metrics.spacing.xs))
+        .overflow_y_scroll()
         .child(
             gpui_ui::h_flex()
                 .w_full()
                 .justify_between()
                 .child(section_title(t("ExplainMoves.Title"), tokens, scale))
-                .child(badge(
+                .child(status_pill(
                     if explain.engine_running {
                         t("ExplainMoves.LiveLines")
                     } else {
@@ -2404,7 +2681,7 @@ where
         for (rank, items) in grouped {
             let quality = order[rank];
             let qcolor = quality_color(quality, tokens);
-            panel = panel.child(badge(
+            panel = panel.child(soft_pill(
                 quality_label(quality),
                 qcolor,
                 tokens,
@@ -2416,16 +2693,24 @@ where
                 let pv_text = item.pv.iter().take(6).cloned().collect::<Vec<_>>().join(" ");
                 let on_click = on_action.clone();
                 let uci = item.uci.clone();
-                let hover = rgba(tokens.hover);
+                let hover = rgba(tokens.hover.with_alpha(0.65));
                 panel = panel.child(
                     div()
                         .id(format!("ex-mv-{rank}-{mi}"))
                         .cursor_pointer()
                         .w_full()
-                        .p(px(metrics.spacing.xs))
-                        .rounded(px(tokens.radii.sm))
-                        .border_aero(if selected { tokens.accent } else { tokens.border })
-                        .bg_aero(tokens.surface_subtle)
+                        .p(px(metrics.spacing.sm))
+                        .rounded(px(tokens.radii.md))
+                        .border_aero(if selected {
+                            tokens.accent_border
+                        } else {
+                            tokens.border_subtle
+                        })
+                        .bg_aero(if selected {
+                            tokens.accent_soft.with_alpha(0.35)
+                        } else {
+                            tokens.surface
+                        })
                         .hover(move |s| s.bg(hover))
                         .on_click(move |_, window, cx| {
                             on_click(

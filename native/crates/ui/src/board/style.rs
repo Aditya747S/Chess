@@ -580,7 +580,11 @@ impl BoardPalette {
             dest: Color::rgba(20, 85, 30, 0.5),
             check: Color::rgba(217, 54, 54, 0.72),
             premove: Color::rgba(20, 30, 85, 0.5),
-            last_move: Color::rgba(155, 199, 0, 0.41),
+            last_move: style.tokens.accent.with_alpha(if style.tokens.scheme.is_dark() {
+                0.40
+            } else {
+                0.26
+            }),
             goal: style.tokens.accent.with_alpha(0.22),
             racing_band: style.tokens.accent.with_alpha(0.14),
             arrow: Color::rgba(21, 120, 27, 0.85),

@@ -483,18 +483,19 @@ mod tests {
 
     #[test]
     fn progress_passes_clean_timed_blocks_and_unlocks() {
-        let levels = build_mate_levels(vec![
-            entry("M3", "8/8/8/8/8/8/8/K6k w - - 0 1", &[]),
-            entry("M3", "8/8/8/8/8/8/8/K6k w - - 0 2", &[]),
-            entry("M4", "8/8/8/8/8/8/8/K6k w - - 0 1", &[]),
-        ]);
+        let mut entries: Vec<IniEndingEntry> = (0..12)
+            .map(|index| entry("M3", &format!("8/8/8/8/8/8/8/K6k w - - 0 {}", index + 1), &[]))
+            .collect();
+        entries.push(entry("M4", "8/8/8/8/8/8/8/K6k w - - 0 1", &[]));
+        let levels = build_mate_levels(entries);
+        assert_eq!(levels[0].blocks.len(), 2);
         let progress = empty_mate_course_progress(&levels);
         let (progress, passed) = complete_mate_block(&progress, "M3", 0, 0);
         assert!(!passed);
         let progress = record_mate_error(&progress, "M3", 0);
         let (progress, passed) = complete_mate_block(&progress, "M3", 0, 1200);
         assert!(!passed);
-        assert_eq!(progress.blocks["M3"][0].errors, 2);
+        assert_eq!(progress.blocks["M3"][0].errors, 1);
         let progress = begin_mate_block(&progress, "M3", 0);
         assert_eq!(progress.blocks["M3"][0].errors, 0);
         let (progress, passed) = complete_mate_block(&progress, "M3", 0, 900);
@@ -512,11 +513,11 @@ mod tests {
 
     #[test]
     fn normalization_and_json_round_trip() {
-        let levels = build_mate_levels(vec![
-            entry("M3", "8/8/8/8/8/8/8/K6k w - - 0 1", &[]),
-            entry("M3", "8/8/8/8/8/8/8/K6k w - - 0 2", &[]),
-            entry("M3", "8/8/8/8/8/8/8/K6k w - - 0 3", &[]),
-        ]);
+        let entries: Vec<IniEndingEntry> = (0..11)
+            .map(|index| entry("M3", &format!("8/8/8/8/8/8/8/K6k w - - 0 {}", index + 1), &[]))
+            .collect();
+        let levels = build_mate_levels(entries);
+        assert_eq!(levels[0].blocks.len(), 2);
         let progress = normalize_mate_course_progress(
             &levels,
             &serde_json::json!({
@@ -542,12 +543,12 @@ mod tests {
     #[test]
     fn session_plays_expected_moves_and_records_errors() {
         let entries = vec![
-            entry("M1", "6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1", &["d1d8"]),
-            entry("M1", "6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1", &["d1d8"]),
+            entry("M3", "6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1", &["d1d8"]),
+            entry("M3", "6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1", &["d1d8"]),
         ];
         let levels = build_mate_levels(entries);
         let progress = empty_mate_course_progress(&levels);
-        let (progress, session) = start_mate_block(&levels, &progress, "M1", 0, 1_000).unwrap();
+        let (progress, session) = start_mate_block(&levels, &progress, "M3", 0, 1_000).unwrap();
         let (progress, session) = play_mate_session_move(&progress, &session, "d1", "d7", 1_100);
         assert_eq!(session.errors, 1);
         assert_eq!(session.fen, session.entry.fen);
@@ -558,7 +559,7 @@ mod tests {
         let (progress, next_session) =
             next_mate_session_position(&levels, &progress, &session, 2_200);
         assert_eq!(next_session.unwrap().position_index, 1);
-        assert_eq!(progress.blocks["M1"][0].errors, 1);
+        assert_eq!(progress.blocks["M3"][0].errors, 1);
     }
     #[test]
     fn duration_formatting_and_help_message() {
@@ -566,10 +567,10 @@ mod tests {
         assert_eq!(format_duration(59_900), "59s");
         assert_eq!(format_duration(60_000), "1:00");
         assert_eq!(format_duration(125_500), "2:05");
-        let entries = vec![entry("M1", "6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1", &["d1d8"])];
+        let entries = vec![entry("M3", "6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1", &["d1d8"])];
         let levels = build_mate_levels(entries);
         let progress = empty_mate_course_progress(&levels);
-        let (progress, session) = start_mate_block(&levels, &progress, "M1", 0, 0).unwrap();
+        let (progress, session) = start_mate_block(&levels, &progress, "M3", 0, 0).unwrap();
         let (_, session) = show_mate_session_help(&progress, &session);
         assert_eq!(session.message.as_deref(), Some("Training.HelpAddsError"));
         assert_eq!(session.help_line.as_deref(), Some("Rd8#"));

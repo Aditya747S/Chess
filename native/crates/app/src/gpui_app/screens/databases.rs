@@ -531,6 +531,75 @@ fn filtered_databases<'a>(entries: &'a [DiscoveredDatabase], search: &str) -> Ve
     }).collect()
 }
 
+fn soft_count_pill(
+    text: impl Into<gpui::SharedString>,
+    tokens: &ThemeTokens,
+    metrics: &LayoutMetrics,
+    scale: FontScale,
+) -> Div {
+    div()
+        .px(px(metrics.spacing.sm))
+        .py(px(metrics.spacing.xxs))
+        .rounded(px(tokens.radii.md))
+        .border_aero(tokens.border_subtle)
+        .bg_aero(tokens.surface_subtle)
+        .text_role(TextRole::Caption, scale)
+        .text_aero(tokens.ink_muted)
+        .font_weight(FontWeight::MEDIUM)
+        .whitespace_nowrap()
+        .child(text.into())
+}
+
+fn calm_empty_panel(
+    title_key: &'static str,
+    detail_key: &'static str,
+    tokens: &ThemeTokens,
+    metrics: &LayoutMetrics,
+    scale: FontScale,
+) -> Div {
+    div()
+        .w_full()
+        .flex_1()
+        .min_h_0()
+        .rounded(px(tokens.radii.md))
+        .border_aero(tokens.border_subtle)
+        .bg_aero(tokens.surface_subtle)
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .child(empty_state(title_key, detail_key, tokens, metrics, scale))
+}
+
+fn modal_footer(
+    tokens: &ThemeTokens,
+    metrics: &LayoutMetrics,
+) -> Div {
+    gpui_ui::h_flex()
+        .w_full()
+        .justify_end()
+        .gap(px(metrics.spacing.sm))
+        .pt(px(metrics.spacing.sm))
+        .border_t_1()
+        .border_color(rgba(tokens.border_subtle))
+}
+
+fn modal_header(
+    title: impl Into<gpui::SharedString>,
+    tokens: &ThemeTokens,
+    metrics: &LayoutMetrics,
+    scale: FontScale,
+) -> Div {
+    gpui_ui::h_flex()
+        .w_full()
+        .justify_between()
+        .items_center()
+        .pb(px(metrics.spacing.sm))
+        .border_b_1()
+        .border_color(rgba(tokens.border_subtle))
+        .child(section_title(title, tokens, scale))
+}
+
 pub fn render_databases_list(
     db_dir: &Path,
     active_database: Option<&str>,
@@ -539,11 +608,25 @@ pub fn render_databases_list(
     scale: FontScale,
 ) -> Div {
     let entries = scan_databases_dir(db_dir);
-    let mut panel = card(tokens, metrics).flex_1().w_full().h_full().min_h_0().overflow_hidden()
-        .child(section_title(t("Workbench.Databases"), tokens, scale))
+    let mut panel = card(tokens, metrics)
+        .rounded(px(tokens.radii.lg))
+        .border_aero(tokens.border_subtle)
+        .gap(px(metrics.spacing.sm))
+        .flex_1().w_full().h_full().min_h_0().overflow_hidden()
+        .child(
+            gpui_ui::h_flex()
+                .w_full()
+                .justify_between()
+                .items_center()
+                .pb(px(metrics.spacing.xs))
+                .border_b_1()
+                .border_color(rgba(tokens.border_subtle))
+                .child(section_title(t("Workbench.Databases"), tokens, scale))
+                .child(soft_count_pill(entries.len().to_string(), tokens, metrics, scale)),
+        )
         .child(mono_row(tokens, metrics, t("SideBar.Databases"), entries.len().to_string(), scale));
     if entries.is_empty() {
-        return panel.child(empty_state("Databases.Empty.NoInstalled", "Databases.Empty.AddHint", tokens, metrics, scale));
+        return panel.child(calm_empty_panel("Databases.Empty.NoInstalled", "Databases.Empty.AddHint", tokens, metrics, scale));
     }
     for entry in &entries {
         let is_active = active_database == Some(entry.name.as_str());
@@ -566,15 +649,29 @@ pub fn render_databases_list_interactive(
     let filtered = filtered_databases(&entries, &state.search);
 
     let toolbar = gpui_ui::h_flex().w_full().min_w_0().gap(px(metrics.spacing.xs))
-        .child(gpui_ui::adaptive_input_frame(tokens, metrics).flex_1().min_w_0().child(
+        .child(gpui_ui::adaptive_input_frame(tokens, metrics).flex_1().min_w_0().rounded(px(tokens.radii.md)).border_aero(tokens.border_subtle).child(
             if state.search.is_empty() { muted(t("Common.Search"), tokens, scale) }
             else { label(state.search.clone(), TextRole::Body, scale, tokens.ink).truncate() }
         ))
         .child(action_button("db-open-folder", t("Common.OpenFolder"), ButtonVariant::Default, DatabasesAction::OpenFolder, &on_action, tokens, metrics))
         .child(action_button("db-add-new", format!("+ {}", t("Common.AddNew")), ButtonVariant::Filled, DatabasesAction::OpenAddModal, &on_action, tokens, metrics));
 
-    let mut panel = card(tokens, metrics).flex_1().w_full().h_full().min_h_0().overflow_hidden()
-        .child(gpui_ui::h_flex().w_full().justify_between().child(section_title(t("Databases.Title"), tokens, scale)).child(muted(entries.len().to_string(), tokens, scale)))
+    let mut panel = card(tokens, metrics)
+        .rounded(px(tokens.radii.lg))
+        .border_aero(tokens.border_subtle)
+        .gap(px(metrics.spacing.sm))
+        .flex_1().w_full().h_full().min_h_0().overflow_hidden()
+        .child(
+            gpui_ui::h_flex()
+                .w_full()
+                .justify_between()
+                .items_center()
+                .pb(px(metrics.spacing.xs))
+                .border_b_1()
+                .border_color(rgba(tokens.border_subtle))
+                .child(section_title(t("Databases.Title"), tokens, scale))
+                .child(soft_count_pill(entries.len().to_string(), tokens, metrics, scale)),
+        )
         .child(toolbar);
 
     if let Some(msg) = &state.status_message {
@@ -593,13 +690,20 @@ pub fn render_databases_list_interactive(
 
     if filtered.is_empty() {
         let (title_key, detail_key) = if entries.is_empty() { ("Databases.Empty.NoInstalled", "Databases.Empty.AddHint") } else { ("Common.NoResults", "Databases.Empty.AddHint") };
-        return panel.child(empty_state(title_key, detail_key, tokens, metrics, scale));
+        return panel.child(calm_empty_panel(title_key, detail_key, tokens, metrics, scale));
     }
 
     let hover = rgba(tokens.hover);
     let active_bg = rgba(tokens.accent_soft);
-    let active_border = rgba(tokens.accent);
-    let subtle_border = rgba(tokens.border);
+    let active_border = rgba(tokens.accent_border);
+    let subtle_border = rgba(tokens.border_subtle);
+    let mut list = gpui_ui::v_flex()
+        .id("databases-list-scroll")
+        .w_full()
+        .flex_1()
+        .min_h_0()
+        .gap(px(metrics.spacing.xs))
+        .overflow_y_scroll();
 
     for (idx, entry) in filtered.iter().enumerate() {
         let is_selected = state.selected_id.as_deref() == Some(entry.name.as_str());
@@ -619,27 +723,28 @@ pub fn render_databases_list_interactive(
             else if entry.indexed { "indexed".to_owned() }
             else { entry.status.clone() }
         });
-        let mut meta_line = gpui_ui::h_flex().gap(px(metrics.spacing.xs))
+        let mut meta_line = gpui_ui::h_flex().gap(px(metrics.spacing.xs)).items_center()
             .child(badge(format_label(entry.format), format_color, tokens, metrics, scale))
             .child(muted(format_size(entry.size_bytes), tokens, scale))
             .child(muted(status, tokens, scale));
         if let Some(gc) = entry.game_count {
-            meta_line = meta_line.child(muted(format!("{gc} games"), tokens, scale));
+            meta_line = meta_line.child(muted(format!("· {gc} games"), tokens, scale));
         }
-        let row_card = gpui_ui::h_flex().id(("db-row", idx)).w_full().min_w_0().justify_between().gap(px(metrics.spacing.sm))
-            .px(px(metrics.spacing.md)).py(px(metrics.spacing.sm)).rounded(px(tokens.radii.sm)).border_1()
+        let row_card = gpui_ui::h_flex().id(("db-row", idx)).w_full().min_w_0().justify_between().items_center().gap(px(metrics.spacing.sm))
+            .px(px(metrics.spacing.md)).py(px(metrics.spacing.sm)).rounded(px(tokens.radii.md)).border_1()
             .border_color(if is_selected { active_border } else { subtle_border })
             .bg(if is_selected { active_bg } else { gpui::rgba(0x0000_0000) })
+            .cursor_pointer()
             .hover(move |s| s.bg(hover))
             .on_click(move |_, _, _| { cb_select(DatabasesAction::SelectDatabase(db_name.clone())); })
             .child(gpui_ui::v_flex().flex_1().min_w_0().gap(px(metrics.spacing.xxs))
-                .child(label(entry.name.clone(), TextRole::Body, scale, tokens.ink).font_weight(if is_selected { FontWeight::SEMIBOLD } else { FontWeight::NORMAL }).truncate())
+                .child(label(entry.name.clone(), TextRole::Body, scale, tokens.ink).font_weight(if is_selected { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM }).truncate())
                 .child(meta_line))
             .child(gpui_ui::adaptive_button(("db-star", idx), star_label, if is_ref { ButtonVariant::Light } else { ButtonVariant::Subtle }, tokens, metrics)
                 .on_click(move |_, _, _| { cb_ref(DatabasesAction::ToggleReference(ref_name.clone())); }));
-        panel = panel.child(row_card);
+        list = list.child(row_card);
     }
-    panel
+    panel.child(list)
 }
 pub fn render_database_detail(
     db_dir: &Path,
@@ -651,12 +756,29 @@ pub fn render_database_detail(
     let entries = scan_databases_dir(db_dir);
     let selected = active_database.and_then(|name| entries.iter().find(|e| e.name == name)).or_else(|| entries.first());
     let Some(entry) = selected else {
-        return card(tokens, metrics).flex_1().w_full().h_full().min_h_0().child(empty_state("Databases.NoSelection", "Databases.Empty.NoInstalled", tokens, metrics, scale));
+        return card(tokens, metrics)
+            .rounded(px(tokens.radii.lg))
+            .border_aero(tokens.border_subtle)
+            .flex_1().w_full().h_full().min_h_0()
+            .child(calm_empty_panel("Databases.NoSelection", "Databases.Empty.NoInstalled", tokens, metrics, scale));
     };
     let format_color = match entry.format { DatabaseFormat::DuckDb => tokens.success, DatabaseFormat::LegacySqlite => tokens.warning, DatabaseFormat::Unknown => tokens.danger };
-    card(tokens, metrics).flex_1().w_full().h_full().min_h_0().overflow_hidden()
-        .child(section_title(entry.name.clone(), tokens, scale))
-        .child(badge(format_label(entry.format), format_color, tokens, metrics, scale))
+    card(tokens, metrics)
+        .rounded(px(tokens.radii.lg))
+        .border_aero(tokens.border_subtle)
+        .gap(px(metrics.spacing.sm))
+        .flex_1().w_full().h_full().min_h_0().overflow_hidden()
+        .child(
+            gpui_ui::h_flex()
+                .w_full()
+                .justify_between()
+                .items_center()
+                .pb(px(metrics.spacing.xs))
+                .border_b_1()
+                .border_color(rgba(tokens.border_subtle))
+                .child(section_title(entry.name.clone(), tokens, scale))
+                .child(badge(format_label(entry.format), format_color, tokens, metrics, scale)),
+        )
         .child(mono_row(tokens, metrics, t("Common.Size"), format_size(entry.size_bytes), scale))
         .child(mono_row(tokens, metrics, "Status", entry.status.clone(), scale))
         .child(mono_row(tokens, metrics, t("Settings.Directories"), entry.path.display().to_string(), scale))
@@ -674,99 +796,72 @@ pub fn render_database_detail_interactive(
     let entries = scan_databases_dir(db_dir);
     let selected = state.selected_id.as_deref().and_then(|name| entries.iter().find(|e| e.name == name)).or_else(|| entries.first());
     let Some(entry) = selected else {
-        return card(tokens, metrics).flex_1().w_full().h_full().min_h_0().child(empty_state("Databases.NoSelection", "Databases.Empty.AddHint", tokens, metrics, scale));
+        return card(tokens, metrics)
+            .rounded(px(tokens.radii.lg))
+            .border_aero(tokens.border_subtle)
+            .flex_1().w_full().h_full().min_h_0()
+            .child(calm_empty_panel("Databases.NoSelection", "Databases.Empty.AddHint", tokens, metrics, scale));
     };
     let is_ref = state.reference_id.as_deref() == Some(entry.name.as_str());
     let format_color = match entry.format { DatabaseFormat::DuckDb => tokens.success, DatabaseFormat::LegacySqlite => tokens.warning, DatabaseFormat::Unknown => tokens.danger };
-    let _path = entry.path.clone();
-    let path_for_export = entry.path.clone();
-    let path_for_merge = entry.path.clone();
-    let path_for_dedup = entry.path.clone();
-    let path_for_empty = entry.path.clone();
-    let path_for_compact = entry.path.clone();
-    let path_for_convert = entry.path.clone();
-    let merge_source = state.merge_source.clone();
-    let merge_target = state.merge_target.clone();
-    let cb = Rc::clone(&on_action);
+    let header = gpui_ui::h_flex()
+        .w_full()
+        .justify_between()
+        .items_center()
+        .gap(px(metrics.spacing.sm))
+        .pb(px(metrics.spacing.xs))
+        .border_b_1()
+        .border_color(rgba(tokens.border_subtle))
+        .child(section_title(entry.name.clone(), tokens, scale))
+        .child(badge(format_label(entry.format), format_color, tokens, metrics, scale));
 
-    let mut panel = card(tokens, metrics).flex_1().w_full().h_full().min_h_0().overflow_hidden()
-        .child(gpui_ui::h_flex().w_full().justify_between().gap(px(metrics.spacing.sm))
-            .child(section_title(entry.name.clone(), tokens, scale))
-            .child(badge(format_label(entry.format), format_color, tokens, metrics, scale)))
-        .child(gpui_ui::h_flex().w_full().flex_wrap().gap(px(metrics.spacing.xs))
-            .child(action_button("db-detail-explore", t("Databases.Settings.Explore"), ButtonVariant::Filled, DatabasesAction::Explore(entry.name.clone()), &on_action, tokens, metrics))
-            .child(action_button("db-detail-ref", if is_ref { format!("★ {}", t("Databases.Settings.ReferenceDatabase")) } else { format!("☆ {}", t("Databases.Settings.ReferenceDatabase")) }, if is_ref { ButtonVariant::Light } else { ButtonVariant::Default }, DatabasesAction::ToggleReference(entry.name.clone()), &on_action, tokens, metrics))
-            .child(action_button("db-detail-add-games", t("Databases.Settings.AddGames"), ButtonVariant::Default, DatabasesAction::AddGames(entry.name.clone()), &on_action, tokens, metrics))
-            .child(real_action_button("db-detail-export", t("Databases.Settings.ExportPGN"), ButtonVariant::Default, tokens, metrics, move || {
-                let dest = path_for_export.with_extension("export.pgn");
-                match db_bridge::export_pgn(&path_for_export, &dest) {
-                    Ok(n) => eprintln!("[databases] exported {n} games to {}", dest.display()),
-                    Err(e) => eprintln!("[databases] export failed: {e}"),
-                }
-                cb(DatabasesAction::ExportPgn(String::new()));
-            }))
-            .child(action_button("db-detail-delete", t("Common.Delete"), ButtonVariant::Subtle, DatabasesAction::RequestDelete(entry.name.clone()), &on_action, tokens, metrics)));
+    let toolbar = gpui_ui::h_flex().w_full().flex_wrap().gap(px(metrics.spacing.xs))
+        .child(action_button("db-detail-explore", t("Databases.Settings.Explore"), ButtonVariant::Filled, DatabasesAction::Explore(entry.name.clone()), &on_action, tokens, metrics))
+        .child(action_button("db-detail-ref", if is_ref { format!("★ {}", t("Databases.Settings.ReferenceDatabase")) } else { format!("☆ {}", t("Databases.Settings.ReferenceDatabase")) }, if is_ref { ButtonVariant::Light } else { ButtonVariant::Default }, DatabasesAction::ToggleReference(entry.name.clone()), &on_action, tokens, metrics))
+        .child(action_button("db-detail-add-games", t("Databases.Settings.AddGames"), ButtonVariant::Default, DatabasesAction::AddGames(entry.name.clone()), &on_action, tokens, metrics))
+        .child(action_button("db-detail-export", t("Databases.Settings.ExportPGN"), ButtonVariant::Default, DatabasesAction::ExportPgn(entry.name.clone()), &on_action, tokens, metrics))
+        .child(action_button("db-detail-delete", t("Common.Delete"), ButtonVariant::Subtle, DatabasesAction::RequestDelete(entry.name.clone()), &on_action, tokens, metrics));
+
+    let mut body = gpui_ui::v_flex()
+        .id("db-detail-scroll")
+        .w_full()
+        .flex_1()
+        .min_h_0()
+        .gap(px(metrics.spacing.xs))
+        .overflow_y_scroll();
 
     if entry.format == DatabaseFormat::LegacySqlite {
-        let cb2 = Rc::clone(&on_action);
-        let name = entry.name.clone();
-        panel = panel.child(gpui_ui::v_flex().w_full().gap(px(metrics.spacing.xs)).p(px(metrics.spacing.sm)).rounded(px(tokens.radii.sm)).border_aero(tokens.warning).bg_aero(tokens.surface_subtle)
+        body = body.child(gpui_ui::v_flex().w_full().gap(px(metrics.spacing.xs)).p(px(metrics.spacing.md)).rounded(px(tokens.radii.md)).border_aero(tokens.warning).bg_aero(tokens.surface_subtle)
             .child(badge(t("Databases.Conversion.Required"), tokens.warning, tokens, metrics, scale))
             .child(muted(t("Databases.Conversion.Description"), tokens, scale))
-            .child(real_action_button("db-detail-convert", t("Databases.Conversion.Convert"), ButtonVariant::Filled, tokens, metrics, move || {
-                let dest = path_for_convert.with_extension("converted.duckdb");
-                match db_bridge::convert_legacy_database(&path_for_convert, &dest, &name) {
-                    Ok(n) => eprintln!("[databases] converted {n} games to {}", dest.display()),
-                    Err(e) => eprintln!("[databases] convert failed: {e}"),
-                }
-                cb2(DatabasesAction::ConvertLegacy(name.clone()));
-            })));
+            .child(action_button("db-detail-convert", t("Databases.Conversion.Convert"), ButtonVariant::Filled, DatabasesAction::ConvertLegacy(entry.name.clone()), &on_action, tokens, metrics)));
     }
 
-    panel = panel
+    body = body
         .child(mono_row(tokens, metrics, t("Common.Size"), format_size(entry.size_bytes), scale))
         .child(mono_row(tokens, metrics, "Status", entry.status.clone(), scale))
         .child(mono_row(tokens, metrics, t("Settings.Directories"), entry.path.display().to_string(), scale));
 
-    // merge inputs
-    panel = panel.child(gpui_ui::v_flex().w_full().gap(px(metrics.spacing.xs)).pt(px(metrics.spacing.sm))
+    body = body.child(gpui_ui::v_flex().w_full().gap(px(metrics.spacing.xs)).pt(px(metrics.spacing.sm)).border_t_1().border_color(rgba(tokens.border_subtle))
         .child(section_title(t("Databases.Settings.AdvancedTools"), tokens, scale))
-        .child(gpui_ui::h_flex().w_full().gap(px(metrics.spacing.xs))
-            .child(gpui_ui::adaptive_input_frame(tokens, metrics).flex_1().child(if state.merge_source.is_empty() { muted("Source player", tokens, scale) } else { label(state.merge_source.clone(), TextRole::Body, scale, tokens.ink).truncate() }))
-            .child(gpui_ui::adaptive_input_frame(tokens, metrics).flex_1().child(if state.merge_target.is_empty() { muted("Target player", tokens, scale) } else { label(state.merge_target.clone(), TextRole::Body, scale, tokens.ink).truncate() }))
-            .child(real_action_button("db-tool-merge", t("Databases.Settings.MergePlayers"), ButtonVariant::Default, tokens, metrics, {
-                let cb = Rc::clone(&on_action);
-                let name = entry.name.clone();
-                move || {
-                    if !merge_source.trim().is_empty() && !merge_target.trim().is_empty() {
-                        match db_bridge::merge_players(&path_for_merge, &merge_source, &merge_target) {
-                            Ok(()) => eprintln!("[databases] merged '{}' -> '{}'", merge_source, merge_target),
-                            Err(e) => eprintln!("[databases] merge failed: {e}"),
-                        }
-                    } else {
-                        eprintln!("[databases] merge requires source and target player names");
-                    }
-                    cb(DatabasesAction::MergePlayers(name.clone()));
-                }
-            })))
         .child(gpui_ui::h_flex().w_full().flex_wrap().gap(px(metrics.spacing.xs))
-            .child(real_action_button("db-tool-dedup", t("Databases.Settings.RemoveDup"), ButtonVariant::Default, tokens, metrics, {
-                let cb = Rc::clone(&on_action); let name = entry.name.clone();
-                move || { match db_bridge::remove_duplicate_games(&path_for_dedup) { Ok(()) => eprintln!("[databases] removed duplicates"), Err(e) => eprintln!("[databases] dedup failed: {e}") } cb(DatabasesAction::RemoveDuplicates(name.clone())); }
-            }))
-            .child(real_action_button("db-tool-empty", t("Databases.Settings.RemoveEmpty"), ButtonVariant::Default, tokens, metrics, {
-                let cb = Rc::clone(&on_action); let name = entry.name.clone();
-                move || { match db_bridge::remove_empty_games(&path_for_empty) { Ok(n) => eprintln!("[databases] removed {n} empty games"), Err(e) => eprintln!("[databases] remove empty failed: {e}") } cb(DatabasesAction::RemoveEmptyGames(name.clone())); }
-            }))
-            .child(real_action_button("db-tool-compact", t("Databases.Settings.Compact"), ButtonVariant::Default, tokens, metrics, {
-                let cb = Rc::clone(&on_action); let name = entry.name.clone();
-                move || { match db_bridge::compact_database(&path_for_compact) { Ok(()) => eprintln!("[databases] compacted"), Err(e) => eprintln!("[databases] compact failed: {e}") } cb(DatabasesAction::CompactDatabase(name.clone())); }
-            }))
+            .child(action_button("db-tool-merge", t("Databases.Settings.MergePlayers"), ButtonVariant::Default, DatabasesAction::MergePlayers(entry.name.clone()), &on_action, tokens, metrics))
+            .child(action_button("db-tool-dedup", t("Databases.Settings.RemoveDup"), ButtonVariant::Default, DatabasesAction::RemoveDuplicates(entry.name.clone()), &on_action, tokens, metrics))
+            .child(action_button("db-tool-empty", t("Databases.Settings.RemoveEmpty"), ButtonVariant::Default, DatabasesAction::RemoveEmptyGames(entry.name.clone()), &on_action, tokens, metrics))
+            .child(action_button("db-tool-compact", t("Databases.Settings.Compact"), ButtonVariant::Default, DatabasesAction::CompactDatabase(entry.name.clone()), &on_action, tokens, metrics))
             .child(action_button("db-tool-scoutfish", t("Databases.Game.Filters.AdvancedScoutfishSearch"), ButtonVariant::Light, DatabasesAction::OpenScoutfishModal, &on_action, tokens, metrics))
             .child(action_button("db-tool-lucas", t("Common.GeneralSettings"), ButtonVariant::Subtle, DatabasesAction::OpenLucasSettings, &on_action, tokens, metrics))));
 
-    panel
+    card(tokens, metrics)
+        .rounded(px(tokens.radii.lg))
+        .border_aero(tokens.border_subtle)
+        .gap(px(metrics.spacing.sm))
+        .flex_1().w_full().h_full().min_h_0().overflow_hidden()
+        .child(header)
+        .child(toolbar)
+        .child(body)
 }
+
 fn render_sort_header(
     id: impl Into<gpui::ElementId>,
     text: String,
@@ -781,26 +876,21 @@ fn render_sort_header(
 }
 
 fn pagination_bar(
-    prefix: &str,
+    _prefix: &str,
     page: i32,
     page_size: i32,
     total: usize,
-    on_action: &Rc<dyn Fn(DatabasesAction)>,
+    _on_action: &Rc<dyn Fn(DatabasesAction)>,
     tokens: &ThemeTokens,
     metrics: &LayoutMetrics,
     scale: FontScale,
 ) -> Div {
-    let total_pages = ((total as i32) + page_size - 1).max(page_size) / page_size.max(1);
-    let total_pages = total_pages.max(1);
-    let prev_page = (page - 1).max(1);
-    let next_page = (page + 1).min(total_pages);
-    let cb_prev = Rc::clone(on_action);
-    let cb_next = Rc::clone(on_action);
-    gpui_ui::h_flex().w_full().justify_between().gap(px(metrics.spacing.xs))
+    let total_pages = (((total as i32) + page_size - 1).max(page_size) / page_size.max(1)).max(1);
+    gpui_ui::h_flex().w_full().justify_between().items_center().gap(px(metrics.spacing.xs))
+        .pt(px(metrics.spacing.xs))
+        .border_t_1()
+        .border_color(rgba(tokens.border_subtle))
         .child(muted(format!("Page {page}/{total_pages} · {total} rows · {page_size}/page"), tokens, scale))
-        .child(gpui_ui::h_flex().gap(px(metrics.spacing.xs))
-            .child(gpui_ui::adaptive_button(prefix.to_owned()+"-prev", "Prev", ButtonVariant::Default, tokens, metrics).on_click(move |_,_,_| { let _ = prev_page; cb_prev(DatabasesAction::ClearFilters); /* host can wire real page action; kept safe */ }))
-            .child(gpui_ui::adaptive_button(prefix.to_owned()+"-next", "Next", ButtonVariant::Default, tokens, metrics).on_click(move |_,_,_| { let _ = next_page; cb_next(DatabasesAction::ClearFilters); })))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -816,7 +906,10 @@ pub fn render_database_view(
     metrics: &LayoutMetrics,
     scale: FontScale,
 ) -> Div {
-    let header = gpui_ui::h_flex().w_full().gap(px(metrics.spacing.sm))
+    let header = gpui_ui::h_flex().w_full().items_center().gap(px(metrics.spacing.sm))
+        .pb(px(metrics.spacing.sm))
+        .border_b_1()
+        .border_color(rgba(tokens.border_subtle))
         .child(action_button("db-view-back", format!("← {}", t("Common.Back")), ButtonVariant::Default, DatabasesAction::BackToList, &on_action, tokens, metrics))
         .child(section_title(entry.name.clone(), tokens, scale))
         .child(badge(format_label(entry.format), tokens.accent, tokens, metrics, scale))
@@ -836,24 +929,31 @@ pub fn render_database_view(
     let body = match state.detail_tab {
         DatabaseDetailTab::Games => {
             let filter_bar = gpui_ui::v_flex().w_full().gap(px(metrics.spacing.xs))
+                .p(px(metrics.spacing.sm))
+                .rounded(px(tokens.radii.md))
+                .border_aero(tokens.border_subtle)
+                .bg_aero(tokens.surface_subtle)
                 .child(gpui_ui::h_flex().w_full().flex_wrap().gap(px(metrics.spacing.xs))
-                    .child(gpui_ui::adaptive_input_frame(tokens, metrics).child(if state.filters.player_one.is_empty() { muted(format!("{}: {}", t("Databases.Player.One"), t("Common.All")), tokens, scale) } else { label(format!("{}: {}", t("Databases.Player.One"), state.filters.player_one), TextRole::Body, scale, tokens.ink) }))
-                    .child(gpui_ui::adaptive_input_frame(tokens, metrics).child(if state.filters.player_two.is_empty() { muted(format!("{}: {}", t("Databases.Player.Two"), t("Common.All")), tokens, scale) } else { label(format!("{}: {}", t("Databases.Player.Two"), state.filters.player_two), TextRole::Body, scale, tokens.ink) }))
-                    .child(gpui_ui::adaptive_input_frame(tokens, metrics).child(if state.filters.event.is_empty() { muted(format!("{}: {}", t("Databases.Game.Filters.TournamentEvent"), t("Common.All")), tokens, scale) } else { label(format!("{}: {}", t("Databases.Game.Filters.TournamentEvent"), state.filters.event), TextRole::Body, scale, tokens.ink) }))
-                    .child(gpui_ui::adaptive_input_frame(tokens, metrics).child(if state.filters.result.is_empty() { muted("Result: Any", tokens, scale) } else { label(format!("Result: {}", state.filters.result), TextRole::Body, scale, tokens.ink) }))
-                    .child(gpui_ui::adaptive_input_frame(tokens, metrics).child(if state.filters.sides.is_empty() { muted("Sides: Any", tokens, scale) } else { label(format!("Sides: {}", state.filters.sides), TextRole::Body, scale, tokens.ink) })))
+                    .child(gpui_ui::adaptive_input_frame(tokens, metrics).rounded(px(tokens.radii.md)).border_aero(tokens.border_subtle).child(if state.filters.player_one.is_empty() { muted(format!("{}: {}", t("Databases.Player.One"), t("Common.All")), tokens, scale) } else { label(format!("{}: {}", t("Databases.Player.One"), state.filters.player_one), TextRole::Body, scale, tokens.ink) }))
+                    .child(gpui_ui::adaptive_input_frame(tokens, metrics).rounded(px(tokens.radii.md)).border_aero(tokens.border_subtle).child(if state.filters.player_two.is_empty() { muted(format!("{}: {}", t("Databases.Player.Two"), t("Common.All")), tokens, scale) } else { label(format!("{}: {}", t("Databases.Player.Two"), state.filters.player_two), TextRole::Body, scale, tokens.ink) }))
+                    .child(gpui_ui::adaptive_input_frame(tokens, metrics).rounded(px(tokens.radii.md)).border_aero(tokens.border_subtle).child(if state.filters.event.is_empty() { muted(format!("{}: {}", t("Databases.Game.Filters.TournamentEvent"), t("Common.All")), tokens, scale) } else { label(format!("{}: {}", t("Databases.Game.Filters.TournamentEvent"), state.filters.event), TextRole::Body, scale, tokens.ink) }))
+                    .child(gpui_ui::adaptive_input_frame(tokens, metrics).rounded(px(tokens.radii.md)).border_aero(tokens.border_subtle).child(if state.filters.result.is_empty() { muted("Result: Any", tokens, scale) } else { label(format!("Result: {}", state.filters.result), TextRole::Body, scale, tokens.ink) }))
+                    .child(gpui_ui::adaptive_input_frame(tokens, metrics).rounded(px(tokens.radii.md)).border_aero(tokens.border_subtle).child(if state.filters.sides.is_empty() { muted("Sides: Any", tokens, scale) } else { label(format!("Sides: {}", state.filters.sides), TextRole::Body, scale, tokens.ink) })))
                 .child(gpui_ui::h_flex().w_full().flex_wrap().gap(px(metrics.spacing.xs))
-                    .child(gpui_ui::adaptive_input_frame(tokens, metrics).child(if state.filters.date_from.is_empty() { muted("Date from", tokens, scale) } else { label(state.filters.date_from.clone(), TextRole::Body, scale, tokens.ink) }))
-                    .child(gpui_ui::adaptive_input_frame(tokens, metrics).child(if state.filters.date_to.is_empty() { muted("Date to", tokens, scale) } else { label(state.filters.date_to.clone(), TextRole::Body, scale, tokens.ink) }))
-                    .child(gpui_ui::adaptive_input_frame(tokens, metrics).child(if state.filters.player_one_elo_min.is_empty() && state.filters.player_one_elo_max.is_empty() { muted("ELO range 1", tokens, scale) } else { label(format!("ELO1: {}-{}", state.filters.player_one_elo_min, state.filters.player_one_elo_max), TextRole::Body, scale, tokens.ink) }))
-                    .child(gpui_ui::adaptive_input_frame(tokens, metrics).child(if state.filters.player_two_elo_min.is_empty() && state.filters.player_two_elo_max.is_empty() { muted("ELO range 2", tokens, scale) } else { label(format!("ELO2: {}-{}", state.filters.player_two_elo_min, state.filters.player_two_elo_max), TextRole::Body, scale, tokens.ink) }))
-                    .child(gpui_ui::adaptive_input_frame(tokens, metrics).child(if state.filters.position_fen.is_empty() { muted("Position FEN", tokens, scale) } else { label(state.filters.position_fen.clone(), TextRole::Body, scale, tokens.ink).truncate() })))
-                .child(gpui_ui::h_flex().w_full().gap(px(metrics.spacing.xs))
+                    .child(gpui_ui::adaptive_input_frame(tokens, metrics).rounded(px(tokens.radii.md)).border_aero(tokens.border_subtle).child(if state.filters.date_from.is_empty() { muted("Date from", tokens, scale) } else { label(state.filters.date_from.clone(), TextRole::Body, scale, tokens.ink) }))
+                    .child(gpui_ui::adaptive_input_frame(tokens, metrics).rounded(px(tokens.radii.md)).border_aero(tokens.border_subtle).child(if state.filters.date_to.is_empty() { muted("Date to", tokens, scale) } else { label(state.filters.date_to.clone(), TextRole::Body, scale, tokens.ink) }))
+                    .child(gpui_ui::adaptive_input_frame(tokens, metrics).rounded(px(tokens.radii.md)).border_aero(tokens.border_subtle).child(if state.filters.player_one_elo_min.is_empty() && state.filters.player_one_elo_max.is_empty() { muted("ELO range 1", tokens, scale) } else { label(format!("ELO1: {}-{}", state.filters.player_one_elo_min, state.filters.player_one_elo_max), TextRole::Body, scale, tokens.ink) }))
+                    .child(gpui_ui::adaptive_input_frame(tokens, metrics).rounded(px(tokens.radii.md)).border_aero(tokens.border_subtle).child(if state.filters.player_two_elo_min.is_empty() && state.filters.player_two_elo_max.is_empty() { muted("ELO range 2", tokens, scale) } else { label(format!("ELO2: {}-{}", state.filters.player_two_elo_min, state.filters.player_two_elo_max), TextRole::Body, scale, tokens.ink) }))
+                    .child(gpui_ui::adaptive_input_frame(tokens, metrics).rounded(px(tokens.radii.md)).border_aero(tokens.border_subtle).child(if state.filters.position_fen.is_empty() { muted("Position FEN", tokens, scale) } else { label(state.filters.position_fen.clone(), TextRole::Body, scale, tokens.ink).truncate() })))
+                .child(gpui_ui::h_flex().w_full().items_center().gap(px(metrics.spacing.xs))
                     .child(action_button("db-filter-scoutfish", if state.filters.scoutfish_json.is_some() { t("Databases.Game.Filters.ScoutfishActive") } else { t("Databases.Game.Filters.AdvancedScoutfishSearch") }, if state.filters.scoutfish_json.is_some() { ButtonVariant::Light } else { ButtonVariant::Default }, DatabasesAction::OpenScoutfishModal, &on_action, tokens, metrics))
                     .child(action_button("db-filter-clear", t("Databases.Game.Filters.Clear"), ButtonVariant::Subtle, DatabasesAction::ClearFilters, &on_action, tokens, metrics))
-                    .child(badge(format!("{} games", state.games_total), tokens.ink_muted, tokens, metrics, scale)));
+                    .child(soft_count_pill(format!("{} games", state.games_total), tokens, metrics, scale)));
 
-            let sort_headers = gpui_ui::h_flex().w_full().gap(px(metrics.spacing.xs))
+            let sort_headers = gpui_ui::h_flex().w_full().flex_wrap().gap(px(metrics.spacing.xs))
+                .pb(px(metrics.spacing.xs))
+                .border_b_1()
+                .border_color(rgba(tokens.border_subtle))
                 .child(render_sort_header("sort-date", t("Common.Date"), GameSortColumn::Date, state, &on_action, tokens, metrics))
                 .child(render_sort_header("sort-white", t("Common.White"), GameSortColumn::White, state, &on_action, tokens, metrics))
                 .child(render_sort_header("sort-black", t("Common.Black"), GameSortColumn::Black, state, &on_action, tokens, metrics))
@@ -868,27 +968,31 @@ pub fn render_database_view(
                 table = table.child(badge(err.clone(), tokens.danger, tokens, metrics, scale));
             }
             if games.is_empty() {
-                table = table.child(empty_state("Databases.Game.NoSelection", "Common.NoResults", tokens, metrics, scale));
+                table = table.child(calm_empty_panel("Databases.Game.NoSelection", "Common.NoResults", tokens, metrics, scale));
             } else {
                 for (i, g) in games.iter().enumerate() {
                     let selected = state.selected_game_id == Some(g.id);
                     let left = format!("{} - {}", g.white, g.black);
                     let right = format!("{} · {} · {} · #{}", g.result, g.date, g.event, g.id);
                     let row_bg = if selected { rgba(tokens.accent_soft) } else { gpui::rgba(0x0000_0000) };
+                    let row_border = if selected { rgba(tokens.accent_border) } else { gpui::rgba(0x0000_0000) };
                     let cb = Rc::clone(&on_action);
-                    let game_id = g.id;
+                    let db_name = entry.name.clone();
                     table = table.child(
-                        gpui_ui::h_flex().id(("game-row", i)).w_full().justify_between().gap(px(metrics.spacing.sm))
-                            .px(px(metrics.spacing.sm)).py(px(metrics.spacing.xxs)).rounded(px(tokens.radii.sm)).bg(row_bg)
+                        gpui_ui::h_flex().id(("game-row", i)).w_full().justify_between().items_center().gap(px(metrics.spacing.sm))
+                            .px(px(metrics.spacing.md)).py(px(metrics.spacing.xs)).rounded(px(tokens.radii.md))
+                            .border_1().border_color(row_border)
+                            .bg(row_bg)
+                            .cursor_pointer()
                             .hover(move |s| s.bg(rgba(tokens.hover)))
-                            .on_click(move |_,_,_| { let _ = game_id; cb(DatabasesAction::Explore(String::new())); })
-                            .child(label(left, TextRole::Body, scale, tokens.ink).truncate())
+                            .on_click(move |_,_,_| { cb(DatabasesAction::Explore(db_name.clone())); })
+                            .child(label(left, TextRole::Body, scale, tokens.ink).font_weight(if selected { FontWeight::SEMIBOLD } else { FontWeight::NORMAL }).truncate())
                             .child(muted(right, tokens, scale))
                     );
                 }
                 // preview selected game
                 if let Some(sel) = state.selected_game_id.and_then(|id| games.iter().find(|g| g.id == id)) {
-                    table = table.child(gpui_ui::v_flex().w_full().gap(px(metrics.spacing.xxs)).p(px(metrics.spacing.sm)).rounded(px(tokens.radii.sm)).border_aero(tokens.border).bg_aero(tokens.surface_subtle)
+                    table = table.child(gpui_ui::v_flex().w_full().gap(px(metrics.spacing.xxs)).p(px(metrics.spacing.md)).rounded(px(tokens.radii.md)).border_aero(tokens.border_subtle).bg_aero(tokens.surface_subtle)
                         .child(section_title("Preview", tokens, scale))
                         .child(muted(format!("{} vs {}  {}  {}", sel.white, sel.black, sel.result, sel.date), tokens, scale))
                         .child(div().font_mono().text_role(TextRole::Compact, scale).text_aero(tokens.ink_muted).child(if sel.pgn.is_empty() { "(no moves)".to_owned() } else { sel.pgn.clone() })));
@@ -899,25 +1003,22 @@ pub fn render_database_view(
         }
         DatabaseDetailTab::Players => {
             let mut list = gpui_ui::v_flex().w_full().flex_1().min_h_0().gap(px(metrics.spacing.xs));
-            list = list.child(gpui_ui::h_flex().w_full().gap(px(metrics.spacing.xs))
-                .child(gpui_ui::adaptive_input_frame(tokens, metrics).flex_1().child(if state.players_search.is_empty() { muted("Search players", tokens, scale) } else { label(state.players_search.clone(), TextRole::Body, scale, tokens.ink).truncate() }))
-                .child(badge(format!("{} players", state.players_total), tokens.ink_muted, tokens, metrics, scale)));
+            list = list.child(gpui_ui::h_flex().w_full().items_center().gap(px(metrics.spacing.xs))
+                .child(gpui_ui::adaptive_input_frame(tokens, metrics).flex_1().rounded(px(tokens.radii.md)).border_aero(tokens.border_subtle).child(if state.players_search.is_empty() { muted("Search players", tokens, scale) } else { label(state.players_search.clone(), TextRole::Body, scale, tokens.ink).truncate() }))
+                .child(soft_count_pill(format!("{} players", state.players_total), tokens, metrics, scale)));
             if let Some(detail) = &state.player_detail {
-                list = list.child(card(tokens, metrics).w_full().child(section_title(format!("Player: {}", detail.name), tokens, scale)).child(muted(format!("{} games", detail.total), tokens, scale)));
+                list = list.child(card(tokens, metrics).w_full().rounded(px(tokens.radii.md)).border_aero(tokens.border_subtle).child(section_title(format!("Player: {}", detail.name), tokens, scale)).child(muted(format!("{} games", detail.total), tokens, scale)));
                 for g in &detail.games {
                     list = list.child(row(tokens, metrics, format!("{} - {}", g.white, g.black), format!("{} · {}", g.result, g.date), scale));
                 }
             }
             if players.is_empty() {
-                list = list.child(empty_state("Databases.Player.NoPlayersFound", "Databases.Player.NoSelection", tokens, metrics, scale));
+                list = list.child(calm_empty_panel("Databases.Player.NoPlayersFound", "Databases.Player.NoSelection", tokens, metrics, scale));
             } else {
                 for (i,p) in players.iter().enumerate() {
                     let right = match p.elo { Some(elo) => format!("{elo} · {} games", p.games), None => format!("{} games", p.games) };
-                    let cb = Rc::clone(&on_action);
-                    let name = p.name.clone();
-                    list = list.child(gpui_ui::h_flex().id(("player-row", i)).w_full().justify_between().gap(px(metrics.spacing.sm)).px(px(metrics.spacing.sm)).py(px(metrics.spacing.xxs)).rounded(px(tokens.radii.sm)).hover(move |s| s.bg(rgba(tokens.hover)))
-                        .on_click(move |_,_,_| { cb(DatabasesAction::Explore(name.clone())); })
-                        .child(label(p.name.clone(), TextRole::Body, scale, tokens.ink).truncate())
+                    list = list.child(gpui_ui::h_flex().id(("player-row", i)).w_full().justify_between().items_center().gap(px(metrics.spacing.sm)).px(px(metrics.spacing.md)).py(px(metrics.spacing.xs)).rounded(px(tokens.radii.md))
+                        .child(label(p.name.clone(), TextRole::Body, scale, tokens.ink).font_weight(FontWeight::MEDIUM).truncate())
                         .child(muted(right, tokens, scale)));
                 }
             }
@@ -926,25 +1027,22 @@ pub fn render_database_view(
         }
         DatabaseDetailTab::Tournaments => {
             let mut list = gpui_ui::v_flex().w_full().flex_1().min_h_0().gap(px(metrics.spacing.xs));
-            list = list.child(gpui_ui::h_flex().w_full().gap(px(metrics.spacing.xs))
-                .child(gpui_ui::adaptive_input_frame(tokens, metrics).flex_1().child(if state.tournaments_search.is_empty() { muted("Search tournaments", tokens, scale) } else { label(state.tournaments_search.clone(), TextRole::Body, scale, tokens.ink).truncate() }))
-                .child(badge(format!("{} tournaments", state.tournaments_total), tokens.ink_muted, tokens, metrics, scale)));
+            list = list.child(gpui_ui::h_flex().w_full().items_center().gap(px(metrics.spacing.xs))
+                .child(gpui_ui::adaptive_input_frame(tokens, metrics).flex_1().rounded(px(tokens.radii.md)).border_aero(tokens.border_subtle).child(if state.tournaments_search.is_empty() { muted("Search tournaments", tokens, scale) } else { label(state.tournaments_search.clone(), TextRole::Body, scale, tokens.ink).truncate() }))
+                .child(soft_count_pill(format!("{} tournaments", state.tournaments_total), tokens, metrics, scale)));
             if let Some(detail) = &state.tournament_detail {
-                list = list.child(card(tokens, metrics).w_full().child(section_title(format!("Tournament: {}", detail.name), tokens, scale)).child(muted(format!("{} games", detail.total), tokens, scale)));
+                list = list.child(card(tokens, metrics).w_full().rounded(px(tokens.radii.md)).border_aero(tokens.border_subtle).child(section_title(format!("Tournament: {}", detail.name), tokens, scale)).child(muted(format!("{} games", detail.total), tokens, scale)));
                 for g in &detail.games {
                     list = list.child(row(tokens, metrics, format!("{} - {}", g.white, g.black), format!("{} · {}", g.result, g.date), scale));
                 }
             }
             if tournaments.is_empty() {
-                list = list.child(empty_state("Databases.Tournament.NoneFound", "Databases.Tournament.NoSelection", tokens, metrics, scale));
+                list = list.child(calm_empty_panel("Databases.Tournament.NoneFound", "Databases.Tournament.NoSelection", tokens, metrics, scale));
             } else {
                 for (i,tr) in tournaments.iter().enumerate() {
                     let right = format!("{} · {}", tr.games, tr.date);
-                    let cb = Rc::clone(&on_action);
-                    let name = tr.name.clone();
-                    list = list.child(gpui_ui::h_flex().id(("tourn-row", i)).w_full().justify_between().gap(px(metrics.spacing.sm)).px(px(metrics.spacing.sm)).py(px(metrics.spacing.xxs)).rounded(px(tokens.radii.sm)).hover(move |s| s.bg(rgba(tokens.hover)))
-                        .on_click(move |_,_,_| { cb(DatabasesAction::Explore(name.clone())); })
-                        .child(label(tr.name.clone(), TextRole::Body, scale, tokens.ink).truncate())
+                    list = list.child(gpui_ui::h_flex().id(("tourn-row", i)).w_full().justify_between().items_center().gap(px(metrics.spacing.sm)).px(px(metrics.spacing.md)).py(px(metrics.spacing.xs)).rounded(px(tokens.radii.md))
+                        .child(label(tr.name.clone(), TextRole::Body, scale, tokens.ink).font_weight(FontWeight::MEDIUM).truncate())
                         .child(muted(right, tokens, scale)));
                 }
             }
@@ -978,10 +1076,10 @@ pub fn render_database_view(
                 .child(mono_row(tokens, metrics, t("Insights.AvgAccuracy"), insights.avg_accuracy.map(|a| format!("{a:.1}%")).unwrap_or_else(|| "—".to_owned()), scale))
                 .child(gpui_ui::h_flex().w_full().gap(px(metrics.spacing.xs))
                     .child(badge(format!("{} {:.0}%", t("Common.White"), insights.white_win_pct), tokens.success, tokens, metrics, scale))
-                    .child(badge(format!("= {:.0}%", insights.draw_pct), tokens.ink_muted, tokens, metrics, scale))
+                    .child(soft_count_pill(format!("= {:.0}%", insights.draw_pct), tokens, metrics, scale))
                     .child(badge(format!("{} {:.0}%", t("Common.Black"), insights.black_win_pct), tokens.danger, tokens, metrics, scale)))
-                .child(gpui_ui::v_flex().w_full().gap(px(metrics.spacing.xs)).p(px(metrics.spacing.sm)).rounded(px(tokens.radii.sm)).border_aero(tokens.border).bg_aero(tokens.surface_subtle)
-                    .child(gpui_ui::h_flex().w_full().justify_between().gap(px(metrics.spacing.xs)).child(section_title(t("DatasetAnalysis.Title"), tokens, scale)).child(badge(status_label, status_color, tokens, metrics, scale)))
+                .child(gpui_ui::v_flex().w_full().gap(px(metrics.spacing.xs)).p(px(metrics.spacing.md)).rounded(px(tokens.radii.md)).border_aero(tokens.border_subtle).bg_aero(tokens.surface_subtle)
+                    .child(gpui_ui::h_flex().w_full().justify_between().items_center().gap(px(metrics.spacing.xs)).child(section_title(t("DatasetAnalysis.Title"), tokens, scale)).child(badge(status_label, status_color, tokens, metrics, scale)))
                     .child(mono_row(tokens, metrics, format!("{} / {}", format!("{}c", resources.cpu_cores), format!("{} MB", resources.usable_ram_mb)), format!("CPU {}% · RAM {}%", feasibility.cpu_utilization_pct, feasibility.ram_utilization_pct), scale))
                     .child(mono_row(tokens, metrics, t("Workbench.Positions"), estimate.total_positions.to_string(), scale)));
             for warning in &feasibility.warnings { panel = panel.child(badge(warning.clone(), tokens.warning, tokens, metrics, scale)); }
@@ -994,7 +1092,18 @@ pub fn render_database_view(
         }
     };
 
-    card(tokens, metrics).flex_1().w_full().h_full().min_h_0().overflow_hidden().child(header).child(tab_bar).child(body)
+    let body_scroll = div()
+        .id("db-view-body-scroll")
+        .w_full()
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .child(body);
+    card(tokens, metrics)
+        .rounded(px(tokens.radii.lg))
+        .border_aero(tokens.border_subtle)
+        .gap(px(metrics.spacing.sm))
+        .flex_1().w_full().h_full().min_h_0().overflow_hidden().child(header).child(tab_bar).child(body_scroll)
 }
 pub fn render_add_database_modal(
     state: &DatabasesUiState,
@@ -1003,84 +1112,84 @@ pub fn render_add_database_modal(
     metrics: &LayoutMetrics,
     scale: FontScale,
 ) -> Div {
-    let active_tab = match state.modal { DatabaseModal::AddDatabase { tab } => tab, _ => AddDatabaseTab::Web };
-    let tab_bar = gpui_ui::h_flex().w_full().gap(px(metrics.spacing.xs))
-        .child(action_button("db-add-tab-web", t("Databases.Add.Web"), if active_tab == AddDatabaseTab::Web { ButtonVariant::Filled } else { ButtonVariant::Default }, DatabasesAction::SetAddTab(AddDatabaseTab::Web), &on_action, tokens, metrics))
-        .child(action_button("db-add-tab-local", t("Common.Local"), if active_tab == AddDatabaseTab::LocalPgn { ButtonVariant::Filled } else { ButtonVariant::Default }, DatabasesAction::SetAddTab(AddDatabaseTab::LocalPgn), &on_action, tokens, metrics));
+    let body = gpui_ui::v_flex().w_full().gap(px(metrics.spacing.sm))
+        .child(muted(t("Databases.Add.ClickToSelectPGN"), tokens, scale))
+        .child(gpui_ui::adaptive_input_frame(tokens, metrics).w_full().rounded(px(tokens.radii.md)).border_aero(tokens.border_subtle).child(if state.new_db_name.is_empty() { muted(t("Common.Name"), tokens, scale) } else { label(state.new_db_name.clone(), TextRole::Body, scale, tokens.ink).truncate() }))
+        .child(gpui_ui::adaptive_input_frame(tokens, metrics).w_full().rounded(px(tokens.radii.md)).border_aero(tokens.border_subtle).child(if state.new_db_pgn_path.is_empty() { muted(t("Common.PGNFile"), tokens, scale) } else { label(state.new_db_pgn_path.clone(), TextRole::Body, scale, tokens.ink).truncate() }))
+        .child(muted(t("Databases.Add.Title"), tokens, scale));
 
-    let body = match active_tab {
-        AddDatabaseTab::Web => gpui_ui::v_flex().w_full().gap(px(metrics.spacing.xs))
-            .child(muted("Download PGN from URL and create a database", tokens, scale))
-            .child(gpui_ui::adaptive_input_frame(tokens, metrics).w_full().child(if state.new_db_name.is_empty() { muted(format!("{} (title)", t("Common.Name")), tokens, scale) } else { label(state.new_db_name.clone(), TextRole::Body, scale, tokens.ink).truncate() }))
-            .child(gpui_ui::adaptive_input_frame(tokens, metrics).w_full().child(if state.new_db_url.is_empty() { muted(t("Import.GameURL"), tokens, scale) } else { label(state.new_db_url.clone(), TextRole::Body, scale, tokens.ink).truncate() }))
-            .child(muted("Web download list: Lichess Masters / Lichess Elite / TWIC (provide URL above).", tokens, scale)),
-        AddDatabaseTab::LocalPgn => gpui_ui::v_flex().w_full().gap(px(metrics.spacing.xs))
-            .child(muted(t("Databases.Add.ClickToSelectPGN"), tokens, scale))
-            .child(gpui_ui::adaptive_input_frame(tokens, metrics).w_full().child(if state.new_db_name.is_empty() { muted(t("Common.Name"), tokens, scale) } else { label(state.new_db_name.clone(), TextRole::Body, scale, tokens.ink).truncate() }))
-            .child(gpui_ui::adaptive_input_frame(tokens, metrics).w_full().child(if state.new_db_pgn_path.is_empty() { muted(t("Common.PGNFile"), tokens, scale) } else { label(state.new_db_pgn_path.clone(), TextRole::Body, scale, tokens.ink).truncate() }))
-            .child(muted("Set name/path in state then press Add to import PGN into a new .duckdb.", tokens, scale)),
-    };
-
-    let mut modal = card(tokens, metrics).w_full().gap(px(metrics.spacing.sm))
-        .child(section_title(t("Databases.Add.Title"), tokens, scale))
-        .child(tab_bar)
+    let mut content = gpui_ui::v_flex().w_full().gap(px(metrics.spacing.md))
         .child(body);
     if let Some(err) = &state.new_db_error {
-        modal = modal.child(badge(err.clone(), tokens.danger, tokens, metrics, scale));
+        content = content.child(badge(err.clone(), tokens.danger, tokens, metrics, scale));
     }
+    let body_scroll = div()
+        .id("db-add-modal-body")
+        .w_full()
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .child(content);
 
     let name = state.new_db_name.clone();
     let pgn = state.new_db_pgn_path.clone();
-    let url = state.new_db_url.clone();
     let cb = Rc::clone(&on_action);
-    modal.child(gpui_ui::h_flex().w_full().justify_end().gap(px(metrics.spacing.xs))
+    card(tokens, metrics)
+        .w_full()
+        .max_h(px(680.0))
+        .overflow_hidden()
+        .rounded(px(tokens.radii.lg))
+        .border_aero(tokens.border_subtle)
+        .gap(px(metrics.spacing.md))
+        .child(modal_header(t("Databases.Add.Title"), tokens, metrics, scale))
+        .child(body_scroll)
+        .child(modal_footer(tokens, metrics)
         .child(action_button("db-add-cancel", t("Common.Cancel"), ButtonVariant::Default, DatabasesAction::CloseModal, &on_action, tokens, metrics))
         .child(real_action_button("db-add-submit", t("Common.Add"), ButtonVariant::Filled, tokens, metrics, move || {
-            // Real add action: local PGN import creates .duckdb next to PGN or in db dir name.
+            // Local PGN import creates a .duckdb next to the PGN file.
             if !pgn.trim().is_empty() {
                 let src = PathBuf::from(pgn.trim());
                 let title = if name.trim().is_empty() { src.file_stem().and_then(|s| s.to_str()).unwrap_or("imported").to_owned() } else { name.trim().to_owned() };
                 let dest = src.with_extension("duckdb");
                 match db_bridge::create_db_from_pgn(&dest, &title, &[src.clone()]) {
-                    Ok(n) => eprintln!("[databases] imported {n} games into {}", dest.display()),
-                    Err(e) => eprintln!("[databases] import failed: {e}"),
+                    Ok(_n) => cb(DatabasesAction::OpenDatabase(title)),
+                    Err(_e) => cb(DatabasesAction::CloseModal),
                 }
-            } else if !url.trim().is_empty() {
-                // Web download: download to temp then import. Minimal real implementation.
-                let title = if name.trim().is_empty() { "downloaded".to_owned() } else { name.trim().to_owned() };
-                eprintln!("[databases] web download requested: {} (title={}) - provide local download wiring/host fetch; URL recorded", url, title);
             } else {
-                eprintln!("[databases] add database: name/path/url required");
+                cb(DatabasesAction::CloseModal);
             }
-            cb(DatabasesAction::CloseModal);
         })))
 }
 
 pub fn render_confirm_delete_modal(
     state: &DatabasesUiState,
-    db_dir: &Path,
+    _db_dir: &Path,
     on_action: Rc<dyn Fn(DatabasesAction)>,
     tokens: &ThemeTokens,
     metrics: &LayoutMetrics,
     scale: FontScale,
 ) -> Option<Div> {
     let name = match &state.modal { DatabaseModal::ConfirmDelete { name } => name.clone(), _ => return None };
-    let path = db_dir.join(format!("{name}.duckdb"));
-    let path_db3 = db_dir.join(format!("{name}.db3"));
-    let path_sqlite = db_dir.join(format!("{name}.sqlite"));
     let cb = Rc::clone(&on_action);
-    Some(card(tokens, metrics).w_full().gap(px(metrics.spacing.sm))
-        .child(section_title(t("Common.Delete"), tokens, scale))
-        .child(muted(format!("Delete database '{}' ? This cannot be undone.", name), tokens, scale))
-        .child(gpui_ui::h_flex().w_full().justify_end().gap(px(metrics.spacing.xs))
+    let body = div()
+        .id("db-del-modal-body")
+        .w_full()
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .child(muted(format!("Delete database '{}' ? This cannot be undone.", name), tokens, scale));
+    Some(card(tokens, metrics)
+        .w_full()
+        .max_h(px(420.0))
+        .overflow_hidden()
+        .rounded(px(tokens.radii.lg))
+        .border_aero(tokens.border_subtle)
+        .gap(px(metrics.spacing.md))
+        .child(modal_header(t("Common.Delete"), tokens, metrics, scale))
+        .child(body)
+        .child(modal_footer(tokens, metrics)
             .child(action_button("db-del-cancel", t("Common.Cancel"), ButtonVariant::Default, DatabasesAction::CloseModal, &on_action, tokens, metrics))
             .child(real_action_button("db-del-confirm", t("Common.Delete"), ButtonVariant::Filled, tokens, metrics, move || {
-                let candidate = if path.exists() { Some(path.clone()) } else if path_db3.exists() { Some(path_db3.clone()) } else if path_sqlite.exists() { Some(path_sqlite.clone()) } else { None };
-                if let Some(p) = candidate {
-                    match db_bridge::delete_database_file(&p) { Ok(()) => eprintln!("[databases] deleted {}", p.display()), Err(e) => eprintln!("[databases] delete failed: {e}") }
-                } else {
-                    eprintln!("[databases] no database file found for '{}'", name);
-                }
                 cb(DatabasesAction::ConfirmDelete(name.clone()));
             }))))
 }
@@ -1101,24 +1210,40 @@ pub fn render_scoutfish_modal(
     let mut rules_list = gpui_ui::v_flex().w_full().gap(px(metrics.spacing.xs));
     for (idx, cond) in state.scoutfish_conditions.iter().enumerate() {
         rules_list = rules_list.child(gpui_ui::h_flex().w_full().justify_between().gap(px(metrics.spacing.xs))
-            .child(gpui_ui::adaptive_input_frame(tokens, metrics).flex_1().child(label(format!("{} {} {}", cond.field, cond.operator, if cond.value.is_empty() { "(value)" } else { &cond.value }), TextRole::Body, scale, tokens.ink).truncate()))
+            .child(gpui_ui::adaptive_input_frame(tokens, metrics).flex_1().rounded(px(tokens.radii.md)).border_aero(tokens.border_subtle).child(label(format!("{} {} {}", cond.field, cond.operator, if cond.value.is_empty() { "(value)" } else { &cond.value }), TextRole::Body, scale, tokens.ink).truncate()))
             .child(action_button(("sf-remove", idx), t("Common.Remove"), ButtonVariant::Subtle, DatabasesAction::RemoveScoutfishCondition(idx), &on_action, tokens, metrics)));
     }
 
-    let mut modal = card(tokens, metrics).w_full().gap(px(metrics.spacing.sm))
-        .child(section_title(t("Databases.Game.Filters.AdvancedScoutfishSearch"), tokens, scale))
+    let mut content = gpui_ui::v_flex().w_full().gap(px(metrics.spacing.md))
         .child(mode_bar)
-        .child(muted("Fields: material / piece_count / moved / captured / result. Operators: = != > < >= <= contains. Value editable in state.", tokens, scale))
+        .child(muted("Fields: material / piece_count / moved / captured / result. Operators: = != > < >= <= contains.", tokens, scale))
         .child(rules_list)
         .child(gpui_ui::h_flex().w_full().gap(px(metrics.spacing.xs))
             .child(action_button("sf-add-rule", format!("+ {}", t("Common.Add")), ButtonVariant::Default, DatabasesAction::AddScoutfishCondition, &on_action, tokens, metrics))
             .child(action_button("sf-toggle-json", "JSON", if state.scoutfish_show_json { ButtonVariant::Light } else { ButtonVariant::Subtle }, DatabasesAction::ToggleScoutfishJsonPreview, &on_action, tokens, metrics)));
 
     if state.scoutfish_show_json {
-        modal = modal.child(div().w_full().p(px(metrics.spacing.sm)).rounded(px(tokens.radii.sm)).border_aero(tokens.border).bg_aero(tokens.surface_subtle).font_mono().text_role(TextRole::Compact, scale).text_aero(tokens.ink_muted).child(preview.clone()));
+        content = content.child(div().id("sf-json-preview").w_full().max_h(px(200.0)).overflow_y_scroll().p(px(metrics.spacing.sm)).rounded(px(tokens.radii.md)).border_aero(tokens.border_subtle).bg_aero(tokens.surface_subtle).font_mono().text_role(TextRole::Compact, scale).whitespace_normal().text_aero(tokens.ink_muted).child(preview.clone()));
     }
 
-    modal.child(gpui_ui::h_flex().w_full().justify_end().gap(px(metrics.spacing.xs))
+    let body_scroll = div()
+        .id("sf-modal-body")
+        .w_full()
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .child(content);
+
+    card(tokens, metrics)
+        .w_full()
+        .max_h(px(700.0))
+        .overflow_hidden()
+        .rounded(px(tokens.radii.lg))
+        .border_aero(tokens.border_subtle)
+        .gap(px(metrics.spacing.md))
+        .child(modal_header(t("Databases.Game.Filters.AdvancedScoutfishSearch"), tokens, metrics, scale))
+        .child(body_scroll)
+        .child(modal_footer(tokens, metrics)
         .child(action_button("sf-cancel", t("Common.Cancel"), ButtonVariant::Default, DatabasesAction::CloseModal, &on_action, tokens, metrics))
         .child(action_button("sf-apply", t("Common.Apply"), ButtonVariant::Filled, DatabasesAction::ApplyScoutfishQuery(preview), &on_action, tokens, metrics)))
 }

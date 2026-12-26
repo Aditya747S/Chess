@@ -1,0 +1,42 @@
+{
+  "app-id": "app.chess.desktop",
+  "runtime": "org.gnome.Platform",
+  "runtime-version": "50",
+  "sdk": "org.gnome.Sdk",
+  "command": "chess",
+  "finish-args": [
+    "--share=ipc",
+    "--share=network",
+    "--socket=fallback-x11",
+    "--socket=wayland",
+    "--socket=pulseaudio",
+    "--device=dri",
+    "--filesystem=home"
+  ],
+  "modules": [
+    {
+      "name": "chess",
+      "buildsystem": "simple",
+      "build-commands": [
+        "install -Dm755 bin/chess /app/bin/chess",
+        "install -Dm644 lib/chess/aixchess.duckdb_extension /app/lib/chess/aixchess.duckdb_extension",
+        "cp -r lib/chess/sound /app/lib/chess/sound",
+        "cp -r lib/chess/engines /app/lib/chess/engines",
+        "if [ -d lib/chess/public ]; then cp -r lib/chess/public /app/lib/chess/public; fi",
+        "if [ -d lib/chess/openings ]; then cp -r lib/chess/openings /app/lib/chess/openings; fi",
+        "if [ -d lib/chess/gaviota ]; then cp -r lib/chess/gaviota /app/lib/chess/gaviota; fi",
+        "if [ -d lib/chess/vision ]; then cp -r lib/chess/vision /app/lib/chess/vision; fi",
+        "if [ -d lib/chess/icons ]; then cp -r lib/chess/icons /app/lib/chess/icons; fi",
+        "if [ -d lib/chess/fonts ]; then cp -r lib/chess/fonts /app/lib/chess/fonts; fi",
+        "install -Dm644 share/applications/app.chess.desktop.desktop /app/share/applications/app.chess.desktop.desktop",
+        "install -Dm644 share/icons/hicolor/32x32/apps/app.chess.desktop.png /app/share/icons/hicolor/32x32/apps/app.chess.desktop.png",
+        "install -Dm644 share/icons/hicolor/64x64/apps/app.chess.desktop.png /app/share/icons/hicolor/64x64/apps/app.chess.desktop.png",
+        "install -Dm644 share/icons/hicolor/128x128/apps/app.chess.desktop.png /app/share/icons/hicolor/128x128/apps/app.chess.desktop.png",
+        "install -Dm644 share/icons/hicolor/256x256/apps/app.chess.desktop.png /app/share/icons/hicolor/256x256/apps/app.chess.desktop.png"
+      ],
+      "sources": [
+        { "type": "dir", "path": "." }
+      ]
+    }
+  ]
+}

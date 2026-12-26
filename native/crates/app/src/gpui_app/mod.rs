@@ -12,6 +12,7 @@ pub mod online_bridge;
 pub mod ribbon_icons;
 pub mod screens;
 pub mod sound_player;
+pub mod startup;
 pub mod tools_bridge;
 mod view;
 
@@ -31,6 +32,9 @@ use ui::gpui_ui;
 
 use crate::persistence::SettingsStore;
 use crate::resources::ResourcePaths;
+use platform::instance::{InstanceStatus, SingleInstance};
+use platform::launch::{LaunchEvent, launch_events_from_args};
+use platform::logging::init_app_log;
 use crate::shell_model::{
     APP_IDENTIFIER, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, NATIVE_TITLE_BAR_KEY, PRODUCT_NAME,
     WINDOW_STATE_LABEL, WindowGeometry,
@@ -88,7 +92,29 @@ impl Cli {
 
 /// Runs the native Chess application.
 pub fn run() {
-    let cli = Cli::parse(std::env::args());
+    let raw_args: Vec<String> = std::env::args().collect();
+    let cli = Cli::parse(raw_args.iter().cloned());
+    let platform = PlatformEnv::from_process();
+    let resolved = AppPaths::resolve(APP_IDENTIFIER).ok();
+    let log = resolved
+        .as_ref()
+        .and_then(|paths| init_app_log(&paths.dirs).ok());
+    let instance = match resolved.as_ref().and_then(|paths| SingleInstance::acquire_for_paths(paths).ok()) {
+        Some(InstanceStatus::Primary(instance)) => Some(instance),
+        Some(InstanceStatus::Forwarded) => return,
+        None => None,
+    };
+    let cwd = std::env::current_dir()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    let initial_events: Vec<LaunchEvent> = launch_events_from_args(&raw_args, &cwd).unwrap_or_default();
+    if let Some(paths) = resolved.as_ref() {
+        let _ = paths.ensure_standard_dirs();
+    }
+    register_platform_integrations(platform.os);
+    let resources = ResourcePaths::discover();
+    let log_for_runtime = log;
     gpui_platform::application()
         .with_assets(assets::AppAssets)
         .run(move |cx| {
@@ -97,8 +123,13 @@ pub fn run() {
 
         // Own the engine supervisor for the process lifetime and expose its
         // handle/receiver plus platform services as app state.
-        let engine_receiver = bridge::install_runtime(cx);
-        let resources = bridge::resources(cx).unwrap_or_default();
+        let engine_receiver = bridge::install_runtime(
+            cx,
+            resources.clone(),
+            instance,
+            log_for_runtime,
+            initial_events,
+        );
         if let Err(error) = register_app_fonts(cx, &resources) {
             eprintln!("could not register fonts: {error}");
         }
@@ -122,6 +153,54 @@ pub fn run() {
         .detach();
         cx.activate(true);
     });
+}
+
+/// Installs Linux desktop identity and deep-link scheme registration on a
+/// best-effort basis (matching v0.3.3 `linux_app::configure` / deep-link
+/// `register_all`). Failures are logged/ignored so the app still launches.
+fn register_platform_integrations(platform: PlatformKind) {
+    match platform {
+        PlatformKind::Linux => {
+            if let Err(error) = platform::desktop::configure_linux_desktop_from_env(assets::APP_ICON_128_2X_PNG) {
+                eprintln!("desktop identity registration failed: {error}");
+            }
+            if let (Some(data_home), Ok(exe)) = (
+                std::env::var("XDG_DATA_HOME")
+                    .ok()
+                    .map(std::path::PathBuf::from)
+                    .or_else(|| {
+                        std::env::var("HOME")
+                            .ok()
+                            .map(|home| std::path::PathBuf::from(home).join(".local/share"))
+                    }),
+                std::env::current_exe(),
+            ) {
+                let name = exe
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("chess")
+                    .to_owned();
+                let _ = platform::desktop::register_linux_uri_scheme(
+                    &data_home,
+                    &name,
+                    PRODUCT_NAME,
+                    platform::launch::DEEP_LINK_SCHEME,
+                    &exe,
+                    true,
+                );
+            }
+        }
+        PlatformKind::Windows => {
+            if let Ok(exe) = std::env::current_exe() {
+                let _ = platform::desktop::register_windows_uri_scheme(
+                    platform::launch::DEEP_LINK_SCHEME,
+                    APP_IDENTIFIER,
+                    &exe,
+                );
+            }
+        }
+        PlatformKind::MacOs => {}
+    }
 }
 
 /// Font-registration hook. Loads `.ttf`/`.otf` files from the resolved fonts
@@ -153,9 +232,25 @@ fn open_main_window(
     resources: &ResourcePaths,
 ) -> Result<(), String> {
     let paths = AppPaths::resolve(APP_IDENTIFIER).map_err(|error| error.to_string())?;
-    let store = SettingsStore::load(paths).map_err(|error| error.to_string())?;
     let platform = PlatformEnv::from_process().os;
-    let _resource_roots = resources;
+    let (mut store, imported) = SettingsStore::load_with_legacy_import(paths, platform)
+        .map_err(|error| error.to_string())?;
+    let warnings = crate::gpui_app::startup::seed_bundled_data(
+        &store.resolved_paths(),
+        resources,
+        store.settings_mut(),
+    );
+    for warning in &warnings {
+        eprintln!("startup: {warning}");
+    }
+    if imported > 0 || !warnings.is_empty() {
+        {
+            let _guard = crate::persistence::SETTINGS_IO_LOCK
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            let _ = store.save();
+        }
+    }
 
     if let Some(locale) = ui::i18n::Locale::from_code(&store.locale()) {
         ui::set_locale(locale);
@@ -171,8 +266,16 @@ fn open_main_window(
     let custom_title_bar = !native_title_bar && !matches!(platform, PlatformKind::MacOs);
 
     let window_state_path = store.resolved_paths().dirs.window_state_file();
-    let mut geometry =
-        WindowGeometry::load_from_path(&window_state_path, WINDOW_STATE_LABEL).unwrap_or_default();
+    let mut geometry = platform::window_state::get_window_state(&window_state_path, WINDOW_STATE_LABEL)
+        .map(|state| WindowGeometry {
+            width: state.width.max(1) as f32,
+            height: state.height.max(1) as f32,
+            x: (state.x != 0).then_some(state.x as f32),
+            y: (state.y != 0).then_some(state.y as f32),
+            maximized: state.maximized,
+        })
+        .or_else(|| WindowGeometry::load_from_path(&window_state_path, WINDOW_STATE_LABEL))
+        .unwrap_or_default();
     if let Some((width, height)) = cli.size {
         geometry.width = width as f32;
         geometry.height = height as f32;
@@ -326,6 +429,7 @@ impl AuxWindowKind {
 struct AuxWindowView {
     kind: AuxWindowKind,
     title: SharedString,
+    data: screens::aux_windows::AuxWindowData,
     tokens: ThemeTokens,
     scale: FontScale,
 }
@@ -333,9 +437,10 @@ struct AuxWindowView {
 impl Render for AuxWindowView {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl gpui::IntoElement {
         let metrics = gpui_ui::layout_metrics(self.scale);
-        screens::aux_windows::render_aux_window(
+        screens::aux_windows::render_aux_window_with_data(
             &self.kind,
             &self.title,
+            &self.data,
             &self.tokens,
             &metrics,
             self.scale,
@@ -349,6 +454,7 @@ impl Render for AuxWindowView {
 pub fn open_aux_window(
     kind: AuxWindowKind,
     report_geometry: Option<crate::windows::ReportGeometry>,
+    data: screens::aux_windows::AuxWindowData,
     tokens: ThemeTokens,
     scale: FontScale,
     cx: &mut App,
@@ -378,6 +484,7 @@ pub fn open_aux_window(
         let view = cx.new(|_| AuxWindowView {
             kind,
             title,
+            data,
             tokens,
             scale,
         });

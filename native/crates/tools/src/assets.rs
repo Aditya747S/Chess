@@ -414,8 +414,9 @@ impl CustomPieceSetError {
     /// Translation key used by `CustomPieceSetModal.tsx`.
     pub fn translation_key(&self) -> Option<&'static str> {
         match self {
+            CustomPieceSetError::EmptyName => Some("Common.RequireName"),
+            CustomPieceSetError::MissingPieces(_) => Some("Workbench.CustomPieceMissing"),
             CustomPieceSetError::TooLarge { .. } => Some("Workbench.CustomPieceTooLarge"),
-            _ => None,
         }
     }
 }

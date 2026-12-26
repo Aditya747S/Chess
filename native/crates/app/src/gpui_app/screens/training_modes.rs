@@ -28,7 +28,7 @@ use ui::theme::{Color, ThemeTokens};
 use ui::typography::{FontScale, TextRole};
 
 use super::training::TrainingModeId;
-use super::{badge, body_text, card, label, mono_row, muted, rgba, row, section_title, t};
+use super::{body_text, label, mono_row, muted, rgba, row, t};
 
 /// Daily / Challenge 101 / Strength Test / Miniature sub-modes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -950,6 +950,92 @@ pub enum TrainingModeAction {
 
 // ------------------------------------------------------------------ primitives
 
+fn mode_card(tokens: &ThemeTokens, metrics: &LayoutMetrics) -> Div {
+    div()
+        .w_full()
+        .h_full()
+        .min_w_0()
+        .min_h_0()
+        .overflow_hidden()
+        .flex()
+        .flex_col()
+        .gap(px(metrics.spacing.md))
+        .p(px(metrics.spacing.xl))
+        .rounded(px(tokens.radii.lg))
+        .bg_aero(tokens.surface)
+        .border_aero(tokens.border_subtle)
+}
+
+fn section_surface(tokens: &ThemeTokens, metrics: &LayoutMetrics) -> Div {
+    gpui_ui::v_flex()
+        .w_full()
+        .min_w_0()
+        .gap(px(metrics.spacing.xs))
+        .p(px(metrics.spacing.md))
+        .rounded(px(tokens.radii.lg))
+        .bg_aero(tokens.surface_subtle)
+        .border_aero(tokens.border_subtle)
+}
+
+fn soft_badge(
+    text: impl Into<SharedString>,
+    color: Color,
+    tokens: &ThemeTokens,
+    metrics: &LayoutMetrics,
+    scale: FontScale,
+) -> Div {
+    div()
+        .px(px(metrics.spacing.sm))
+        .py(px(metrics.spacing.xxs))
+        .rounded(px(tokens.radii.lg))
+        .border_aero(color.with_alpha(0.26))
+        .bg_aero(color.with_alpha(0.10))
+        .text_role(TextRole::Caption, scale)
+        .text_aero(color)
+        .font_weight(FontWeight::MEDIUM)
+        .whitespace_nowrap()
+        .child(text.into())
+}
+
+fn stat_tile(
+    title_text: impl Into<SharedString>,
+    value_text: impl Into<SharedString>,
+    accent: Color,
+    tokens: &ThemeTokens,
+    metrics: &LayoutMetrics,
+    scale: FontScale,
+) -> Div {
+    gpui_ui::v_flex()
+        .flex_1()
+        .min_w_0()
+        .gap(px(metrics.spacing.xxs))
+        .px(px(metrics.spacing.md))
+        .py(px(metrics.spacing.sm))
+        .rounded(px(tokens.radii.md))
+        .bg_aero(tokens.surface_subtle)
+        .border_aero(tokens.border_subtle)
+        .child(muted(title_text, tokens, scale))
+        .child(
+            div()
+                .font_mono()
+                .text_role(TextRole::Subhead, scale)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_aero(accent)
+                .truncate()
+                .child(value_text.into()),
+        )
+}
+
+fn controls_bar(tokens: &ThemeTokens, metrics: &LayoutMetrics) -> Div {
+    gpui_ui::h_flex()
+        .w_full()
+        .flex_wrap()
+        .gap(px(metrics.spacing.sm))
+        .pt(px(metrics.spacing.sm))
+        .border_t_1()
+        .border_color(rgba(tokens.border_subtle))
+}
+
 fn mode_button(
     id: SharedString,
     text: String,
@@ -965,35 +1051,43 @@ fn mode_button(
         tokens.surface_subtle
     };
     let ink = if primary {
-        tokens.accent_ink
+        tokens.on_accent
     } else {
         tokens.ink
     };
     let border = if primary {
-        tokens.accent_border
+        tokens.accent
     } else {
-        tokens.border
+        tokens.border_subtle
     };
-    let hover = rgba(if primary {
+    let hover_bg = rgba(if primary {
         tokens.accent_hover
     } else {
         tokens.hover
+    });
+    let hover_border = rgba(if primary {
+        tokens.accent_hover
+    } else {
+        tokens.border
     });
 
     div()
         .id(id)
         .cursor_pointer()
-        .px(px(metrics.spacing.md))
+        .px(px(metrics.spacing.lg))
         .py(px(metrics.spacing.xs))
-        .rounded(px(tokens.radii.sm))
-        .border_1()
+        .rounded(px(tokens.radii.md))
         .border_aero(border)
         .bg_aero(bg)
         .text_role(TextRole::Compact, scale)
         .text_aero(ink)
-        .font_weight(FontWeight::MEDIUM)
+        .font_weight(if primary {
+            FontWeight::SEMIBOLD
+        } else {
+            FontWeight::MEDIUM
+        })
         .whitespace_nowrap()
-        .hover(move |s| s.bg(hover))
+        .hover(move |s| s.bg(hover_bg).border_color(hover_border))
         .on_click(move |_, _, _| on_click())
         .child(text)
 }
@@ -1010,33 +1104,46 @@ fn mode_chip(
     let border = if active {
         tokens.accent_border
     } else {
-        tokens.border
+        tokens.border_subtle
     };
     let bg = if active {
         tokens.accent_soft
     } else {
-        tokens.surface_subtle
+        tokens.surface
     };
     let ink = if active {
-        tokens.accent
+        tokens.accent_ink
     } else {
         tokens.ink_muted
     };
-    let hover = rgba(tokens.hover);
+    let hover_bg = rgba(if active {
+        tokens.accent_soft
+    } else {
+        tokens.hover
+    });
+    let hover_border = rgba(if active {
+        tokens.accent_border
+    } else {
+        tokens.border
+    });
 
     div()
         .id(id)
         .cursor_pointer()
-        .px(px(metrics.spacing.sm))
-        .py(px(metrics.spacing.xxs))
-        .rounded(px(tokens.radii.sm))
-        .border_1()
+        .px(px(metrics.spacing.md))
+        .py(px(metrics.spacing.xs))
+        .rounded(px(tokens.radii.lg))
         .border_aero(border)
         .bg_aero(bg)
         .text_role(TextRole::Caption, scale)
         .text_aero(ink)
+        .font_weight(if active {
+            FontWeight::SEMIBOLD
+        } else {
+            FontWeight::MEDIUM
+        })
         .whitespace_nowrap()
-        .hover(move |s| s.bg(hover))
+        .hover(move |s| s.bg(hover_bg).border_color(hover_border))
         .on_click(move |_, _, _| on_click())
         .child(text)
 }
@@ -1055,9 +1162,9 @@ fn mode_header(
     let mut right = gpui_ui::h_flex()
         .flex_none()
         .items_center()
-        .gap(px(metrics.spacing.xs));
+        .gap(px(metrics.spacing.sm));
     if let Some((text, color)) = badge_text {
-        right = right.child(badge(text, color, tokens, metrics, scale));
+        right = right.child(soft_badge(text, color, tokens, metrics, scale));
     }
     right = right.child(mode_button(
         SharedString::from(format!("{id_prefix}-back")),
@@ -1074,12 +1181,19 @@ fn mode_header(
         .min_w_0()
         .items_center()
         .justify_between()
-        .gap(px(metrics.spacing.md))
+        .gap(px(metrics.spacing.lg))
+        .pb(px(metrics.spacing.md))
+        .border_b_1()
+        .border_color(rgba(tokens.border_subtle))
         .child(
             gpui_ui::v_flex()
                 .min_w_0()
                 .gap(px(metrics.spacing.xxs))
-                .child(section_title(title, tokens, scale))
+                .child(
+                    label(title, TextRole::Title, scale, tokens.ink)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .truncate(),
+                )
                 .child(muted(subtitle, tokens, scale)),
         )
         .child(right)
@@ -1097,18 +1211,18 @@ fn progress_bar(
     } else {
         (done as f32 / total as f32).clamp(0.0, 1.0)
     };
-    let bar_h = metrics.spacing.sm.max(4.0);
+    let bar_h = metrics.spacing.sm.max(5.0);
     div()
         .w_full()
         .h(px(bar_h))
-        .rounded(px(tokens.radii.xs))
+        .rounded(px(tokens.radii.lg))
         .bg_aero(tokens.surface_subtle)
-        .border_1()
         .border_aero(tokens.border_subtle)
         .overflow_hidden()
         .child(
             div()
                 .h_full()
+                .rounded(px(tokens.radii.lg))
                 .w(gpui::relative(ratio))
                 .bg_aero(color),
         )
@@ -1125,13 +1239,14 @@ fn toggle_row(
     on_click: impl Fn() + 'static,
 ) -> impl IntoElement {
     let hover = rgba(tokens.hover);
+    let hover_border = rgba(tokens.border);
     let indicator_bg = if checked {
         tokens.accent
     } else {
-        tokens.surface_subtle
+        tokens.surface
     };
     let indicator_ink = if checked {
-        tokens.accent_ink
+        tokens.on_accent
     } else {
         tokens.ink_muted
     };
@@ -1140,7 +1255,12 @@ fn toggle_row(
     let mut text_col = gpui_ui::v_flex()
         .flex_1()
         .min_w_0()
-        .child(label(title_text, TextRole::Compact, scale, tokens.ink).truncate());
+        .gap(px(metrics.spacing.xxs))
+        .child(
+            label(title_text, TextRole::Compact, scale, tokens.ink)
+                .font_weight(FontWeight::MEDIUM)
+                .truncate(),
+        );
     if let Some(desc) = desc_text {
         text_col = text_col.child(muted(desc, tokens, scale));
     }
@@ -1153,28 +1273,31 @@ fn toggle_row(
         .flex_row()
         .items_center()
         .justify_between()
-        .gap(px(metrics.spacing.sm))
-        .px(px(metrics.spacing.sm))
-        .py(px(metrics.spacing.xs))
-        .rounded(px(tokens.radii.sm))
+        .gap(px(metrics.spacing.md))
+        .px(px(metrics.spacing.md))
+        .py(px(metrics.spacing.sm))
+        .rounded(px(tokens.radii.md))
+        .border_aero(tokens.border_subtle)
+        .bg_aero(tokens.surface)
         .cursor_pointer()
-        .hover(move |s| s.bg(hover))
+        .hover(move |s| s.bg(hover).border_color(hover_border))
         .on_click(move |_, _, _| on_click())
         .child(text_col)
         .child(
             div()
                 .flex_none()
-                .px(px(metrics.spacing.xs))
-                .rounded(px(tokens.radii.xs))
-                .border_1()
+                .px(px(metrics.spacing.sm))
+                .py(px(metrics.spacing.xxs))
+                .rounded(px(tokens.radii.sm))
                 .border_aero(if checked {
-                    tokens.accent_border
+                    tokens.accent
                 } else {
                     tokens.border
                 })
                 .bg_aero(indicator_bg)
                 .text_role(TextRole::Caption, scale)
                 .text_aero(indicator_ink)
+                .font_weight(FontWeight::SEMIBOLD)
                 .child(mark),
         )
 }
@@ -1244,11 +1367,7 @@ pub fn render_puzzles_panel(
         (state.stats.correct * 100) / total
     };
 
-    let mut panel = card(tokens, metrics)
-        .w_full()
-        .h_full()
-        .min_h_0()
-        .overflow_hidden()
+    let mut panel = mode_card(tokens, metrics)
         .child(mode_header(
             "puzzles",
             t("Puzzle.Puzzles"),
@@ -1273,7 +1392,7 @@ pub fn render_puzzles_panel(
         .child(muted(t("Puzzle.Database"), tokens, scale));
 
     if state.databases.is_empty() {
-        db_bar = db_bar.child(badge(
+        db_bar = db_bar.child(soft_badge(
             t("Puzzle.SelectDatabase"),
             tokens.ink_muted,
             tokens,
@@ -1328,7 +1447,6 @@ pub fn render_puzzles_panel(
             move || del_db_cb(TrainingModeAction::DeletePuzzleDb(db.clone())),
         ));
     }
-    panel = panel.child(db_bar);
 
     // Rating range steppers
     let min_down = on_action.clone();
@@ -1340,12 +1458,10 @@ pub fn render_puzzles_panel(
         .justify_between()
         .items_center()
         .gap(px(metrics.spacing.sm))
-        .child(label(
-            t("Puzzle.RatingRange"),
-            TextRole::Compact,
-            scale,
-            tokens.ink,
-        ))
+        .child(
+            label(t("Puzzle.RatingRange"), TextRole::Compact, scale, tokens.ink)
+                .font_weight(FontWeight::MEDIUM),
+        )
         .child(
             gpui_ui::h_flex()
                 .items_center()
@@ -1364,7 +1480,7 @@ pub fn render_puzzles_panel(
                         })
                     },
                 ))
-                .child(badge(
+                .child(soft_badge(
                     format!("{min_r} – {max_r}"),
                     tokens.accent,
                     tokens,
@@ -1414,7 +1530,12 @@ pub fn render_puzzles_panel(
                     },
                 )),
         );
-    panel = panel.child(rating_row);
+
+    panel = panel.child(
+        section_surface(tokens, metrics)
+            .child(db_bar)
+            .child(rating_row),
+    );
 
     // Theme selector chips (from selected DB; not hardcoded)
     let all_theme_cb = on_action.clone();
@@ -1547,49 +1668,57 @@ pub fn render_puzzles_panel(
             .map(|r| r.to_string())
             .unwrap_or_else(|| "—".to_owned())
     };
-    panel = panel
-        .child(mono_row(
-            tokens,
-            metrics,
+    let mut stats_row = gpui_ui::h_flex()
+        .w_full()
+        .gap(px(metrics.spacing.sm))
+        .child(stat_tile(
             t("Puzzle.Rating"),
             rating_display,
-            scale,
-        ))
-        .child(mono_row(
+            tokens.accent,
             tokens,
             metrics,
+            scale,
+        ))
+        .child(stat_tile(
             t("Puzzle.Accuracy"),
             format!("{accuracy}% ({}/{total})", state.stats.correct),
+            tokens.success,
+            tokens,
+            metrics,
             scale,
         ));
 
     if state.track_time {
-        panel = panel
-            .child(mono_row(
-                tokens,
-                metrics,
+        stats_row = stats_row
+            .child(stat_tile(
                 t("Puzzle.Time"),
                 format_duration_ms(state.elapsed_ms),
-                scale,
-            ))
-            .child(mono_row(
+                tokens.ink,
                 tokens,
                 metrics,
+                scale,
+            ))
+            .child(stat_tile(
                 t("Puzzle.AvgTime"),
                 format_duration_ms(state.avg_time_ms),
+                tokens.ink_muted,
+                tokens,
+                metrics,
                 scale,
             ));
     }
+    panel = panel.child(stats_row);
 
     // ChallengeHistory strip
     let mut history_strip = gpui_ui::h_flex()
         .w_full()
-        .gap(px(metrics.spacing.xxs))
+        .flex_wrap()
+        .gap(px(metrics.spacing.xs))
         .items_center()
         .child(muted(t("Puzzle.Daily.History"), tokens, scale));
 
     for ok in state.history.iter().rev().take(12).rev() {
-        history_strip = history_strip.child(badge(
+        history_strip = history_strip.child(soft_badge(
             if *ok { "✓" } else { "✕" },
             if *ok { tokens.success } else { tokens.danger },
             tokens,
@@ -1607,10 +1736,7 @@ pub fn render_puzzles_panel(
     let analyze_cb = on_action.clone();
     let clear_cb = on_action;
     panel.child(
-        gpui_ui::h_flex()
-            .w_full()
-            .flex_wrap()
-            .gap(px(metrics.spacing.xs))
+        controls_bar(tokens, metrics)
             .child(mode_button(
                 SharedString::from("puzzle-hint"),
                 t("Puzzle.GetAHint"),
@@ -1678,11 +1804,7 @@ pub fn render_opening_training(
     metrics: &LayoutMetrics,
     scale: FontScale,
 ) -> Div {
-    let mut panel = card(tokens, metrics)
-        .w_full()
-        .h_full()
-        .min_h_0()
-        .overflow_hidden()
+    let mut panel = mode_card(tokens, metrics)
         .child(mode_header(
             "opening",
             t("Workbench.OpeningTraining"),
@@ -1809,7 +1931,16 @@ pub fn render_opening_training(
             let active = state.selected_id == Some(entry.id);
             let entry_id = entry.id;
             let cb = on_action.clone();
-            let hover = rgba(tokens.hover);
+            let hover_bg = rgba(if active {
+                tokens.accent_soft
+            } else {
+                tokens.surface.mix(tokens.surface_subtle, 0.7)
+            });
+            let hover_border = rgba(if active {
+                tokens.accent
+            } else {
+                tokens.accent_border.with_alpha(0.75)
+            });
             panel = panel.child(
                 div()
                     .id(SharedString::from(format!("opening-entry-{entry_id}")))
@@ -1818,11 +1949,10 @@ pub fn render_opening_training(
                     .flex_row()
                     .justify_between()
                     .items_center()
-                    .gap(px(metrics.spacing.sm))
-                    .px(px(metrics.spacing.sm))
-                    .py(px(metrics.spacing.xs))
-                    .rounded(px(tokens.radii.sm))
-                    .border_1()
+                    .gap(px(metrics.spacing.md))
+                    .px(px(metrics.spacing.md))
+                    .py(px(metrics.spacing.sm))
+                    .rounded(px(tokens.radii.lg))
                     .border_aero(if active {
                         tokens.accent_border
                     } else {
@@ -1834,7 +1964,7 @@ pub fn render_opening_training(
                         tokens.surface
                     })
                     .cursor_pointer()
-                    .hover(move |s| s.bg(hover))
+                    .hover(move |s| s.bg(hover_bg).border_color(hover_border))
                     .on_click(move |_, _, _| cb(TrainingModeAction::OpeningSelectEntry(entry_id)))
                     .child(
                         label(
@@ -1843,9 +1973,10 @@ pub fn render_opening_training(
                             scale,
                             tokens.ink,
                         )
+                        .font_weight(FontWeight::MEDIUM)
                         .truncate(),
                     )
-                    .child(badge(
+                    .child(soft_badge(
                         entry.family.clone(),
                         tokens.ink_muted,
                         tokens,
@@ -1857,31 +1988,34 @@ pub fn render_opening_training(
     }
 
     // Accuracy stats + controls
-    panel = panel
-        .child(mono_row(
-            tokens,
-            metrics,
-            t("Puzzle.Accuracy"),
-            format!("{}% ({})", state.accuracy_pct, state.reviewed_count),
-            scale,
-        ))
-        .child(mono_row(
-            tokens,
-            metrics,
-            t("OpeningTraining.MandatoryPlies"),
-            state.mandatory_plies.to_string(),
-            scale,
-        ));
+    panel = panel.child(
+        gpui_ui::h_flex()
+            .w_full()
+            .gap(px(metrics.spacing.sm))
+            .child(stat_tile(
+                t("Puzzle.Accuracy"),
+                format!("{}% ({})", state.accuracy_pct, state.reviewed_count),
+                tokens.success,
+                tokens,
+                metrics,
+                scale,
+            ))
+            .child(stat_tile(
+                t("OpeningTraining.MandatoryPlies"),
+                state.mandatory_plies.to_string(),
+                tokens.accent,
+                tokens,
+                metrics,
+                scale,
+            )),
+    );
 
     let start_cb = on_action.clone();
     let review_cb = on_action.clone();
     let hint_cb = on_action.clone();
     let skip_cb = on_action;
     panel.child(
-        gpui_ui::h_flex()
-            .w_full()
-            .flex_wrap()
-            .gap(px(metrics.spacing.xs))
+        controls_bar(tokens, metrics)
             .child(mode_button(
                 SharedString::from("opening-start"),
                 t("Training.StartTraining"),
@@ -1936,11 +2070,7 @@ pub fn render_endgame_panel(
     } else {
         t("Training.EndgameTraining")
     };
-    let mut panel = card(tokens, metrics)
-        .w_full()
-        .h_full()
-        .min_h_0()
-        .overflow_hidden()
+    let mut panel = mode_card(tokens, metrics)
         .child(mode_header(
             "endgame",
             title,
@@ -2006,7 +2136,16 @@ pub fn render_endgame_panel(
         let goal_text = endgame_goal_key(entry.id)
             .map(t)
             .unwrap_or_else(|| entry.goal.to_owned());
-        let hover = rgba(tokens.hover);
+        let hover_bg = rgba(if active {
+            tokens.accent_soft
+        } else {
+            tokens.surface.mix(tokens.surface_subtle, 0.7)
+        });
+        let hover_border = rgba(if active {
+            tokens.accent
+        } else {
+            tokens.accent_border.with_alpha(0.75)
+        });
         panel = panel.child(
             div()
                 .id(SharedString::from(format!("endgame-item-{}", entry.id)))
@@ -2015,11 +2154,10 @@ pub fn render_endgame_panel(
                 .flex_row()
                 .justify_between()
                 .items_center()
-                .gap(px(metrics.spacing.sm))
-                .px(px(metrics.spacing.sm))
-                .py(px(metrics.spacing.xs))
-                .rounded(px(tokens.radii.sm))
-                .border_1()
+                .gap(px(metrics.spacing.md))
+                .px(px(metrics.spacing.md))
+                .py(px(metrics.spacing.sm))
+                .rounded(px(tokens.radii.lg))
                 .border_aero(if active {
                     tokens.accent_border
                 } else {
@@ -2031,16 +2169,21 @@ pub fn render_endgame_panel(
                     tokens.surface
                 })
                 .cursor_pointer()
-                .hover(move |s| s.bg(hover))
+                .hover(move |s| s.bg(hover_bg).border_color(hover_border))
                 .on_click(move |_, _, _| cb(TrainingModeAction::EndgameSelectEntry(id.clone())))
                 .child(
                     gpui_ui::v_flex()
                         .min_w_0()
                         .flex_1()
-                        .child(label(title_text, TextRole::Compact, scale, tokens.ink).truncate())
+                        .gap(px(metrics.spacing.xxs))
+                        .child(
+                            label(title_text, TextRole::Compact, scale, tokens.ink)
+                                .font_weight(FontWeight::MEDIUM)
+                                .truncate(),
+                        )
                         .child(muted(goal_text, tokens, scale)),
                 )
-                .child(badge(
+                .child(soft_badge(
                     if done { "✓" } else { entry.category.label() },
                     if done {
                         tokens.success
@@ -2075,10 +2218,7 @@ pub fn render_endgame_panel(
     let sol_cb = on_action.clone();
     let next_cb = on_action;
     panel.child(
-        gpui_ui::h_flex()
-            .w_full()
-            .flex_wrap()
-            .gap(px(metrics.spacing.xs))
+        controls_bar(tokens, metrics)
             .child(mode_button(
                 SharedString::from("endgame-start"),
                 t("Training.StartTraining"),
@@ -2128,11 +2268,7 @@ pub fn render_gm_training(
     metrics: &LayoutMetrics,
     scale: FontScale,
 ) -> Div {
-    let mut panel = card(tokens, metrics)
-        .w_full()
-        .h_full()
-        .min_h_0()
-        .overflow_hidden()
+    let mut panel = mode_card(tokens, metrics)
         .child(mode_header(
             "gm",
             t("Gm.Title"),
@@ -2222,27 +2358,35 @@ pub fn render_gm_training(
             tokens,
             metrics,
         ))
-        .child(mono_row(
-            tokens,
-            metrics,
-            t("Gm.Points"),
-            format!("{} / {}", state.score_points, state.max_points),
-            scale,
-        ))
-        .child(mono_row(
-            tokens,
-            metrics,
-            t("Gm.Played"),
-            state.drills_played.to_string(),
-            scale,
-        ))
-        .child(mono_row(
-            tokens,
-            metrics,
-            t("Gm.Status"),
-            format!("{} / {}", state.move_index, state.total_moves),
-            scale,
-        ));
+        .child(
+            gpui_ui::h_flex()
+                .w_full()
+                .gap(px(metrics.spacing.sm))
+                .child(stat_tile(
+                    t("Gm.Points"),
+                    format!("{} / {}", state.score_points, state.max_points),
+                    tokens.accent,
+                    tokens,
+                    metrics,
+                    scale,
+                ))
+                .child(stat_tile(
+                    t("Gm.Played"),
+                    state.drills_played.to_string(),
+                    tokens.ink,
+                    tokens,
+                    metrics,
+                    scale,
+                ))
+                .child(stat_tile(
+                    t("Gm.Status"),
+                    format!("{} / {}", state.move_index, state.total_moves),
+                    tokens.ink_muted,
+                    tokens,
+                    metrics,
+                    scale,
+                )),
+        );
 
     if !state.current_game_label.is_empty() {
         panel = panel.child(row(
@@ -2259,10 +2403,7 @@ pub fn render_gm_training(
     let reveal_cb = on_action.clone();
     let next_cb = on_action;
     panel.child(
-        gpui_ui::h_flex()
-            .w_full()
-            .flex_wrap()
-            .gap(px(metrics.spacing.xs))
+        controls_bar(tokens, metrics)
             .child(mode_button(
                 SharedString::from("gm-start"),
                 t("Gm.PlayThis"),
@@ -2312,11 +2453,7 @@ pub fn render_path_to_2000(
     metrics: &LayoutMetrics,
     scale: FontScale,
 ) -> Div {
-    let mut panel = card(tokens, metrics)
-        .w_full()
-        .h_full()
-        .min_h_0()
-        .overflow_hidden()
+    let mut panel = mode_card(tokens, metrics)
         .child(mode_header(
             "path",
             t("PathTo2000.Title"),
@@ -2352,18 +2489,26 @@ pub fn render_path_to_2000(
             "—".to_owned()
         };
         let cb = on_action.clone();
-        let hover = rgba(tokens.hover);
+        let hover_bg = rgba(if selected {
+            tokens.accent_soft
+        } else {
+            tokens.surface.mix(tokens.surface_subtle, 0.7)
+        });
+        let hover_border = rgba(if selected {
+            tokens.accent
+        } else {
+            tokens.accent_border.with_alpha(0.75)
+        });
         panel = panel.child(
             div()
                 .id(SharedString::from(format!("path-level-{level_num}")))
                 .w_full()
                 .flex()
                 .flex_col()
-                .gap(px(metrics.spacing.xxs))
-                .px(px(metrics.spacing.sm))
-                .py(px(metrics.spacing.xs))
-                .rounded(px(tokens.radii.sm))
-                .border_1()
+                .gap(px(metrics.spacing.xs))
+                .px(px(metrics.spacing.md))
+                .py(px(metrics.spacing.sm))
+                .rounded(px(tokens.radii.lg))
                 .border_aero(if selected {
                     tokens.accent_border
                 } else {
@@ -2375,55 +2520,67 @@ pub fn render_path_to_2000(
                     tokens.surface
                 })
                 .cursor_pointer()
-                .hover(move |s| s.bg(hover))
+                .hover(move |s| s.bg(hover_bg).border_color(hover_border))
                 .on_click(move |_, _, _| cb(TrainingModeAction::PathSelectLevel(level_num)))
                 .child(
                     gpui_ui::h_flex()
                         .w_full()
                         .justify_between()
                         .items_center()
-                        .child(label(
-                            format!("{level_num}. {}", LEVEL_NAMES[idx]),
-                            TextRole::Compact,
-                            scale,
-                            tokens.ink,
-                        ))
-                        .child(badge(status_text, status_color, tokens, metrics, scale)),
+                        .child(
+                            label(
+                                format!("{level_num}. {}", LEVEL_NAMES[idx]),
+                                TextRole::Compact,
+                                scale,
+                                tokens.ink,
+                            )
+                            .font_weight(FontWeight::MEDIUM),
+                        )
+                        .child(soft_badge(status_text, status_color, tokens, metrics, scale)),
                 )
                 .child(progress_bar(pct, 100, status_color, tokens, metrics)),
         );
     }
 
-    panel = panel
-        .child(mono_row(
-            tokens,
-            metrics,
-            t("PathTo2000.Tasks"),
-            format!("{} / {}", state.tasks_done, state.tasks_total),
-            scale,
-        ))
-        .child(mono_row(
-            tokens,
-            metrics,
-            t("PathTo2000.Mistakes"),
-            state.errors.to_string(),
-            scale,
-        ))
-        .child(mono_row(
-            tokens,
-            metrics,
-            t("PathTo2000.SparringPartner"),
-            format!("{} ({})", state.sparring_name, state.sparring_rating),
-            scale,
-        ));
+    panel = panel.child(
+        gpui_ui::h_flex()
+            .w_full()
+            .gap(px(metrics.spacing.sm))
+            .child(stat_tile(
+                t("PathTo2000.Tasks"),
+                format!("{} / {}", state.tasks_done, state.tasks_total),
+                tokens.accent,
+                tokens,
+                metrics,
+                scale,
+            ))
+            .child(stat_tile(
+                t("PathTo2000.Mistakes"),
+                state.errors.to_string(),
+                if state.errors > 0 {
+                    tokens.warning
+                } else {
+                    tokens.success
+                },
+                tokens,
+                metrics,
+                scale,
+            ))
+            .child(stat_tile(
+                t("PathTo2000.SparringPartner"),
+                format!("{} ({})", state.sparring_name, state.sparring_rating),
+                tokens.ink,
+                tokens,
+                metrics,
+                scale,
+            )),
+    );
 
     let launch_cb = on_action.clone();
     let retry_cb = on_action;
     let level_num = state.selected_level;
     panel.child(
-        gpui_ui::h_flex()
-            .w_full()
-            .gap(px(metrics.spacing.xs))
+        controls_bar(tokens, metrics)
             .child(mode_button(
                 SharedString::from("path-launch"),
                 t("PathTo2000.Continue"),
@@ -2460,11 +2617,7 @@ pub fn render_calculation_panel(
     } else {
         t("Workbench.CalculationTraining")
     };
-    let mut panel = card(tokens, metrics)
-        .w_full()
-        .h_full()
-        .min_h_0()
-        .overflow_hidden()
+    let mut panel = mode_card(tokens, metrics)
         .child(mode_header(
             "calc",
             title,
@@ -2482,46 +2635,46 @@ pub fn render_calculation_panel(
     let dec_cb = on_action.clone();
     let inc_cb = on_action.clone();
     panel = panel.child(
-        gpui_ui::h_flex()
-            .w_full()
-            .justify_between()
-            .items_center()
-            .child(label(
-                t("Calculation.Session"),
-                TextRole::Compact,
-                scale,
-                tokens.ink,
-            ))
-            .child(
-                gpui_ui::h_flex()
-                    .gap(px(metrics.spacing.xs))
-                    .items_center()
-                    .child(mode_chip(
-                        SharedString::from("calc-ply-dec"),
-                        "-1".to_owned(),
-                        false,
-                        tokens,
-                        metrics,
-                        scale,
-                        move || dec_cb(TrainingModeAction::CalcAdjustPlyTarget(-1)),
-                    ))
-                    .child(badge(
-                        format!("{} ply", state.ply_target),
-                        tokens.accent,
-                        tokens,
-                        metrics,
-                        scale,
-                    ))
-                    .child(mode_chip(
-                        SharedString::from("calc-ply-inc"),
-                        "+1".to_owned(),
-                        false,
-                        tokens,
-                        metrics,
-                        scale,
-                        move || inc_cb(TrainingModeAction::CalcAdjustPlyTarget(1)),
-                    )),
-            ),
+        section_surface(tokens, metrics).child(
+            gpui_ui::h_flex()
+                .w_full()
+                .justify_between()
+                .items_center()
+                .child(
+                    label(t("Calculation.Session"), TextRole::Compact, scale, tokens.ink)
+                        .font_weight(FontWeight::MEDIUM),
+                )
+                .child(
+                    gpui_ui::h_flex()
+                        .gap(px(metrics.spacing.xs))
+                        .items_center()
+                        .child(mode_chip(
+                            SharedString::from("calc-ply-dec"),
+                            "-1".to_owned(),
+                            false,
+                            tokens,
+                            metrics,
+                            scale,
+                            move || dec_cb(TrainingModeAction::CalcAdjustPlyTarget(-1)),
+                        ))
+                        .child(soft_badge(
+                            format!("{} ply", state.ply_target),
+                            tokens.accent,
+                            tokens,
+                            metrics,
+                            scale,
+                        ))
+                        .child(mode_chip(
+                            SharedString::from("calc-ply-inc"),
+                            "+1".to_owned(),
+                            false,
+                            tokens,
+                            metrics,
+                            scale,
+                            move || inc_cb(TrainingModeAction::CalcAdjustPlyTarget(1)),
+                        )),
+                ),
+        ),
     );
 
     let hide_cb = on_action.clone();
@@ -2566,10 +2719,7 @@ pub fn render_calculation_panel(
     let retract_cb = on_action.clone();
     let hint_cb = on_action;
     panel.child(
-        gpui_ui::h_flex()
-            .w_full()
-            .flex_wrap()
-            .gap(px(metrics.spacing.xs))
+        controls_bar(tokens, metrics)
             .child(mode_button(
                 SharedString::from("calc-start"),
                 t("Calculation.StartCalculating"),
@@ -2637,10 +2787,7 @@ fn render_generic_mode_controls(
     let next_cb = on_action.clone();
     let retry_cb = on_action.clone();
     let finish_cb = on_action;
-    gpui_ui::h_flex()
-        .w_full()
-        .flex_wrap()
-        .gap(px(metrics.spacing.xs))
+    controls_bar(tokens, metrics)
         .child(mode_button(
             SharedString::from(format!("{id_prefix}-start")),
             t("Training.StartTraining"),
@@ -3313,7 +3460,7 @@ pub fn render_training_mode(
     metrics: &LayoutMetrics,
     scale: FontScale,
 ) -> Div {
-    match state {
+    let inner = match state {
         TrainingModeState::Puzzles(s) => render_puzzles_panel(s, on_action, tokens, metrics, scale),
         TrainingModeState::OpeningTraining(s) => {
             render_opening_training(s, on_action, tokens, metrics, scale)
@@ -3326,11 +3473,7 @@ pub fn render_training_mode(
         TrainingModeState::Calculation(s) => {
             render_calculation_panel(s, on_action, tokens, metrics, scale)
         }
-        TrainingModeState::Sts(s) => card(tokens, metrics)
-            .w_full()
-            .h_full()
-            .min_h_0()
-            .overflow_hidden()
+        TrainingModeState::Sts(s) => mode_card(tokens, metrics)
             .child(mode_header(
                 "sts",
                 t("Training.StsTraining"),
@@ -3348,32 +3491,35 @@ pub fn render_training_mode(
                 tokens,
                 metrics,
             ))
-            .child(mono_row(
-                tokens,
-                metrics,
-                t("Training.StsTheme"),
-                if s.selected_theme.is_empty() {
-                    "—".to_owned()
-                } else {
-                    s.selected_theme.clone()
-                },
-                scale,
-            ))
-            .child(mono_row(
-                tokens,
-                metrics,
-                t("Training.StsBestScore"),
-                s.best_score.to_string(),
-                scale,
-            ))
+            .child(
+                gpui_ui::h_flex()
+                    .w_full()
+                    .gap(px(metrics.spacing.sm))
+                    .child(stat_tile(
+                        t("Training.StsTheme"),
+                        if s.selected_theme.is_empty() {
+                            "—".to_owned()
+                        } else {
+                            s.selected_theme.clone()
+                        },
+                        tokens.ink,
+                        tokens,
+                        metrics,
+                        scale,
+                    ))
+                    .child(stat_tile(
+                        t("Training.StsBestScore"),
+                        s.best_score.to_string(),
+                        tokens.success,
+                        tokens,
+                        metrics,
+                        scale,
+                    )),
+            )
             .child(render_generic_mode_controls(
                 "sts", on_action, tokens, metrics, scale,
             )),
-        TrainingModeState::Mate15(s) => card(tokens, metrics)
-            .w_full()
-            .h_full()
-            .min_h_0()
-            .overflow_hidden()
+        TrainingModeState::Mate15(s) => mode_card(tokens, metrics)
             .child(mode_header(
                 "mate15",
                 t("Training.Mate15Title"),
@@ -3391,21 +3537,23 @@ pub fn render_training_mode(
                 tokens,
                 metrics,
             ))
-            .child(mono_row(
-                tokens,
-                metrics,
-                t("Training.Mate15SolvedCount"),
-                format!("{} / {}", s.stats.solved, s.stats.played),
-                scale,
-            ))
+            .child(
+                gpui_ui::h_flex()
+                    .w_full()
+                    .gap(px(metrics.spacing.sm))
+                    .child(stat_tile(
+                        t("Training.Mate15SolvedCount"),
+                        format!("{} / {}", s.stats.solved, s.stats.played),
+                        tokens.success,
+                        tokens,
+                        metrics,
+                        scale,
+                    )),
+            )
             .child(render_generic_mode_controls(
                 "mate15", on_action, tokens, metrics, scale,
             )),
-        TrainingModeState::MateCourse(s) => card(tokens, metrics)
-            .w_full()
-            .h_full()
-            .min_h_0()
-            .overflow_hidden()
+        TrainingModeState::MateCourse(s) => mode_card(tokens, metrics)
             .child(mode_header(
                 "mate-course",
                 t("Training.MateCourse"),
@@ -3426,13 +3574,23 @@ pub fn render_training_mode(
                 tokens,
                 metrics,
             ))
-            .child(mono_row(
-                tokens,
-                metrics,
-                t("Training.Errors"),
-                s.errors.to_string(),
-                scale,
-            ))
+            .child(
+                gpui_ui::h_flex()
+                    .w_full()
+                    .gap(px(metrics.spacing.sm))
+                    .child(stat_tile(
+                        t("Training.Errors"),
+                        s.errors.to_string(),
+                        if s.errors > 0 {
+                            tokens.warning
+                        } else {
+                            tokens.success
+                        },
+                        tokens,
+                        metrics,
+                        scale,
+                    )),
+            )
             .child(render_generic_mode_controls(
                 "mate-course",
                 on_action,
@@ -3440,11 +3598,7 @@ pub fn render_training_mode(
                 metrics,
                 scale,
             )),
-        TrainingModeState::Tactical(s) => card(tokens, metrics)
-            .w_full()
-            .h_full()
-            .min_h_0()
-            .overflow_hidden()
+        TrainingModeState::Tactical(s) => mode_card(tokens, metrics)
             .child(mode_header(
                 "tactical",
                 t("Training.TacticalTraining"),
@@ -3455,20 +3609,6 @@ pub fn render_training_mode(
                 metrics,
                 scale,
             ))
-            .child(mono_row(
-                tokens,
-                metrics,
-                t("Training.Collection"),
-                s.selected_collection.clone(),
-                scale,
-            ))
-            .child(mono_row(
-                tokens,
-                metrics,
-                t("Training.Errors"),
-                s.errored_count.to_string(),
-                scale,
-            ))
             .child(progress_bar(
                 s.position_index,
                 s.total_positions.max(1),
@@ -3476,14 +3616,35 @@ pub fn render_training_mode(
                 tokens,
                 metrics,
             ))
+            .child(
+                gpui_ui::h_flex()
+                    .w_full()
+                    .gap(px(metrics.spacing.sm))
+                    .child(stat_tile(
+                        t("Training.Collection"),
+                        s.selected_collection.clone(),
+                        tokens.ink,
+                        tokens,
+                        metrics,
+                        scale,
+                    ))
+                    .child(stat_tile(
+                        t("Training.Errors"),
+                        s.errored_count.to_string(),
+                        if s.errored_count > 0 {
+                            tokens.warning
+                        } else {
+                            tokens.success
+                        },
+                        tokens,
+                        metrics,
+                        scale,
+                    )),
+            )
             .child(render_generic_mode_controls(
                 "tactical", on_action, tokens, metrics, scale,
             )),
-        TrainingModeState::ThemeBlitz(s) => card(tokens, metrics)
-            .w_full()
-            .h_full()
-            .min_h_0()
-            .overflow_hidden()
+        TrainingModeState::ThemeBlitz(s) => mode_card(tokens, metrics)
             .child(mode_header(
                 "theme-blitz",
                 t("Training.ThemeBlitz"),
@@ -3494,17 +3655,23 @@ pub fn render_training_mode(
                 metrics,
                 scale,
             ))
-            .child(mono_row(
-                tokens,
-                metrics,
-                t("Training.OpeningTheme"),
-                if s.selected_theme.is_empty() {
-                    "—".to_owned()
-                } else {
-                    s.selected_theme.clone()
-                },
-                scale,
-            ))
+            .child(
+                gpui_ui::h_flex()
+                    .w_full()
+                    .gap(px(metrics.spacing.sm))
+                    .child(stat_tile(
+                        t("Training.OpeningTheme"),
+                        if s.selected_theme.is_empty() {
+                            "—".to_owned()
+                        } else {
+                            s.selected_theme.clone()
+                        },
+                        tokens.accent,
+                        tokens,
+                        metrics,
+                        scale,
+                    )),
+            )
             .child(render_generic_mode_controls(
                 "theme-blitz",
                 on_action,
@@ -3516,7 +3683,7 @@ pub fn render_training_mode(
             let mut chips = gpui_ui::h_flex()
                 .w_full()
                 .flex_wrap()
-                .gap(px(metrics.spacing.xs));
+                .gap(px(metrics.spacing.sm));
             for id in [
                 CampaignId::Map,
                 CampaignId::Railway,
@@ -3534,11 +3701,7 @@ pub fn render_training_mode(
                     move || cb(TrainingModeAction::SelectCampaign(id)),
                 ));
             }
-            card(tokens, metrics)
-                .w_full()
-                .h_full()
-                .min_h_0()
-                .overflow_hidden()
+            mode_card(tokens, metrics)
                 .child(mode_header(
                     "campaign",
                     t("Campaign.WindowTitle"),
@@ -3557,27 +3720,39 @@ pub fn render_training_mode(
                     tokens,
                     metrics,
                 ))
-                .child(mono_row(
-                    tokens,
-                    metrics,
-                    t("Campaign.Tries"),
-                    s.tries_left.to_string(),
-                    scale,
-                ))
-                .child(mono_row(
-                    tokens,
-                    metrics,
-                    t("Campaign.Mistakes"),
-                    s.mistakes.to_string(),
-                    scale,
-                ))
-                .child(mono_row(
-                    tokens,
-                    metrics,
-                    t("Campaign.Wash"),
-                    s.wash_queue_count.to_string(),
-                    scale,
-                ))
+                .child(
+                    gpui_ui::h_flex()
+                        .w_full()
+                        .gap(px(metrics.spacing.sm))
+                        .child(stat_tile(
+                            t("Campaign.Tries"),
+                            s.tries_left.to_string(),
+                            tokens.accent,
+                            tokens,
+                            metrics,
+                            scale,
+                        ))
+                        .child(stat_tile(
+                            t("Campaign.Mistakes"),
+                            s.mistakes.to_string(),
+                            if s.mistakes > 0 {
+                                tokens.warning
+                            } else {
+                                tokens.success
+                            },
+                            tokens,
+                            metrics,
+                            scale,
+                        ))
+                        .child(stat_tile(
+                            t("Campaign.Wash"),
+                            s.wash_queue_count.to_string(),
+                            tokens.ink_muted,
+                            tokens,
+                            metrics,
+                            scale,
+                        )),
+                )
                 .child(render_generic_mode_controls(
                     "campaign", on_action, tokens, metrics, scale,
                 ))
@@ -3586,7 +3761,7 @@ pub fn render_training_mode(
             let mut chips = gpui_ui::h_flex()
                 .w_full()
                 .flex_wrap()
-                .gap(px(metrics.spacing.xs));
+                .gap(px(metrics.spacing.sm));
             for drill in [
                 VisionDrillId::Coordinates,
                 VisionDrillId::FindMoves,
@@ -3608,11 +3783,7 @@ pub fn render_training_mode(
                 ));
             }
             {
-                let mut p = card(tokens, metrics)
-                .w_full()
-                .h_full()
-                .min_h_0()
-                .overflow_hidden()
+                let mut p = mode_card(tokens, metrics)
                 .child(mode_header(
                     "vision",
                     t("Training.BoardVision"),
@@ -3624,9 +3795,39 @@ pub fn render_training_mode(
                     scale,
                 ))
                 .child(chips)
-                .child(mono_row(tokens, metrics, t("Training.Best"), s.best_score.to_string(), scale))
-                .child(mono_row(tokens, metrics, t("Training.Errors"), s.errors.to_string(), scale))
-                .child(mono_row(tokens, metrics, "Target", if s.target_label.is_empty() { "—".to_owned() } else { s.target_label.clone() }, scale))
+                .child(
+                    gpui_ui::h_flex()
+                        .w_full()
+                        .gap(px(metrics.spacing.sm))
+                        .child(stat_tile(
+                            t("Training.Best"),
+                            s.best_score.to_string(),
+                            tokens.success,
+                            tokens,
+                            metrics,
+                            scale,
+                        ))
+                        .child(stat_tile(
+                            t("Training.Errors"),
+                            s.errors.to_string(),
+                            if s.errors > 0 {
+                                tokens.warning
+                            } else {
+                                tokens.ink_muted
+                            },
+                            tokens,
+                            metrics,
+                            scale,
+                        ))
+                        .child(stat_tile(
+                            "Target",
+                            if s.target_label.is_empty() { "—".to_owned() } else { s.target_label.clone() },
+                            tokens.accent,
+                            tokens,
+                            metrics,
+                            scale,
+                        )),
+                )
                 .child(mono_row(tokens, metrics, "FEN", s.fen.clone(), scale));
                 match s.selected_drill {
                     VisionDrillId::Coordinates => { p = p.child(mono_row(tokens, metrics, "Square", s.coord_target.clone(), scale)).child(mono_row(tokens, metrics, "Time", format!("{}s", s.seconds_left), scale)); }
@@ -3641,11 +3842,7 @@ pub fn render_training_mode(
                 p.child(render_generic_mode_controls("vision", on_action, tokens, metrics, scale))
             }
         }
-        TrainingModeState::Resistance(s) => card(tokens, metrics)
-            .w_full()
-            .h_full()
-            .min_h_0()
-            .overflow_hidden()
+        TrainingModeState::Resistance(s) => mode_card(tokens, metrics)
             .child(mode_header(
                 "resistance",
                 t("Resistance.Title"),
@@ -3674,27 +3871,39 @@ pub fn render_training_mode(
                 tokens,
                 metrics,
             ))
-            .child(mono_row(
-                tokens,
-                metrics,
-                t("Resistance.Bar"),
-                format!("{} cp", s.eval_cp),
-                scale,
-            ))
-            .child(mono_row(
-                tokens,
-                metrics,
-                t("Training.Best"),
-                format!("{}", s.best_plies),
-                scale,
-            ))
-            .child(mono_row(
-                tokens,
-                metrics,
-                t("Training.Errors"),
-                format!("{}/{}", s.strikes, s.config.strike_limit),
-                scale,
-            ))
+            .child(
+                gpui_ui::h_flex()
+                    .w_full()
+                    .gap(px(metrics.spacing.sm))
+                    .child(stat_tile(
+                        t("Resistance.Bar"),
+                        format!("{} cp", s.eval_cp),
+                        tokens.accent,
+                        tokens,
+                        metrics,
+                        scale,
+                    ))
+                    .child(stat_tile(
+                        t("Training.Best"),
+                        format!("{}", s.best_plies),
+                        tokens.success,
+                        tokens,
+                        metrics,
+                        scale,
+                    ))
+                    .child(stat_tile(
+                        t("Training.Errors"),
+                        format!("{}/{}", s.strikes, s.config.strike_limit),
+                        if s.strikes > 0 {
+                            tokens.warning
+                        } else {
+                            tokens.ink_muted
+                        },
+                        tokens,
+                        metrics,
+                        scale,
+                    )),
+            )
             .child(render_generic_mode_controls(
                 "resistance",
                 on_action,
@@ -3703,7 +3912,10 @@ pub fn render_training_mode(
                 scale,
             )),
         TrainingModeState::EloPlay(s) => {
-            let mut chips = gpui_ui::h_flex().gap(px(metrics.spacing.xs));
+            let mut chips = gpui_ui::h_flex()
+                .w_full()
+                .flex_wrap()
+                .gap(px(metrics.spacing.sm));
             for fl in [EloFlavour::Lichess, EloFlavour::Fide, EloFlavour::Fics] {
                 let cb = on_action.clone();
                 chips = chips.child(mode_chip(
@@ -3716,11 +3928,7 @@ pub fn render_training_mode(
                     move || cb(TrainingModeAction::SelectEloFlavour(fl)),
                 ));
             }
-            card(tokens, metrics)
-                .w_full()
-                .h_full()
-                .min_h_0()
-                .overflow_hidden()
+            mode_card(tokens, metrics)
                 .child(mode_header(
                     "elo",
                     t("Workbench.PlayElo"),
@@ -3732,29 +3940,32 @@ pub fn render_training_mode(
                     scale,
                 ))
                 .child(chips)
-                .child(mono_row(
-                    tokens,
-                    metrics,
-                    t("Training.TargetStrength"),
-                    format!("{}", s.opponent_elo),
-                    scale,
-                ))
-                .child(mono_row(
-                    tokens,
-                    metrics,
-                    t("Gm.Played"),
-                    s.profile.games.to_string(),
-                    scale,
-                ))
+                .child(
+                    gpui_ui::h_flex()
+                        .w_full()
+                        .gap(px(metrics.spacing.sm))
+                        .child(stat_tile(
+                            t("Training.TargetStrength"),
+                            format!("{}", s.opponent_elo),
+                            tokens.accent,
+                            tokens,
+                            metrics,
+                            scale,
+                        ))
+                        .child(stat_tile(
+                            t("Gm.Played"),
+                            s.profile.games.to_string(),
+                            tokens.ink,
+                            tokens,
+                            metrics,
+                            scale,
+                        )),
+                )
                 .child(render_generic_mode_controls(
                     "elo", on_action, tokens, metrics, scale,
                 ))
         }
-        TrainingModeState::RatedGame(s) => card(tokens, metrics)
-            .w_full()
-            .h_full()
-            .min_h_0()
-            .overflow_hidden()
+        TrainingModeState::RatedGame(s) => mode_card(tokens, metrics)
             .child(mode_header(
                 "rated",
                 t("Workbench.RatedGame"),
@@ -3765,20 +3976,27 @@ pub fn render_training_mode(
                 metrics,
                 scale,
             ))
-            .child(mono_row(
-                tokens,
-                metrics,
-                t("Training.TargetStrength"),
-                s.opponent_elo.to_string(),
-                scale,
-            ))
-            .child(mono_row(
-                tokens,
-                metrics,
-                t("Gm.Played"),
-                s.games_played.to_string(),
-                scale,
-            ))
+            .child(
+                gpui_ui::h_flex()
+                    .w_full()
+                    .gap(px(metrics.spacing.sm))
+                    .child(stat_tile(
+                        t("Training.TargetStrength"),
+                        s.opponent_elo.to_string(),
+                        tokens.accent,
+                        tokens,
+                        metrics,
+                        scale,
+                    ))
+                    .child(stat_tile(
+                        t("Gm.Played"),
+                        s.games_played.to_string(),
+                        tokens.ink,
+                        tokens,
+                        metrics,
+                        scale,
+                    )),
+            )
             .child(render_generic_mode_controls(
                 "rated", on_action, tokens, metrics, scale,
             )),
@@ -3786,7 +4004,7 @@ pub fn render_training_mode(
             let mut chips = gpui_ui::h_flex()
                 .w_full()
                 .flex_wrap()
-                .gap(px(metrics.spacing.xs));
+                .gap(px(metrics.spacing.sm));
             for m in [
                 TrainingLevelMode::Sparring,
                 TrainingLevelMode::Friend,
@@ -3804,11 +4022,7 @@ pub fn render_training_mode(
                     move || cb(TrainingModeAction::SelectTrainingLevelMode(m)),
                 ));
             }
-            card(tokens, metrics)
-                .w_full()
-                .h_full()
-                .min_h_0()
-                .overflow_hidden()
+            mode_card(tokens, metrics)
                 .child(mode_header(
                     "levels",
                     t("Workbench.TrainingLevels"),
@@ -3820,23 +4034,25 @@ pub fn render_training_mode(
                     scale,
                 ))
                 .child(chips)
-                .child(mono_row(
-                    tokens,
-                    metrics,
-                    t("Training.TargetStrength"),
-                    s.target_elo.to_string(),
-                    scale,
-                ))
+                .child(
+                    gpui_ui::h_flex()
+                        .w_full()
+                        .gap(px(metrics.spacing.sm))
+                        .child(stat_tile(
+                            t("Training.TargetStrength"),
+                            s.target_elo.to_string(),
+                            tokens.accent,
+                            tokens,
+                            metrics,
+                            scale,
+                        )),
+                )
                 .child(render_generic_mode_controls(
                     "levels", on_action, tokens, metrics, scale,
                 ))
         }
         TrainingModeState::DailyChallenge(s) => {
-            let mut panel = card(tokens, metrics)
-                .w_full()
-                .h_full()
-                .min_h_0()
-                .overflow_hidden()
+            let mut panel = mode_card(tokens, metrics)
                 .child(mode_header(
                     "daily",
                     t(s.kind.title_key()),
@@ -3854,20 +4070,27 @@ pub fn render_training_mode(
                     tokens,
                     metrics,
                 ))
-                .child(mono_row(
-                    tokens,
-                    metrics,
-                    t("Training.Score"),
-                    s.score.to_string(),
-                    scale,
-                ))
-                .child(mono_row(
-                    tokens,
-                    metrics,
-                    t("Puzzle.Daily.AverageTime"),
-                    format_duration_ms(s.avg_time_ms),
-                    scale,
-                ))
+                .child(
+                    gpui_ui::h_flex()
+                        .w_full()
+                        .gap(px(metrics.spacing.sm))
+                        .child(stat_tile(
+                            t("Training.Score"),
+                            s.score.to_string(),
+                            tokens.accent,
+                            tokens,
+                            metrics,
+                            scale,
+                        ))
+                        .child(stat_tile(
+                            t("Puzzle.Daily.AverageTime"),
+                            format_duration_ms(s.avg_time_ms),
+                            tokens.ink,
+                            tokens,
+                            metrics,
+                            scale,
+                        )),
+                )
                 .child(mono_row(
                     tokens,
                     metrics,
@@ -3881,11 +4104,12 @@ pub fn render_training_mode(
             }
             if let Some(fb) = &s.feedback { panel = panel.child(muted(fb.clone(), tokens, scale)); }
             if let Some(elo) = s.estimated_elo {
-                panel = panel.child(mono_row(
-                    tokens,
-                    metrics,
+                panel = panel.child(stat_tile(
                     t("Puzzle.Strength.Result"),
                     format!("{elo} {}", t("Puzzle.Strength.EloUnit")),
+                    tokens.success,
+                    tokens,
+                    metrics,
                     scale,
                 ));
             }
@@ -3893,11 +4117,7 @@ pub fn render_training_mode(
                 "daily", on_action, tokens, metrics, scale,
             ))
         }
-        TrainingModeState::RepertoirePractice(s) => card(tokens, metrics)
-            .w_full()
-            .h_full()
-            .min_h_0()
-            .overflow_hidden()
+        TrainingModeState::RepertoirePractice(s) => mode_card(tokens, metrics)
             .child(mode_header(
                 "repertoire",
                 t("Workbench.Repertoire"),
@@ -3908,13 +4128,19 @@ pub fn render_training_mode(
                 metrics,
                 scale,
             ))
-            .child(mono_row(
-                tokens,
-                metrics,
-                t("Puzzle.Accuracy"),
-                format!("{}% ({})", s.accuracy_pct, s.reviewed_count),
-                scale,
-            ))
+            .child(
+                gpui_ui::h_flex()
+                    .w_full()
+                    .gap(px(metrics.spacing.sm))
+                    .child(stat_tile(
+                        t("Puzzle.Accuracy"),
+                        format!("{}% ({})", s.accuracy_pct, s.reviewed_count),
+                        tokens.success,
+                        tokens,
+                        metrics,
+                        scale,
+                    )),
+            )
             .child(render_generic_mode_controls(
                 "repertoire",
                 on_action,
@@ -3922,11 +4148,7 @@ pub fn render_training_mode(
                 metrics,
                 scale,
             )),
-        TrainingModeState::GameDerived(s) => card(tokens, metrics)
-            .w_full()
-            .h_full()
-            .min_h_0()
-            .overflow_hidden()
+        TrainingModeState::GameDerived(s) => mode_card(tokens, metrics)
             .child(mode_header(
                 "game-derived",
                 t("Training.GameDerivedTraining"),
@@ -3951,11 +4173,7 @@ pub fn render_training_mode(
                 metrics,
                 scale,
             )),
-        TrainingModeState::TestSuite(s) => card(tokens, metrics)
-            .w_full()
-            .h_full()
-            .min_h_0()
-            .overflow_hidden()
+        TrainingModeState::TestSuite(s) => mode_card(tokens, metrics)
             .child(mode_header(
                 "test-suite",
                 t("Training.TestSuiteTitle"),
@@ -3966,17 +4184,27 @@ pub fn render_training_mode(
                 metrics,
                 scale,
             ))
-            .child(mono_row(
-                tokens,
-                metrics,
-                t("Training.Engine"),
-                if s.engine_available {
-                    t("Workbench.StartStopEngine")
-                } else {
-                    t("Training.DesktopEngineRequired")
-                },
-                scale,
-            ))
+            .child(
+                gpui_ui::h_flex()
+                    .w_full()
+                    .gap(px(metrics.spacing.sm))
+                    .child(stat_tile(
+                        t("Training.Engine"),
+                        if s.engine_available {
+                            t("Workbench.StartStopEngine")
+                        } else {
+                            t("Training.DesktopEngineRequired")
+                        },
+                        if s.engine_available {
+                            tokens.success
+                        } else {
+                            tokens.warning
+                        },
+                        tokens,
+                        metrics,
+                        scale,
+                    )),
+            )
             .child(render_generic_mode_controls(
                 "test-suite",
                 on_action,
@@ -3984,5 +4212,13 @@ pub fn render_training_mode(
                 metrics,
                 scale,
             )),
-    }
+    };
+
+    div()
+        .id("training-mode-scroll")
+        .w_full()
+        .h_full()
+        .min_h_0()
+        .overflow_y_scroll()
+        .child(inner)
 }

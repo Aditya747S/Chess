@@ -34,15 +34,15 @@ use super::model::{
 };
 use super::shapes::{Modifiers as BoardModifiers, Shape};
 use super::style::{
-    ALL_PIECES, BOARD_3D_IMAGE_HEIGHT, BOARD_3D_IMAGE_TOP, BoardPalette, BoardStyle,
-    COORDS_3D_FILES_BOTTOM, PIECE_3D_HEIGHT, PIECE_3D_LEFT, PIECE_3D_TOP, PIECE_3D_WIDTH,
-    asset_paths,
+    ALL_PIECES, BOARD_3D_IMAGE_HEIGHT, BOARD_3D_IMAGE_TOP, BoardPalette, BoardSquareTexture,
+    BoardStyle, COORDS_3D_FILES_BOTTOM, PIECE_3D_HEIGHT, PIECE_3D_LEFT, PIECE_3D_TOP,
+    PIECE_3D_WIDTH, asset_paths,
 };
 
 const PIECE_GLYPH_RATIO: f32 = 0.68;
 const FALLBACK_DISC_RATIO: f32 = 0.78;
-const HINT_DOT_RATIO: f32 = 0.30;
-const HINT_RING_BORDER_RATIO: f32 = 0.09;
+const HINT_DOT_RATIO: f32 = 0.26;
+const HINT_RING_BORDER_RATIO: f32 = 0.08;
 const CIRCLE_INSET_RATIO: f32 = 0.07;
 const CIRCLE_BORDER_RATIO: f32 = 0.07;
 const PROMOTION_PAD_RATIO: f32 = 0.04;
@@ -611,43 +611,46 @@ impl BoardView {
                     );
                 }
                 // Bevel lines from squareTextureDefs (top/left light, bottom/right shade).
-                square_el = square_el
-                    .child(
-                        div()
-                            .absolute()
-                            .left_0()
-                            .top_0()
-                            .w_full()
-                            .h(relative(0.025))
-                            .bg(aero_rgba(paint.edge_light)),
-                    )
-                    .child(
-                        div()
-                            .absolute()
-                            .left_0()
-                            .top_0()
-                            .w(relative(0.025))
-                            .h_full()
-                            .bg(aero_rgba(paint.edge_light)),
-                    )
-                    .child(
-                        div()
-                            .absolute()
-                            .right(px(0.0))
-                            .bottom(px(0.0))
-                            .w_full()
-                            .h(relative(0.02))
-                            .bg(aero_rgba(paint.edge_dark)),
-                    )
-                    .child(
-                        div()
-                            .absolute()
-                            .right(px(0.0))
-                            .bottom(px(0.0))
-                            .w(relative(0.02))
-                            .h_full()
-                            .bg(aero_rgba(paint.edge_dark)),
-                    );
+                // Only custom textures draw them; flat SVG/bitmap boards already carry their own bevels.
+                if paint.texture != BoardSquareTexture::Flat {
+                    square_el = square_el
+                        .child(
+                            div()
+                                .absolute()
+                                .left_0()
+                                .top_0()
+                                .w_full()
+                                .h(relative(0.025))
+                                .bg(aero_rgba(paint.edge_light)),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .left_0()
+                                .top_0()
+                                .w(relative(0.025))
+                                .h_full()
+                                .bg(aero_rgba(paint.edge_light)),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .right(px(0.0))
+                                .bottom(px(0.0))
+                                .w_full()
+                                .h(relative(0.02))
+                                .bg(aero_rgba(paint.edge_dark)),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .right(px(0.0))
+                                .bottom(px(0.0))
+                                .w(relative(0.02))
+                                .h_full()
+                                .bg(aero_rgba(paint.edge_dark)),
+                        );
+                }
                 row_el = row_el.child(square_el);
             }
             grid = grid.child(row_el);
@@ -687,68 +690,69 @@ impl BoardView {
             CoordinateStyle::Inside | CoordinateStyle::InsideAll
         );
         let show_all = options.coordinates == CoordinateStyle::InsideAll;
+        if last.is_none()
+            && selected.is_none()
+            && premove.is_none()
+            && checked.is_none()
+            && goals.is_empty()
+            && !show_inside
+        {
+            return div().absolute().inset_0();
+        }
         let label_size = px(metrics.typography.px(crate::typography::TextRole::Micro));
-        let label_pad = px(metrics.spacing.xs);
-        let mut grid = div().absolute().inset_0().flex().flex_col();
+        let label_pad = px((metrics.spacing.xs * 0.75).max(2.0));
+        let mut layer = div().absolute().inset_0();
         for row in 0..8u32 {
-            let mut row_el = div().flex().flex_1().flex_row();
             for column in 0..8u32 {
                 let Some(square) = orientation.square_at_grid(column, row) else {
                     continue;
                 };
-                let mut square_el = div().relative().flex_1();
-                if let Some(last) = last
-                    && last.contains(square)
+                let last_here = last.is_some_and(|last| last.contains(square));
+                let goal_here = goals.contains(square);
+                let selected_here = selected == Some(square);
+                let premove_here = premove
+                    .is_some_and(|premove| premove.from == square || premove.to == square);
+                let checked_here = checked == Some(square);
+                let rank_here = show_inside && (show_all || column == 0);
+                let file_here = show_inside && (show_all || row == 7);
+                if !(last_here
+                    || goal_here
+                    || selected_here
+                    || premove_here
+                    || checked_here
+                    || rank_here
+                    || file_here)
                 {
-                    square_el = square_el.child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .bg(aero_rgba(palette.last_move)),
-                    );
+                    continue;
                 }
-                if goals.contains(square) {
+                let mut square_el = div()
+                    .absolute()
+                    .left(relative(column as f32 / 8.0))
+                    .top(relative(row as f32 / 8.0))
+                    .size(relative(0.125));
+                if last_here {
+                    square_el = square_el.child(div().absolute().inset_0().bg(aero_rgba(palette.last_move)));
+                }
+                if goal_here {
                     let color = if self.model.variant() == Variant::RacingKings {
                         palette.racing_band
                     } else {
                         palette.goal
                     };
-                    square_el = square_el.child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .bg(aero_rgba(color)),
-                    );
+                    square_el = square_el.child(div().absolute().inset_0().bg(aero_rgba(color)));
                 }
-                if selected == Some(square) {
-                    square_el = square_el.child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .bg(aero_rgba(palette.selected)),
-                    );
+                if selected_here {
+                    square_el = square_el.child(div().absolute().inset_0().bg(aero_rgba(palette.selected)));
                 }
-                if let Some(premove) = premove
-                    && (premove.from == square || premove.to == square)
-                {
-                    square_el = square_el.child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .bg(aero_rgba(palette.premove)),
-                    );
+                if premove_here {
+                    square_el = square_el.child(div().absolute().inset_0().bg(aero_rgba(palette.premove)));
                 }
-                if checked == Some(square) {
-                    square_el = square_el.child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .bg(aero_rgba(palette.check)),
-                    );
+                if checked_here {
+                    square_el = square_el.child(div().absolute().inset_0().bg(aero_rgba(palette.check)));
                 }
                 if show_inside {
                     let text_color = palette.coordinate_color(square);
-                    if show_all || column == 0 {
+                    if rank_here {
                         let rank = square.rank().to_u32() as usize;
                         square_el = square_el.child(
                             div()
@@ -756,13 +760,14 @@ impl BoardView {
                                 .left(label_pad)
                                 .top(label_pad)
                                 .font_family(SANS_FAMILY)
-                                .font_weight(FontWeight::SEMIBOLD)
+                                .font_weight(FontWeight::MEDIUM)
                                 .text_size(label_size)
                                 .text_color(aero_rgba(text_color))
+                                .opacity(0.78)
                                 .child(RANK_LABELS[rank]),
                         );
                     }
-                    if show_all || row == 7 {
+                    if file_here {
                         let file = square.file().to_u32() as usize;
                         square_el = square_el.child(
                             div()
@@ -770,18 +775,18 @@ impl BoardView {
                                 .right(label_pad)
                                 .bottom(file_bottom)
                                 .font_family(SANS_FAMILY)
-                                .font_weight(FontWeight::SEMIBOLD)
+                                .font_weight(FontWeight::MEDIUM)
                                 .text_size(label_size)
                                 .text_color(aero_rgba(text_color))
+                                .opacity(0.78)
                                 .child(FILE_LABELS[file]),
                         );
                     }
                 }
-                row_el = row_el.child(square_el);
+                layer = layer.child(square_el);
             }
-            grid = grid.child(row_el);
         }
-        grid
+        layer
     }
 
     fn render_outside_coordinates(
@@ -822,9 +827,10 @@ impl BoardView {
                         .flex()
                         .justify_end()
                         .font_family(SANS_FAMILY)
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_weight(FontWeight::MEDIUM)
                         .text_size(label_size)
-                        .text_color(aero_rgba(palette.coordinate_dark))
+                        .text_color(aero_rgba(self.style.tokens.ink_muted))
+                        .opacity(0.72)
                         .child(rank_label),
                 )
                 .child(
@@ -836,9 +842,10 @@ impl BoardView {
                         .flex()
                         .justify_center()
                         .font_family(SANS_FAMILY)
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_weight(FontWeight::MEDIUM)
                         .text_size(label_size)
-                        .text_color(aero_rgba(palette.coordinate_dark))
+                        .text_color(aero_rgba(self.style.tokens.ink_muted))
+                        .opacity(0.72)
                         .child(file_label),
                 );
         }
@@ -996,7 +1003,7 @@ impl BoardView {
             let occupied = self.model.piece_at(square).is_some();
             let hint = if occupied {
                 div()
-                    .size_full()
+                    .size(relative(0.94))
                     .rounded_full()
                     .border(ring_border)
                     .border_color(aero_rgba(hint_color))
@@ -1110,7 +1117,7 @@ impl BoardView {
                             .justify_center()
                             .bg(aero_rgba(palette.promotion_disc))
                             .border_1()
-                            .border_color(aero_rgba(palette.frame))
+                            .border_color(aero_rgba(self.style.tokens.accent_border))
                             .child(self.piece_element(piece, cell)),
                     ),
             );
@@ -1171,7 +1178,8 @@ impl BoardView {
                 .flex_1()
                 .items_center()
                 .justify_center()
-                .gap(px(metrics.spacing.xxs))
+                .p(px(metrics.spacing.xxs))
+                .gap(px(metrics.spacing.xs))
                 .rounded(px(metrics.radii.md))
                 .border_1()
                 .border_color(aero_rgba(if active {
@@ -1183,7 +1191,8 @@ impl BoardView {
                     tokens.accent_soft
                 } else {
                     tokens.surface_subtle
-                }));
+                }))
+                .when(!active, |el| el.opacity(0.78));
             let side_index = if color.is_white() { 1usize } else { 0usize };
             let probe = probe_entity.clone();
             side_el = side_el.child(
@@ -1207,6 +1216,7 @@ impl BoardView {
                 let selected = !editing && active && self.model.selected_drop() == Some(role);
                 let piece = Piece { color, role };
                 let pocket_key = (if color.is_white() { 6u32 } else { 0u32 }) + role as u32;
+                let pocket_hover_bg = aero_rgba(tokens.surface);
                 side_el = side_el.child(
                     div()
                         .id(("pocket", pocket_key))
@@ -1221,7 +1231,10 @@ impl BoardView {
                                 .border_1()
                                 .border_color(aero_rgba(tokens.accent))
                         })
-                        .when(active, |el| el.cursor_pointer())
+                        .when(active, |el| {
+                            el.cursor_pointer()
+                                .hover(move |s| s.bg(pocket_hover_bg))
+                        })
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |board, _, _, cx| {
@@ -1247,6 +1260,9 @@ impl BoardView {
                                 .bottom(px(-2.0))
                                 .min_w(px(metrics.spacing.mantine_sm))
                                 .px(px(metrics.spacing.xxs))
+                                .flex()
+                                .items_center()
+                                .justify_center()
                                 .rounded_full()
                                 .border_1()
                                 .border_color(aero_rgba(tokens.border_subtle))
@@ -1255,6 +1271,7 @@ impl BoardView {
                                 .font_weight(FontWeight::BOLD)
                                 .text_size(count_size)
                                 .text_color(aero_rgba(tokens.ink))
+                                .opacity(0.95)
                                 .child(count_label(count)),
                         ),
                 );
@@ -1379,6 +1396,10 @@ impl Render for BoardView {
             .top(px(margin))
             .w(side)
             .h(board_height)
+            .when(!is_3d, |el| {
+                el.rounded(px(self.style.metrics.radii.xs))
+                    .overflow_hidden()
+            })
             .child(self.render_base_layer(palette, orientation, side));
         if let Some(image) = board_image {
             if is_3d {
@@ -1430,6 +1451,7 @@ impl Render for BoardView {
             .h(px(outer_h));
         if !is_3d {
             wrapper = wrapper
+                .rounded(px(self.style.metrics.radii.xs))
                 .border(px(1.0 / scale))
                 .border_color(aero_rgba(palette.frame));
         }
@@ -1465,17 +1487,16 @@ impl Render for BoardView {
                     0.0
                 };
                 let usable_w = (available_width - chrome - 2.0 * margin).max(1.0);
-                let usable = if available_height > 1.0 {
-                    let usable_h =
-                        (available_height - bar_h - 2.0 * margin).max(1.0) / aspect;
-                    usable_w.min(usable_h).max(1.0)
+                let usable_h = if available_height > 1.0 {
+                    ((available_height - 2.0 * margin).max(1.0)) / aspect
                 } else {
                     usable_w
                 };
-                let capped = max_side.map_or(usable, |max| usable.min(f32::from(max)));
+                let usable = usable_w.min(usable_h).max(1.0);
+                let capped = max_side.map_or(usable, |max| usable.min(f32::from(max)).max(1.0));
                 let side = snap_board_size(capped, scale).max(1.0);
                 let _ = measure_entity.update(cx, |board, cx| {
-                    if (f32::from(board.board_side) - side).abs() > 0.5 {
+                    if (f32::from(board.board_side) - side).abs() > 0.01 {
                         board.board_side = px(side);
                         cx.notify();
                     }
@@ -1501,6 +1522,7 @@ impl Render for BoardView {
             .on_scroll(cx.listener(|board, event: &ScrollEvent, _, cx| {
                 board.handle_scroll(event, cx);
             }))
+            .child(measure_canvas)
             .child(wrapper)
             .children(pocket_rail);
 
@@ -1514,7 +1536,6 @@ impl Render for BoardView {
             .items_center()
             .justify_center()
             .overflow_hidden()
-            .child(measure_canvas)
             .child(board_row);
 
         if let Some(line) = variant_line {
@@ -1522,13 +1543,17 @@ impl Render for BoardView {
             let status_bar = div()
                 .w_full()
                 .h(px(bar_h))
+                .px(px(metrics.spacing.xs))
                 .flex_none()
                 .flex()
                 .items_center()
                 .justify_center()
+                .rounded(px(metrics.radii.sm))
                 .font_family(SANS_FAMILY)
+                .font_weight(FontWeight::MEDIUM)
                 .text_size(px(metrics.typography.px(crate::typography::TextRole::Caption)))
                 .text_color(aero_rgba(tokens.ink_muted))
+                .opacity(0.85)
                 .child(line);
             root = root.child(status_bar);
         }

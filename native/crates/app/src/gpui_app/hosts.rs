@@ -13,7 +13,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use chess_core::{Color as ChessColor, GameTree, NodeId};
-use platform::dialogs::Opener;
+use platform::dialogs::{Opener, SystemOpener};
 use gpui::{
     prelude::*, relative, Context, CursorStyle, Div, ElementId, FontWeight, Render, Stateful,
     Window,
@@ -30,6 +30,7 @@ use crate::gpui_app::screens::accounts::{
 };
 use crate::gpui_app::screens::analysis_panel::{
     self, AnalysisPanelAction, AnalysisPanelState, EngineInstanceState, EvalDisplay,
+    ReportMoveRow, ReportPhaseFilter, ReportSummaryRow,
 };
 use crate::gpui_app::screens::board_panels::{
     self, AnnotationEditorMode, AnnotationPanelState, BoardContextAction, BoardPanelAction,
@@ -52,7 +53,6 @@ use crate::layout::{
     LayoutMode, MosaicNode, PaneId, SplitDirection, SplitPane, SplitState,
 };
 use crate::route::Route;
-use crate::shell_model::PAGE_TABS;
 use crate::tabs::{Tab, TabType};
 
 fn t(key: &str) -> String {
@@ -86,11 +86,6 @@ fn muted(text: impl Into<gpui::SharedString>, tokens: &ThemeTokens, scale: FontS
     label(text, TextRole::Caption, scale, tokens.ink_muted).truncate()
 }
 
-#[allow(dead_code)]
-fn body_text(text: impl Into<gpui::SharedString>, tokens: &ThemeTokens, scale: FontScale) -> Div {
-    label(text, TextRole::Body, scale, tokens.ink_muted)
-}
-
 fn card(tokens: &ThemeTokens, metrics: &LayoutMetrics) -> Div {
     gpui_ui::adaptive_panel(tokens, metrics)
         .flex()
@@ -98,36 +93,6 @@ fn card(tokens: &ThemeTokens, metrics: &LayoutMetrics) -> Div {
         .min_w_0()
         .gap(gpui::px(metrics.spacing.sm))
         .p(gpui::px(metrics.spacing.lg))
-}
-
-#[allow(dead_code)]
-fn row(
-    tokens: &ThemeTokens,
-    metrics: &LayoutMetrics,
-    name: impl Into<gpui::SharedString>,
-    value: impl Into<gpui::SharedString>,
-    scale: FontScale,
-) -> Div {
-    let hover = rgba(tokens.hover);
-    gpui_ui::h_flex()
-        .w_full()
-        .min_w_0()
-        .justify_between()
-        .gap(gpui::px(metrics.spacing.md))
-        .px(gpui::px(metrics.spacing.md))
-        .py(gpui::px(metrics.spacing.sm))
-        .rounded(gpui::px(tokens.radii.sm))
-        .hover(move |style| style.bg(hover))
-        .child(
-            label(name, TextRole::Body, scale, tokens.ink)
-                .min_w_0()
-                .truncate(),
-        )
-        .child(
-            label(value, TextRole::Body, scale, tokens.ink_muted)
-                .flex_none()
-                .truncate(),
-        )
 }
 
 fn panel(
@@ -276,117 +241,12 @@ pub fn render_split_host(
         .into_any_element()
 }
 
-/// Interactive mosaic dock UI state kept inside `hosts.rs` so pane swapping,
-/// pane closing/restoring, and the Notation / Openings Book / Annotate / Info
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct FloatingPanel {
-    x: f32,
-    y: f32,
-    w: f32,
-    h: f32,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SnapZone {
-    Left,
-    Right,
-    Top,
-    Bottom,
-}
-
-const SNAP_EDGE_PX: f32 = 72.0;
-
-fn detect_snap_zone(x: f32, y: f32, w: f32, h: f32) -> Option<SnapZone> {
-    if x < SNAP_EDGE_PX {
-        Some(SnapZone::Left)
-    } else if x > w - SNAP_EDGE_PX {
-        Some(SnapZone::Right)
-    } else if y < SNAP_EDGE_PX {
-        Some(SnapZone::Top)
-    } else if y > h - SNAP_EDGE_PX {
-        Some(SnapZone::Bottom)
-    } else {
-        None
-    }
-}
-
-fn float_pane(pane: PaneId, visible_count: usize) {
-    if visible_count <= 1 {
-        return;
-    }
-    DOCK_UI_STATE.with(|cell| {
-        let mut state = cell.borrow_mut();
-        let offset = (state.floating_panels.len() as f32) * 28.0;
-        state.floating_panels.entry(pane).or_insert(FloatingPanel {
-            x: 120.0 + offset,
-            y: 80.0 + offset,
-            w: 380.0,
-            h: 440.0,
-        });
-    });
-}
-
-fn dock_pane_with_snap(
-    mode: LayoutMode,
-    base_node: &MosaicNode,
-    pane: PaneId,
-    zone: Option<SnapZone>,
-) {
-    DOCK_UI_STATE.with(|cell| {
-        let mut state = cell.borrow_mut();
-        state.floating_panels.remove(&pane);
-        state.active_drag = None;
-        state.drag_snap_zone = None;
-        if let Some(zone) = zone {
-            let entry = state
-                .order_trees
-                .entry(mode_key(mode))
-                .or_insert_with(|| base_node.clone());
-            let leaves = entry.leaves();
-            if leaves.len() >= 2 {
-                let target = match zone {
-                    SnapZone::Left | SnapZone::Top => leaves[0],
-                    SnapZone::Right | SnapZone::Bottom => leaves[leaves.len() - 1],
-                };
-                if target != pane {
-                    entry.swap_leaves(pane, target);
-                }
-            }
-        }
-    });
-}
-
-fn cycle_floating_size(pane: PaneId) {
-    DOCK_UI_STATE.with(|cell| {
-        let mut state = cell.borrow_mut();
-        if let Some(fp) = state.floating_panels.get_mut(&pane) {
-            if fp.w < 440.0 {
-                fp.w = 480.0;
-                fp.h = 540.0;
-            } else if fp.w < 600.0 {
-                fp.w = 640.0;
-                fp.h = 640.0;
-            } else {
-                fp.w = 380.0;
-                fp.h = 440.0;
-            }
-        }
-    });
-}
-
+/// Interactive mosaic dock UI state kept inside `hosts.rs` so pane closing,
+/// restoring, and the Notation / Openings Book / Annotate / Info
 /// dock tabs all work live without changing `ShellView` signatures.
 struct DockUiState {
-    /// Per-mode slot-permutation tree (keyed by `mode_key(mode)`).
-    /// Stores the `PaneId` order created via `MosaicNode::swap_leaves`.
-    order_trees: BTreeMap<u8, MosaicNode>,
     /// Panes hidden via the header close (`×`) button.
     closed_panes: BTreeSet<PaneId>,
-    /// Undocked floating panels with free `(x, y, w, h)` geometry.
-    floating_panels: BTreeMap<PaneId, FloatingPanel>,
-    /// Active drag of a floating panel: `(pane, start_ptr_x, start_ptr_y, orig_x, orig_y)`.
-    active_drag: Option<(PaneId, f32, f32, f32, f32)>,
-    /// Currently hovered Windows-Snap-style edge zone during drag.
-    drag_snap_zone: Option<SnapZone>,
     /// Live state for the Notation / Score sheet / Openings Book / Annotate / Info dock.
     notation: NotationViewState,
     book: OpeningsBookState,
@@ -404,6 +264,8 @@ struct DockUiState {
     last_shell_board_node: Option<NodeId>,
     /// Queued board actions to apply against the real board model/view.
     pending_board_actions: Vec<BoardPanelAction>,
+    /// Engine actions requested from board/dock panels for ShellView to run.
+    pending_engine_action: Option<String>,
     /// Transient status surfaced in UI logs/status bars.
     last_status: Option<String>,
     /// Loaded DB detail cache keyed by db name.
@@ -427,11 +289,7 @@ struct DockUiState {
 impl Default for DockUiState {
     fn default() -> Self {
         Self {
-            order_trees: BTreeMap::new(),
             closed_panes: BTreeSet::new(),
-            floating_panels: BTreeMap::new(),
-            active_drag: None,
-            drag_snap_zone: None,
             notation: NotationViewState::default(),
             book: OpeningsBookState::default(),
             annotation: AnnotationPanelState::default(),
@@ -445,6 +303,7 @@ impl Default for DockUiState {
             last_shell_board_fen: None,
             last_shell_board_node: None,
             pending_board_actions: Vec::new(),
+            pending_engine_action: None,
             last_status: None,
             db_detail_cache: BTreeMap::new(),
             db_games_cache: BTreeMap::new(),
@@ -467,106 +326,42 @@ thread_local! {
     static DOCK_UI_STATE: RefCell<DockUiState> = RefCell::new(DockUiState::default());
 }
 
-fn mode_key(mode: LayoutMode) -> u8 {
-    match mode {
-        LayoutMode::Wide => 0,
-        LayoutMode::Compact => 1,
-        LayoutMode::Fullscreen => 2,
-    }
-}
-
 fn pane_title(pane: PaneId) -> String {
     match pane {
         PaneId::Left => t("SideBar.Board"),
         PaneId::AnalysisBoard => t("Workbench.AnalysisBoard"),
         PaneId::Clocks => t("Workbench.Clocks"),
-        PaneId::TopRight => t("Workbench.Analysis"),
-        PaneId::BottomRight => t("Board.Tabs.ScoreSheet"),
+        PaneId::TopRight => {
+            let engine = DOCK_UI_STATE.with(|cell| {
+                let state = cell.borrow();
+                state.board_workspace.engine_name.clone().or_else(|| {
+                    let selected = state.analysis.selected_engine_id.as_deref();
+                    state
+                        .analysis
+                        .engines
+                        .iter()
+                        .find(|e| Some(e.id.as_str()) == selected)
+                        .map(|e| e.name.clone())
+                })
+            });
+            match engine.filter(|name| {
+                !name.trim().is_empty() && name.as_str() != t("Workbench.Analysis").as_str()
+            }) {
+                Some(name) => format!("{}: {}", t("Workbench.Engine"), name),
+                None => t("Workbench.Engine"),
+            }
+        }
+        PaneId::BottomRight => format!(
+            "{} + {}",
+            t("Board.Tabs.Notation"),
+            t("Workbench.OpeningsBook")
+        ),
         PaneId::Material => t("Workbench.MaterialBalance"),
         PaneId::EvalBarWhite | PaneId::EvalBarBlack => t("Workbench.ShowEvalBar"),
         PaneId::ExplainMoves => t("Workbench.ExplainMoves"),
         PaneId::EvalChart => t("Workbench.EvaluationChart"),
         PaneId::PositionSetup => t("Workbench.PositionSetup"),
     }
-}
-
-/// Maps each slot `PaneId` in `base_node` to its swapped display `PaneId`
-/// while preserving `base_node`'s live split percentages from `ShellView`.
-fn build_slot_map(mode: LayoutMode, base_node: &MosaicNode) -> BTreeMap<PaneId, PaneId> {
-    let base_leaves = base_node.leaves();
-    let ordered_leaves = DOCK_UI_STATE.with(|cell| {
-        let state = cell.borrow();
-        state
-            .order_trees
-            .get(&mode_key(mode))
-            .map(MosaicNode::leaves)
-    });
-    let mut map = BTreeMap::new();
-    if let Some(order) = ordered_leaves {
-        if order.len() == base_leaves.len()
-            && base_leaves.iter().all(|p| order.contains(p))
-        {
-            for (slot, display_pane) in base_leaves.into_iter().zip(order) {
-                map.insert(slot, display_pane);
-            }
-            return map;
-        }
-    }
-    for p in base_leaves {
-        map.insert(p, p);
-    }
-    map
-}
-
-fn apply_slot_map(node: &MosaicNode, slot_map: &BTreeMap<PaneId, PaneId>) -> MosaicNode {
-    match node {
-        MosaicNode::Leaf(slot) => MosaicNode::Leaf(*slot_map.get(slot).unwrap_or(slot)),
-        MosaicNode::Split {
-            direction,
-            first,
-            second,
-            split_percentage,
-        } => MosaicNode::Split {
-            direction: *direction,
-            first: Box::new(apply_slot_map(first, slot_map)),
-            second: Box::new(apply_slot_map(second, slot_map)),
-            split_percentage: *split_percentage,
-        },
-    }
-}
-
-fn swap_pane_with_neighbor(mode: LayoutMode, base_node: &MosaicNode, pane: PaneId, delta: isize) {
-    DOCK_UI_STATE.with(|cell| {
-        let mut state = cell.borrow_mut();
-        let key = mode_key(mode);
-        let needs_reset = state
-            .order_trees
-            .get(&key)
-            .map(|t| {
-                let tl = t.leaves();
-                let bl = base_node.leaves();
-                tl.len() != bl.len() || !bl.iter().all(|p| tl.contains(p))
-            })
-            .unwrap_or(true);
-        if needs_reset {
-            state.order_trees.insert(key, base_node.clone());
-        }
-        let closed = state.closed_panes.clone();
-        if let Some(tree) = state.order_trees.get_mut(&key) {
-            let visible: Vec<PaneId> = tree
-                .leaves()
-                .into_iter()
-                .filter(|p| !closed.contains(p))
-                .collect();
-            if let Some(pos) = visible.iter().position(|&p| p == pane) {
-                let target_idx = pos as isize + delta;
-                if target_idx >= 0 && (target_idx as usize) < visible.len() {
-                    let neighbor = visible[target_idx as usize];
-                    let _ = tree.swap_leaves(pane, neighbor);
-                }
-            }
-        }
-    });
 }
 
 fn close_pane(pane: PaneId, visible_count: usize) {
@@ -578,10 +373,12 @@ fn close_pane(pane: PaneId, visible_count: usize) {
     });
 }
 
-fn restore_pane(pane: PaneId) {
-    DOCK_UI_STATE.with(|cell| {
-        cell.borrow_mut().closed_panes.remove(&pane);
-    });
+pub fn reset_closed_panes() {
+    DOCK_UI_STATE.with(|cell| cell.borrow_mut().closed_panes.clear());
+}
+
+pub fn set_notation_dock_tab(tab: screens::board_panels::NotationDockTab) {
+    DOCK_UI_STATE.with(|cell| cell.borrow_mut().notation.active_tab = tab);
 }
 
 fn handle_board_panel_action(
@@ -598,6 +395,9 @@ fn handle_board_panel_action(
             }
             BoardPanelAction::ToggleAutoAnalysis => {
                 state.notation.auto_analysis = !state.notation.auto_analysis;
+                state.pending_engine_action = Some(
+                    if state.board_workspace.engine_running { "stop" } else { "analyze" }.to_owned(),
+                );
             }
             BoardPanelAction::ToggleBlurMoves => {
                 state.notation.blur_moves = !state.notation.blur_moves;
@@ -620,6 +420,7 @@ fn handle_board_panel_action(
             }
             BoardPanelAction::EngineGo => {
                 state.notation.go_armed = !state.notation.go_armed;
+                state.pending_engine_action = Some("toggle".to_owned());
             }
             BoardPanelAction::SetBookSource(src) => {
                 state.book.source = *src;
@@ -801,11 +602,71 @@ fn apply_pending_board_actions(
                 }
             }
             BoardPanelAction::PasteFen => {
-                // Clipboard text is not directly readable here; keep explicit status.
-                state.last_status = Some("Paste FEN: paste into FEN field to apply".to_owned());
+                let text = cx
+                    .read_from_clipboard()
+                    .and_then(|item| item.text())
+                    .map(|text| text.trim().to_owned());
+                match text {
+                    Some(fen) if !fen.is_empty() => {
+                        match state.board_workspace.apply_edited_fen(&fen) {
+                            Ok(()) => {
+                                state.editing_card.fen = state.board_workspace.current_fen();
+                                state.info.fen = state.editing_card.fen.clone();
+                                state.info.pgn_dirty = true;
+                                view_fen = Some(state.board_workspace.current_fen());
+                                state.last_status = Some("FEN pasted".to_owned());
+                            }
+                            Err(err) => state.last_status = Some(format!("Pasted FEN invalid: {err}")),
+                        }
+                    }
+                    _ => state.last_status = Some("Clipboard has no FEN text".to_owned()),
+                }
             }
             BoardPanelAction::PastePgn => {
-                state.last_status = Some("Paste PGN: use Files/DB import or paste into PGN field".to_owned());
+                let text = cx
+                    .read_from_clipboard()
+                    .and_then(|item| item.text())
+                    .map(|text| text.trim().to_owned());
+                match text {
+                    Some(pgn) if !pgn.is_empty() => match chess_core::pgn::parse_pgn(&pgn) {
+                        Ok(mut games) if !games.is_empty() => {
+                            let tree = games.remove(0);
+                            state.board_workspace.tree = tree;
+                            state.board_workspace.cursor = state.board_workspace.tree.cursor();
+                            let _ = state.board_workspace.goto_last();
+                            state.info = InfoPanelState::from_model(&state.board_workspace);
+                            state.info.variant = state.board_workspace.variant();
+                            view_fen = Some(state.board_workspace.current_fen());
+                            state.last_status = Some("PGN pasted".to_owned());
+                        }
+                        Ok(_) => state.last_status = Some("Pasted PGN has no games".to_owned()),
+                        Err(err) => state.last_status = Some(format!("Pasted PGN invalid: {err}")),
+                    },
+                    _ => state.last_status = Some("Clipboard has no PGN text".to_owned()),
+                }
+            }
+            BoardPanelAction::PlayBookMove(san) => {
+                let pos = state.board_workspace.current_position().clone();
+                let parsed = pos.parse_san(&san).or_else(|_| pos.parse_uci(&san));
+                let applied = parsed
+                    .ok()
+                    .map(|mv| state.board_workspace.play_move(mv))
+                    .unwrap_or(false);
+                state.last_status = Some(if applied {
+                    format!("Played book move {san}")
+                } else {
+                    format!("Book move not legal here: {san}")
+                });
+            }
+            BoardPanelAction::OpenBookGame(id) => {
+                let label = state
+                    .book
+                    .games
+                    .iter()
+                    .find(|g| g.id == id)
+                    .map(|g| format!("{} vs {}", g.white, g.black))
+                    .unwrap_or_else(|| format!("game {id}"));
+                state.last_status = Some(format!("Open book {label}"));
             }
             BoardPanelAction::CopyFen | BoardPanelAction::CopyPgn => {
                 // handled in handler (clipboard queued)
@@ -893,11 +754,13 @@ fn apply_pending_board_actions(
             }
             BoardPanelAction::PlayFromHere => {
                 state.notation.go_armed = true;
+                state.pending_engine_action = Some("analyze".to_owned());
                 state.last_status = Some("Play from here armed (engine/analysis uses current node)".to_owned());
             }
             BoardPanelAction::AnalyzePosition => {
                 state.analysis.active_tab = analysis_panel::AnalysisTab::Engines;
                 state.notation.auto_analysis = true;
+                state.pending_engine_action = Some("analyze".to_owned());
                 state.last_status = Some("Analysis requested for current position".to_owned());
             }
             BoardPanelAction::ClearDrawings => {
@@ -937,8 +800,6 @@ fn apply_pending_board_actions(
             BoardPanelAction::OpenContextMenu(_)
             | BoardPanelAction::CloseContextMenu
             | BoardPanelAction::ContextMenuAction(_)
-            | BoardPanelAction::PlayBookMove(_)
-            | BoardPanelAction::OpenBookGame(_)
             | BoardPanelAction::SelectEditPiece(_)
             | BoardPanelAction::SetEvalChartMode(_)
             | BoardPanelAction::ToggleEvalDisplay
@@ -993,9 +854,9 @@ fn apply_pending_board_actions(
     state.last_shell_board_node = Some(state.board_workspace.current_node_id());
 }
 
-/// Renders a persisted mosaic tree with draggable split handles, per-pane
-/// reorder (`‹` / `›`) and close (`×`) header controls, and the interactive
-/// Notation / Score sheet / Openings Book / Annotate / Info dock.
+/// Renders a persisted mosaic tree with draggable split handles, pane close
+/// (`×`) header controls, and the interactive Notation / Score sheet /
+/// Openings Book / Annotate / Info dock.
 pub fn render_mosaic(
     node: &MosaicNode,
     mode: LayoutMode,
@@ -1013,8 +874,14 @@ pub fn render_mosaic(
         let mut state = cell.borrow_mut();
         let shell_fen = board_model.current_fen();
         let shell_node = board_model.current_node_id();
+        let analysis_changed = state.board_workspace.engine_running != board_model.engine_running
+            || state.board_workspace.engine_name != board_model.engine_name
+            || state.board_workspace.pv_lines != board_model.pv_lines
+            || state.board_workspace.eval_cp != board_model.eval_cp
+            || state.board_workspace.eval_mate != board_model.eval_mate;
         let external_changed = state.last_shell_board_fen.as_deref() != Some(shell_fen.as_str())
-            || state.last_shell_board_node != Some(shell_node);
+            || state.last_shell_board_node != Some(shell_node)
+            || analysis_changed;
         if external_changed && state.pending_board_actions.is_empty() {
             state.board_workspace = board_model.clone();
             state.last_shell_board_fen = Some(shell_fen);
@@ -1036,43 +903,27 @@ pub fn render_mosaic(
     });
     let board_model = &board_model;
 
-    let slot_map = build_slot_map(mode, node);
-    let ordered_node = apply_slot_map(node, &slot_map);
-    let (closed_panes, floating_keys, active_drag, snap_zone) = DOCK_UI_STATE.with(|cell| {
-        let s = cell.borrow();
-        (
-            s.closed_panes.clone(),
-            s.floating_panels
-                .iter()
-                .map(|(&k, &v)| (k, v))
-                .collect::<Vec<(PaneId, FloatingPanel)>>(),
-            s.active_drag,
-            s.drag_snap_zone,
-        )
+    let all_leaves = node.leaves();
+    let closed_panes = DOCK_UI_STATE.with(|cell| {
+        let mut state = cell.borrow_mut();
+        // Let panes toggled off elsewhere in the layout come back when re-enabled.
+        state.closed_panes.retain(|pane| all_leaves.contains(pane));
+        state.closed_panes.clone()
     });
-    let floating_set: BTreeSet<PaneId> = floating_keys.iter().map(|(p, _)| *p).collect();
-    let all_leaves = ordered_node.leaves();
     let visible_set: BTreeSet<PaneId> = all_leaves
         .iter()
         .copied()
-        .filter(|p| !closed_panes.contains(p) && !floating_set.contains(p))
+        .filter(|p| !closed_panes.contains(p))
         .collect();
     let effective_node = if visible_set.is_empty() {
-        ordered_node.clone()
+        node.clone()
     } else {
-        ordered_node
-            .filter_views(&visible_set)
-            .unwrap_or_else(|| ordered_node.clone())
+        node.filter_views(&visible_set).unwrap_or_else(|| node.clone())
     };
     let visible_order = effective_node.leaves();
-    let hidden_in_layout: Vec<PaneId> = all_leaves
-        .into_iter()
-        .filter(|p| closed_panes.contains(p))
-        .collect();
 
-    let tree_el = render_mosaic_node(
+    render_mosaic_node(
         &effective_node,
-        node,
         &visible_order,
         mode,
         path,
@@ -1083,315 +934,12 @@ pub fn render_mosaic(
         metrics,
         scale,
         cx,
-    );
-
-    if !path.is_empty() || (hidden_in_layout.is_empty() && floating_keys.is_empty()) {
-        return tree_el;
-    }
-
-    let mut content = gpui_ui::v_flex().size_full().min_w_0().min_h_0();
-    if !hidden_in_layout.is_empty() {
-        // Compact restore strip shown only when the user closed one or more panes.
-        let mut restore_bar = gpui_ui::h_flex()
-            .flex_none()
-            .w_full()
-            .items_center()
-            .gap(gpui::px(metrics.spacing.xs))
-            .px(gpui::px(metrics.spacing.xs))
-            .py(gpui::px(2.0))
-            .bg(rgba(tokens.surface_subtle))
-            .border_b_1()
-            .border_color(rgba(tokens.border))
-            .child(muted(t("Workbench.Panel"), tokens, scale));
-        let hover_bg = rgba(tokens.hover);
-        for pane in hidden_in_layout {
-            restore_bar = restore_bar.child(
-                gpui::div()
-                    .id(("pane-restore", pane as usize))
-                    .flex_none()
-                    .px(gpui::px(metrics.spacing.xs))
-                    .py(gpui::px(1.0))
-                    .rounded(gpui::px(tokens.radii.sm))
-                    .border_1()
-                    .border_color(rgba(tokens.border))
-                    .bg(rgba(tokens.surface))
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(hover_bg))
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        restore_pane(pane);
-                        cx.notify();
-                    }))
-                    .child(label(
-                        format!("+ {}", pane_title(pane)),
-                        TextRole::Caption,
-                        scale,
-                        tokens.ink,
-                    )),
-            );
-        }
-        content = content.child(restore_bar);
-    }
-
-    let mut overlay_host = gpui::div()
-        .id("mosaic-float-stage")
-        .relative()
-        .flex_1()
-        .min_w_0()
-        .min_h_0()
-        .w_full()
-        .child(tree_el);
-
-    if active_drag.is_some() {
-        let base_for_drop = node.clone();
-        overlay_host = overlay_host
-            .on_mouse_move(cx.listener(|_, event: &gpui::MouseMoveEvent, window, cx| {
-                let vp = window.viewport_size();
-                let vw = f32::from(vp.width).max(1.0);
-                let vh = f32::from(vp.height).max(1.0);
-                let px_x = f32::from(event.position.x);
-                let px_y = f32::from(event.position.y);
-                let changed = DOCK_UI_STATE.with(|cell| {
-                    let mut state = cell.borrow_mut();
-                    let Some((pane, start_x, start_y, orig_x, orig_y)) = state.active_drag else {
-                        return false;
-                    };
-                    let next_x = (orig_x + (px_x - start_x)).max(0.0);
-                    let next_y = (orig_y + (px_y - start_y)).max(0.0);
-                    if let Some(fp) = state.floating_panels.get_mut(&pane) {
-                        fp.x = next_x;
-                        fp.y = next_y;
-                    }
-                    state.drag_snap_zone = detect_snap_zone(px_x, px_y, vw, vh);
-                    true
-                });
-                if changed {
-                    cx.notify();
-                }
-            }))
-            .on_mouse_up(
-                gpui::MouseButton::Left,
-                cx.listener(move |_, _, _, cx| {
-                    let pending = DOCK_UI_STATE.with(|cell| {
-                        let s = cell.borrow();
-                        s.active_drag
-                            .map(|(pane, _, _, _, _)| (pane, s.drag_snap_zone))
-                    });
-                    if let Some((pane, zone)) = pending {
-                        if zone.is_some() {
-                            dock_pane_with_snap(mode, &base_for_drop, pane, zone);
-                        } else {
-                            DOCK_UI_STATE.with(|cell| {
-                                let mut s = cell.borrow_mut();
-                                s.active_drag = None;
-                                s.drag_snap_zone = None;
-                            });
-                        }
-                        cx.notify();
-                    }
-                }),
-            );
-    }
-
-    // Windows-Snap-style ghost preview outline when dragging near an edge.
-    if let Some(zone) = snap_zone {
-        let accent_fill = rgba(tokens.accent_soft);
-        let accent_border = rgba(tokens.accent);
-        let mut preview = gpui::div()
-            .absolute()
-            .rounded(gpui::px(tokens.radii.md))
-            .border_2()
-            .border_color(accent_border)
-            .bg(accent_fill);
-        preview = match zone {
-            SnapZone::Left => preview
-                .left(gpui::px(6.0))
-                .top(gpui::px(6.0))
-                .bottom(gpui::px(6.0))
-                .w(relative(0.32)),
-            SnapZone::Right => preview
-                .right(gpui::px(6.0))
-                .top(gpui::px(6.0))
-                .bottom(gpui::px(6.0))
-                .w(relative(0.32)),
-            SnapZone::Top => preview
-                .left(gpui::px(6.0))
-                .right(gpui::px(6.0))
-                .top(gpui::px(6.0))
-                .h(relative(0.34)),
-            SnapZone::Bottom => preview
-                .left(gpui::px(6.0))
-                .right(gpui::px(6.0))
-                .bottom(gpui::px(6.0))
-                .h(relative(0.34)),
-        };
-        overlay_host = overlay_host.child(preview);
-    }
-
-    // Floating panel overlay windows.
-    for (pane, fp) in floating_keys {
-        let base_for_dock = node.clone();
-        let hover_bg = rgba(tokens.hover);
-        let danger_bg = rgba(tokens.danger);
-        let btn_border = rgba(tokens.border);
-        let btn_bg = rgba(tokens.surface);
-        let float_header = gpui_ui::h_flex()
-            .id(("float-header", pane as usize))
-            .flex_none()
-            .w_full()
-            .h(gpui::px(28.0))
-            .items_center()
-            .justify_between()
-            .gap(gpui::px(metrics.spacing.xs))
-            .px(gpui::px(metrics.spacing.xs))
-            .bg(rgba(tokens.chrome))
-            .border_b_1()
-            .border_color(rgba(tokens.border))
-            .cursor_pointer()
-            .on_mouse_down(
-                gpui::MouseButton::Left,
-                cx.listener(move |_, event: &gpui::MouseDownEvent, _, cx| {
-                    cx.stop_propagation();
-                    let sx = f32::from(event.position.x);
-                    let sy = f32::from(event.position.y);
-                    DOCK_UI_STATE.with(|cell| {
-                        let mut s = cell.borrow_mut();
-                        if let Some(panel) = s.floating_panels.get(&pane) {
-                            let (ox, oy) = (panel.x, panel.y);
-                            s.active_drag = Some((pane, sx, sy, ox, oy));
-                        }
-                    });
-                    cx.notify();
-                }),
-            )
-            .child(
-                label(pane_title(pane), TextRole::Caption, scale, tokens.ink)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .min_w_0()
-                    .truncate(),
-            )
-            .child(
-                gpui_ui::h_flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(gpui::px(2.0))
-                    .child(
-                        gpui::div()
-                            .id(("float-size", pane as usize))
-                            .flex_none()
-                            .px(gpui::px(6.0))
-                            .h(gpui::px(20.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(gpui::px(tokens.radii.sm))
-                            .border_1()
-                            .border_color(btn_border)
-                            .bg(btn_bg)
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(hover_bg))
-                            .on_click(cx.listener(move |_, _, _, cx| {
-                                cycle_floating_size(pane);
-                                cx.notify();
-                            }))
-                            .child(label("⊡", TextRole::Caption, scale, tokens.ink)),
-                    )
-                    .child(
-                        gpui::div()
-                            .id(("float-dock", pane as usize))
-                            .flex_none()
-                            .px(gpui::px(6.0))
-                            .h(gpui::px(20.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(gpui::px(tokens.radii.sm))
-                            .border_1()
-                            .border_color(btn_border)
-                            .bg(btn_bg)
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(hover_bg))
-                            .on_click(cx.listener(move |_, _, _, cx| {
-                                dock_pane_with_snap(mode, &base_for_dock, pane, None);
-                                cx.notify();
-                            }))
-                            .child(label(t("Workbench.Panel"), TextRole::Caption, scale, tokens.ink)),
-                    )
-                    .child(
-                        gpui::div()
-                            .id(("float-close", pane as usize))
-                            .flex_none()
-                            .w(gpui::px(22.0))
-                            .h(gpui::px(20.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(gpui::px(tokens.radii.sm))
-                            .border_1()
-                            .border_color(btn_border)
-                            .bg(btn_bg)
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(danger_bg))
-                            .on_click(cx.listener(move |_, _, _, cx| {
-                                DOCK_UI_STATE.with(|cell| {
-                                    let mut s = cell.borrow_mut();
-                                    s.floating_panels.remove(&pane);
-                                    s.closed_panes.insert(pane);
-                                });
-                                cx.notify();
-                            }))
-                            .child(
-                                label("×", TextRole::Body, scale, tokens.ink)
-                                    .font_weight(FontWeight::BOLD),
-                            ),
-                    ),
-            );
-        let float_body = render_mosaic_leaf(
-            pane,
-            node,
-            &[pane],
-            mode,
-            board_model,
-            board_view,
-            tokens,
-            metrics,
-            scale,
-            cx,
-        );
-        let float_win = gpui_ui::v_flex()
-            .id(("float-win", pane as usize))
-            .absolute()
-            .left(gpui::px(fp.x))
-            .top(gpui::px(fp.y))
-            .w(gpui::px(fp.w))
-            .h(gpui::px(fp.h))
-            .occlude()
-            .overflow_hidden()
-            .rounded(gpui::px(tokens.radii.md))
-            .border_1()
-            .border_color(rgba(tokens.accent_border))
-            .bg(rgba(tokens.surface))
-            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(float_header)
-            .child(
-                gpui::div()
-                    .flex_1()
-                    .min_w_0()
-                    .min_h_0()
-                    .w_full()
-                    .flex()
-                    .overflow_hidden()
-                    .child(float_body),
-            );
-        overlay_host = overlay_host.child(float_win);
-    }
-
-    content.child(overlay_host).into_any_element()
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
 fn render_mosaic_node(
     node: &MosaicNode,
-    base_node: &MosaicNode,
     visible_order: &[PaneId],
     mode: LayoutMode,
     path: &[bool],
@@ -1406,9 +954,7 @@ fn render_mosaic_node(
     match node {
         MosaicNode::Leaf(pane) => render_mosaic_leaf(
             *pane,
-            base_node,
-            visible_order,
-            mode,
+            visible_order.len(),
             board_model,
             board_view,
             tokens,
@@ -1426,46 +972,77 @@ fn render_mosaic_node(
             let pct = split_percentage
                 .filter(|value| value.is_finite())
                 .unwrap_or(50.0)
-                .clamp(0.0, 100.0);
+                .clamp(15.0, 85.0);
             let split_id = *index;
             *index += 1;
             let handle_id = *index;
             *index += 1;
             let direction = *direction;
             let drag_path = path.to_vec();
+            let mut first_path = path.to_vec();
+            first_path.push(false);
+            let mut second_path = path.to_vec();
+            second_path.push(true);
+            let first_el = render_mosaic_node(
+                first,
+                visible_order,
+                mode,
+                &first_path,
+                index,
+                board_model,
+                board_view,
+                tokens,
+                metrics,
+                scale,
+                cx,
+            );
+            let second_el = render_mosaic_node(
+                second,
+                visible_order,
+                mode,
+                &second_path,
+                index,
+                board_model,
+                board_view,
+                tokens,
+                metrics,
+                scale,
+                cx,
+            );
+            // Let the board pane absorb remaining space while side panes keep
+            // their proportional split, so resizing never crushes the board.
+            let board_first = first.has_view(PaneId::Left) || first.has_view(PaneId::AnalysisBoard);
             let container = match direction {
                 SplitDirection::Row => {
-                    let mut first_path = path.to_vec();
-                    first_path.push(false);
-                    let mut second_path = path.to_vec();
-                    second_path.push(true);
+                    let (first_wrap, second_wrap) = if board_first {
+                        (
+                            gpui::div().flex_1().h_full().min_w_0().min_h_0().flex(),
+                            gpui::div()
+                                .w(relative((100.0 - pct) / 100.0))
+                                .flex_none()
+                                .h_full()
+                                .min_w_0()
+                                .min_h_0()
+                                .flex(),
+                        )
+                    } else {
+                        (
+                            gpui::div()
+                                .w(relative(pct / 100.0))
+                                .flex_none()
+                                .h_full()
+                                .min_w_0()
+                                .min_h_0()
+                                .flex(),
+                            gpui::div().flex_1().h_full().min_w_0().min_h_0().flex(),
+                        )
+                    };
                     gpui_ui::h_flex()
                         .size_full()
                         .min_w_0()
                         .min_h_0()
                         .relative()
-                        .child(
-                            gpui::div()
-                                .w(relative(pct / 100.0))
-                                .h_full()
-                                .min_w_0()
-                                .min_h_0()
-                                .flex()
-                                .child(render_mosaic_node(
-                                    first,
-                                    base_node,
-                                    visible_order,
-                                    mode,
-                                    &first_path,
-                                    index,
-                                    board_model,
-                                    board_view,
-                                    tokens,
-                                    metrics,
-                                    scale,
-                                    cx,
-                                )),
-                        )
+                        .child(first_wrap.child(first_el))
                         .child(resize_handle(
                             ("mosaic-handle", handle_id),
                             ResizeKind::Mosaic {
@@ -1477,61 +1054,38 @@ fn render_mosaic_node(
                             tokens,
                             metrics,
                         ))
-                        .child(
-                            gpui::div()
-                                .flex_1()
-                                .h_full()
-                                .min_w_0()
-                                .min_h_0()
-                                .flex()
-                                .child(render_mosaic_node(
-                                    second,
-                                    base_node,
-                                    visible_order,
-                                    mode,
-                                    &second_path,
-                                    index,
-                                    board_model,
-                                    board_view,
-                                    tokens,
-                                    metrics,
-                                    scale,
-                                    cx,
-                                )),
-                        )
+                        .child(second_wrap.child(second_el))
                 }
                 SplitDirection::Column => {
-                    let mut first_path = path.to_vec();
-                    first_path.push(false);
-                    let mut second_path = path.to_vec();
-                    second_path.push(true);
+                    let (first_wrap, second_wrap) = if board_first {
+                        (
+                            gpui::div().flex_1().w_full().min_w_0().min_h_0().flex(),
+                            gpui::div()
+                                .h(relative((100.0 - pct) / 100.0))
+                                .flex_none()
+                                .w_full()
+                                .min_w_0()
+                                .min_h_0()
+                                .flex(),
+                        )
+                    } else {
+                        (
+                            gpui::div()
+                                .h(relative(pct / 100.0))
+                                .flex_none()
+                                .w_full()
+                                .min_w_0()
+                                .min_h_0()
+                                .flex(),
+                            gpui::div().flex_1().w_full().min_w_0().min_h_0().flex(),
+                        )
+                    };
                     gpui_ui::v_flex()
                         .size_full()
                         .min_w_0()
                         .min_h_0()
                         .relative()
-                        .child(
-                            gpui::div()
-                                .h(relative(pct / 100.0))
-                                .w_full()
-                                .min_w_0()
-                                .min_h_0()
-                                .flex()
-                                .child(render_mosaic_node(
-                                    first,
-                                    base_node,
-                                    visible_order,
-                                    mode,
-                                    &first_path,
-                                    index,
-                                    board_model,
-                                    board_view,
-                                    tokens,
-                                    metrics,
-                                    scale,
-                                    cx,
-                                )),
-                        )
+                        .child(first_wrap.child(first_el))
                         .child(resize_handle(
                             ("mosaic-handle", handle_id),
                             ResizeKind::Mosaic {
@@ -1543,28 +1097,7 @@ fn render_mosaic_node(
                             tokens,
                             metrics,
                         ))
-                        .child(
-                            gpui::div()
-                                .flex_1()
-                                .w_full()
-                                .min_w_0()
-                                .min_h_0()
-                                .flex()
-                                .child(render_mosaic_node(
-                                    second,
-                                    base_node,
-                                    visible_order,
-                                    mode,
-                                    &second_path,
-                                    index,
-                                    board_model,
-                                    board_view,
-                                    tokens,
-                                    metrics,
-                                    scale,
-                                    cx,
-                                )),
-                        )
+                        .child(second_wrap.child(second_el))
                 }
             };
             container
@@ -1607,9 +1140,7 @@ fn render_mosaic_node(
 #[allow(clippy::too_many_arguments)]
 fn render_mosaic_leaf(
     pane: PaneId,
-    base_node: &MosaicNode,
-    visible_order: &[PaneId],
-    mode: LayoutMode,
+    _visible_count: usize,
     board_model: &screens::board::BoardWorkspaceModel,
     board_view: &gpui::Entity<ui::board::BoardView>,
     tokens: &ThemeTokens,
@@ -1617,198 +1148,21 @@ fn render_mosaic_leaf(
     scale: FontScale,
     cx: &mut Context<ShellView>,
 ) -> Div {
-    let pos = visible_order.iter().position(|&p| p == pane);
-    let can_move_prev = pos.is_some_and(|i| i > 0);
-    let can_move_next = pos.is_some_and(|i| i + 1 < visible_order.len());
-    let visible_count = visible_order.len();
-    let can_close = visible_count > 1;
-    let base_for_prev = base_node.clone();
-    let base_for_next = base_node.clone();
-    let hover_bg = rgba(tokens.hover);
-    let danger_bg = rgba(tokens.danger);
-    let btn_border = rgba(tokens.border);
-    let btn_bg = rgba(tokens.surface);
-    let active_ink = tokens.ink;
-    let disabled_ink = tokens.ink_subtle;
-
-    let move_prev_btn = gpui::div()
-        .id(("pane-move-prev", pane as usize))
-        .flex_none()
-        .w(gpui::px(22.0))
-        .h(gpui::px(20.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(gpui::px(tokens.radii.sm))
-        .border_1()
-        .border_color(btn_border)
-        .bg(btn_bg)
-        .when(can_move_prev, |el| el.cursor_pointer())
-        .hover(move |s| {
-            if can_move_prev {
-                s.bg(hover_bg)
-            } else {
-                s
-            }
-        })
-        .on_click(cx.listener(move |_, _, _, cx| {
-            if can_move_prev {
-                swap_pane_with_neighbor(mode, &base_for_prev, pane, -1);
-                cx.notify();
-            }
-        }))
-        .child(
-            label(
-                "‹",
-                TextRole::Body,
-                scale,
-                if can_move_prev {
-                    active_ink
-                } else {
-                    disabled_ink
-                },
-            )
-            .font_weight(FontWeight::BOLD),
-        );
-
-    let move_next_btn = gpui::div()
-        .id(("pane-move-next", pane as usize))
-        .flex_none()
-        .w(gpui::px(22.0))
-        .h(gpui::px(20.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(gpui::px(tokens.radii.sm))
-        .border_1()
-        .border_color(btn_border)
-        .bg(btn_bg)
-        .when(can_move_next, |el| el.cursor_pointer())
-        .hover(move |s| {
-            if can_move_next {
-                s.bg(hover_bg)
-            } else {
-                s
-            }
-        })
-        .on_click(cx.listener(move |_, _, _, cx| {
-            if can_move_next {
-                swap_pane_with_neighbor(mode, &base_for_next, pane, 1);
-                cx.notify();
-            }
-        }))
-        .child(
-            label(
-                "›",
-                TextRole::Body,
-                scale,
-                if can_move_next {
-                    active_ink
-                } else {
-                    disabled_ink
-                },
-            )
-            .font_weight(FontWeight::BOLD),
-        );
-
-    let close_btn = gpui::div()
-        .id(("pane-close", pane as usize))
-        .flex_none()
-        .w(gpui::px(22.0))
-        .h(gpui::px(20.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(gpui::px(tokens.radii.sm))
-        .border_1()
-        .border_color(btn_border)
-        .bg(btn_bg)
-        .when(can_close, |el| el.cursor_pointer())
-        .hover(move |s| {
-            if can_close {
-                s.bg(danger_bg)
-            } else {
-                s
-            }
-        })
-        .on_click(cx.listener(move |_, _, _, cx| {
-            if can_close {
-                close_pane(pane, visible_count);
-                cx.notify();
-            }
-        }))
-        .child(
-            label(
-                "×",
-                TextRole::Body,
-                scale,
-                if can_close { active_ink } else { disabled_ink },
-            )
-            .font_weight(FontWeight::BOLD),
-        );
-
-    let float_btn = gpui::div()
-        .id(("pane-float", pane as usize))
-        .flex_none()
-        .w(gpui::px(22.0))
-        .h(gpui::px(20.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(gpui::px(tokens.radii.sm))
-        .border_1()
-        .border_color(btn_border)
-        .bg(btn_bg)
-        .when(can_close, |el| el.cursor_pointer())
-        .hover(move |s| {
-            if can_close {
-                s.bg(hover_bg)
-            } else {
-                s
-            }
-        })
-        .on_click(cx.listener(move |_, _, _, cx| {
-            if can_close {
-                float_pane(pane, visible_count);
-                cx.notify();
-            }
-        }))
-        .child(
-            label(
-                "⧉",
-                TextRole::Caption,
-                scale,
-                if can_close { active_ink } else { disabled_ink },
-            )
-            .font_weight(FontWeight::BOLD),
-        );
-
     let header = gpui_ui::h_flex()
         .flex_none()
         .w_full()
-        .h(gpui::px(26.0))
+        .h(gpui::px(28.0))
         .items_center()
-        .justify_between()
         .gap(gpui::px(metrics.spacing.xs))
-        .px(gpui::px(metrics.spacing.xs))
+        .px(gpui::px(metrics.spacing.sm))
         .bg(rgba(tokens.surface_subtle))
         .border_b_1()
-        .border_color(rgba(tokens.border))
+        .border_color(rgba(tokens.border_subtle))
         .child(
             label(pane_title(pane), TextRole::Caption, scale, tokens.ink)
                 .font_weight(FontWeight::SEMIBOLD)
                 .min_w_0()
                 .truncate(),
-        )
-        .child(
-            gpui_ui::h_flex()
-                .flex_none()
-                .items_center()
-                .gap(gpui::px(2.0))
-                .child(move_prev_btn)
-                .child(move_next_btn)
-                .child(float_btn)
-                .child(close_btn),
         );
 
     let body: gpui::AnyElement = match pane {
@@ -1850,6 +1204,7 @@ fn render_mosaic_leaf(
                 metrics,
                 scale,
                 move |action, _window, cx| {
+                    let mut engine_cmd: Option<&'static str> = None;
                     DOCK_UI_STATE.with(|cell| {
                         let mut state = cell.borrow_mut();
                         match action {
@@ -1871,6 +1226,7 @@ fn render_mosaic_leaf(
                                     e.running = !any_on;
                                 }
                                 state.board_workspace.engine_running = !any_on;
+                                engine_cmd = Some(if any_on { "stop" } else { "analyze" });
                                 state.last_status = Some(if any_on { "Engines stopped".to_owned() } else { "Engines started".to_owned() });
                             }
                             AnalysisPanelAction::SelectEngine(id) => state.analysis.selected_engine_id = Some(id),
@@ -1888,6 +1244,7 @@ fn render_mosaic_leaf(
                                 if let Some((running, name)) = updated {
                                     state.board_workspace.engine_running = running;
                                     state.board_workspace.engine_name = Some(name.clone());
+                                    engine_cmd = Some(if running { "analyze" } else { "stop" });
                                     state.last_status = Some(format!(
                                         "Engine {} {}",
                                         name,
@@ -1929,6 +1286,7 @@ fn render_mosaic_leaf(
                                     state.last_status = Some(format!("Killed engine {}", e.name));
                                 }
                                 state.board_workspace.engine_running = state.analysis.engines.iter().any(|e| e.running);
+                                engine_cmd = Some("kill");
                             }
                             AnalysisPanelAction::OpenEnginesManager => {
                                 state.last_status = Some("Open Engines page to manage engines".to_owned());
@@ -1997,11 +1355,69 @@ fn render_mosaic_leaf(
                             AnalysisPanelAction::SetReportGoMode(mode) => state.analysis.report_state.go_mode = mode,
                             AnalysisPanelAction::SetReportEngine(id) => state.analysis.report_state.selected_engine_id = Some(id),
                             AnalysisPanelAction::GenerateReport => {
-                                state.analysis.report_state.in_progress = true;
-                                state.analysis.report_state.modal_open = false;
-                                state.analysis.report_state.total_moves = state.board_workspace.tree.mainline().len().saturating_sub(1) as u32;
-                                state.analysis.report_state.evaluated_moves = 0;
-                                state.last_status = Some("Report generation queued (engine hook required for full eval)".to_owned());
+                                let tree = state.board_workspace.tree.clone();
+                                let report = coach::build_game_analysis_report(&tree, None);
+                                let stats = coach::get_game_stats(&tree);
+                                let moves: Vec<ReportMoveRow> = report
+                                    .moves
+                                    .iter()
+                                    .map(|mv| ReportMoveRow {
+                                        move_number: mv.move_number,
+                                        is_white: mv.color == chess_core::Color::White,
+                                        san: mv.san.clone(),
+                                        best_san: mv.best_san.clone(),
+                                        eval_text: mv
+                                            .eval_after
+                                            .map(coach::format_score)
+                                            .unwrap_or_else(|| "—".to_owned()),
+                                        diff_text: mv.diff_text.clone(),
+                                        quality_label: coach_summary_label(mv.group.translation_key()),
+                                        phase: match mv.phase {
+                                            coach::GamePhase::Opening => ReportPhaseFilter::Opening,
+                                            coach::GamePhase::Middlegame => ReportPhaseFilter::Middlegame,
+                                            coach::GamePhase::Endgame => ReportPhaseFilter::Endgame,
+                                        },
+                                        critical: mv.diff_cp.unwrap_or(0) >= 150,
+                                    })
+                                    .collect();
+                                let summary: Vec<ReportSummaryRow> = report
+                                    .summary
+                                    .iter()
+                                    .map(|cat| ReportSummaryRow {
+                                        label: coach_summary_label(&cat.label_key),
+                                        white_count: cat.white,
+                                        black_count: cat.black,
+                                    })
+                                    .collect();
+                                let eval_history: Vec<f32> = report
+                                    .graph
+                                    .iter()
+                                    .map(|point| {
+                                        point
+                                            .white_eval_pawns
+                                            .map(|pawns| (pawns / 10.0).clamp(-1.0, 1.0) as f32)
+                                            .unwrap_or(0.0)
+                                    })
+                                    .collect();
+                                let report_state = &mut state.analysis.report_state;
+                                report_state.in_progress = false;
+                                report_state.modal_open = false;
+                                report_state.total_moves = stats.total_moves;
+                                report_state.evaluated_moves = stats.evaluated_moves;
+                                report_state.white_accuracy = if stats.white_accuracy.is_finite() { stats.white_accuracy } else { 0.0 };
+                                report_state.black_accuracy = if stats.black_accuracy.is_finite() { stats.black_accuracy } else { 0.0 };
+                                report_state.white_acpl = if stats.white_cpl.is_finite() { stats.white_cpl } else { 0.0 };
+                                report_state.black_acpl = if stats.black_cpl.is_finite() { stats.black_cpl } else { 0.0 };
+                                report_state.critical_count = moves.iter().filter(|m| m.critical).count() as u32;
+                                report_state.eval_history = eval_history;
+                                report_state.moves = moves;
+                                report_state.summary = summary;
+                                state.last_status = Some(format!(
+                                    "{} ({} / {})",
+                                    ui::i18n::t("Board.Analysis.GameReport"),
+                                    stats.evaluated_moves,
+                                    stats.total_moves
+                                ));
                             }
                             AnalysisPanelAction::CancelReport => {
                                 state.analysis.report_state.in_progress = false;
@@ -2040,7 +1456,14 @@ fn render_mosaic_leaf(
                             }
                         }
                     });
-                    entity.update(cx, |_, cx| cx.notify());
+                    if let Some(command) = engine_cmd {
+                        entity.update(cx, |view, cx| {
+                            view.handle_engine_action(command, cx);
+                            cx.notify();
+                        });
+                    } else {
+                        entity.update(cx, |_, cx| cx.notify());
+                    }
                 },
             );
             gpui::div()
@@ -2288,17 +1711,23 @@ fn render_mosaic_leaf(
             let on_action: PanelActionHandler = Rc::new(move |action| {
                 DOCK_UI_STATE.with(|cell| {
                     let mut state = cell.borrow_mut();
-                    match action {
+                    match &action {
                         BoardPanelAction::SelectEditPiece(p) => {
-                            state.editing_card.selected_piece = p;
+                            state.editing_card.selected_piece = *p;
                         }
                         BoardPanelAction::SetVariant(v) => {
-                            state.editing_card.variant = v;
+                            state.editing_card.apply_action(&action);
                             state.editing_card.fen = v.start_fen();
+                            state.pending_board_actions.push(action.clone());
                         }
-                        BoardPanelAction::ToggleSideToMove => {
-                            state.editing_card.side_to_move =
-                                state.editing_card.side_to_move.other();
+                        BoardPanelAction::CloseEditingCard
+                        | BoardPanelAction::FenStart
+                        | BoardPanelAction::FenEmpty
+                        | BoardPanelAction::ToggleSideToMove
+                        | BoardPanelAction::ToggleCastling { .. }
+                        | BoardPanelAction::SetFen(_) => {
+                            state.editing_card.apply_action(&action);
+                            state.pending_board_actions.push(action.clone());
                         }
                         _ => {}
                     }
@@ -2326,7 +1755,8 @@ fn render_mosaic_leaf(
         }
     };
 
-    gpui_ui::v_flex()
+    let show_header = !matches!(pane, PaneId::Left | PaneId::AnalysisBoard);
+    let mut frame = gpui_ui::v_flex()
         .size_full()
         .min_w_0()
         .min_h_0()
@@ -2334,18 +1764,20 @@ fn render_mosaic_leaf(
         .border_1()
         .border_color(rgba(tokens.border))
         .rounded(gpui::px(tokens.radii.sm))
-        .bg(rgba(tokens.surface))
-        .child(header)
-        .child(
-            gpui::div()
-                .flex_1()
-                .min_w_0()
-                .min_h_0()
-                .w_full()
-                .flex()
-                .overflow_hidden()
-                .child(body),
-        )
+        .bg(rgba(tokens.surface));
+    if show_header {
+        frame = frame.child(header);
+    }
+    frame.child(
+        gpui::div()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .w_full()
+            .flex()
+            .overflow_hidden()
+            .child(body),
+    )
 }
 
 pub struct PageContext<'a> {
@@ -2370,6 +1802,22 @@ fn fallback_document_dir() -> PathBuf {
     platform::paths::AppDirs::resolve("org.en-croissant.app")
         .map(|d| d.default_document_dir())
         .unwrap_or_else(|_| std::env::temp_dir().join("en-croissant").join("documents"))
+}
+
+fn coach_summary_label(key: &str) -> String {
+    let mapped = match key {
+        "Report.Summary.Brilliant" => "Annotate.Brilliant",
+        "Report.Summary.Great" => "Annotate.Good",
+        "Report.Summary.Best" => "ExplainMoves.Quality.Best",
+        "Report.Summary.Interesting" => "Annotate.Interesting",
+        "Report.Summary.Playable" => "Calculation.Rating.Playable",
+        "Report.Summary.Dubious" => "Annotate.Dubious",
+        "Report.Summary.Mistake" => "Annotate.Mistake",
+        "Report.Summary.Blunder" => "Annotate.Blunder",
+        "Board.Analysis.NotAnalysed" => "Board.Analysis.NotAnalysed",
+        _ => "Board.Analysis.NotAnalysed",
+    };
+    ui::i18n::t(mapped).to_owned()
 }
 
 fn nag_from_glyph(glyph: &str) -> Option<u8> {
@@ -2453,33 +1901,69 @@ fn handle_accounts_action(action: AccountsAction, document_dir: &Path, settings_
                         screens::accounts::AccountPlatform::Lichess => "lichess",
                         screens::accounts::AccountPlatform::ChessCom => "chesscom",
                     };
-                    let url = if platform_name == "lichess" {
-                        crate::gpui_app::online_bridge::build_lichess_download_url(&username, &opts).ok()
+                    let target_dir = if document_dir.as_os_str().is_empty() {
+                        fallback_document_dir()
                     } else {
-                        Some(format!("https://api.chess.com/pub/player/{}/games/archives", username))
+                        document_dir.to_path_buf()
                     };
-                    if let Some(url) = url {
-                        s.last_status = Some(format!("Download requested: {url}"));
-                        settings.set("last_download_url", serde_json::Value::String(url.clone()));
-                        let _ = platform::settings::save_settings(settings_file, &settings);
-                        // Real download (best-effort, no secrets) in background.
-                        let target_dir = if document_dir.as_os_str().is_empty() {
-                            fallback_document_dir()
-                        } else {
-                            document_dir.to_path_buf()
-                        };
-                        let out = target_dir.join(format!("{}_{}.pgn", platform_name, username.replace('/', "_")));
+                    let _ = std::fs::create_dir_all(&target_dir);
+                    let out = target_dir.join(format!(
+                        "{}_{}.pgn",
+                        platform_name,
+                        username.replace('/', "_")
+                    ));
+                    let status_settings_file = settings_file.to_path_buf();
+                    if platform_name == "lichess" {
+                        let rx = crate::gpui_app::online_bridge::spawn_download_lichess_games(
+                            username.clone(),
+                            opts,
+                            out.clone(),
+                            None,
+                        );
                         std::thread::spawn(move || {
-                            let _ = std::fs::create_dir_all(&target_dir);
-                            // Prefer curl/wget if present; otherwise leave URL persisted for manual/open flow.
-                            let status = std::process::Command::new("curl").args(["-L", "-sS", "-o"]).arg(&out).arg(&url).status()
-                                .or_else(|_| std::process::Command::new("wget").args(["-q", "-O"]).arg(&out).arg(&url).status());
-                            if let Ok(st) = status {
-                                if !st.success() { let _ = std::fs::remove_file(&out); }
-                            }
+                            let message = match rx.recv() {
+                                Ok(Ok(bytes)) => format!("Downloaded {bytes} bytes to {}", out.display()),
+                                Ok(Err(err)) => format!("Download failed: {err}"),
+                                Err(err) => format!("Download worker stopped: {err}"),
+                            };
+                            let mut loaded = platform::settings::load_settings(&status_settings_file)
+                                .map(|(s, _)| s)
+                                .unwrap_or_default();
+                            loaded.set(
+                                "last_download_status",
+                                serde_json::Value::String(message),
+                            );
+                            let _ = platform::settings::save_settings(
+                                &status_settings_file,
+                                &loaded,
+                            );
                         });
+                        s.last_status = Some(format!("Downloading games to {}", out.display()));
                     } else {
-                        s.last_status = Some("Download options invalid".to_owned());
+                        let rx = crate::gpui_app::online_bridge::spawn_download_chesscom_games(
+                            username.clone(),
+                            opts,
+                            out.clone(),
+                        );
+                        std::thread::spawn(move || {
+                            let message = match rx.recv() {
+                                Ok(Ok(count)) => format!("Downloaded {count} games to {}", out.display()),
+                                Ok(Err(err)) => format!("Download failed: {err}"),
+                                Err(err) => format!("Download worker stopped: {err}"),
+                            };
+                            let mut loaded = platform::settings::load_settings(&status_settings_file)
+                                .map(|(s, _)| s)
+                                .unwrap_or_default();
+                            loaded.set(
+                                "last_download_status",
+                                serde_json::Value::String(message),
+                            );
+                            let _ = platform::settings::save_settings(
+                                &status_settings_file,
+                                &loaded,
+                            );
+                        });
+                        s.last_status = Some(format!("Downloading games to {}", out.display()));
                     }
                 }
                 s.accounts_ui.modal = AccountsModalKind::None;
@@ -2493,20 +1977,28 @@ fn handle_accounts_action(action: AccountsAction, document_dir: &Path, settings_
                 } else {
                     s.last_status = Some("Account saved".to_owned());
                 }
-                // Best-effort real OAuth loopback for Lichess when token not manually provided.
+                // Persist session and start the real online OAuth loopback flow
+                // for Lichess accounts; the token exchange/persistence runs off
+                // the UI thread through online::oauth.
                 if matches!(platform, screens::accounts::AccountPlatform::Lichess) && !username.is_empty() {
+                    let player = if s.accounts_ui.modal_draft.player_alias.trim().is_empty() {
+                        username.clone()
+                    } else {
+                        s.accounts_ui.modal_draft.player_alias.trim().to_owned()
+                    };
                     if let Ok(handle) = crate::gpui_app::online_bridge::start_oauth_loopback() {
-                        match handle.session.authorize_url(&username) {
+                        let authorize = handle.session.authorize_url(&username);
+                        match authorize {
                             Ok(auth_url) => {
-                                let _ = std::process::Command::new("xdg-open").arg(&auth_url).status()
-                                    .or_else(|_| std::process::Command::new("open").arg(&auth_url).status())
-                                    .or_else(|_| std::process::Command::new("cmd").args(["/C", "start", "", &auth_url]).status());
-                                // Complete exchange in background; token persistence is handled by a future settings write.
-                                std::thread::spawn(move || {
-                                    if let Ok(Ok(_callback)) = handle.receiver.recv_timeout(std::time::Duration::from_secs(300)) {
-                                        // Token exchange requires HTTP client; callback verified. Leave verified callback state for runtime wiring.
-                                    }
-                                });
+                                if let Err(err) = SystemOpener::new().open_url(&auth_url) {
+                                    s.last_status = Some(format!("Failed to open browser: {err}"));
+                                }
+                                crate::gpui_app::online_bridge::finish_oauth_in_background(
+                                    handle,
+                                    settings_file.to_path_buf(),
+                                    player,
+                                    username.clone(),
+                                );
                                 s.last_status = Some("Lichess OAuth started in browser".to_owned());
                             }
                             Err(err) => {
@@ -2517,16 +2009,104 @@ fn handle_accounts_action(action: AccountsAction, document_dir: &Path, settings_
                 }
                 s.accounts_ui.modal = AccountsModalKind::None;
             }
-            AccountsAction::RefreshAccount(_) => {
+            AccountsAction::RefreshAccount(idx) => {
+                if let Some(account) = s.accounts_ui.accounts.get(idx) {
+                    let username = account.username.clone();
+                    let platform = account.platform;
+                    let token = settings
+                        .get("sessions")
+                        .and_then(|v| v.as_array().cloned())
+                        .and_then(|arr| {
+                            arr.into_iter().find_map(|entry| {
+                                entry
+                                    .get("lichess")
+                                    .filter(|l| {
+                                        l.get("username").and_then(|u| u.as_str())
+                                            == Some(username.as_str())
+                                    })
+                                    .and_then(|l| l.get("accessToken"))
+                                    .and_then(|t| t.as_str())
+                                    .map(str::to_owned)
+                            })
+                        });
+                    match platform {
+                        screens::accounts::AccountPlatform::Lichess => {
+                            let rx = crate::gpui_app::online_bridge::spawn_fetch_lichess_account(
+                                username.clone(),
+                                token,
+                            );
+                            s.last_status = Some(format!("Refreshing Lichess account {username}"));
+                            let path = settings_file.to_path_buf();
+                            std::thread::spawn(move || {
+                                if let Ok(Ok(account)) = rx.recv() {
+                                    let Ok((mut loaded, _)) = platform::settings::load_settings(&path) else { return; };
+                                    let mut sessions = loaded
+                                        .get("sessions")
+                                        .unwrap_or_else(|| serde_json::Value::Array(Vec::new()));
+                                    if let Some(arr) = sessions.as_array_mut() {
+                                        for entry in arr.iter_mut() {
+                                            if entry
+                                                .get("lichess")
+                                                .and_then(|l| l.get("username"))
+                                                .and_then(|u| u.as_str())
+                                                == Some(username.as_str())
+                                            {
+                                                if let Some(lichess) = entry.get_mut("lichess").and_then(|l| l.as_object_mut()) {
+                                                    lichess.insert(
+                                                        "account".to_owned(),
+                                                        serde_json::to_value(&account).unwrap_or(serde_json::Value::Null),
+                                                    );
+                                                }
+                                            }
+                                        }
+                                    }
+                                    loaded.set("sessions", sessions);
+                                    let _ = platform::settings::save_settings(&path, &loaded);
+                                }
+                            });
+                        }
+                        screens::accounts::AccountPlatform::ChessCom => {
+                            let rx = crate::gpui_app::online_bridge::spawn_fetch_chesscom_stats(
+                                username.clone(),
+                            );
+                            s.last_status = Some(format!("Refreshing Chess.com account {username}"));
+                            let path = settings_file.to_path_buf();
+                            std::thread::spawn(move || {
+                                if let Ok(Ok(stats)) = rx.recv() {
+                                    let Ok((mut loaded, _)) = platform::settings::load_settings(&path) else { return; };
+                                    let mut sessions = loaded
+                                        .get("sessions")
+                                        .unwrap_or_else(|| serde_json::Value::Array(Vec::new()));
+                                    if let Some(arr) = sessions.as_array_mut() {
+                                        for entry in arr.iter_mut() {
+                                            if entry
+                                                .get("chessCom")
+                                                .and_then(|c| c.get("username"))
+                                                .and_then(|u| u.as_str())
+                                                == Some(username.as_str())
+                                            {
+                                                if let Some(cc) = entry.get_mut("chessCom").and_then(|c| c.as_object_mut()) {
+                                                    cc.insert(
+                                                        "stats".to_owned(),
+                                                        serde_json::to_value(&stats).unwrap_or(serde_json::Value::Null),
+                                                    );
+                                                }
+                                            }
+                                        }
+                                    }
+                                    loaded.set("sessions", sessions);
+                                    let _ = platform::settings::save_settings(&path, &loaded);
+                                }
+                            });
+                        }
+                    }
+                }
                 let _ = platform::settings::save_settings(settings_file, &settings);
-                s.last_status = Some("Account refresh requested".to_owned());
             }
             AccountsAction::OpenFideInfo => {
                 if let Some(account) = s.accounts_ui.accounts.get(s.accounts_ui.selected_index) {
                     let url = format!("https://ratings.fide.com/profile/{}", account.username);
-                    let _ = std::process::Command::new("xdg-open").arg(&url).status()
-                        .or_else(|_| std::process::Command::new("open").arg(&url).status())
-                        .or_else(|_| std::process::Command::new("cmd").args(["/C", "start", "", &url]).status());
+                    let _ = SystemOpener::new().open_url(&url);
                     s.last_status = Some(format!("Opened FIDE profile: {url}"));
                 } else {
                     s.last_status = Some("No account selected".to_owned());
@@ -3221,10 +2801,34 @@ fn handle_files_action(
                 }
             }
             FilesAction::ReloadFile(path) => {
-                if is_within_dir(document_dir, &path) {
-                    s.files_ui.selected_path = Some(path.clone());
-                    s.files_ui.selected_game_index = 0;
-                    s.last_status = Some(format!("Reloaded {}", path.display()));
+                if is_within_dir(document_dir, &path) && path.exists() {
+                    let ext = path
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .unwrap_or_default()
+                        .to_ascii_lowercase();
+                    if ext == "pgn" {
+                        match std::fs::read_to_string(&path) {
+                            Ok(pgn) => {
+                                s.files_ui.selected_path = Some(path.clone());
+                                s.files_ui.selected_game_index = 0;
+                                open_pgn = Some((path, pgn));
+                            }
+                            Err(err) => {
+                                s.last_status = Some(format!(
+                                    "Failed to reload {}: {err}",
+                                    path.display()
+                                ));
+                            }
+                        }
+                    } else {
+                        s.last_status = Some(format!("Reloaded {}", path.display()));
+                    }
+                } else {
+                    s.last_status = Some(format!(
+                        "Refused to reload missing or unsafe file: {}",
+                        path.display()
+                    ));
                 }
             }
         }
@@ -3296,6 +2900,7 @@ fn render_databases_modal_dispatch(
             Some(
                 card(tokens, metrics)
                     .w(gpui::px(420.0))
+                    .max_w_full()
                     .gap(gpui::px(metrics.spacing.sm))
                     .child(section_title(t("Databases.Lucas.Title"), tokens, scale))
                     .child(muted(
@@ -3354,6 +2959,7 @@ fn render_engines_modal_dispatch(
             Some(
                 card(tokens, metrics)
                     .w(gpui::px(480.0))
+                    .max_w_full()
                     .gap(gpui::px(metrics.spacing.sm))
                     .child(section_title(t("VariantEngine.Title"), tokens, scale))
                     .child(muted(
@@ -3526,6 +3132,7 @@ pub fn render_page_body(
                     let hover = rgba(tokens.hover);
                     let confirm_card = card(tokens, metrics)
                         .w(gpui::px(360.0))
+                        .max_w_full()
                         .gap(gpui::px(metrics.spacing.md))
                         .child(section_title(t("Home.Accounts.RemoveAccount"), tokens, scale))
                         .child(muted(t("Common.CannotUndo"), tokens, scale))
@@ -3544,8 +3151,9 @@ pub fn render_page_body(
                                         .border_1()
                                         .border_color(rgba(tokens.border))
                                         .hover(move |s| s.bg(hover))
-                                        .on_click(move |_, _, _| {
-                                            cancel_cb(AccountsAction::CloseModal)
+                                        .on_click(move |_, _, cx| {
+                                            cancel_cb(AccountsAction::CloseModal);
+                                            cx.refresh_windows();
                                         })
                                         .child(label(
                                             t("Common.Cancel"),
@@ -3562,8 +3170,9 @@ pub fn render_page_body(
                                         .py(gpui::px(metrics.spacing.xs))
                                         .rounded(gpui::px(tokens.radii.sm))
                                         .bg(rgba(tokens.danger))
-                                        .on_click(move |_, _, _| {
-                                            confirm_cb(AccountsAction::ConfirmRemove(idx))
+                                        .on_click(move |_, _, cx| {
+                                            confirm_cb(AccountsAction::ConfirmRemove(idx));
+                                            cx.refresh_windows();
                                         })
                                         .child(label(
                                             t("Common.Remove"),
@@ -3907,22 +3516,7 @@ pub fn render_tab_screen(
     if matches!(tab.kind, TabType::New) {
         let home_state = NewTabHomeState::default();
         let on_action: screens::modals::CoreModalActionCallback = Arc::new(|action| {
-            DOCK_UI_STATE.with(|cell| {
-                let mut s = cell.borrow_mut();
-                match action {
-                    CoreModalAction::NewTabOpenPuzzles => {
-                        let id = screens::training::TrainingModeId::Puzzles;
-                        let _ = s.training_workspace.apply_hub_action(TrainingHubAction::OpenMode(id));
-                    }
-                    CoreModalAction::NewTabOpenPathTo2000 => {
-                        let id = screens::training::TrainingModeId::PathTo2000;
-                        let _ = s.training_workspace.apply_hub_action(TrainingHubAction::OpenMode(id));
-                    }
-                    _ => {}
-                }
-                s.training_hub_ui = s.training_workspace.hub.clone();
-                s.training_mode_ui = s.training_workspace.active_mode.map(TrainingModeState::default_for);
-            });
+            crate::gpui_app::view::push_core_modal_action(action);
         });
         let home = screens::modals::render_new_tab_home(
             &home_state, tokens, metrics, scale, on_action,
@@ -4002,17 +3596,31 @@ pub fn render_tab_screen(
 }
 
 /// Page-pane header nav labels in baseline order.
-#[allow(dead_code)]
-pub fn page_tab_label_keys() -> impl Iterator<Item = (&'static str, &'static str)> {
-    PAGE_TABS
-        .iter()
-        .map(|tab| (tab.path, tab.label_key))
+/// Real data snapshot for auxiliary windows, sourced from live host state.
+/// Takes an engine action queued by board/dock panels so `ShellView` can
+/// route it through the engine supervisor.
+pub fn take_pending_engine_action() -> Option<String> {
+    DOCK_UI_STATE.with(|cell| cell.borrow_mut().pending_engine_action.take())
 }
 
-/// Real data snapshot for auxiliary windows, sourced from live host state.
-pub fn aux_window_snapshot(_kind: &crate::gpui_app::AuxWindowKind) -> screens::aux_windows::AuxWindowData {
+pub fn selected_engine_id() -> Option<String> {
+    DOCK_UI_STATE.with(|cell| cell.borrow().engines_ui.selected_id.clone())
+}
+
+pub fn set_engines_status(status: impl Into<String>) {
+    DOCK_UI_STATE.with(|cell| {
+        cell.borrow_mut().engines_ui.status = Some(status.into());
+    });
+}
+
+pub fn aux_window_snapshot(kind: &crate::gpui_app::AuxWindowKind) -> screens::aux_windows::AuxWindowData {
     DOCK_UI_STATE.with(|cell| {
         let s = cell.borrow();
+        let training_active = s
+            .training_workspace
+            .mode_state
+            .clone()
+            .or_else(|| s.training_mode_ui.clone());
         let primary = s.analysis.engines.iter().find(|e| Some(&e.id) == s.analysis.selected_engine_id.as_ref()).or_else(|| s.analysis.engines.first());
         let detached_eval = screens::aux_windows::DetachedEvalSnapshot {
             engine_name: primary.map(|e| e.name.clone()).or(s.board_workspace.engine_name.clone()),
@@ -4024,16 +3632,31 @@ pub fn aux_window_snapshot(_kind: &crate::gpui_app::AuxWindowKind) -> screens::a
             wdl: primary.and_then(|e| e.wdl),
             pv_lines: primary.map(|e| e.pv_lines.clone()).unwrap_or_else(|| s.board_workspace.pv_lines.clone()),
         };
+        let (gm_side, gm_games_count, path_level_index, path_completed_tasks) = match training_active {
+            Some(screens::training_modes::TrainingModeState::Gm(state)) => (
+                state.side_filter,
+                state.drills_played as usize,
+                0,
+                0,
+            ),
+            Some(screens::training_modes::TrainingModeState::PathTo2000(state)) => (
+                None,
+                0,
+                state.selected_level as usize,
+                state.tasks_done as usize,
+            ),
+            _ => (None, s.analysis.report_state.moves.len(), 0, 0),
+        };
         screens::aux_windows::AuxWindowData {
             detached_eval,
             report: Some(s.analysis.report_state.clone()),
             explain_moves: s.analysis.explain_state.moves.clone(),
             explain_engine_name: s.analysis.selected_engine_id.clone(),
             gm_collection_name: s.analysis.explain_state.selected_engine_id.clone(),
-            gm_side: None,
-            gm_games_count: s.analysis.report_state.moves.len(),
-            path_level_index: 0,
-            path_completed_tasks: 0,
+            gm_side,
+            gm_games_count,
+            path_level_index,
+            path_completed_tasks,
         }
     })
 }

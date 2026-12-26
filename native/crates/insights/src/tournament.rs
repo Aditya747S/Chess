@@ -276,6 +276,21 @@ pub enum TournamentError {
     MissingPairing,
 }
 
+impl TournamentError {
+    pub const fn translation_key(&self) -> &'static str {
+        match self {
+            Self::TooFewEngines => "Insights.Tournament.Error.TooFewEngines",
+            Self::NoGameRules => "Insights.Tournament.Error.NoGameRules",
+            Self::NoPairings => "Insights.Tournament.Error.NoPairings",
+            Self::InvalidPairing => "Insights.Tournament.Error.InvalidPairing",
+            Self::MissingHandicapPiece { .. } => {
+                "Insights.Tournament.Error.MissingHandicapPiece"
+            }
+            Self::MissingPairing => "Insights.Tournament.Error.MissingPairing",
+        }
+    }
+}
+
 // ------------------------------------------------------------------- FENs
 
 fn remove_starting_piece(fen: &str, remove: TournamentRemove) -> Result<String, TournamentError> {

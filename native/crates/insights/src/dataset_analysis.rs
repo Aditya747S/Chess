@@ -45,6 +45,24 @@ pub enum DatasetError {
     MissingPairing,
 }
 
+impl DatasetError {
+    pub fn translation_key(&self) -> Option<&'static str> {
+        match self {
+            Self::Pgn(_) | Self::Core(_) => None,
+            Self::InvalidRange => Some("Insights.Dataset.Error.InvalidRange"),
+            Self::TournamentTooSmall => Some("Insights.Dataset.Error.TournamentTooSmall"),
+            Self::NoGameRule => Some("Insights.Dataset.Error.NoGameRule"),
+            Self::NoPairings => Some("Insights.Dataset.Error.NoPairings"),
+            Self::InvalidPairing => Some("Insights.Dataset.Error.InvalidPairing"),
+            Self::MissingHandicapPiece { .. } => {
+                Some("Insights.Dataset.Error.MissingHandicapPiece")
+            }
+            Self::Cancelled => Some("Insights.Dataset.Error.Cancelled"),
+            Self::MissingPairing => Some("Insights.Dataset.Error.MissingPairing"),
+        }
+    }
+}
+
 // ------------------------------------------------------------------ speed
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

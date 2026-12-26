@@ -50,6 +50,17 @@ pub enum TrainerError {
     IncompatiblePosition,
 }
 
+impl TrainerError {
+    /// Locale key for trainer errors with fixed wording.
+    pub fn translation_key(&self) -> Option<&'static str> {
+        match self {
+            Self::NoGames => Some("Trainer.Error.NoGames"),
+            Self::IncompatiblePosition => Some("Trainer.Error.IncompatiblePosition"),
+            Self::Pgn(_) | Self::Core(_) => None,
+        }
+    }
+}
+
 pub use assisted_calculation::{
     AssistedCalcNode, AssistedCalculationTree, AssistedCandidate, AssistedEngineLine,
     AssistedHintLevel, AssistedMoveRating, assisted_candidates, rate_assisted_move,
@@ -67,7 +78,7 @@ pub use campaigns::{
     campaign_done_count, campaign_engine_follow_move, campaign_list, campaign_play_move,
     campaign_retry, campaign_show_hint, create_campaign_run, enqueue_wash, find_campaign_node,
     is_campaign_complete, is_node_complete, is_node_unlocked, next_campaign_node,
-    CAMPAIGN_PROGRESS_STORAGE_KEY, CAMPAIGN_WASH_QUEUE_STORAGE_KEY, load_campaign_progress,
+    CAMPAIGN_PROGRESS_STORAGE_KEY, CAMPAIGN_WASH_QUEUE_STORAGE_KEY, load_campaign_progress, load_campaigns_with,
     load_wash_queue, next_campaign_after_node, parse_ending_tasks, parse_mate_list,
     parse_puzzle_tasks, record_campaign_attempt, record_wash_cycle, resolve_campaign_start_node,
     save_campaign_progress, save_wash_queue, wash_remaining,
@@ -75,7 +86,7 @@ pub use campaigns::{
 pub use daily::{
     CHALLENGE_101_STORAGE_KEY, Challenge101State, DAILY_TEST_STORAGE_KEY, PoolPosition,
     STRENGTH_STORAGE_KEY, StrengthPosition, daily_day_result, daily_move_loss, date_key,
-    load_games_with, load_tactics_pool_from_texts, load_tactics_pool_with, seeded_rng,
+    load_games_with, load_tactics_pool_from_texts, load_tactics_pool_with, move_uci_auto_queen, seeded_rng,
     seeded_shuffle, strength_attempt_for, strength_move_loss,
 };
 pub use deck::{
@@ -99,7 +110,7 @@ pub use elo::{
     empty_elo_profile, expected_score, flavour_band, flavour_label, flavour_pool,
     format_delta, format_expected_score, format_range_label, format_rated_clock, format_rating,
     hundred_bands, is_elo_flavour, is_valid_range, k_factor, load_elo_flavours,
-    load_elo_game_index_from_json, load_elo_game_records_from_json, opponent_bands,
+    load_elo_game_index_from_json, load_elo_game_index_with, load_elo_game_records_from_json, load_elo_games_with, opponent_bands,
     opponent_elo_for, opponent_moves_for, parse_elo_flavours, parse_elo_game_index,
     parse_elo_game_records, parse_elo_ranges, pick_elo_game, pick_target, rated_score,
     rated_time_preset, recommended_opponent, recommended_opponent_in_range,
@@ -109,10 +120,11 @@ pub use elo::{
 pub use formats::{
     FnsEntry, FormatError, GameRecord, GmEntry, GmGame, HalfMateEntry, IniEndingEntry,
     Mate15Record, MateSeed, OpeningLine, decode_xgm_xpv, get_resource_extension,
-    get_resource_format_label, is_fen_like, is_gm_installed, is_supported_training_resource,
-    normalize_fen, parse_board_at_a_glance_vis, parse_endings_ini, parse_find_all_moves_dkv,
-    parse_fns, parse_games_mfn, parse_gm_list, parse_gm_manifest, parse_mate_lines,
-    parse_opening_lines, TRAINING_RESOURCE_EXTENSIONS,
+    get_resource_format_key, get_resource_format_label, is_fen_like, is_gm_installed,
+    is_supported_training_resource, normalize_fen, parse_board_at_a_glance_vis,
+    parse_endings_ini, parse_find_all_moves_dkv, parse_fns, parse_games_mfn, parse_gm_list,
+    parse_gm_manifest, parse_mate_lines, parse_opening_lines, TRAINING_RESOURCE_EXTENSIONS,
+    TRAINING_RESOURCE_FORMAT_KEYS,
 };
 pub use game_derived::{
     CaptureRound, CountRound, GameDrillId, GameDrillRecord, GameDrillStats, HalfMateProgress,
@@ -224,7 +236,8 @@ pub use tactics::{
     CollectionOption, TacticPlayState, TacticPuzzle, TacticsCollection, TacticsFamily,
     TacticsFormat, collection_by_id, collection_file_url, collection_options,
     create_tactic_play_state, expected_tactic_move, library_collections,
-    library_collections_from_manifest, load_tactics_collection_from_texts, plain_label,
+    library_collections_from_manifest, load_library_collections_with,
+    load_tactics_collection_from_texts, load_tactics_collection_with, plain_label,
     play_tactic_move, restart_tactic, sample_fns_text, show_tactic_hint, show_tactic_solution,
     tactic0_puzzles_from_text, tactic_puzzles_from_text, tactics_collections,
 };
@@ -261,7 +274,7 @@ pub use endgames::{
     ENDGAME_TITLE_KEYS, EndgameCategory, EndgameEntry, EndgameSection, EndgameSource,
     EndgameSourceFile, EndgameSourceId, EndgameTexts, endgame_description_key, endgame_entry,
     endgame_entry_title, endgame_goal_key, endgame_library_from_texts, endgame_title_key,
-    group_endgame_sections, is_playable_fen, search_endgame_entries, search_source,
+    group_endgame_sections, is_playable_fen, load_endgame_library_with, search_endgame_entries, search_source,
 };
 pub use path_to_2000::{
     CellState, CellStatus, DATA_ROOT, INITIAL_CREDITS, LEVEL_COUNT, LEVEL_ICONS, LEVEL_NAMES,
@@ -269,6 +282,7 @@ pub use path_to_2000::{
     PathMoveOutcome, PathPlayer, PathRunState, PathSource, PathTask, PathTaskKind, TransportKind,
     TransportState, UNLOCK_THRESHOLD, add_credits, a1h8_to_cell, build_campaign as build_path_campaign,
     build_campaign_from_sources, build_campaign_from_tasks, build_level_board, build_path_task,
+    load_path_to_2000_with,
     can_afford_move, can_use_transport, campaign_completion as path_campaign_total_completion,
     cell_to_a1h8, completion_from_progress, consume_move, create_path_run, icon_for_kind,
     is_legal_transport_move, is_level_unlocked as path_is_level_unlocked, is_path_coord_task,

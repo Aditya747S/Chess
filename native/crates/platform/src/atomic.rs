@@ -6,6 +6,9 @@
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
+
+#[cfg(unix)]
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
@@ -46,13 +49,26 @@ struct StagedFile {
 }
 
 impl StagedFile {
-    fn create(parent: &Path, purpose: &str) -> Result<Self, PlatformError> {
+    fn create(
+        parent: &Path,
+        purpose: &str,
+        private: bool,
+    ) -> Result<Self, PlatformError> {
         fs::create_dir_all(parent).map_err(|e| PlatformError::io(parent, e))?;
         for _ in 0..64 {
             let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
             let name = format!("{TEMP_PREFIX}{}-{seq}-{purpose}", std::process::id());
             let path = parent.join(name);
-            match OpenOptions::new().write(true).create_new(true).open(&path) {
+            let mut options = OpenOptions::new();
+            options.write(true).create_new(true);
+            // Token-bearing files are created private from the very first byte.
+            #[cfg(unix)]
+            if private {
+                options.mode(0o600);
+            }
+            #[cfg(not(unix))]
+            let _ = private;
+            match options.open(&path) {
                 Ok(file) => {
                     return Ok(Self {
                         path,
@@ -130,7 +146,11 @@ fn file_equals(path: &Path, bytes: &[u8]) -> Result<bool, PlatformError> {
     }
 }
 
-fn backup_existing(source: &Path, destination: &Path) -> Result<(), PlatformError> {
+fn backup_existing(
+    source: &Path,
+    destination: &Path,
+    forced_mode: Option<u32>,
+) -> Result<(), PlatformError> {
     if destination.exists() {
         let meta = fs::metadata(destination).map_err(|e| PlatformError::io(destination, e))?;
         if !meta.is_file() {
@@ -144,7 +164,7 @@ fn backup_existing(source: &Path, destination: &Path) -> Result<(), PlatformErro
         }
     }
     let parent = parent_dir(destination);
-    let mut staged = StagedFile::create(parent, "backup")?;
+    let mut staged = StagedFile::create(parent, "backup", forced_mode.is_some())?;
     {
         let temp_path = staged.path.clone();
         let mut input = File::open(source).map_err(|e| PlatformError::io(source, e))?;
@@ -152,8 +172,19 @@ fn backup_existing(source: &Path, destination: &Path) -> Result<(), PlatformErro
         io::copy(&mut input, output).map_err(|e| PlatformError::io(source, e))?;
         output.sync_all().map_err(|e| PlatformError::io(&temp_path, e))?;
     }
-    if let Ok(meta) = fs::metadata(source) {
+    #[cfg(unix)]
+    if let Some(mode) = forced_mode {
+        fs::set_permissions(&staged.path, fs::Permissions::from_mode(mode))
+            .map_err(|e| PlatformError::io(&staged.path, e))?;
+    } else if let Ok(meta) = fs::metadata(source) {
         let _ = fs::set_permissions(&staged.path, meta.permissions());
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = forced_mode;
+        if let Ok(meta) = fs::metadata(source) {
+            let _ = fs::set_permissions(&staged.path, meta.permissions());
+        }
     }
     staged.persist(destination)?;
     Ok(())
@@ -165,6 +196,17 @@ fn backup_existing(source: &Path, destination: &Path) -> Result<(), PlatformErro
 /// success the previous destination is retained at [`backup_path`]. On failure
 /// the destination is unchanged and temporary files are removed.
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<WriteOutcome, PlatformError> {
+    atomic_write_with_mode(path, bytes, None)
+}
+
+/// Atomically writes `bytes`, optionally forcing a Unix permission mode on the
+/// destination and its `.previous` backup (for example `0o600` for settings
+/// containing account tokens). On other platforms `mode` is ignored.
+pub fn atomic_write_with_mode(
+    path: &Path,
+    bytes: &[u8],
+    mode: Option<u32>,
+) -> Result<WriteOutcome, PlatformError> {
     let parent = parent_dir(path);
     fs::create_dir_all(parent).map_err(|e| PlatformError::io(parent, e))?;
 
@@ -188,7 +230,7 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<WriteOutcome, PlatformE
         Err(e) => return Err(PlatformError::io(path, e)),
     };
 
-    let mut staged = StagedFile::create(parent, "write")?;
+    let mut staged = StagedFile::create(parent, "write", mode.is_some())?;
     {
         let temp_path = staged.path.clone();
         let file = staged.file_mut();
@@ -197,15 +239,142 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<WriteOutcome, PlatformE
         file.sync_all()
             .map_err(|e| PlatformError::io(&temp_path, e))?;
     }
-    if let Some(permissions) = existing_permissions {
+    #[cfg(unix)]
+    if let Some(mode) = mode {
+        fs::set_permissions(&staged.path, fs::Permissions::from_mode(mode))
+            .map_err(|e| PlatformError::io(&staged.path, e))?;
+    } else if let Some(permissions) = existing_permissions {
         fs::set_permissions(&staged.path, permissions)
             .map_err(|e| PlatformError::io(&staged.path, e))?;
     }
+    #[cfg(not(unix))]
+    {
+        let _ = mode;
+        if let Some(permissions) = existing_permissions {
+            fs::set_permissions(&staged.path, permissions)
+                .map_err(|e| PlatformError::io(&staged.path, e))?;
+        }
+    }
 
     if path.is_file() {
-        backup_existing(path, &backup_path(path))?;
+        backup_existing(path, &backup_path(path), mode)?;
     }
     staged.persist(path)?;
+    sync_parent(parent)?;
+    Ok(WriteOutcome::Written)
+}
+
+fn files_equal(source: &Path, destination: &Path) -> Result<bool, PlatformError> {
+    let source_len = fs::metadata(source)
+        .map_err(|e| PlatformError::io(source, e))?
+        .len();
+    let dest_len = fs::metadata(destination)
+        .map_err(|e| PlatformError::io(destination, e))?
+        .len();
+    if source_len != dest_len {
+        return Ok(false);
+    }
+    let mut source_file = File::open(source).map_err(|e| PlatformError::io(source, e))?;
+    let mut dest_file = File::open(destination).map_err(|e| PlatformError::io(destination, e))?;
+    let mut source_buf = [0u8; 64 * 1024];
+    let mut dest_buf = [0u8; 64 * 1024];
+    loop {
+        let source_read = read_filled(&mut source_file, &mut source_buf)
+            .map_err(|e| PlatformError::io(source, e))?;
+        let dest_read = read_filled(&mut dest_file, &mut dest_buf)
+            .map_err(|e| PlatformError::io(destination, e))?;
+        if source_read != dest_read
+            || source_buf[..source_read] != dest_buf[..dest_read]
+        {
+            return Ok(false);
+        }
+        if source_read == 0 {
+            return Ok(true);
+        }
+    }
+}
+
+fn read_filled(file: &mut File, buffer: &mut [u8]) -> io::Result<usize> {
+    let mut filled = 0usize;
+    while filled < buffer.len() {
+        let read = file.read(&mut buffer[filled..])?;
+        if read == 0 {
+            break;
+        }
+        filled += read;
+    }
+    Ok(filled)
+}
+
+/// Atomically replaces `destination` with a streaming copy of `source`,
+/// retaining the previous destination at [`backup_path`]. Used for large update
+/// artifacts/AppImages so they are never loaded into memory. If the bytes are
+/// unchanged, a forced Unix permission mode is still applied without rotating
+/// the backup.
+pub fn atomic_copy_file(
+    source: &Path,
+    destination: &Path,
+    mode: Option<u32>,
+) -> Result<WriteOutcome, PlatformError> {
+    let parent = parent_dir(destination);
+    fs::create_dir_all(parent).map_err(|e| PlatformError::io(parent, e))?;
+    let existing_permissions = match fs::symlink_metadata(destination) {
+        Ok(meta) => {
+            if !meta.file_type().is_file() {
+                return Err(PlatformError::io(
+                    destination,
+                    io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "destination exists and is not a regular file",
+                    ),
+                ));
+            }
+            if files_equal(source, destination)? {
+                #[cfg(unix)]
+                if let Some(mode) = mode {
+                    fs::set_permissions(destination, fs::Permissions::from_mode(mode))
+                        .map_err(|e| PlatformError::io(destination, e))?;
+                }
+                #[cfg(not(unix))]
+                let _ = mode;
+                return Ok(WriteOutcome::Unchanged);
+            }
+            Some(meta.permissions())
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        Err(e) => return Err(PlatformError::io(destination, e)),
+    };
+
+    let mut staged = StagedFile::create(parent, "copy", mode.is_some())?;
+    {
+        let temp_path = staged.path.clone();
+        let mut input = File::open(source).map_err(|e| PlatformError::io(source, e))?;
+        let output = staged.file_mut();
+        io::copy(&mut input, output).map_err(|e| PlatformError::io(source, e))?;
+        output
+            .sync_all()
+            .map_err(|e| PlatformError::io(&temp_path, e))?;
+    }
+    #[cfg(unix)]
+    if let Some(mode) = mode {
+        fs::set_permissions(&staged.path, fs::Permissions::from_mode(mode))
+            .map_err(|e| PlatformError::io(&staged.path, e))?;
+    } else if let Some(permissions) = existing_permissions {
+        fs::set_permissions(&staged.path, permissions)
+            .map_err(|e| PlatformError::io(&staged.path, e))?;
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = mode;
+        if let Some(permissions) = existing_permissions {
+            fs::set_permissions(&staged.path, permissions)
+                .map_err(|e| PlatformError::io(&staged.path, e))?;
+        }
+    }
+    if destination.is_file() {
+        backup_existing(destination, &backup_path(destination), mode)?;
+    }
+    staged.persist(destination)?;
     sync_parent(parent)?;
     Ok(WriteOutcome::Written)
 }
@@ -215,9 +384,18 @@ pub fn atomic_write_json<T: Serialize>(
     path: &Path,
     value: &T,
 ) -> Result<WriteOutcome, PlatformError> {
+    atomic_write_json_with_mode(path, value, None)
+}
+
+/// Pretty JSON variant with an optional forced Unix permission mode.
+pub fn atomic_write_json_with_mode<T: Serialize>(
+    path: &Path,
+    value: &T,
+    mode: Option<u32>,
+) -> Result<WriteOutcome, PlatformError> {
     let mut bytes = serde_json::to_vec_pretty(value)?;
     bytes.push(b'\n');
-    atomic_write(path, &bytes)
+    atomic_write_with_mode(path, &bytes, mode)
 }
 
 /// Reads at most `max_bytes`; larger files fail before allocating their size.
@@ -447,6 +625,47 @@ mod tests {
         let error = read_bounded(&path, 32).unwrap_err();
         assert!(matches!(error, PlatformError::TooLarge { limit: 32, .. }));
         assert_eq!(read_bounded(&path, 64).unwrap().len(), 64);
+    }
+
+    #[test]
+    fn streaming_copy_replaces_with_backup_and_skips_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("new.bin");
+        let dest = dir.path().join("app.bin");
+        fs::write(&source, b"v1").unwrap();
+        assert_eq!(atomic_copy_file(&source, &dest, None).unwrap(), WriteOutcome::Written);
+        assert_eq!(fs::read(&dest).unwrap(), b"v1");
+        assert_eq!(atomic_copy_file(&source, &dest, None).unwrap(), WriteOutcome::Unchanged);
+        fs::write(&source, b"v2").unwrap();
+        assert_eq!(atomic_copy_file(&source, &dest, None).unwrap(), WriteOutcome::Written);
+        assert_eq!(fs::read(&dest).unwrap(), b"v2");
+        assert_eq!(fs::read(backup_path(&dest)).unwrap(), b"v1");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn forced_mode_keeps_token_files_private_primary_and_backup() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        fs::write(&path, b"old").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(
+            atomic_write_with_mode(&path, b"new", Some(0o600)).unwrap(),
+            WriteOutcome::Written
+        );
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(
+            fs::metadata(backup_path(&path))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
     }
 
     #[test]

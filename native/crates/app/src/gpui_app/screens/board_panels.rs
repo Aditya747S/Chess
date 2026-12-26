@@ -242,25 +242,25 @@ pub fn render_clock_v3(
 ) -> Div {
     let (bg, fg, border, track_bg, fill_bg) = match state.color {
         ChessColor::White => (
-            Color::rgb(244, 247, 251),
+            Color::rgb(245, 248, 252),
             Color::rgb(20, 24, 30),
             if state.is_active {
                 tokens.accent
             } else {
-                Color::rgb(200, 208, 218)
+                Color::rgb(212, 219, 228)
             },
-            Color::rgb(218, 224, 232),
+            Color::rgb(222, 228, 236),
             tokens.accent,
         ),
         ChessColor::Black => (
-            Color::rgb(24, 28, 34),
+            Color::rgb(22, 26, 32),
             Color::rgb(244, 247, 251),
             if state.is_active {
                 tokens.accent
             } else {
-                Color::rgb(52, 60, 70)
+                Color::rgb(46, 53, 63)
             },
-            Color::rgb(44, 50, 58),
+            Color::rgb(38, 44, 52),
             tokens.accent,
         ),
     };
@@ -285,16 +285,21 @@ pub fn render_clock_v3(
         .overflow_hidden();
 
     if !state.is_active {
-        root = root.opacity(0.5);
+        root = root.opacity(0.62);
     }
 
     root.child(
         gpui_ui::h_flex()
             .w_full()
+            .items_center()
             .justify_between()
             .px(px(metrics.spacing.sm))
-            .py(px(metrics.spacing.xs))
-            .child(label(t(side_key), TextRole::Caption, scale, fg).opacity(0.75))
+            .py(px((metrics.spacing.sm * 0.6).max(4.0)))
+            .child(
+                label(t(side_key), TextRole::Caption, scale, fg)
+                    .font_weight(FontWeight::MEDIUM)
+                    .opacity(0.68),
+            )
             .child(
                 div()
                     .font_mono()
@@ -307,7 +312,7 @@ pub fn render_clock_v3(
     .child(
         div()
             .w_full()
-            .h(px(4.0))
+            .h(px(3.0))
             .bg_aero(track_bg)
             .child(
                 div()
@@ -401,7 +406,7 @@ pub fn render_eval_bar_v3(
     let dark_ink = Color::rgb(20, 24, 30);
     let light_ink = Color::rgb(238, 242, 246);
 
-    let bar_w = px(metrics.controls.button_height() * 0.78);
+    let bar_w = px(metrics.controls.button_height() * 0.76);
     let mut bar = div()
         .id("eval-bar-v3-toggle")
         .flex_1()
@@ -478,13 +483,27 @@ pub fn render_eval_bar_v3(
         .h_full()
         .min_h_0()
         .items_center()
-        .gap(px(metrics.spacing.xxs))
-        .p(px(metrics.spacing.xs))
-        .child(label(mode_tag, TextRole::Caption, scale, tokens.ink_subtle))
+        .gap(px(metrics.spacing.xs))
+        .px(px(metrics.spacing.xs))
+        .py(px(metrics.spacing.xs))
+        .child(
+            label(mode_tag, TextRole::Caption, scale, tokens.ink_subtle)
+                .font_weight(FontWeight::MEDIUM)
+                .opacity(0.75),
+        )
         .child(bar)
         .child(
-            label(state.score_label(), TextRole::Caption, scale, tokens.ink)
-                .font_weight(FontWeight::SEMIBOLD),
+            div()
+                .px(px(metrics.spacing.xs))
+                .py(px(2.0))
+                .rounded(px(tokens.radii.sm))
+                .bg_aero(tokens.surface_subtle)
+                .border_aero(tokens.border)
+                .font_mono()
+                .text_role(TextRole::Caption, scale)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_aero(tokens.ink)
+                .child(state.score_label()),
         )
 }
 
@@ -625,9 +644,9 @@ pub fn render_eval_chart_v3(
     let end_ply = state.endgame_ply;
     let mode = state.mode;
 
-    let white_fill = gpui::Hsla::from(rgba(Color::rgba(235, 240, 246, 0.72)));
-    let black_fill = gpui::Hsla::from(rgba(Color::rgba(36, 42, 52, 0.72)));
-    let wdl_draw_fill = gpui::Hsla::from(rgba(Color::rgba(134, 142, 150, 0.55)));
+    let white_fill = gpui::Hsla::from(rgba(Color::rgba(235, 240, 246, 0.62)));
+    let black_fill = gpui::Hsla::from(rgba(Color::rgba(36, 42, 52, 0.60)));
+    let wdl_draw_fill = gpui::Hsla::from(rgba(Color::rgba(134, 142, 150, 0.45)));
     let stroke_color = gpui::Hsla::from(rgba(tokens.accent));
     let mid_color = gpui::Hsla::from(rgba(tokens.border));
     let phase_color = gpui::Hsla::from(rgba(tokens.ink_subtle));
@@ -766,7 +785,7 @@ pub fn render_eval_chart_v3(
                     }
 
                     // Centerline evaluation stroke.
-                    let mut stroke = gpui::PathBuilder::stroke(px(1.75));
+                    let mut stroke = gpui::PathBuilder::stroke(px(1.5));
                     for (i, pt) in points.iter().enumerate() {
                         let y = mid_y - pt.cp_norm.clamp(-1.0, 1.0) * (h * 0.45);
                         let p = gpui::point(px(x_for(i)), px(y));
@@ -814,12 +833,13 @@ pub fn render_eval_chart_v3(
     .size_full();
 
     // Segmented CP / WDL toggle.
+    let seg_hover = rgba(tokens.surface);
     let seg_btn = |id: &'static str, lbl: &'static str, target: EvalChartMode| {
         let active = state.mode == target;
         let el = div()
             .id(id)
             .px(px(metrics.spacing.sm))
-            .py(px(metrics.spacing.xxs))
+            .py(px(2.0))
             .rounded(px(tokens.radii.sm))
             .cursor_pointer()
             .bg_aero(if active {
@@ -827,6 +847,7 @@ pub fn render_eval_chart_v3(
             } else {
                 tokens.surface_subtle
             })
+            .when(!active, |el| el.hover(move |s| s.bg(seg_hover)))
             .child(
                 label(
                     lbl,
@@ -845,12 +866,17 @@ pub fn render_eval_chart_v3(
 
     let header = gpui_ui::h_flex()
         .w_full()
+        .items_center()
         .justify_between()
         .gap(px(metrics.spacing.xs))
         .child(section_title(t("Workbench.EvaluationChart"), tokens, scale))
         .child(
             gpui_ui::h_flex()
-                .gap(px(metrics.spacing.xxs))
+                .p(px(2.0))
+                .gap(px(2.0))
+                .rounded(px(tokens.radii.sm))
+                .bg_aero(tokens.surface_subtle)
+                .border_aero(tokens.border)
                 .child(seg_btn("eval-chart-cp", "CP", EvalChartMode::Cp))
                 .child(seg_btn("eval-chart-wdl", "WDL", EvalChartMode::Wdl)),
         );
@@ -892,12 +918,13 @@ pub fn render_eval_chart_v3(
             .saturating_sub(max_btns / 2)
             .min(total - max_btns)
     };
+    let jump_hover = rgba(tokens.surface_subtle);
     for pt in state.points.iter().skip(start).take(max_btns) {
         let active = pt.ply == state.current_ply;
         let btn = div()
             .id(SharedString::from(format!("eval-jump-{}", pt.ply)))
             .px(px(metrics.spacing.xs))
-            .py(px(metrics.spacing.xxs))
+            .py(px(2.0))
             .rounded(px(tokens.radii.sm))
             .cursor_pointer()
             .bg_aero(if active {
@@ -905,11 +932,13 @@ pub fn render_eval_chart_v3(
             } else {
                 tokens.surface
             })
-            .border_aero(if active {
-                tokens.accent
+            .border_1()
+            .border_color(if active {
+                rgba(tokens.accent)
             } else {
-                tokens.border
+                gpui::rgba(0x0000_0000)
             })
+            .when(!active, |el| el.hover(move |s| s.bg(jump_hover)))
             .child(
                 label(
                     pt.label.clone(),
@@ -935,7 +964,8 @@ pub fn render_eval_chart_v3(
         .h_full()
         .min_h_0()
         .overflow_hidden()
-        .gap(px(metrics.spacing.xs))
+        .p(px(metrics.spacing.sm))
+        .gap(px(metrics.spacing.sm))
         .child(header)
         .child(
             div()
@@ -1097,6 +1127,7 @@ pub enum NotationDockTab {
     Notation,
     ScoreSheet,
     OpeningsBook,
+    Database,
     Annotate,
     Info,
 }
@@ -1122,7 +1153,7 @@ impl Default for NotationViewState {
             active_tab: NotationDockTab::Notation,
             auto_analysis: false,
             blur_moves: false,
-            table_view: true,
+            table_view: false,
             show_comments: true,
             show_variations: true,
             opening_name: None,
@@ -1143,6 +1174,7 @@ fn toolbar_toggle_btn(
     on_action: &Option<PanelActionHandler>,
     action: BoardPanelAction,
 ) -> gpui::Stateful<Div> {
+    let hover_bg = rgba(tokens.surface_subtle);
     let el = div()
         .id(id)
         .px(px(metrics.spacing.xs))
@@ -1154,11 +1186,13 @@ fn toolbar_toggle_btn(
         } else {
             tokens.surface
         })
-        .border_aero(if active {
-            tokens.accent
+        .border_1()
+        .border_color(if active {
+            rgba(tokens.accent)
         } else {
-            tokens.border
+            gpui::rgba(0x0000_0000)
         })
+        .when(!active, |el| el.hover(move |s| s.bg(hover_bg)))
         .child(
             label(
                 text,
@@ -1206,13 +1240,14 @@ fn move_cell(
     } else {
         tokens.ink
     };
+    let hover_bg = rgba(tokens.surface_subtle);
 
     let el = div()
         .id(SharedString::from(format!("notation-mv-{node_id}")))
         .flex_1()
         .min_w_0()
         .px(px(metrics.spacing.xs))
-        .py(px(metrics.spacing.xxs))
+        .py(px(3.0))
         .rounded(px(tokens.radii.sm))
         .cursor_pointer()
         .bg_aero(if is_active {
@@ -1220,14 +1255,23 @@ fn move_cell(
         } else {
             tokens.surface
         })
-        .child(label(san_text, TextRole::Body, scale, fg).truncate());
+        .when(!is_active, |el| el.hover(move |s| s.bg(hover_bg)))
+        .child(
+            label(san_text, TextRole::Body, scale, fg)
+                .font_weight(if is_active {
+                    FontWeight::SEMIBOLD
+                } else {
+                    FontWeight::NORMAL
+                })
+                .truncate(),
+        );
 
     wire_click(el, on_action, BoardPanelAction::JumpToNode(node_id))
 }
 
 /// Renders the full v0.3.3 Notation Dock including inner tab strip (`Notation`,
-/// `Score sheet`, `Openings Book`, `Annotate`, `Info`), game banner, opening
-/// name, icon toolbar toggles, interactive moves / comments / variations,
+/// `Score sheet`, `Opening Book`, `Database`, `Annotate`, `Info`), game banner,
+/// opening name, toolbar toggles, interactive moves / comments / variations,
 /// game result footer, and bottom `« ‹ › »` + two-step `Go` controls.
 pub fn render_notation_dock_v3(
     model: &BoardWorkspaceModel,
@@ -1241,11 +1285,16 @@ pub fn render_notation_dock_v3(
     on_action: Option<PanelActionHandler>,
 ) -> Div {
     // 1. Inner tab strip.
+    let tab_hover_bg = rgba(tokens.surface_subtle);
     let tab_item = |id: &'static str, lbl: String, tab: NotationDockTab| {
         let active = state.active_tab == tab;
         let el = div()
             .id(id)
-            .pb(px(metrics.spacing.xxs))
+            .flex_none()
+            .px(px(metrics.spacing.xs))
+            .pt(px(2.0))
+            .pb(px(metrics.spacing.xs))
+            .rounded(px(tokens.radii.sm))
             .cursor_pointer()
             .border_b_2()
             .border_color(if active {
@@ -1253,6 +1302,7 @@ pub fn render_notation_dock_v3(
             } else {
                 gpui::rgba(0x0000_0000)
             })
+            .when(!active, |el| el.hover(move |s| s.bg(tab_hover_bg)))
             .child(
                 label(
                     lbl,
@@ -1267,7 +1317,7 @@ pub fn render_notation_dock_v3(
                 .font_weight(if active {
                     FontWeight::SEMIBOLD
                 } else {
-                    FontWeight::NORMAL
+                    FontWeight::MEDIUM
                 })
                 .whitespace_nowrap(),
             );
@@ -1276,20 +1326,27 @@ pub fn render_notation_dock_v3(
 
     let tab_strip = gpui_ui::h_flex()
         .w_full()
-        .gap(px(metrics.spacing.sm))
-        .pb(px(metrics.spacing.xs))
+        .min_w_0()
+        .items_end()
+        .gap(px(metrics.spacing.xxs))
         .border_b_1()
         .border_color(rgba(tokens.border))
-        .overflow_hidden()
         .child(tab_item("dock-tab-notation", t("Board.Tabs.Notation"), NotationDockTab::Notation))
         .child(tab_item("dock-tab-scoresheet", t("Board.Tabs.ScoreSheet"), NotationDockTab::ScoreSheet))
-        .child(tab_item("dock-tab-book", t("Workbench.OpeningsBook"), NotationDockTab::OpeningsBook))
+        .child(tab_item("dock-tab-book", t("Training.OpeningBook"), NotationDockTab::OpeningsBook))
+        .child(tab_item("dock-tab-database", t("Board.Tabs.Database"), NotationDockTab::Database))
         .child(tab_item("dock-tab-annotate", t("Board.Tabs.Annotate"), NotationDockTab::Annotate))
         .child(tab_item("dock-tab-info", t("Board.Tabs.Info"), NotationDockTab::Info));
 
-    // Dispatch non-notation tabs directly to their panel renderers.
+    // Dispatch each tab to its own panel renderer.
     let body = match state.active_tab {
+        NotationDockTab::ScoreSheet => {
+            render_score_sheet_panel(model, state, tokens, metrics, scale, on_action.clone())
+        }
         NotationDockTab::OpeningsBook => {
+            render_opening_book_panel(model, book_state, tokens, metrics, scale, on_action.clone())
+        }
+        NotationDockTab::Database => {
             render_openings_book_panel(book_state, tokens, metrics, scale, on_action.clone())
         }
         NotationDockTab::Annotate => {
@@ -1298,7 +1355,7 @@ pub fn render_notation_dock_v3(
         NotationDockTab::Info => {
             render_info_panel(info_state, tokens, metrics, scale, on_action.clone())
         }
-        NotationDockTab::Notation | NotationDockTab::ScoreSheet => {
+        NotationDockTab::Notation => {
             let tree = &model.tree;
             let event = tree
                 .header("Event")
@@ -1321,8 +1378,8 @@ pub fn render_notation_dock_v3(
 
             let mut banner = gpui_ui::v_flex()
                 .w_full()
-                .gap(px(2.0))
-                .px(px(metrics.spacing.xs))
+                .gap(px(metrics.spacing.xxs))
+                .px(px(metrics.spacing.sm))
                 .py(px(metrics.spacing.xs))
                 .rounded(px(tokens.radii.sm))
                 .bg_aero(tokens.surface_subtle)
@@ -1365,6 +1422,9 @@ pub fn render_notation_dock_v3(
             // Icon toolbar toggles.
             let toolbar = gpui_ui::h_flex()
                 .w_full()
+                .min_w_0()
+                .items_center()
+                .flex_wrap()
                 .gap(px(metrics.spacing.xxs))
                 .py(px(metrics.spacing.xxs))
                 .border_b_1()
@@ -1423,15 +1483,22 @@ pub fn render_notation_dock_v3(
             let mainline = tree.mainline();
             let active_id = model.current_node_id();
             let mut list = gpui_ui::v_flex()
+                .id("notation-moves-list")
                 .w_full()
                 .flex_1()
                 .min_h_0()
                 .gap(px(metrics.spacing.xxs))
-                .overflow_hidden();
+                .overflow_y_scroll();
 
             if mainline.len() <= 1 {
-                list = list.child(muted(t("Common.NoResults"), tokens, scale));
-            } else if state.table_view || state.active_tab == NotationDockTab::ScoreSheet {
+                list = list.child(
+                    div().py(px(metrics.spacing.sm)).child(muted(
+                        t("Training.NoMovesYet"),
+                        tokens,
+                        scale,
+                    )),
+                );
+            } else if state.table_view {
                 let mut i = 1usize;
                 while i < mainline.len() {
                     let w_id = mainline[i];
@@ -1441,12 +1508,21 @@ pub fn render_notation_dock_v3(
 
                     let row = gpui_ui::h_flex()
                         .w_full()
+                        .min_w_0()
+                        .flex_none()
+                        .items_center()
                         .gap(px(metrics.spacing.xs))
                         .px(px(metrics.spacing.xxs))
+                        .py(px(1.0))
                         .child(
-                            label(format!("{move_num}."), TextRole::Compact, scale, tokens.ink_muted)
+                            div()
                                 .flex_none()
-                                .w(px(28.0)),
+                                .w(px(28.0))
+                                .font_mono()
+                                .text_role(TextRole::Compact, scale)
+                                .text_aero(tokens.ink_muted)
+                                .opacity(0.65)
+                                .child(format!("{move_num}.")),
                         )
                         .child(move_cell(
                             tree,
@@ -1480,6 +1556,7 @@ pub fn render_notation_dock_v3(
                             list = list.child(
                                 div()
                                     .w_full()
+                                    .flex_none()
                                     .pl(px(metrics.spacing.lg))
                                     .py(px(2.0))
                                     .child(
@@ -1499,6 +1576,8 @@ pub fn render_notation_dock_v3(
                                     let expanded = state.expanded_variations.contains(&parent_id);
                                     let toggle = div()
                                         .id(SharedString::from(format!("var-toggle-{parent_id}")))
+                                        .flex_none()
+                                        .w_full()
                                         .pl(px(metrics.spacing.lg))
                                         .cursor_pointer()
                                         .child(label(
@@ -1528,6 +1607,7 @@ pub fn render_notation_dock_v3(
                                             let var_row = gpui_ui::h_flex()
                                                 .id(SharedString::from(format!("var-line-{var_id}")))
                                                 .w_full()
+                                                .flex_none()
                                                 .pl(px(metrics.spacing.xl))
                                                 .gap(px(metrics.spacing.xs))
                                                 .items_center()
@@ -1585,6 +1665,7 @@ pub fn render_notation_dock_v3(
                 // Inline paragraph notation layout.
                 let mut inline_row = gpui_ui::h_flex()
                     .w_full()
+                    .flex_none()
                     .flex_wrap()
                     .gap(px(metrics.spacing.xxs));
                 for &id in mainline.iter().skip(1) {
@@ -1611,38 +1692,54 @@ pub fn render_notation_dock_v3(
                 list = list.child(inline_row);
             }
 
-            // Game result footer.
-            let footer = gpui_ui::h_flex()
-                .w_full()
-                .justify_center()
-                .py(px(metrics.spacing.xxs))
-                .child(
-                    label(result.to_owned(), TextRole::Body, scale, tokens.ink_muted)
-                        .font_weight(FontWeight::SEMIBOLD),
-                );
-
-            gpui_ui::v_flex()
+            // Game result footer (only when a result is present).
+            let mut notation_body = gpui_ui::v_flex()
                 .flex_1()
                 .min_h_0()
                 .w_full()
                 .gap(px(metrics.spacing.xs))
                 .child(banner)
                 .child(toolbar)
-                .child(list)
-                .child(footer)
+                .child(list);
+
+            if result != "*" {
+                notation_body = notation_body.child(
+                    gpui_ui::h_flex()
+                        .w_full()
+                        .flex_none()
+                        .justify_center()
+                        .py(px(metrics.spacing.xs))
+                        .border_t_1()
+                        .border_color(rgba(tokens.border))
+                        .child(
+                            label(result.to_owned(), TextRole::Body, scale, tokens.ink_muted)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .opacity(0.85),
+                        ),
+                );
+            }
+            notation_body
         }
     };
 
     // Bottom MoveControls (`« ‹ › »` + two-step `Go` button).
+    let nav_hover_bg = rgba(tokens.surface_subtle);
+    let nav_hover_border = rgba(tokens.accent);
     let nav_btn = |id: &'static str, glyph: &'static str, action: BoardPanelAction| {
         let el = div()
             .id(id)
-            .px(px(metrics.spacing.sm))
-            .py(px(metrics.spacing.xxs))
+            .flex_1()
+            .min_w_0()
+            .h(px(metrics.controls.button_height() * 0.85))
+            .px(px(metrics.spacing.xs))
+            .flex()
+            .items_center()
+            .justify_center()
             .rounded(px(tokens.radii.sm))
             .cursor_pointer()
             .border_aero(tokens.border)
-            .bg_aero(tokens.surface)
+            .bg_aero(tokens.surface_subtle)
+            .hover(move |s| s.bg(nav_hover_bg).border_color(nav_hover_border))
             .child(
                 label(glyph, TextRole::Body, scale, tokens.ink)
                     .font_weight(FontWeight::SEMIBOLD),
@@ -1668,20 +1765,27 @@ pub fn render_notation_dock_v3(
 
     let controls = gpui_ui::h_flex()
         .w_full()
+        .items_center()
         .justify_between()
         .gap(px(metrics.spacing.xs))
-        .pt(px(metrics.spacing.xs))
+        .pt(px(metrics.spacing.sm))
         .border_t_1()
         .border_color(rgba(tokens.border))
         .child(
             gpui_ui::h_flex()
-                .gap(px(metrics.spacing.xxs))
+                .flex_1()
+                .min_w_0()
+                .gap(px(metrics.spacing.xs))
                 .child(nav_btn("move-ctrl-first", "«", BoardPanelAction::MoveFirst))
                 .child(nav_btn("move-ctrl-prev", "‹", BoardPanelAction::MovePrev))
                 .child(nav_btn("move-ctrl-next", "›", BoardPanelAction::MoveNext))
                 .child(nav_btn("move-ctrl-last", "»", BoardPanelAction::MoveLast)),
         )
-        .child(wire_click(go_btn, &on_action, BoardPanelAction::EngineGo));
+        .child(
+            div()
+                .flex_none()
+                .child(wire_click(go_btn, &on_action, BoardPanelAction::EngineGo)),
+        );
 
     card(tokens, metrics)
         .w_full()
@@ -1696,7 +1800,483 @@ pub fn render_notation_dock_v3(
 }
 
 // ---------------------------------------------------------------------------
-// 5. Openings Book / DatabasePanel (v0.3.3 `DatabasePanel.tsx`, `OpeningsTable.tsx`, `GamesTable.tsx`)
+// 5. ScoreSheet + Opening Book (v0.3.3 `ScoreSheet.tsx`, `SqliteOpeningBook.tsx`)
+// ---------------------------------------------------------------------------
+
+/// Renders the classic score-sheet tab: player/detail header and a scrollable
+/// move grid with clickable moves navigating the game tree.
+fn render_score_sheet_panel(
+    model: &BoardWorkspaceModel,
+    state: &NotationViewState,
+    tokens: &ThemeTokens,
+    metrics: &LayoutMetrics,
+    scale: FontScale,
+    on_action: Option<PanelActionHandler>,
+) -> Div {
+    let tree = &model.tree;
+    let header_value = |key: &str| {
+        tree.header(key)
+            .filter(|s| !s.is_empty() && *s != "?")
+            .map(str::to_owned)
+    };
+    let white = header_value("White").unwrap_or_else(|| t("Fen.White"));
+    let black = header_value("Black").unwrap_or_else(|| t("Fen.Black"));
+    let event = header_value("Event").unwrap_or_else(|| t("ScoreSheet.CasualGame"));
+    let round = header_value("Round").unwrap_or_else(|| "–".to_owned());
+    let date = header_value("Date").unwrap_or_else(|| "–".to_owned());
+    let result = header_value("Result").unwrap_or_else(|| "–".to_owned());
+    let eco = match (header_value("ECO"), state.opening_name.clone()) {
+        (Some(eco), Some(name)) => format!("{eco}  {name}"),
+        (Some(eco), None) => eco,
+        (None, Some(name)) => name,
+        (None, None) => "–".to_owned(),
+    };
+
+    let field = |name: String, value: String| {
+        gpui_ui::h_flex()
+            .flex_1()
+            .min_w_0()
+            .gap(px(metrics.spacing.xs))
+            .child(
+                label(name, TextRole::Caption, scale, tokens.ink_muted)
+                    .flex_none()
+                    .w(px(78.0)),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .px(px(metrics.spacing.xs))
+                    .py(px(1.0))
+                    .border_b_1()
+                    .border_color(rgba(tokens.border))
+                    .font_mono()
+                    .text_role(TextRole::Compact, scale)
+                    .text_aero(tokens.ink_muted)
+                    .truncate()
+                    .child(value),
+            )
+    };
+
+    let details = gpui_ui::v_flex()
+        .w_full()
+        .gap(px(metrics.spacing.xs))
+        .p(px(metrics.spacing.sm))
+        .rounded(px(tokens.radii.md))
+        .border_aero(tokens.border_subtle)
+        .bg_aero(tokens.surface_subtle)
+        .child(
+            gpui_ui::h_flex()
+                .w_full()
+                .gap(px(metrics.spacing.md))
+                .child(field(t("Fen.White"), white))
+                .child(field(t("Fen.Black"), black)),
+        )
+        .child(
+            gpui_ui::h_flex()
+                .w_full()
+                .gap(px(metrics.spacing.md))
+                .child(field(t("ScoreSheet.Tournament"), event))
+                .child(field(t("ScoreSheet.Round"), round)),
+        )
+        .child(
+            gpui_ui::h_flex()
+                .w_full()
+                .gap(px(metrics.spacing.md))
+                .child(field(t("Common.Date"), date))
+                .child(field(t("ScoreSheet.Result"), result))
+                .child(field(t("ScoreSheet.ECO"), eco)),
+        );
+
+    let mainline = tree.mainline();
+    let active_id = model.current_node_id();
+    let mut rows = gpui_ui::v_flex()
+        .w_full()
+        .gap(px(1.0))
+        .child(
+            gpui_ui::h_flex()
+                .w_full()
+                .gap(px(metrics.spacing.xs))
+                .px(px(metrics.spacing.xs))
+                .child(label(t("Board.Analysis.Move"), TextRole::Caption, scale, tokens.ink_subtle).w(px(30.0)).flex_none())
+                .child(label(t("Common.White"), TextRole::Caption, scale, tokens.ink_subtle).flex_1())
+                .child(label(t("Common.Black"), TextRole::Caption, scale, tokens.ink_subtle).flex_1()),
+        );
+
+    let mut i = 1usize;
+    while i < mainline.len() {
+        let w_id = mainline[i];
+        let w_node = tree.node(w_id);
+        let move_num = (w_node.ply + 1) / 2;
+        let b_id_opt = mainline.get(i + 1).copied();
+        let row = gpui_ui::h_flex()
+            .w_full()
+            .min_w_0()
+            .flex_none()
+            .items_center()
+            .gap(px(metrics.spacing.xs))
+            .px(px(metrics.spacing.xxs))
+            .py(px(1.0))
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(30.0))
+                    .font_mono()
+                    .text_role(TextRole::Compact, scale)
+                    .text_aero(tokens.ink_muted)
+                    .opacity(0.65)
+                    .child(format!("{move_num}.")),
+            )
+            .child(move_cell(tree, w_id, active_id, false, tokens, metrics, scale, &on_action))
+            .child(match b_id_opt {
+                Some(b_id) => move_cell(tree, b_id, active_id, false, tokens, metrics, scale, &on_action)
+                    .into_any_element(),
+                None => div()
+                    .id(SharedString::from(format!("score-sheet-empty-{w_id}")))
+                    .flex_1()
+                    .into_any_element(),
+            });
+        rows = rows.child(row);
+        i += 2;
+    }
+
+    if mainline.len() <= 1 {
+        rows = rows.child(
+            div()
+                .py(px(metrics.spacing.sm))
+                .child(muted(t("Training.NoMovesYet"), tokens, scale)),
+        );
+    }
+
+    gpui_ui::v_flex()
+        .w_full()
+        .flex_1()
+        .min_h_0()
+        .gap(px(metrics.spacing.xs))
+        .child(
+            div()
+                .id("score-sheet-scroll")
+                .w_full()
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .gap(px(metrics.spacing.sm))
+                .child(details)
+                .child(rows),
+        )
+}
+
+/// Renders the bundled Opening Book tab: position book moves and matching
+/// lines, each clickable to play on the board.
+fn render_opening_book_panel(
+    model: &BoardWorkspaceModel,
+    state: &OpeningsBookState,
+    tokens: &ThemeTokens,
+    metrics: &LayoutMetrics,
+    scale: FontScale,
+    on_action: Option<PanelActionHandler>,
+) -> Div {
+    let played_sans: Vec<String> = model
+        .tree
+        .path_to(model.current_node_id())
+        .iter()
+        .map(|&id| model.tree.node(id).san.to_string())
+        .filter(|san| !san.is_empty())
+        .collect();
+    let book_entries = trainer::opening_training::default_opening_book_entries();
+    let bundled_moves = if state.openings.is_empty() {
+        trainer::opening_training::book_candidates(&book_entries, &played_sans, None)
+    } else {
+        Vec::new()
+    };
+    let total_moves: u64 = if state.openings.is_empty() {
+        bundled_moves.iter().map(|c| c.weight as u64).sum()
+    } else {
+        state.openings.iter().map(|r| r.total).sum()
+    };
+    let mut scroll = gpui_ui::v_flex()
+        .id("opening-book-scroll")
+        .w_full()
+        .flex_1()
+        .min_h_0()
+        .gap(px(metrics.spacing.sm))
+        .overflow_y_scroll()
+        .px(px(metrics.spacing.xs));
+
+    scroll = scroll.child(
+        gpui_ui::h_flex()
+            .w_full()
+            .items_center()
+            .justify_between()
+            .gap(px(metrics.spacing.xs))
+            .child(section_title(t("Training.OpeningBook"), tokens, scale))
+            .child(badge(
+                format_compact_count(total_moves),
+                tokens.ink_muted,
+                tokens,
+                metrics,
+                scale,
+            )),
+    );
+
+    scroll = scroll.child(label(
+        t("Openings.BookMoves"),
+        TextRole::Caption,
+        scale,
+        tokens.ink_muted,
+    ));
+    if state.openings.is_empty() {
+        if bundled_moves.is_empty() {
+            scroll = scroll.child(muted(t("Openings.NoBookMove"), tokens, scale));
+        } else {
+            let mut moves = gpui_ui::v_flex()
+                .w_full()
+                .flex_none()
+                .gap(px(2.0));
+            for (idx, candidate) in bundled_moves.iter().enumerate() {
+                let pct = if total_moves > 0 {
+                    (candidate.weight as f32 / total_moves as f32) * 100.0
+                } else {
+                    0.0
+                };
+                let item = gpui_ui::h_flex()
+                    .id(SharedString::from(format!("book-bundled-{idx}-{}", candidate.san)))
+                    .w_full()
+                    .min_w_0()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(metrics.spacing.sm))
+                    .px(px(metrics.spacing.xs))
+                    .py(px(metrics.spacing.xs))
+                    .rounded(px(tokens.radii.sm))
+                    .border_aero(tokens.border_subtle)
+                    .bg_aero(tokens.surface)
+                    .cursor_pointer()
+                    .hover(|s| s.bg(rgba(tokens.hover)))
+                    .child(
+                        label(candidate.san.clone(), TextRole::Compact, scale, tokens.ink)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .flex_none()
+                            .w(px(52.0)),
+                    )
+                    .child(
+                        label(format!("{pct:.1}%"), TextRole::Caption, scale, tokens.accent)
+                            .flex_none()
+                            .w(px(46.0)),
+                    )
+                    .child(
+                        label(
+                            format_compact_count(candidate.weight as u64),
+                            TextRole::Caption,
+                            scale,
+                            tokens.ink_muted,
+                        )
+                        .flex_1()
+                        .truncate(),
+                    );
+                moves = moves.child(wire_click(
+                    item,
+                    &on_action,
+                    BoardPanelAction::PlayBookMove(candidate.san.clone()),
+                ));
+            }
+            scroll = scroll.child(moves);
+        }
+    } else {
+        let mut moves = gpui_ui::v_flex()
+            .w_full()
+            .flex_none()
+            .gap(px(2.0));
+        for (idx, row) in state.openings.iter().enumerate() {
+            let pct = if total_moves > 0 {
+                (row.total as f32 / total_moves as f32) * 100.0
+            } else {
+                0.0
+            };
+            let item = gpui_ui::h_flex()
+                .id(SharedString::from(format!("book-move-{idx}-{}", row.san)))
+                .w_full()
+                .min_w_0()
+                .flex_none()
+                .items_center()
+                .gap(px(metrics.spacing.sm))
+                .px(px(metrics.spacing.xs))
+                .py(px(metrics.spacing.xs))
+                .rounded(px(tokens.radii.sm))
+                .border_aero(tokens.border_subtle)
+                .bg_aero(tokens.surface)
+                .cursor_pointer()
+                .hover(|s| s.bg(rgba(tokens.hover)))
+                .child(
+                    label(row.san.clone(), TextRole::Compact, scale, tokens.ink)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .flex_none()
+                        .w(px(52.0)),
+                )
+                .child(
+                    label(format!("{pct:.1}%"), TextRole::Caption, scale, tokens.accent)
+                        .flex_none()
+                        .w(px(46.0)),
+                )
+                .child(
+                    label(
+                        format_compact_count(row.total),
+                        TextRole::Caption,
+                        scale,
+                        tokens.ink_muted,
+                    )
+                    .flex_1()
+                    .truncate(),
+                )
+                .child(
+                    label(
+                        format!("{} / {} / {}", row.white, row.draw, row.black),
+                        TextRole::Caption,
+                        scale,
+                        tokens.ink_subtle,
+                    )
+                    .flex_none(),
+                );
+            moves = moves.child(wire_click(
+                item,
+                &on_action,
+                BoardPanelAction::PlayBookMove(row.san.clone()),
+            ));
+        }
+        scroll = scroll.child(moves);
+    }
+
+    scroll = scroll.child(
+        gpui_ui::h_flex()
+            .w_full()
+            .justify_between()
+            .child(label(
+                t("Openings.MatchingLines"),
+                TextRole::Caption,
+                scale,
+                tokens.ink_muted,
+            ))
+            .child(label(
+                state.games.len().to_string(),
+                TextRole::Caption,
+                scale,
+                tokens.ink_subtle,
+            )),
+    );
+    let matching_lines = if state.games.is_empty() {
+        let entries = trainer::opening_training::default_opening_training_entries();
+        entries
+            .into_iter()
+            .filter(|entry| {
+                let tokens = trainer::opening_training::tokenize_pgn_tokens(&entry.pgn);
+                tokens.len() > played_sans.len()
+                    && played_sans
+                        .iter()
+                        .enumerate()
+                        .all(|(i, san)| tokens.get(i) == Some(san))
+            })
+            .take(40)
+            .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
+    if state.games.is_empty() && matching_lines.is_empty() {
+        scroll = scroll.child(muted(t("Openings.NoBookLines"), tokens, scale));
+    } else if state.games.is_empty() {
+        for (idx, entry) in matching_lines.iter().enumerate() {
+            let tokens = trainer::opening_training::tokenize_pgn_tokens(&entry.pgn);
+            let next_san = tokens.get(played_sans.len()).cloned().unwrap_or_default();
+            let item = gpui_ui::h_flex()
+                .id(SharedString::from(format!("book-line-{idx}-{}", entry.id)))
+                .w_full()
+                .min_w_0()
+                .flex_none()
+                .justify_between()
+                .gap(px(metrics.spacing.sm))
+                .px(px(metrics.spacing.xs))
+                .py(px(metrics.spacing.xs))
+                .rounded(px(tokens.radii.sm))
+                .border_aero(tokens.border_subtle)
+                .bg_aero(tokens.surface)
+                .cursor_pointer()
+                .hover(|s| s.bg(rgba(tokens.hover)))
+                .child(
+                    label(
+                        format!("{} — {}", entry.eco, entry.display_name),
+                        TextRole::Compact,
+                        scale,
+                        tokens.ink,
+                    )
+                    .flex_1()
+                    .min_w_0()
+                    .truncate(),
+                )
+                .child(
+                    label(next_san.clone(), TextRole::Caption, scale, tokens.accent)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .flex_none(),
+                );
+            scroll = scroll.child(wire_click(
+                item,
+                &on_action,
+                BoardPanelAction::PlayBookMove(next_san),
+            ));
+        }
+    } else {
+        for game in &state.games {
+            let item = gpui_ui::h_flex()
+                .id(SharedString::from(format!("book-line-{}", game.id)))
+                .w_full()
+                .min_w_0()
+                .flex_none()
+                .justify_between()
+                .gap(px(metrics.spacing.sm))
+                .px(px(metrics.spacing.xs))
+                .py(px(metrics.spacing.xs))
+                .rounded(px(tokens.radii.sm))
+                .border_aero(tokens.border_subtle)
+                .bg_aero(tokens.surface)
+                .cursor_pointer()
+                .hover(|s| s.bg(rgba(tokens.hover)))
+                .child(
+                    label(
+                        format!("{} — {}", game.white, game.black),
+                        TextRole::Compact,
+                        scale,
+                        tokens.ink,
+                    )
+                    .flex_1()
+                    .min_w_0()
+                    .truncate(),
+                )
+                .child(
+                    label(
+                        format!("{} · {}", game.result, game.date),
+                        TextRole::Caption,
+                        scale,
+                        tokens.ink_muted,
+                    )
+                    .flex_none(),
+                );
+            scroll = scroll.child(wire_click(
+                item,
+                &on_action,
+                BoardPanelAction::OpenBookGame(game.id),
+            ));
+        }
+    }
+
+    gpui_ui::v_flex()
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .child(scroll)
+}
+
+// ---------------------------------------------------------------------------
+// 5b. Openings Book / DatabasePanel (v0.3.3 `DatabasePanel.tsx`, `OpeningsTable.tsx`, `GamesTable.tsx`)
 // ---------------------------------------------------------------------------
 
 /// Source selector for the openings book.
@@ -1827,6 +2407,8 @@ pub fn render_openings_book_panel(
 
     let source_bar = gpui_ui::h_flex()
         .w_full()
+        .min_w_0()
+        .flex_wrap()
         .gap(px(metrics.spacing.xxs))
         .child(src_btn("book-src-local", t("Board.Database.Local"), OpeningsBookSource::Local))
         .child(src_btn("book-src-all", t("Board.Database.LichessAll"), OpeningsBookSource::LichessAll))
@@ -1913,11 +2495,12 @@ pub fn render_openings_book_panel(
                 };
 
                 let mut rows = gpui_ui::v_flex()
+                    .id("book-openings-scroll")
                     .flex_1()
                     .min_h_0()
                     .w_full()
                     .gap(px(2.0))
-                    .overflow_hidden();
+                    .overflow_y_scroll();
 
                 for (idx, row) in state.openings.iter().enumerate() {
                     let pct = if grand_total > 0 {
@@ -1928,6 +2511,7 @@ pub fn render_openings_book_panel(
                     let item = gpui_ui::h_flex()
                         .id(SharedString::from(format!("book-mv-{idx}-{}", row.san)))
                         .w_full()
+                        .flex_none()
                         .gap(px(metrics.spacing.sm))
                         .px(px(metrics.spacing.xs))
                         .py(px(metrics.spacing.xxs))
@@ -2011,11 +2595,12 @@ pub fn render_openings_book_panel(
                     .child(muted(t("Common.NoResults"), tokens, scale))
             } else {
                 let mut rows = gpui_ui::v_flex()
+                    .id("book-games-scroll")
                     .flex_1()
                     .min_h_0()
                     .w_full()
                     .gap(px(2.0))
-                    .overflow_hidden();
+                    .overflow_y_scroll();
                 for game in &state.games {
                     let w_elo = game
                         .white_elo
@@ -2028,6 +2613,7 @@ pub fn render_openings_book_panel(
                     let item = gpui_ui::h_flex()
                         .id(SharedString::from(format!("book-game-{}", game.id)))
                         .w_full()
+                        .flex_none()
                         .justify_between()
                         .gap(px(metrics.spacing.sm))
                         .px(px(metrics.spacing.xs))
@@ -2059,31 +2645,48 @@ pub fn render_openings_book_panel(
 
                 let total_pages = (state.total_games.max(1) + state.page_size.max(1) - 1)
                     / state.page_size.max(1);
-                let prev_btn = wire_click(
-                    div()
-                        .id("book-page-prev")
-                        .px(px(metrics.spacing.xs))
-                        .cursor_pointer()
-                        .child(label("‹", TextRole::Body, scale, tokens.ink)),
-                    &on_action,
-                    BoardPanelAction::BookPrevPage,
-                );
-                let next_btn = wire_click(
-                    div()
-                        .id("book-page-next")
-                        .px(px(metrics.spacing.xs))
-                        .cursor_pointer()
-                        .child(label("›", TextRole::Body, scale, tokens.ink)),
-                    &on_action,
-                    BoardPanelAction::BookNextPage,
-                );
+                let can_prev = state.page > 1;
+                let can_next = state.page < total_pages;
+                let prev_el = div()
+                    .id("book-page-prev")
+                    .px(px(metrics.spacing.xs))
+                    .py(px(2.0))
+                    .child(label(
+                        "‹",
+                        TextRole::Body,
+                        scale,
+                        if can_prev { tokens.ink } else { tokens.ink_subtle },
+                    ));
+                let prev_btn = if can_prev {
+                    wire_click(prev_el.cursor_pointer(), &on_action, BoardPanelAction::BookPrevPage)
+                } else {
+                    prev_el.opacity(0.45)
+                };
+                let next_el = div()
+                    .id("book-page-next")
+                    .px(px(metrics.spacing.xs))
+                    .py(px(2.0))
+                    .child(label(
+                        "›",
+                        TextRole::Body,
+                        scale,
+                        if can_next { tokens.ink } else { tokens.ink_subtle },
+                    ));
+                let next_btn = if can_next {
+                    wire_click(next_el.cursor_pointer(), &on_action, BoardPanelAction::BookNextPage)
+                } else {
+                    next_el.opacity(0.45)
+                };
                 let pager = gpui_ui::h_flex()
                     .w_full()
+                    .items_center()
                     .justify_between()
                     .pt(px(metrics.spacing.xxs))
+                    .border_t_1()
+                    .border_color(rgba(tokens.border_subtle))
                     .child(prev_btn)
                     .child(label(
-                        format!("{} / {total_pages}", state.page),
+                        format!("{} / {total_pages}", state.page.min(total_pages)),
                         TextRole::Caption,
                         scale,
                         tokens.ink_muted,
@@ -2177,6 +2780,7 @@ pub fn render_annotation_panel(
     let glyph_row = |prefix: &'static str, glyphs: &[&'static str]| {
         let mut row = gpui_ui::h_flex()
             .w_full()
+            .flex_none()
             .flex_wrap()
             .gap(px(metrics.spacing.xxs));
         for &g in glyphs {
@@ -2216,6 +2820,7 @@ pub fn render_annotation_panel(
         div()
             .id("ann-toggle-more")
             .w_full()
+            .flex_none()
             .flex()
             .justify_center()
             .py(px(2.0))
@@ -2234,10 +2839,12 @@ pub fn render_annotation_panel(
     );
 
     let mut root = gpui_ui::v_flex()
+        .id("annotation-panel-scroll")
         .flex_1()
         .min_h_0()
         .w_full()
         .gap(px(metrics.spacing.xs))
+        .overflow_y_scroll()
         .child(glyph_row("basic", BASIC_GLYPHS))
         .child(expand_btn);
 
@@ -2274,9 +2881,9 @@ pub fn render_annotation_panel(
                 )),
         );
 
-    let comment_box = div()
+    let mut comment_body = div()
         .flex_1()
-        .min_h(px(metrics.controls.button_height() * 2.5))
+        .min_h(px(metrics.controls.button_height() * 3.0))
         .w_full()
         .p(px(metrics.spacing.sm))
         .rounded(px(tokens.radii.sm))
@@ -2287,8 +2894,11 @@ pub fn render_annotation_panel(
         } else {
             label(state.comment.clone(), TextRole::Body, scale, tokens.ink)
         });
+    if state.editor_mode == AnnotationEditorMode::Source {
+        comment_body = comment_body.font_mono();
+    }
 
-    root.child(editor_toolbar).child(comment_box)
+    root.child(editor_toolbar).child(comment_body)
 }
 
 // ---------------------------------------------------------------------------
@@ -2559,6 +3169,8 @@ pub fn render_info_panel(
     // Result selector strip.
     let mut result_strip = gpui_ui::h_flex()
         .w_full()
+        .flex_wrap()
+        .items_center()
         .gap(px(metrics.spacing.xxs))
         .child(label(t("Board.Analysis.Result"), TextRole::Caption, scale, tokens.ink_muted));
     for r in ["1-0", "0-1", "1/2-1/2", "*"] {
@@ -2776,11 +3388,12 @@ pub fn render_info_panel(
         ));
 
     gpui_ui::v_flex()
+        .id("info-panel-scroll")
         .flex_1()
         .min_h_0()
         .w_full()
-        .gap(px(metrics.spacing.xs))
-        .overflow_hidden()
+        .gap(px(metrics.spacing.sm))
+        .overflow_y_scroll()
         .child(game_info)
         .child(result_strip)
         .child(variant_strip)
@@ -2832,10 +3445,23 @@ impl EditingCardState {
     /// Apply a board-panel action to editing state. Returns true when the action was handled.
     pub fn apply_action(&mut self, action: &BoardPanelAction) -> bool {
         match action {
-            BoardPanelAction::SetFen(fen) => { self.fen = fen.clone(); true }
-            BoardPanelAction::FenStart => { self.fen = chess_core::Variant::Standard.start_fen().to_owned(); true }
-            BoardPanelAction::FenEmpty => { self.fen = "8/8/8/8/8/8/8/8 w - - 0 1".to_owned(); true }
+            BoardPanelAction::SetFen(fen) => {
+                self.fen = fen.clone();
+                self.sync_from_fen();
+                true
+            }
+            BoardPanelAction::FenStart => {
+                self.fen = self.variant.start_fen();
+                self.sync_from_fen();
+                true
+            }
+            BoardPanelAction::FenEmpty => {
+                self.fen = "8/8/8/8/8/8/8/8 w - - 0 1".to_owned();
+                self.sync_from_fen();
+                true
+            }
             BoardPanelAction::ToggleSideToMove => {
+                self.side_to_move = self.side_to_move.other();
                 let mut parts: Vec<String> = self.fen.split_whitespace().map(str::to_owned).collect();
                 if parts.len() >= 2 {
                     parts[1] = if parts[1] == "w" { "b".to_owned() } else { "w".to_owned() };
@@ -2848,18 +3474,43 @@ impl EditingCardState {
                 if parts.len() < 3 { return false; }
                 let ch = match (white, kingside) { (true,true)=>'K',(true,false)=>'Q',(false,true)=>'k',(false,false)=>'q' };
                 let mut rights: Vec<char> = if parts[2] == "-" { vec![] } else { parts[2].chars().collect() };
-                if let Some(pos) = rights.iter().position(|c| *c == ch) { rights.remove(pos); } else { rights.push(ch); }
+                let now_on = if let Some(pos) = rights.iter().position(|c| *c == ch) { rights.remove(pos); false } else { rights.push(ch); true };
                 let order = ['K','Q','k','q'];
                 rights.sort_by_key(|c| order.iter().position(|o| o == c).unwrap_or(9));
                 parts[2] = if rights.is_empty() { "-".to_owned() } else { rights.into_iter().collect() };
                 self.fen = parts.join(" ");
+                match (white, kingside) {
+                    (true, true) => self.white_oo = now_on,
+                    (true, false) => self.white_ooo = now_on,
+                    (false, true) => self.black_oo = now_on,
+                    (false, false) => self.black_ooo = now_on,
+                }
                 true
             }
-            BoardPanelAction::SetVariant(v) => { self.variant = *v; true }
+            BoardPanelAction::SetVariant(v) => {
+                self.variant = *v;
+                self.fen = v.start_fen();
+                self.sync_from_fen();
+                true
+            }
             BoardPanelAction::SelectEditPiece(piece) => { self.selected_piece = *piece; true }
-            BoardPanelAction::CloseEditingCard => true,
+            BoardPanelAction::CloseEditingCard => { self.selected_piece = None; true }
             _ => false,
         }
+    }
+
+    fn sync_from_fen(&mut self) {
+        let parts: Vec<&str> = self.fen.split_whitespace().collect();
+        self.side_to_move = if parts.get(1) == Some(&"b") {
+            ChessColor::Black
+        } else {
+            ChessColor::White
+        };
+        let castling = parts.get(2).copied().unwrap_or("-");
+        self.white_oo = castling.contains('K');
+        self.white_ooo = castling.contains('Q');
+        self.black_oo = castling.contains('k');
+        self.black_ooo = castling.contains('q');
     }
 
     pub fn from_model(model: &BoardWorkspaceModel) -> Self {
@@ -2917,7 +3568,11 @@ pub fn render_editing_card(
 ) -> Div {
     let header = gpui_ui::h_flex()
         .w_full()
+        .items_center()
         .justify_between()
+        .pb(px(metrics.spacing.xs))
+        .border_b_1()
+        .border_color(rgba(tokens.border))
         .child(section_title(t("Board.EnterFen"), tokens, scale))
         .child(wire_click(
             gpui_ui::adaptive_button(
@@ -2933,8 +3588,8 @@ pub fn render_editing_card(
 
     let fen_bar = div()
         .w_full()
-        .px(px(metrics.spacing.xs))
-        .py(px(metrics.spacing.xxs))
+        .px(px(metrics.spacing.sm))
+        .py(px(metrics.spacing.xs))
         .rounded(px(tokens.radii.sm))
         .border_aero(tokens.border)
         .bg_aero(tokens.input)
@@ -3072,12 +3727,8 @@ pub fn render_editing_card(
 
     // Variant helper note matching v0.3.3 `EditingCard.tsx` for Crazyhouse & Three-check.
     let variant_note = match state.variant {
-        Variant::Crazyhouse => Some(
-            t("Board.EnterFen"),
-        ),
-        Variant::ThreeCheck => {
-            Some(t("Board.Variant"))
-        }
+        Variant::Crazyhouse => Some(t("Variant.Crazyhouse.Summary")),
+        Variant::ThreeCheck => Some(t("Variant.ThreeCheck.Summary")),
         _ => None,
     };
 
@@ -3093,10 +3744,12 @@ pub fn render_editing_card(
     let mut grid = gpui_ui::v_flex()
         .w_full()
         .gap(px(metrics.spacing.xs))
-        .pt(px(metrics.spacing.xs))
+        .pt(px(metrics.spacing.sm))
         .border_t_1()
         .border_color(rgba(tokens.border));
 
+    let piece_hover_bg = rgba(tokens.accent_soft);
+    let piece_hover_border = rgba(tokens.accent);
     for color in [ChessColor::White, ChessColor::Black] {
         let mut row = gpui_ui::h_flex()
             .w_full()
@@ -3128,6 +3781,9 @@ pub fn render_editing_card(
                 } else {
                     tokens.surface_subtle
                 })
+                .when(!is_selected, |el| {
+                    el.hover(move |s| s.bg(piece_hover_bg).border_color(piece_hover_border))
+                })
                 .child(
                     label(
                         piece_unicode(color, role),
@@ -3148,7 +3804,8 @@ pub fn render_editing_card(
     let mut card_div = card(tokens, metrics)
         .w_full()
         .min_w_0()
-        .gap(px(metrics.spacing.xs))
+        .p(px(metrics.spacing.sm))
+        .gap(px(metrics.spacing.sm))
         .child(header)
         .child(fen_bar)
         .child(quick_btns)

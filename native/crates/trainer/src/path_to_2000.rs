@@ -654,7 +654,7 @@ fn ending_tasks(text: &str, level: u32, counter: &mut u32) -> Vec<PathTask> {
         .collect();
     let mut tasks = Vec::new();
     for entry in sample_evenly(&entries, TASK_MIX_ENDINGS) {
-        let solution = find_mate_line(&entry.fen, 10).unwrap_or_default();
+        let solution = find_mate_line(&entry.fen, crate::lines::MATE_MAX_PLIES).unwrap_or_default();
         let label = if entry.label.is_empty() {
             format!("Endgame {}", tasks.len() + 1)
         } else {
@@ -913,6 +913,32 @@ pub fn build_campaign_from_sources(
         puzzle_texts,
         ending_texts,
     })
+}
+
+/// Pure loader matching `loadPathTo2000` with the host supplying file text.
+pub fn load_path_to_2000_with(
+    mut read_text: impl FnMut(&str) -> Option<String>,
+) -> Option<PathCampaign> {
+    let openings_text = read_text(&format!("{DATA_ROOT}/list_level_openings.txt"))?;
+    let players_json = read_text(&format!("{DATA_ROOT}/k30_players.json"))?;
+    let mut puzzle_texts = Vec::new();
+    let mut ending_texts = Vec::new();
+    for level in 1..=LEVEL_COUNT {
+        puzzle_texts.push(
+            read_text(&format!("{DATA_ROOT}/puzzles/Puzzles_level_{level}.fns"))
+                .unwrap_or_default(),
+        );
+        ending_texts.push(
+            read_text(&format!("{DATA_ROOT}/endings/Endings_level_{level}.fns"))
+                .unwrap_or_default(),
+        );
+    }
+    Some(build_campaign(&PathSource {
+        openings_text,
+        players_json,
+        puzzle_texts,
+        ending_texts,
+    }))
 }
 
 pub fn load_progress_json(json: &str) -> TaskProgressMap {
@@ -1448,9 +1474,10 @@ mod tests {
         );
         assert_eq!(run.index, 2);
         assert!(run.solved);
+        assert_eq!(run.message.as_deref(), Some(PATH_MESSAGE_SOLVED));
         assert!(!path_can_user_move(&t, &run));
         assert_eq!(path_show_hint(&t, &mut run, false), None);
-        assert_eq!(run.message.as_deref(), Some(PATH_MESSAGE_SOLVED));
+        assert_eq!(run.message.as_deref(), Some(PATH_MESSAGE_HINT_FALLBACK));
     }
 
     #[test]

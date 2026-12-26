@@ -22,6 +22,10 @@ pub struct ResourcePaths {
     pub sound_dir: Option<PathBuf>,
     /// Directory containing bundled opening data/books.
     pub openings_dir: Option<PathBuf>,
+    /// Directory containing bundled repertoire PGN files and manifest.
+    pub repertoires_dir: Option<PathBuf>,
+    /// Directory containing bundled training assets (`public/training`).
+    pub training_dir: Option<PathBuf>,
     /// Directory containing bundled engine manifests/binaries.
     pub engines_dir: Option<PathBuf>,
     /// Directory containing bundled tablebase/vision assets.
@@ -73,7 +77,10 @@ impl ResourcePaths {
                 &roots,
                 &["icons", "src-tauri/icons", "public/icons", "assets/icons"],
             ),
-            sound_dir: first_existing_dir(&roots, &["sound", "assets/sound"]),
+            sound_dir: first_existing_dir(
+                &roots,
+                &["sound", "assets/sound", "resources/sound", "src-tauri/resources/sound"],
+            ),
             openings_dir: first_existing_dir(
                 &roots,
                 &[
@@ -81,6 +88,19 @@ impl ResourcePaths {
                     "resources/openings",
                     "src-tauri/resources/openings",
                 ],
+            ),
+            repertoires_dir: first_existing_dir(
+                &roots,
+                &[
+                    "public/repertoires",
+                    "repertoires",
+                    "resources/repertoires",
+                    "src-tauri/resources/repertoires",
+                ],
+            ),
+            training_dir: first_existing_dir(
+                &roots,
+                &["public/training", "training", "resources/training"],
             ),
             engines_dir: first_existing_dir(
                 &roots,
@@ -142,6 +162,48 @@ impl ResourcePaths {
     /// Resolved AIX extension path (if bundled).
     pub fn aix_extension_path(&self) -> Option<&Path> {
         self.aix_extension.as_deref()
+    }
+
+    /// Bundled opening training book path (`opening-training-book.pgn`).
+    pub fn opening_training_book(&self) -> Option<PathBuf> {
+        let path = self.openings_dir.as_ref()?.join("opening-training-book.pgn");
+        path.is_file().then_some(path)
+    }
+
+    /// Bundled repertoire manifest path.
+    pub fn repertoire_manifest(&self) -> Option<PathBuf> {
+        let path = self.repertoires_dir.as_ref()?.join("manifest.json");
+        path.is_file().then_some(path)
+    }
+
+    /// Vision model directory when weights are present.
+    pub fn vision_model_dir(&self) -> Option<PathBuf> {
+        let dir = self.vision_dir.clone()?;
+        let has_weights = std::fs::read_dir(&dir).ok().is_some_and(|entries| {
+            entries.flatten().any(|entry| {
+                entry
+                    .path()
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("safetensors"))
+            })
+        });
+        has_weights.then_some(dir)
+    }
+
+    /// Gaviota directory when at least one `.gtb` file is present.
+    pub fn gaviota_tablebase_dir(&self) -> Option<PathBuf> {
+        let dir = self.gaviota_dir.clone()?;
+        let has_table = std::fs::read_dir(&dir).ok().is_some_and(|entries| {
+            entries.flatten().any(|entry| {
+                entry
+                    .path()
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("gtb") || ext.eq_ignore_ascii_case("cp4"))
+            })
+        });
+        has_table.then_some(dir)
     }
 }
 

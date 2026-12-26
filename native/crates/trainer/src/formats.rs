@@ -21,6 +21,15 @@ pub enum FormatError {
     Io { line: usize, reason: String },
 }
 
+impl FormatError {
+    pub const fn translation_key(&self) -> &'static str {
+        match self {
+            Self::LineTooLong { .. } => "Trainer.Error.LineTooLong",
+            Self::Io { .. } => "Trainer.Error.Io",
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 enum LineOutcome {
     Eof,
@@ -1591,6 +1600,20 @@ pub fn get_resource_extension(file_name: &str) -> Option<String> {
     Some(file_name[dot..].to_ascii_lowercase())
 }
 
+/// Locale keys for the v0.3.3 display-only format labels.
+pub const TRAINING_RESOURCE_FORMAT_KEYS: [(&str, &str); 10] = [
+    (".xgm", "Training.ResourceFormat.Xgm"),
+    (".fns", "Training.ResourceFormat.Fns"),
+    (".dkv", "Training.ResourceFormat.Dkv"),
+    (".mfn", "Training.ResourceFormat.Mfn"),
+    (".vis", "Training.ResourceFormat.Vis"),
+    (".bm", "Training.ResourceFormat.Bm"),
+    (".ini", "Training.ResourceFormat.Ini"),
+    (".bin", "Training.ResourceFormat.Bin"),
+    (".pgn", "Training.ResourceFormat.Pgn"),
+    (".zip", "Training.ResourceFormat.Zip"),
+];
+
 pub fn get_resource_format_label(file_name: &str) -> Option<&'static str> {
     let extension = get_resource_extension(file_name)?;
     Some(match extension.as_str() {
@@ -1606,6 +1629,15 @@ pub fn get_resource_format_label(file_name: &str) -> Option<&'static str> {
         ".zip" => "ZIP archive",
         _ => return None,
     })
+}
+
+/// Locale key for a training-resource format label (UI display path).
+pub fn get_resource_format_key(file_name: &str) -> Option<&'static str> {
+    let extension = get_resource_extension(file_name)?;
+    TRAINING_RESOURCE_FORMAT_KEYS
+        .iter()
+        .find(|(candidate, _)| *candidate == extension)
+        .map(|(_, key)| *key)
 }
 
 pub const TRAINING_RESOURCE_EXTENSIONS: &[&str] = &[
@@ -1884,6 +1916,7 @@ mod tests {
         assert_eq!(gms.len(), 1);
         assert_eq!(gms[0].birth_year, Some(1995));
         assert_eq!(get_resource_format_label("book.dkv"), Some("Opening book"));
+        assert_eq!(get_resource_format_key("book.dkv"), Some("Training.ResourceFormat.Dkv"));
         assert_eq!(get_resource_format_label("readme.txt"), None);
         assert!(is_supported_training_resource("games.PGN"));
         assert!(is_gm_installed(10, Some(10)));

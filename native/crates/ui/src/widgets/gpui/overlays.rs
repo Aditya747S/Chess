@@ -262,10 +262,12 @@ impl RenderOnce for Dialog {
         }
         panel = panel.child(header).child(
             div()
+                .id(child_id(&id, "body"))
                 .w_full()
                 .min_w_0()
                 .flex_1()
                 .min_h_0()
+                .overflow_y_scroll()
                 .p(px(body_pad.left))
                 .child(body),
         );

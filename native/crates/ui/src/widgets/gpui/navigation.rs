@@ -17,7 +17,10 @@ use crate::widgets::icon::IconSpec;
 use crate::widgets::policy::{menu_item_sizing, menu_min_width};
 use crate::widgets::state::{ControlState, navigate_selection};
 
-use super::{ActionHandler, ValueHandler, aero_box_shadows, child_id, color_rgba, h_flex, render_icon, v_flex};
+use super::{
+    ActionHandler, ValueHandler, aero_box_shadows, child_id, color_rgba, focus_ring_shadows,
+    h_flex, render_icon, v_flex,
+};
 
 /// One tab in [`TabStrip`].
 #[derive(Clone)]
@@ -102,13 +105,15 @@ impl RenderOnce for TabStrip {
         } = self;
         let len = items.len();
         let mut row = h_flex()
+            .id(id.clone())
             .w_full()
             .min_w_0()
             .gap(px(metrics.spacing.xxs))
             .px(px(metrics.spacing.xs))
             .bg(color_rgba(tokens.surface_subtle))
             .border_b_1()
-            .border_color(color_rgba(tokens.border_subtle));
+            .border_color(color_rgba(tokens.border_subtle))
+            .overflow_x_scroll();
 
         for (index, item) in items.iter().enumerate() {
             let tab_id = child_id(&id, format!("tab-{index}"));
@@ -159,11 +164,12 @@ impl RenderOnce for TabStrip {
                 tab = tab.bg(color_rgba(tokens.surface));
             }
             let focus_color = color_rgba(tokens.accent);
+            let ring_tokens = tokens;
             tab = tab.focus_visible(move |style| {
                 style
-                    .border_2()
                     .border_color(focus_color)
-                    .rounded(px(tokens.radii.xs))
+                    .rounded(px(ring_tokens.radii.xs))
+                    .shadow(focus_ring_shadows(&ring_tokens))
             });
             if let Some(text) = item.tooltip.clone().or_else(|| Some(item.label.clone())) {
                 tab = tab.tooltip(move |window, cx| {

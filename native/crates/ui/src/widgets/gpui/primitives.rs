@@ -36,8 +36,8 @@ use crate::widgets::state::{
 };
 
 use super::{
-    ActionHandler, ValueHandler, child_id, color_rgba, h_flex, render_icon, tone_colors,
-    tone_solid, v_flex,
+    ActionHandler, ValueHandler, child_id, color_rgba, focus_ring_shadows, h_flex, render_icon,
+    tone_colors, tone_solid, v_flex,
 };
 
 fn char_count(text: &str) -> usize {
@@ -323,6 +323,15 @@ impl RenderOnce for Button {
         let icon_only = label.is_none() && trailing.is_none();
         let palette = if disabled {
             disabled_palette(&tokens)
+        } else if selected {
+            ButtonPalette {
+                bg: Some(tokens.accent_soft),
+                hover_bg: tokens.accent_soft,
+                fg: tokens.accent_ink,
+                hover_fg: tokens.accent_ink,
+                border: Some(tokens.accent_border),
+                hover_border: Some(tokens.accent_border),
+            }
         } else {
             button_palette(variant, &tokens)
         };
@@ -400,8 +409,11 @@ impl RenderOnce for Button {
             });
         }
         let focus_color = color_rgba(tokens.accent);
+        let ring_tokens = tokens;
         element = element.focus_visible(move |style| {
-            style.border_2().border_color(focus_color)
+            style
+                .border_color(focus_color)
+                .shadow(focus_ring_shadows(&ring_tokens))
         });
 
         // Accessible name: explicit tooltip, label, or icon-only tooltip.
@@ -752,8 +764,14 @@ impl TextField {
             .border_color(color_rgba(border))
             .bg(color_rgba(bg))
             .text_color(color_rgba(fg));
+        if !flags.disabled && !flags.show_focus_ring() && !invalid {
+            let hover_border = color_rgba(tokens.accent_border);
+            frame = frame.hover(move |style| style.border_color(hover_border));
+        }
         if flags.show_focus_ring() && !flags.disabled {
-            frame = frame.border_2().border_color(color_rgba(tokens.accent));
+            frame = frame
+                .border_color(color_rgba(tokens.accent))
+                .shadow(focus_ring_shadows(&tokens));
         }
         frame.child(
             Input::new(&self.state)
@@ -988,8 +1006,14 @@ impl RenderOnce for TextAreaField {
                     .border_color(color_rgba(border))
                     .bg(color_rgba(bg))
                     .overflow_hidden()
+                    .when(!flags.disabled && !flags.show_focus_ring() && !invalid, |frame| {
+                        let hover_border = color_rgba(token.accent_border);
+                        frame.hover(move |style| style.border_color(hover_border))
+                    })
                     .when(flags.show_focus_ring() && !flags.disabled, |frame| {
-                        frame.border_2().border_color(color_rgba(token.accent))
+                        frame
+                            .border_color(color_rgba(token.accent))
+                            .shadow(focus_ring_shadows(&token))
                     })
                     .child(
                         Textarea::new(&self.state)
@@ -1200,6 +1224,10 @@ impl RenderOnce for SelectField {
                     .border_color(color_rgba(border))
                     .bg(color_rgba(bg))
                     .overflow_hidden()
+                    .when(!flags.disabled && !invalid, |frame| {
+                        let hover_border = color_rgba(token.accent_border);
+                        frame.hover(move |style| style.border_color(hover_border))
+                    })
                     .child(
                         Select::new(&self.state)
                             .w_full()
@@ -1980,7 +2008,12 @@ impl RenderOnce for Checkbox {
                     .child(label.clone()),
             );
         let focus_color = color_rgba(tokens.accent);
-        element = element.focus_visible(move |style| style.border_color(focus_color));
+        let ring_tokens = tokens;
+        element = element.focus_visible(move |style| {
+            style
+                .border_color(focus_color)
+                .shadow(focus_ring_shadows(&ring_tokens))
+        });
         let tip = tooltip.or(Some(label));
         if let Some(text) = tip {
             element = element.tooltip(move |window, cx| {
@@ -2142,7 +2175,12 @@ impl RenderOnce for Switch {
                     .child(label.clone()),
             );
         let focus_color = color_rgba(tokens.accent);
-        element = element.focus_visible(move |style| style.border_color(focus_color));
+        let ring_tokens = tokens;
+        element = element.focus_visible(move |style| {
+            style
+                .border_color(focus_color)
+                .shadow(focus_ring_shadows(&ring_tokens))
+        });
         if let Some(text) = tooltip.or(Some(label)) {
             element = element.tooltip(move |window, cx| {
                 Tooltip::new(text.clone()).build(window, cx)
@@ -2289,6 +2327,7 @@ impl<V: Copy + PartialEq + 'static> RenderOnce for RadioGroup<V> {
             let on_select = self.on_select.clone();
             let value = choice.value;
             let focus_color = color_rgba(token.accent);
+            let ring_token = token;
             let mut option = h_flex()
                 .id(option_id)
                 .key_context("AeroRadio")
@@ -2299,7 +2338,11 @@ impl<V: Copy + PartialEq + 'static> RenderOnce for RadioGroup<V> {
                 .rounded(px(token.radii.sm))
                 .border_1()
                 .border_color(gpui::transparent_black())
-                .focus_visible(move |style| style.border_color(focus_color))
+                .focus_visible(move |style| {
+                    style
+                        .border_color(focus_color)
+                        .shadow(focus_ring_shadows(&ring_token))
+                })
                 .child(
                     div()
                         .flex_none()
@@ -2472,7 +2515,7 @@ impl<V: Copy + PartialEq + 'static> RenderOnce for SegmentedControl<V> {
             .min_w_0()
             .p(px(metrics.spacing.xxs))
             .gap(px(metrics.spacing.xxs))
-            .rounded(px(token.radii.sm))
+            .rounded(px(token.radii.md))
             .border_1()
             .border_color(color_rgba(token.border_subtle))
             .bg(color_rgba(token.surface_subtle));
@@ -2496,11 +2539,12 @@ impl<V: Copy + PartialEq + 'static> RenderOnce for SegmentedControl<V> {
             let border = if selected {
                 token.accent_border
             } else {
-                token.border_subtle
+                token.surface_subtle.with_alpha(0.0)
             };
             let on_select = self.on_select.clone();
             let value = choice.value;
             let focus_color = color_rgba(token.accent);
+            let ring_token = token;
             let mut segment = h_flex()
                 .id(option_id)
                 .key_context("AeroSegment")
@@ -2510,7 +2554,7 @@ impl<V: Copy + PartialEq + 'static> RenderOnce for SegmentedControl<V> {
                 .justify_center()
                 .h(px(sizing.height))
                 .px(px(sizing.padding.left))
-                .rounded(px(token.radii.xs))
+                .rounded(px(token.radii.sm))
                 .border_1()
                 .border_color(color_rgba(border))
                 .font_family(SANS_FAMILY)
@@ -2518,7 +2562,11 @@ impl<V: Copy + PartialEq + 'static> RenderOnce for SegmentedControl<V> {
                 .text_size(px(metrics.typography.px(TextRole::Button)))
                 .text_color(color_rgba(fg))
                 .whitespace_nowrap()
-                .focus_visible(move |style| style.border_2().border_color(focus_color));
+                .focus_visible(move |style| {
+                    style
+                        .border_color(focus_color)
+                        .shadow(focus_ring_shadows(&ring_token))
+                });
             if let Some(bg) = bg {
                 segment = segment.bg(color_rgba(bg));
             }
@@ -2532,8 +2580,19 @@ impl<V: Copy + PartialEq + 'static> RenderOnce for SegmentedControl<V> {
                 });
             }
             if !disabled {
-                let hover_bg = color_rgba(token.hover);
-                segment = segment.cursor_pointer().hover(move |style| style.bg(hover_bg));
+                let hover_bg = color_rgba(if selected {
+                    token.accent_soft
+                } else {
+                    token.hover
+                });
+                let hover_fg = color_rgba(if selected {
+                    token.accent_ink
+                } else {
+                    token.ink
+                });
+                segment = segment
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(hover_bg).text_color(hover_fg));
                 let click = on_select.clone();
                 let handles_for_keys = handles.clone();
                 let values_for_keys = values.clone();
@@ -2799,8 +2858,11 @@ impl RenderOnce for ColorSwatch {
                 );
         }
         let focus_color = color_rgba(token.accent);
+        let ring_token = token;
         element = element.focus_visible(move |style| {
-            style.border_2().border_color(focus_color)
+            style
+                .border_color(focus_color)
+                .shadow(focus_ring_shadows(&ring_token))
         });
         if let Some(tooltip) = self.tooltip {
             element = element.tooltip(move |window, cx| {

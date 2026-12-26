@@ -25,6 +25,7 @@
 
 use std::collections::BTreeMap;
 use std::io::ErrorKind;
+use std::sync::Mutex;
 
 use platform::atomic::WriteOutcome;
 use platform::paths::{AppPaths, PathOverrides};
@@ -33,6 +34,7 @@ use platform::settings::{
     migrate_settings, normalize_font_size_percent, save_settings,
 };
 use platform::PlatformError;
+use platform::storage::StorageExport;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -58,6 +60,10 @@ pub const DEFAULT_KIBITZER_MATRIX_KEY: &str = "default-kibitzer-matrix-v1";
 pub const KIBITZER_SAME_AS_ENGINES_KEY: &str = "kibitzer-same-as-engines-v1";
 
 pub const PINNED_ENGINE_IDS_KEY: &str = "pinned-engine-ids";
+
+/// Serializes settings read-modify-write cycles shared by the UI thread and
+/// background download/OAuth workers so concurrent saves cannot lose updates.
+pub static SETTINGS_IO_LOCK: Mutex<()> = Mutex::new(());
 
 
 /// Documented localStorage keys owned by the app/model layer (the full default
@@ -145,15 +151,10 @@ pub(crate) fn write_json_setting<T: Serialize>(
     key: &str,
     value: &T,
 ) {
-    match serde_json::to_string(value) {
-        Ok(text) => {
-            settings.set(key, Value::String(text));
-        }
-        Err(err) => {
-            // Keep prior value intact; surface in debug logs only, no panic.
-            // Caller uses typed restore defaults when value is missing/invalid.
-            eprintln!("persistence: failed to serialize setting {key}: {err}");
-        }
+    if let Err(err) = write_json_setting_result(settings, key, value) {
+        // Keep prior value intact; surface in debug logs only, no panic.
+        // Caller uses typed restore defaults when value is missing/invalid.
+        eprintln!("persistence: failed to serialize setting {key}: {err}");
     }
 }
 
@@ -485,6 +486,57 @@ pub fn decode_workspace_session(
     WorkspaceState::restore_session(tabs, active)
 }
 
+/// Merges imported legacy WebView localStorage entries into `settings`.
+/// Existing native keys win; absent keys (including unknown keys) are copied,
+/// decoded from their raw localStorage string form. Returns number added.
+pub fn merge_legacy_local_entries(
+    settings: &mut LegacySettings,
+    export: &StorageExport,
+) -> usize {
+    let mut added = 0usize;
+    for (key, raw) in &export.entries {
+        if settings.contains_key(key) {
+            continue;
+        }
+        let value = serde_json::from_str::<Value>(raw).unwrap_or_else(|_| Value::String(raw.clone()));
+        settings.set(key.clone(), value);
+        added += 1;
+    }
+    added
+}
+
+/// Merges imported legacy sessionStorage entries into a `SessionStore`.
+pub fn merge_legacy_session_entries(
+    session: &mut crate::session_store::SessionStore,
+    export: &StorageExport,
+) -> usize {
+    let mut added = 0usize;
+    for (key, raw) in &export.session_entries {
+        if session.contains_key(key) {
+            continue;
+        }
+        if session.set(key.clone(), raw.clone()) {
+            added += 1;
+        }
+    }
+    added
+}
+
+/// Imports the legacy WebView profile for the current platform (read-only;
+/// source files are copied to a private temp directory by `platform::storage`).
+pub fn import_legacy_profile(
+    dirs: &platform::paths::AppDirs,
+    platform: platform::paths::PlatformKind,
+) -> Option<StorageExport> {
+    use platform::storage::{LegacyStorageAdapter, ProfileStorageAdapter, StorageProvider};
+    let provider = match platform {
+        platform::paths::PlatformKind::Linux => StorageProvider::WebKitGtk,
+        platform::paths::PlatformKind::MacOs => StorageProvider::WkWebView,
+        platform::paths::PlatformKind::Windows => StorageProvider::WebView2,
+    };
+    ProfileStorageAdapter::new(provider, dirs).export().ok()
+}
+
 /// Settings file store. Unknown keys are kept in `LegacySettings`; known keys
 /// are accessed through typed helpers. Values are never logged.
 pub struct SettingsStore {
@@ -522,6 +574,25 @@ impl SettingsStore {
             }
             Err(error) => Err(error),
         }
+    }
+
+    /// Loads native settings and, when a legacy WebView profile is present,
+    /// merges absent legacy localStorage entries before applying migrations.
+    /// Existing native keys always win and the legacy profile is never modified.
+    pub fn load_with_legacy_import(
+        paths: AppPaths,
+        platform: platform::paths::PlatformKind,
+    ) -> Result<(Self, usize), PlatformError> {
+        let export = import_legacy_profile(&paths.dirs, platform);
+        let mut store = Self::load(paths)?;
+        let mut imported = 0usize;
+        if let Some(export) = export {
+            imported = merge_legacy_local_entries(&mut store.settings, &export);
+            if imported > 0 {
+                migrate_settings(&mut store.settings);
+            }
+        }
+        Ok((store, imported))
     }
 
     pub fn paths(&self) -> &AppPaths {
@@ -923,5 +994,27 @@ mod tests {
             reloaded.directory_overrides().document_dir,
             Some(PathBuf::from("/custom/docs"))
         );
+    }
+
+    #[test]
+    fn legacy_storage_export_merges_without_overwriting_native_keys() {
+        use platform::storage::StorageExport;
+        let mut settings = LegacySettings::new();
+        settings.set("font-size-v3", Value::from(120));
+        let mut export = StorageExport::default();
+        export.entries.insert("font-size-v3".into(), "99".into());
+        export.entries.insert("font-size-v2".into(), "125".into());
+        export.entries.insert("future-legacy".into(), "{\"x\":1}".into());
+        export.session_entries.insert("tabs".into(), "[]".into());
+        assert_eq!(merge_legacy_local_entries(&mut settings, &export), 2);
+        assert_eq!(settings.font_size_percent(), 120);
+        assert_eq!(settings.get_raw("font-size-v2"), Some(&Value::String("125".into())));
+        assert_eq!(settings.get("future-legacy"), Some(serde_json::json!({"x":1})));
+        let mut session = crate::session_store::SessionStore::new();
+        session.set("tabs", "keep");
+        assert_eq!(merge_legacy_session_entries(&mut session, &export), 0);
+        let mut empty = crate::session_store::SessionStore::new();
+        assert_eq!(merge_legacy_session_entries(&mut empty, &export), 1);
+        assert_eq!(empty.get("tabs"), Some("[]"));
     }
 }

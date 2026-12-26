@@ -12,7 +12,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::atomic::{atomic_write_json, read_with_backup, WriteOutcome};
+use crate::atomic::{atomic_write_json_with_mode, read_with_backup, WriteOutcome};
 use crate::error::PlatformError;
 use crate::paths::PathOverrides;
 
@@ -495,12 +495,18 @@ pub fn load_settings(path: &Path) -> Result<(LegacySettings, bool), PlatformErro
     Ok((settings, read.from_backup))
 }
 
-/// Saves settings atomically; unchanged files are not rewritten.
+/// Saves settings atomically; unchanged files are not rewritten. On Unix the
+/// file and its `.previous` backup are kept private (`0600`) because `sessions`
+/// can contain live account access tokens.
 pub fn save_settings(
     path: &Path,
     settings: &LegacySettings,
 ) -> Result<WriteOutcome, PlatformError> {
-    atomic_write_json(path, settings)
+    #[cfg(unix)]
+    let mode = Some(0o600);
+    #[cfg(not(unix))]
+    let mode = None;
+    atomic_write_json_with_mode(path, settings, mode)
 }
 
 /// Imports a WebView localStorage JSON dump (flat object), applies migrations,
@@ -725,6 +731,21 @@ mod tests {
         assert_eq!(loaded.get("keep"), Some(json!({"a": 1})));
         assert_eq!(loaded.font_size_percent(), 88);
         assert_eq!(loaded.get_raw(LEGACY_FONT_SIZE_V2_KEY), Some(&json!("110")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saved_settings_are_private_to_the_user() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let mut settings = LegacySettings::from_storage_json(r#"{"sessions":"[{\"lichess\":{\"accessToken\":\"secret\"}}]"}"#).unwrap();
+        migrate_settings(&mut settings);
+        save_settings(&path, &settings).unwrap();
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
     }
 
     #[test]

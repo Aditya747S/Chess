@@ -15,7 +15,7 @@ use ui::typography::{FontScale, TextRole};
 use crate::gpui_app::screens::training_modes::TrainingModeAction;
 use crate::tabs::TabType;
 
-use super::{badge, card, label, mono_row, muted, rgba, section_title, t};
+use super::{label, muted, rgba, t};
 
 /// Every v0.3.3 ribbon and training-hub mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -77,6 +77,44 @@ impl TrainingModeId {
         Self::GameDerived,
         Self::TestSuite,
     ];
+
+    /// Stable sessionStorage token used in `training-tab-config:<tabId>`.
+    pub const fn storage_key(self) -> &'static str {
+        match self {
+            Self::Puzzles => "puzzles",
+            Self::OpeningTraining => "opening-training",
+            Self::EndgameTraining => "endgame-training",
+            Self::EndgameLibrary => "endgame-library",
+            Self::PlayLikeAGm => "gm",
+            Self::PathTo2000 => "path-to-2000",
+            Self::Calculation => "calculation",
+            Self::AssistedCalculation => "assisted-calculation",
+            Self::Sts => "sts",
+            Self::Mate15 => "mate15",
+            Self::MateCourse => "mate-course",
+            Self::Tactical => "tactical",
+            Self::ThemeBlitz => "theme-blitz",
+            Self::Campaign => "campaign",
+            Self::DailyTest => "daily-test",
+            Self::Challenge101 => "challenge-101",
+            Self::StrengthTest => "strength-test",
+            Self::MiniatureOfTheDay => "miniature",
+            Self::Vision => "vision",
+            Self::Resistance => "resistance",
+            Self::PlayElo => "elo",
+            Self::RatedGame => "rated",
+            Self::TrainingLevels => "training-levels",
+            Self::RepertoirePractice => "repertoire",
+            Self::GameDerived => "game-derived",
+            Self::TestSuite => "test-suite",
+        }
+    }
+
+    pub fn from_storage_key(value: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|mode| mode.storage_key() == value.trim())
+    }
 
     pub const fn meta(self) -> TrainingModeMeta {
         match self {
@@ -423,6 +461,55 @@ pub enum TrainingHubAction {
     ResetProgress(TrainingModeId),
 }
 
+fn soft_badge(
+    text: impl Into<SharedString>,
+    color: ui::theme::Color,
+    tokens: &ThemeTokens,
+    metrics: &LayoutMetrics,
+    scale: FontScale,
+) -> Div {
+    div()
+        .px(px(metrics.spacing.sm))
+        .py(px(metrics.spacing.xxs))
+        .rounded(px(tokens.radii.lg))
+        .border_aero(color.with_alpha(0.26))
+        .bg_aero(color.with_alpha(0.10))
+        .text_role(TextRole::Caption, scale)
+        .text_aero(color)
+        .font_weight(FontWeight::MEDIUM)
+        .whitespace_nowrap()
+        .child(text.into())
+}
+
+fn hub_progress_bar(
+    done: u32,
+    total: u32,
+    color: ui::theme::Color,
+    tokens: &ThemeTokens,
+    metrics: &LayoutMetrics,
+) -> Div {
+    let ratio = if total == 0 {
+        0.0
+    } else {
+        (done as f32 / total as f32).clamp(0.0, 1.0)
+    };
+    let bar_h = metrics.spacing.sm.max(5.0);
+    div()
+        .w_full()
+        .h(px(bar_h))
+        .rounded(px(tokens.radii.lg))
+        .border_aero(tokens.border_subtle)
+        .bg_aero(tokens.surface_subtle)
+        .overflow_hidden()
+        .child(
+            div()
+                .h_full()
+                .rounded(px(tokens.radii.lg))
+                .w(gpui::relative(ratio))
+                .bg_aero(color),
+        )
+}
+
 fn chip_button(
     id: SharedString,
     text: String,
@@ -435,27 +522,35 @@ fn chip_button(
     let border = if active {
         tokens.accent_border
     } else {
-        tokens.border
+        tokens.border_subtle
     };
     let bg = if active {
         tokens.accent_soft
     } else {
-        tokens.surface_subtle
+        tokens.surface
     };
     let ink = if active {
-        tokens.accent
+        tokens.accent_ink
     } else {
         tokens.ink_muted
     };
-    let hover = rgba(tokens.hover);
+    let hover_bg = if active {
+        rgba(tokens.accent_soft)
+    } else {
+        rgba(tokens.hover)
+    };
+    let hover_border = rgba(if active {
+        tokens.accent_border
+    } else {
+        tokens.border
+    });
 
     div()
         .id(id)
         .cursor_pointer()
-        .px(px(metrics.spacing.md))
+        .px(px(metrics.spacing.lg))
         .py(px(metrics.spacing.xs))
-        .rounded(px(tokens.radii.sm))
-        .border_1()
+        .rounded(px(tokens.radii.lg))
         .border_aero(border)
         .bg_aero(bg)
         .text_role(TextRole::Compact, scale)
@@ -463,10 +558,10 @@ fn chip_button(
         .font_weight(if active {
             FontWeight::SEMIBOLD
         } else {
-            FontWeight::NORMAL
+            FontWeight::MEDIUM
         })
         .whitespace_nowrap()
-        .hover(move |s| s.bg(hover))
+        .hover(move |s| s.bg(hover_bg).border_color(hover_border))
         .on_click(move |_, _, _| on_click())
         .child(text)
 }
@@ -486,35 +581,43 @@ fn action_button(
         tokens.surface_subtle
     };
     let ink = if primary {
-        tokens.accent_ink
+        tokens.on_accent
     } else {
         tokens.ink
     };
     let border = if primary {
-        tokens.accent_border
+        tokens.accent
     } else {
-        tokens.border
+        tokens.border_subtle
     };
-    let hover = rgba(if primary {
+    let hover_bg = rgba(if primary {
         tokens.accent_hover
     } else {
         tokens.hover
+    });
+    let hover_border = rgba(if primary {
+        tokens.accent_hover
+    } else {
+        tokens.border
     });
 
     div()
         .id(id)
         .cursor_pointer()
-        .px(px(metrics.spacing.md))
+        .px(px(metrics.spacing.lg))
         .py(px(metrics.spacing.xs))
-        .rounded(px(tokens.radii.sm))
-        .border_1()
+        .rounded(px(tokens.radii.md))
         .border_aero(border)
         .bg_aero(bg)
         .text_role(TextRole::Compact, scale)
         .text_aero(ink)
-        .font_weight(FontWeight::MEDIUM)
+        .font_weight(if primary {
+            FontWeight::SEMIBOLD
+        } else {
+            FontWeight::MEDIUM
+        })
         .whitespace_nowrap()
-        .hover(move |s| s.bg(hover))
+        .hover(move |s| s.bg(hover_bg).border_color(hover_border))
         .on_click(move |_, _, _| on_click())
         .child(text)
 }
@@ -528,7 +631,16 @@ fn render_mode_card(
     metrics: &LayoutMetrics,
     scale: FontScale,
 ) -> impl IntoElement {
-    let hover = rgba(tokens.hover);
+    let hover_bg = rgba(if is_active {
+        tokens.accent_soft
+    } else {
+        tokens.surface.mix(tokens.surface_subtle, 0.7)
+    });
+    let hover_border = rgba(if is_active {
+        tokens.accent
+    } else {
+        tokens.accent_border.with_alpha(0.75)
+    });
     let border = if is_active {
         tokens.accent_border
     } else {
@@ -546,7 +658,7 @@ fn render_mode_card(
         .flex_none();
 
     if progress.due_count > 0 {
-        badges = badges.child(badge(
+        badges = badges.child(soft_badge(
             format!("{}", progress.due_count),
             tokens.warning,
             tokens,
@@ -555,16 +667,21 @@ fn render_mode_card(
         ));
     }
     if progress.total > 0 {
-        badges = badges.child(badge(
+        let ratio_color = if progress.completed >= progress.total {
+            tokens.success
+        } else {
+            tokens.accent
+        };
+        badges = badges.child(soft_badge(
             format!("{}/{}", progress.completed, progress.total),
-            tokens.accent,
+            ratio_color,
             tokens,
             metrics,
             scale,
         ));
     }
     if progress.streak_days > 0 {
-        badges = badges.child(badge(
+        badges = badges.child(soft_badge(
             format!("{}d", progress.streak_days),
             tokens.success,
             tokens,
@@ -573,7 +690,7 @@ fn render_mode_card(
         ));
     }
     if let Some(best) = progress.best_score {
-        badges = badges.child(badge(
+        badges = badges.child(soft_badge(
             format!("{best}"),
             tokens.ink_muted,
             tokens,
@@ -589,6 +706,49 @@ fn render_mode_card(
     let mode_id = meta.id;
     let slug = meta.id.slug();
 
+    let mut info_col = gpui_ui::v_flex()
+        .flex_1()
+        .min_w_0()
+        .gap(px(metrics.spacing.xs))
+        .child(
+            gpui_ui::h_flex()
+                .gap(px(metrics.spacing.sm))
+                .items_center()
+                .min_w_0()
+                .child(
+                    label(t(meta.title_key), TextRole::Subhead, scale, tokens.ink)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .truncate(),
+                )
+                .child(soft_badge(
+                    t(meta.group_key),
+                    tokens.ink_subtle,
+                    tokens,
+                    metrics,
+                    scale,
+                )),
+        )
+        .child(muted(t(meta.desc_key), tokens, scale));
+
+    if progress.total > 0 {
+        let bar_color = if progress.completed >= progress.total {
+            tokens.success
+        } else {
+            tokens.accent
+        };
+        info_col = info_col.child(
+            div()
+                .pt(px(metrics.spacing.xxs))
+                .child(hub_progress_bar(
+                    progress.completed,
+                    progress.total,
+                    bar_color,
+                    tokens,
+                    metrics,
+                )),
+        );
+    }
+
     let mut row_el = div()
         .id(SharedString::from(format!("training-mode-{slug}")))
         .w_full()
@@ -597,41 +757,16 @@ fn render_mode_card(
         .flex_row()
         .items_center()
         .justify_between()
-        .gap(px(metrics.spacing.md))
-        .px(px(metrics.spacing.md))
-        .py(px(metrics.spacing.sm))
-        .rounded(px(tokens.radii.sm))
-        .border_1()
+        .gap(px(metrics.spacing.lg))
+        .px(px(metrics.spacing.lg))
+        .py(px(metrics.spacing.md))
+        .rounded(px(tokens.radii.lg))
         .border_aero(border)
         .bg_aero(bg)
         .cursor_pointer()
-        .hover(move |s| s.bg(hover))
+        .hover(move |s| s.bg(hover_bg).border_color(hover_border))
         .on_click(move |_, _, _| open_cb(TrainingHubAction::OpenMode(mode_id)))
-        .child(
-            gpui_ui::v_flex()
-                .flex_1()
-                .min_w_0()
-                .gap(px(metrics.spacing.xxs))
-                .child(
-                    gpui_ui::h_flex()
-                        .gap(px(metrics.spacing.sm))
-                        .items_center()
-                        .min_w_0()
-                        .child(
-                            label(t(meta.title_key), TextRole::Body, scale, tokens.ink)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .truncate(),
-                        )
-                        .child(badge(
-                            t(meta.group_key),
-                            tokens.ink_muted,
-                            tokens,
-                            metrics,
-                            scale,
-                        )),
-                )
-                .child(muted(t(meta.desc_key), tokens, scale)),
-        )
+        .child(info_col)
         .child(badges);
 
     let mut controls = gpui_ui::h_flex()
@@ -678,7 +813,7 @@ fn render_mode_card(
 /// Reset controls.
 pub fn render_training_hub_interactive(
     tab_name: &str,
-    tab_kind: TabType,
+    _tab_kind: TabType,
     state: &TrainingHubState,
     on_action: Rc<dyn Fn(TrainingHubAction) + 'static>,
     tokens: &ThemeTokens,
@@ -690,28 +825,32 @@ pub fn render_training_hub_interactive(
         .min_w_0()
         .items_center()
         .justify_between()
-        .gap(px(metrics.spacing.md))
+        .gap(px(metrics.spacing.lg))
         .child(
             gpui_ui::v_flex()
                 .min_w_0()
                 .gap(px(metrics.spacing.xxs))
-                .child(section_title(tab_name.to_owned(), tokens, scale))
+                .child(
+                    label(tab_name.to_owned(), TextRole::Title, scale, tokens.ink)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .truncate(),
+                )
                 .child(muted(t("Training.Hub.Intro"), tokens, scale)),
         )
         .child(
             gpui_ui::h_flex()
                 .flex_none()
                 .items_center()
-                .gap(px(metrics.spacing.xs))
-                .child(badge(
+                .gap(px(metrics.spacing.sm))
+                .child(soft_badge(
                     format!("{}: {}", t("Puzzle.Streak"), state.daily_streak),
                     tokens.success,
                     tokens,
                     metrics,
                     scale,
                 ))
-                .child(badge(
-                    format!("{tab_kind:?}"),
+                .child(soft_badge(
+                    format!("{}: {}", t("Training.Hub.Back"), visible_len_hint(state)),
                     tokens.accent,
                     tokens,
                     metrics,
@@ -719,15 +858,22 @@ pub fn render_training_hub_interactive(
                 )),
         );
 
-    let mut filter_bar = gpui_ui::h_flex()
-        .w_full()
+    let visible: Vec<TrainingModeMeta> = TrainingModeId::ALL
+        .into_iter()
+        .map(TrainingModeId::meta)
+        .filter(|meta| state.selected_category.matches(meta.category))
+        .collect();
+
+    let mut category_chips = gpui_ui::h_flex()
+        .flex_1()
+        .min_w_0()
         .flex_wrap()
-        .gap(px(metrics.spacing.xs))
+        .gap(px(metrics.spacing.sm))
         .items_center();
 
     for category in TrainingCategory::ALL {
         let cb = on_action.clone();
-        filter_bar = filter_bar.child(chip_button(
+        category_chips = category_chips.child(chip_button(
             SharedString::from(format!("training-cat-{}", category.slug())),
             t(category.label_key()),
             state.selected_category == category,
@@ -738,22 +884,32 @@ pub fn render_training_hub_interactive(
         ));
     }
 
-    let visible: Vec<TrainingModeMeta> = TrainingModeId::ALL
-        .into_iter()
-        .map(TrainingModeId::meta)
-        .filter(|meta| state.selected_category.matches(meta.category))
-        .collect();
-
-    let mut list = gpui_ui::v_flex()
+    let filter_bar = gpui_ui::h_flex()
         .w_full()
-        .flex_1()
-        .min_h_0()
-        .gap(px(metrics.spacing.xs));
+        .min_w_0()
+        .justify_between()
+        .items_center()
+        .gap(px(metrics.spacing.md))
+        .pb(px(metrics.spacing.md))
+        .border_b_1()
+        .border_color(rgba(tokens.border_subtle))
+        .child(category_chips)
+        .child(soft_badge(
+            format!("{}/{}", visible.len(), TrainingModeId::ALL.len()),
+            tokens.ink_muted,
+            tokens,
+            metrics,
+            scale,
+        ));
+
+    let mut cards = gpui_ui::v_flex()
+        .w_full()
+        .gap(px(metrics.spacing.sm));
 
     for meta in &visible {
         let progress = state.progress_for(meta.id);
         let is_active = state.active_mode == Some(meta.id);
-        list = list.child(render_mode_card(
+        cards = cards.child(render_mode_card(
             *meta,
             progress,
             is_active,
@@ -764,22 +920,30 @@ pub fn render_training_hub_interactive(
         ));
     }
 
-    let summary = mono_row(
-        tokens,
-        metrics,
-        t("Workbench.TrainingHub"),
-        format!("{}/{}", visible.len(), TrainingModeId::ALL.len()),
-        scale,
-    );
+    let list = div()
+        .id("training-hub-list")
+        .w_full()
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .pt(px(metrics.spacing.xs))
+        .child(cards);
 
-    card(tokens, metrics)
+    div()
         .w_full()
         .h_full()
+        .min_w_0()
         .min_h_0()
         .overflow_hidden()
+        .flex()
+        .flex_col()
+        .gap(px(metrics.spacing.md))
+        .p(px(metrics.spacing.xl))
+        .rounded(px(tokens.radii.lg))
+        .bg_aero(tokens.surface)
+        .border_aero(tokens.border_subtle)
         .child(header)
         .child(filter_bar)
-        .child(summary)
         .child(list)
 }
 

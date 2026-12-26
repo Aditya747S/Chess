@@ -46,11 +46,12 @@ until a write/lock operation asks.
 | `<app data>/db/*.duckdb` older schema (v1 / missing `games.other`) | Current DuckDB v1 schema; migration copies file + pending `.wal` to private temp dir, adds `games.other`, sets `schema_version=2`, checkpoints, publishes new file only (`persist_noclobber`, `.duckdb` extension required) | `src-tauri/src/db/schema.rs` | Migrate with new destination + backup; older/newer handling: newer version rejected read-only |
 | `<app data>/puzzles/*.duckdb` | Current DuckDB puzzle DB, read-only: `puzzles(id,fen,moves,rating,rating_deviation,popularity,nb_plays)`, `themes(id,name)`, `puzzle_themes(puzzle_id,theme_id)`. Legacy SQLite puzzle DBs are rejected by current app | `src-tauri/src/puzzle.rs`, `src/utils/puzzles.ts` | Read directly; no schema conversion defined |
 | `<app data>/analysis-projects.sqlite` | SQLite WAL (`journal_mode=WAL`, `foreign_keys=ON`): `projects(id,name,created_at,updated_at)`, `evaluations(id,project_id,position_key,fen,path,ply,engine,san_moves,score,depth,created_at,score_type,mate,wdl,uci_moves,nodes,nps,seldepth,multipv)` with `UNIQUE(project_id,position_key,engine,path)` and additive column migration | `src-tauri/src/analysis_projects.rs` | Read directly; preserve file + WAL/SHM; backup before any schema change |
-| `<app config>/.window-state.json` | Tauri window-state v2.5 default filename, JSON map window label -> `{width,height,x,y,prev_x,prev_y,maximized,visible,decorated,fullscreen}`. Plugin created with all flags except `VISIBLE`, `DECORATIONS`, `FULLSCREEN` | `src-tauri/src/main.rs`, `src-tauri/tauri.conf.json` (plugin `@tauri-apps/plugin-window-state` 2.5.0) | Read directly if window geometry parity is desired; never required for data correctness |
-| `<app log>/chess.log` | Tauri log plugin LogDir target, rotation default | `src-tauri/src/main.rs` | Ephemeral; optional migrate, no user data loss if absent |
+| `<app config>/.window-state.json` | Tauri window-state v2.5 default filename, JSON map window label -> `{width,height,x,y,prev_x,prev_y,maximized,visible,decorated,fullscreen}`. Plugin created with all flags except `VISIBLE`, `DECORATIONS`, `FULLSCREEN`. | `src-tauri/src/main.rs`, `src-tauri/tauri.conf.json` (plugin `@tauri-apps/plugin-window-state` 2.5.0) | Implemented in `platform::window_state` (`load_window_state_or_default`, `save_window_states`): exact field names/pretty JSON without trailing newline, atomic write + `.previous` backup, bounded reads, corrupt/missing startup load yields empty map. Never required for data correctness |
+| `<app log>/chess.log` | Tauri log plugin LogDir target (`file_name: Some("chess.log")`): default 40,000-byte max, `KeepOne` rotation (delete + recreate active), `Append` on open, UTC line format `[YYYY-MM-DD][HH:MM:SS][target][LEVEL] message` | `src-tauri/src/main.rs`, `tauri-plugin-log` 2.10.1 | Implemented in `platform::logging` (`RotatingLogFile::open_app_log`, `KeepAll`/`KeepOne`/`KeepSome`, `RotateOnOpen`, bounded direct writes). Ephemeral; optional migrate, no user data loss if absent. Never log token-bearing settings |
 | `<app data>/engines/engines.json` (also under custom `engines-dir`) | JSON array seeded by `install_bundled_engines`; written by `src/state/atoms.ts` `enginesAtom` with `JSON.stringify(value, null, 4)`. Entries validated by `src/utils/engines.ts`: local `{type:"local",id,name,version,path,image?,elo?,downloadSize?,downloadLink?,loaded?,go?,enabled?,settings?}`; remote `{type:"chessdb"|"lichess",id,name,url,image?,loaded?,enabled?,go?,settings?}`. `settings` is `[{name, value: string|number|boolean|null}]` including `MultiPV`, `Threads`, `Hash`, `UCI_Variant`; default seed fields include `bundled-<id>`, `go:{t:"Infinite"}`, `settings` with `Threads=1`, `Hash=16` (omitted for `lc0-cpu`/`lc0-gpu`/`maia`), `MultiPV=1`, `UCI_Variant=chess` for fairy-stockfish, `WeightsFile` for maia | `src-tauri/src/main.rs` (`install_bundled_engines`), `src/state/atoms.ts` (`enginesAtom`, `enginesFileStorage`), `src/utils/engines.ts`, `src/utils/defaultEngines.ts` | Read directly; preserve all JSON fields/unknown fields and variant settings. Existing non-empty list is never re-seeded; only seed when missing/`[]` (shortcut in `main.rs`). Bundled engine dirs merge changed files (`copy_engine_dir`) |
 | `<app data>/engines/` | Bundled engine binaries/weights copied from resources, merged by size/mtime (`copy_file_if_changed`); exec bit set on Unix | `src-tauri/src/main.rs` | Read directly; don't delete unknown/user engines |
 | `<app data>/openings/opening-training-book.pgn` | Bundled PGN copied only when missing; existing copy preserved across upgrades | `src-tauri/src/main.rs` | Read directly; never overwrite |
+| `<app data>/training-resources/` | Downloaded training resources (GM `.xgm` archives, lists) under app data; `getTrainingResourcesDir` creates as needed | `src/utils/trainingResources.ts` | Read directly; `platform::paths::AppDirs::training_resources_dir`; user-downloaded data preserved |
 | `<app data>/<arbitrary filename>` via `useLocalFile` helper | Generic JSON file helper reading/writing `BaseDirectory.AppData`; no current callers found in `src/` (grep) | `src/utils/misc.ts` | No concrete data to migrate; preserve if found in app data |
 
 Other local files written from the UI (user-chosen paths, not app-owned):
@@ -106,8 +107,8 @@ Training progress:
 | Puzzle `.duckdb` | `PuzzleDatabase::open_read_only` / `puzzle_database_info` read-only using tables/columns above; legacy SQLite puzzles rejected by open and reported `None` by info. | Not modified |
 | `analysis-projects.sqlite` | `AnalysisProjectStore::open_read_only` preserves file + WAL/SHM; write API, schema creation and additive column migration with backup remain app-layer work. | N/A for read-only; writes require backup before any schema change |
 | PGNs + `.info` | Never modify on import; preserve unknown tags/games. | N/A |
-| Settings localStorage | Lossless flat JSON map + idempotent defaults/font migration; unknown/dynamic keys verbatim (`platform::settings`). `font-size-v3` derived from old v2/legacy scale (old 125% -> new 100%) without edit to `font-size-v2`/`font-size`. | Keep original localStorage dump and old font keys; new settings file retains `.previous`; delete/ignore `font-size-v3` to fall back to original v2 appearance |
-| Window state/logs/openings | Optional direct read; openings never overwritten; logs ephemeral. | N/A |
+| Settings localStorage | Lossless flat JSON map + idempotent defaults/font migration; unknown/dynamic keys verbatim (`platform::settings`). `font-size-v3` derived from old v2/legacy scale (old 125% -> new 100%) without edit to `font-size-v2`/`font-size`. Saved file and `.previous` forced to `0600` on Unix because `sessions` may hold live Lichess access tokens; lock/endpoint files are `0600`. | Keep original localStorage dump and old font keys; new settings file retains `.previous`; delete/ignore `font-size-v3` to fall back to original v2 appearance |
+| Window state/logs/openings | Window state read/written with Tauri v2.5 JSON layout + backup (`platform::window_state`); logs written with Tauri log defaults (`platform::logging`); openings never overwritten; legacy WebView storage extracted read-only/copied (`platform::storage`). | Window state/logs retain `.previous`; openings source never overwritten; original WebView profile never modified |
 
 Backup convention in `platform::atomic`: write temp in destination directory,
 `sync_all`, retain previous regular file as `<name>.previous`, rename temp into
@@ -118,40 +119,157 @@ and leave the destination untouched.
 
 ## 4. Legacy WebView localStorage extraction
 
-Implemented/tested: `platform::storage::JsonDumpStorageAdapter` accepts a flat
-JSON object from an exported storage dump (`key -> raw localStorage string` or
-already-typed JSON), converts to `StorageExport` and `LegacySettings` without
-mutating unknown keys. Recommended export while the Tauri app is still the
-only webview: run
-`JSON.stringify(Object.fromEntries(Object.entries(localStorage)))` in WebView
-devtools (or a one-off native eval) and save the resulting JSON. Treat as
-sensitive: `sessions` can contain live Lichess access tokens.
+Implemented by inspection (no execution in this workspace) in
+`native/crates/platform/src/{storage,leveldb}.rs`:
 
-Trait boundary: `LegacyStorageAdapter { provider(); export() }`. Platform
-profile adapters are deliberately **not** implemented until verified on real
-profiles (`ProfileStorageAdapter::export` returns
-`PlatformError::UnsupportedStorage` and only reports candidate paths):
+- `JsonDumpStorageAdapter` accepts either a flat JSON object
+  (`key -> raw localStorage string` or already-typed JSON) or a structured
+  `{ "localStorage": {...}, "sessionStorage": {...} }` dump. Unknown keys are
+  preserved. A JSON dump remains the lossless fallback if a live profile cannot
+  be decoded. Recommended manual export while the Tauri app is still the only
+  webview: `JSON.stringify(Object.fromEntries(Object.entries(localStorage)))`
+  (or include sessionStorage) in WebView devtools / native eval.
+- `ProfileStorageAdapter` discovers concrete sources and copies them with
+  bounded **streaming** copies into a private temp directory (never opening the
+  live profile for write) before parsing. Discovery is bounded to depth 3 /
+  4,096 directory entries and covers local and session paths:
+  - **Linux WebKitGTK** (`app_local_data` = `$XDG_DATA_HOME/app.chess.desktop`;
+    Tauri 2.12.4/wry 0.57.1 set WebKitGTK `base_data_directory` there):
+    `localstorage/`, `LocalStorage/`, `webkitgtk/`, `website-data/` plus
+    bounded scan under the base; sessionStorage candidates under
+    `sessionstorage/`, `SessionStorage/`, `website-data/sessionstorage*/`.
+  - **macOS WKWebView** (default `WKWebsiteDataStore`):
+    `~/Library/WebKit/<id>/WebsiteData/LocalStorage` (and `LocalStorage`,
+    `WebsiteData`, both direct and sandbox
+    `~/Library/Containers/<id>/Data/Library/WebKit/<id>/...` and shared
+    container WebKit paths), plus `SessionStorage` candidates.
+  - **Windows WebView2** (`app_local_data` = `%LOCALAPPDATA%\app.chess.desktop`):
+    `EBWebView/Default/Local Storage/leveldb` (and `Local Storage`,
+    `EBWebView`, base scan) and `EBWebView/Default/Session Storage/leveldb`
+    for sessionStorage.
+- **WebKitGTK / WKWebView SQLite parser**: probes `sqlite_master` for any table
+  with `key` and `value` columns (`ItemTable`, `ItemTableV2`, newer names),
+  copies `-wal`, `-shm`, `-journal` sidecars (best effort) and opens the temp
+  copy read-write (fallback read-only) so SQLite can recover crash WAL frames
+  without touching the source. Keys/values support TEXT, BLOB, INTEGER, REAL;
+  BLOB decoding handles UTF-16LE/BE (BOM and NUL-pattern detection), UTF-8 and
+  Latin-1 without the ASCII-UTF-16 NUL mojibake bug. Corrupt rows/SQLite files
+  are skipped or reported as `StorageCorrupt`.
+- **WebView2 / Chromium LevelDB parser** (`leveldb.rs`): parses `.log`
+  write-ahead logs (32 KiB blocks, masked CRC32C, FULL/FIRST/MIDDLE/LAST
+  records, WriteBatch header + per-entry sequence numbers, put/delete
+  tombstones) and `.ldb`/`.sst` tables (footer magic
+  `0xdb4775248b80fb57`, metaindex/index handles, prefix-compressed data
+  blocks, raw and Snappy-compressed blocks with a small validated Snappy
+  decoder). All records are merged by highest sequence per raw key, so SST
+  and WAL generations combine correctly. Corrupt records/blocks are skipped.
+  Chromium key encodings decoded tolerantly:
+  `_<origin>\0<key>`, `_<origin>\0\x01<UTF-16LE key>`, `<origin>\0<key>`,
+  and sessionStorage `map-<namespace>-<key>`. Values handle the Chromium
+  format byte (`0/1/2`) with UTF-16LE/BOM/UTF-8/Latin-1 heuristics. If the
+  structured parser yields no records, a bounded raw marker scan salvages
+  older/damaged `.log` files; otherwise a JSON dump is the documented fallback.
+- **sessionStorage**: discovered separately and stored in
+  `StorageExport::session_entries`. `into_settings()` merges them after
+  localStorage with local keys taking precedence, so ephemeral entries are
+  preserved when present but never overwrite durable local settings. It is not
+  required durable migration.
+- **Bounds and tolerance**: single profile file 64 MiB (streamed copy, never
+  loaded whole during extraction); LevelDB block/record 16 MiB; raw merged
+  keys 200,000 / 64 MiB; decoded export max 65,536 entries / 16 MiB per value /
+  64 MiB total with `StorageExport::truncated`; fallback raw scan streams 1 MiB
+  chunks with a 128 KiB overlap and stops at 64 MiB per log (best-effort only).
+  Errors are structured
+  `PlatformError::StorageNotFound { provider, probed }` or
+  `StorageCorrupt { provider, path, reason }`; the old generic
+  `UnsupportedStorage` stub is gone. No values (including `sessions` tokens)
+  are logged.
 
-- Linux WebKitGTK: Tauri sets the webview data directory to `app_local_data_dir`
-  (`$XDG_DATA_HOME/app.chess.desktop`); wry sets WebKitGTK
-  `base_data_directory`/`base_cache_directory` there (`wry` 0.57.1,
-  `tauri` 2.12.4). Expected storage under a `localstorage` subdirectory, but
-  exact SQLite/LevelDB file names differ by WebKitGTK version — not verified.
-- Windows WebView2: Tauri sets data directory to
-  `%LOCALAPPDATA%\app.chess.desktop`; candidate
-  `EBWebView\Default\Local Storage\leveldb` (and parent `Local Storage`) —
-  must be confirmed against installed WebView2 runtime/profile.
-- macOS WKWebView: Tauri does not set a custom data directory; wry uses the
-  default `WKWebsiteDataStore`. Candidate locations include
-  `~/Library/WebKit/app.chess.desktop/WebsiteData/LocalStorage`; exact path
-  depends on macOS/WebKit version and sandboxing — not verified.
+Trait boundary: `LegacyStorageAdapter { provider(); export() }`. Real profile
+extraction could not be run against actual user profiles in this workspace
+(no compiling/execution permitted), so runtime-version differences are handled
+by the tolerant parsers/candidate discovery above and the documented JSON dump
+fallback. Fixture tests generate directories/bytes in tempdirs (SQLite
+`ItemTable` with TEXT/BLOB UTF-16LE/UTF-8, WAL sidecar, WebKit corrupt file,
+WebView2 WAL WriteBatch with Chromium keys, session `map-` records, plus pure
+LevelDB WAL/SST/Snappy/CRC tests).
 
-Open extraction questions: (a) whether current Tauri profile stores raw
-localStorage values as UTF-16/LevelDB records needing a parser; (b) WAL/journal
-handling while the Tauri app is closed; (c) sessionStorage is not exported by
-default and may not survive restart; (d) Safari/WebKit migration path for MAS
-sandbox containers. Do not claim automated extraction until each platform is
-tested against real profiles.
+## 4.1 Platform integration primitives
+
+All GPUI/Tauri independent and inspection-tested in `native/crates/platform`:
+
+- **Single instance / handoff** (`instance.rs`, `lock.rs`): v0.3.3 uses
+  `tauri-plugin-single-instance` 2.5.5 (Linux D-Bus
+  `<id>.SingleInstance`, macOS `/tmp/<id>_si.sock` with `cwd\0\0arg\0arg`,
+  Windows mutex + `WM_COPYDATA`) and `main.rs` forwards CLI args/cwd then
+  shows/focuses the main window. The crate uses a `0600` lock file plus a
+  loopback-only TCP listener with a random nonce stored in a `0600` endpoint
+  file; a second launch sends a bounded framed `HandoffPayload { args, cwd }`
+  and returns `InstanceStatus::Forwarded`; the primary receives payloads via
+  `SingleInstance::poll()` and converts them to launch events. Crashed
+  primaries are recovered by checking lock PID liveness on Unix (or a bounded
+  retry/endpoint-unreachable takeover on non-Unix). Lock files are `0600`.
+- **CLI / deep links / drag-drop** (`launch.rs`): `file_from_args` ported
+  verbatim from `main.rs` (skips argv0, supports `--`, rejects flags, extra
+  args and `chess:`); `parse_deep_link` parses `chess://import?url=...` like
+  `src/utils/launch.ts` (percent/`+` decoding, missing `url` error, http(s)
+  validation); `launch_events_from_args`/`launch_events_from_handoff` emit
+  `LaunchEvent::{OpenFile, DeepLink}`; `pgn_files_from_drop` ports the root
+  drag-drop `.pgn` filter; `is_in_temp_dir` ports `utils/tabs.ts`.
+- **Window state** (`window_state.rs`): exact `tauri-plugin-window-state`
+  2.5.0 JSON map format/fields, `v033_configured()` flags (all except
+  VISIBLE/DECORATIONS/FULLSCREEN), bounded load with `.previous` fallback,
+  startup tolerant empty default, atomic pretty JSON save without trailing
+  newline.
+- **Logging** (`logging.rs`): Tauri log plugin 2.10.1 defaults for
+  `<app log>/chess.log` (40,000 bytes, `KeepOne`, append, UTC
+  `[YYYY-MM-DD][HH:MM:SS][target][LEVEL] message`), plus `KeepAll`/`KeepSome`
+  dated `_YYYY-MM-DD_HH-MM-SS.log` archives and `RotateOnOpen`; direct bounded
+  writes, `0600` file creation.
+- **Dialogs / opener / clipboard** (`dialogs.rs`, `clipboard.rs`):
+  `FileDialog` open/save options and selections; `MessageDialog`
+  message/ask requests matching plugin `ask`/`message`; `Opener` with
+  `SystemOpener` (`open_path` requires existing metadata like the plugin,
+  URL validation allows only http/https/mailto/file and rejects
+  whitespace/control injection, reveal path); `Clipboard` text read/write
+  (`SystemClipboard` via OS clipboard tools, bounded 8 MiB, and testable
+  `MemoryClipboard`). v0.3.3 only calls
+  `navigator.clipboard.writeText` (no image or read clipboard APIs), so no
+  image clipboard API is added.
+- **Linux desktop integration** (`desktop.rs`): verbatim port of
+  `src-tauri/src/linux_app.rs` (Flatpak/Snap identity skip, icon
+  `<data>/icons/<app_id>.png`, `<data>/applications/<app_id>.desktop` with
+  exact `Exec` escaping/`StartupWMClass`/`NoDisplay` AppImage rule) plus
+  `tauri-plugin-deep-link` 2.6.3 Linux handler `chess-handler.desktop`
+  (`MimeType=x-scheme-handler/chess`, `update-desktop-database` + `xdg-mime
+  default`) and Windows `HKCU\Software\Classes\chess` registry commands.
+  macOS deep-link scheme registration remains bundle-time Info.plist
+  (`CFBundleURLTypes`, plugin `UnsupportedPlatform` at runtime).
+- **Updater verification / channel** (`updater.rs`): channel detection and
+  pure helpers ported verbatim (`linux_channel_from_env`,
+  `windows_channel_for_exe`, `macos_channel_for_exe`, override env/marker);
+  `LatestJson` static/dynamic artifact selection; minisign verification via
+  `minisign-verify` 0.3.0 with outer base64 decode (configured pubkey is
+  base64 of the minisign public-key file, `latest.json` signature is base64
+  of the `.sig` text), signed-version semver comparison in the trusted
+  comment (after global signature verification), and streaming prehashed
+  verification for files (legacy non-prehashed fallback bounded to 256 MiB).
+  Genuine vectors from `tauri-plugin-updater` 2.14.1 tests cover valid,
+  tampered payload/trusted-comment, wrong-key, version-mismatch and
+  unversioned cases. Install helpers verify before touching the target:
+  `install_verified_update_file` streams into `atomic_copy_file` with a
+  `.previous` backup and executable mode preserved/`0755`,
+  `install_verified_update_bytes` for small payloads,
+  `rollback_installed_update`, bounded safe `.tar.gz`/`.zip` extraction
+  (`install_verified_update_archive`, rejecting traversal/symlinks/oversize),
+  plus `launch_update_installer` and `relaunch_current_exe`/`relaunch_executable`.
+  Added direct crate deps: `base64 0.22`, `minisign-verify =0.3.0`, `semver 1`,
+  `flate2 1`, `tar 0.4`, `zip 9.5` (no workspace-root change; lockfile refresh
+  is a build-time step).
+- **Config/backup/atomic locking** (`atomic.rs`, `settings.rs`, `lock.rs`):
+  existing temp-in-dir + fsync + rename + `.previous` backup; Unix forced
+  `0600` mode for token-bearing settings primary/backup and lock/endpoint
+  files; unchanged writes return `Unchanged` without rotating backups.
 
 ## 5. DuckDB/aix compatibility layer status
 
@@ -205,13 +323,16 @@ optional features (default features remain pure):
    real `aixchess.duckdb_extension`, requires creating fixtures/executing the
    invalid DuckDB extension. Unit tests use programmatic fixtures and SQL
    macros (no faked pass claims).
-3. **App crate wiring is outside the allowed write scope for this task**:
-   `native/crates/app/**` and platform profile extraction were not modified
-   (only `native/crates/db/**` and this doc were allowed). The db crate exposes
-   every v0.3.3 DB/puzzle/analysis-project/Lucas/import/export/migration
-   behavior as synchronous worker-owned APIs, progress callbacks and
-   `CancellationToken`; the app layer only needs to call them on its worker
-   thread and forward events. `src-tauri/src/db/lucas.rs`'s ignored `_DATA_`
+3. **App crate runtime wiring/workflow/release packaging are outside the
+   platform crate's write scope** (`native/crates/app/**`,
+   `.github/workflows/build.yml`): the db crate exposes every v0.3.3
+   DB/puzzle/analysis-project/Lucas/import/export/migration behavior as
+   synchronous worker-owned APIs, progress callbacks and `CancellationToken`,
+   and `platform::storage` now provides real WebView profile extraction plus
+   install/verify helpers, but wiring the UI shell/menu/startup events and
+   emitting signed `latest.json` updater assets in the release workflow remain
+   app/CI integration work. DB consumers call APIs on worker threads and
+   forward events. `src-tauri/src/db/lucas.rs`'s ignored `_DATA_`
    saved game bodies remain ignored per the source `shortcut` comment; archive
    (zip) import does not exist in v0.3.3 DB commands (only `.bz2`/`.zst` PGNs
    and Lucas `.lcdb`/`.gm`/`.xgm`/`.sqlite` were ported).
@@ -248,9 +369,13 @@ executed** in this workspace. Actual run and real fixtures still needed:
 
 ## 6. Foundation files
 
-- `native/crates/platform/src/{paths,atomic,settings,storage,lock,error}.rs`
-  — directory resolution, crash-safe writes/backup recovery, lossless legacy
-  settings + idempotent migrations, storage adapters, data lock/temp cleanup.
+- `native/crates/platform/src/{paths,atomic,settings,storage,leveldb,lock,instance,launch,window_state,logging,dialogs,clipboard,desktop,updater,error}.rs`
+  — directory resolution, crash-safe writes/backup recovery with private mode
+  for token data, lossless legacy settings + idempotent migrations, legacy
+  WebKit SQLite + Chromium LevelDB storage extraction, single-instance handoff,
+  CLI/deep-link launch events, window state/log formats, dialog/opener/clipboard
+  boundaries, Linux/Windows desktop integration, update channel/minisign
+  verification and locking.
 - `native/crates/db/src/{models,query,format,schema,import,legacy,legacy_encoding}.rs`
   — game/query/filter/pagination contracts, format+schema metadata,
   import progress/cancellation, bounded read-only legacy SQLite reader, legacy

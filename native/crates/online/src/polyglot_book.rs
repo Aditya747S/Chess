@@ -149,7 +149,6 @@ pub fn book_moves_for_position(pos: &GamePosition, entries: &[PolyglotEntry]) ->
     let key = polyglot_key(pos);
     struct Merged {
         mv: DecodedPolyglotMove,
-        legal: chess_core::Move,
         san: String,
         weight: u32,
     }
@@ -177,7 +176,6 @@ pub fn book_moves_for_position(pos: &GamePosition, entries: &[PolyglotEntry]) ->
                 id,
                 Merged {
                     mv: decoded,
-                    legal,
                     san: pos.san(legal),
                     weight: entry.weight,
                 },

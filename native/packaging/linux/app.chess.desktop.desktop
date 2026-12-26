@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Chess
+Comment=Chess GUI
+Exec=chess %U
+Icon=app.chess.desktop
+Terminal=false
+Categories=Game;BoardGame;
+StartupWMClass=app.chess.desktop
+MimeType=x-scheme-handler/chess;application/vnd.chess-pgn;application/x-chess-pgn;text/x-chess-pgn;

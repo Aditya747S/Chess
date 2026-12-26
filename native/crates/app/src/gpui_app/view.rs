@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use gpui::{
     App, AppContext as _, ClickEvent, Context, CursorStyle, Div, ElementId, Entity, FocusHandle,
-    FontWeight, IntoElement, KeyDownEvent, MouseButton, Render, ResizeEdge, SharedString, Stateful,
-    Subscription, Task, Window, WindowControlArea, div, prelude::*, px,
+    FontWeight, IntoElement, KeyDownEvent, MouseButton, PathPromptOptions, Render, ResizeEdge,
+    SharedString, Stateful, Subscription, Task, Window, WindowControlArea, div, prelude::*, px,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::tooltip::Tooltip;
@@ -41,10 +41,10 @@ use crate::route::{Navigation, Route};
 use crate::session_store::{session_store_path, SessionStore};
 use crate::shell_model::{
     DEFAULT_WINDOW_HEIGHT, DEFAULT_WINDOW_WIDTH, EngineEventBridge, MAX_NOTIFICATIONS,
-    NotificationKind, RibbonCommand, RibbonTab, SettingsCategory, ShellChromeState, ShellModal,
-    ShellNotification, WindowGeometry, locale_display_name, page_tab_active, page_title_key,
-    ribbon_groups, shortcut_display, shortcut_display_tokens, shortcut_from_key, PAGE_TABS,
-    PRODUCT_NAME, WINDOW_STATE_LABEL,
+    NotificationKind, RibbonCommand, RibbonItemKind, RibbonTab, SettingsCategory, ShellChromeState,
+    ShellModal, ShellNotification, WindowGeometry, locale_display_name, page_tab_active,
+    page_title_key, ribbon_dropdown, ribbon_groups, RibbonItemDef, shortcut_display,
+    shortcut_display_tokens, shortcut_from_key, PAGE_TABS, PRODUCT_NAME, WINDOW_STATE_LABEL,
 };
 use crate::tabs::{CloseMode, CloseResult, TabType, WorkspaceState};
 use crate::windows::MultiWindowState;
@@ -55,6 +55,12 @@ enum OpenMenu {
     OpenTabs,
     Customize,
     Style,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct RibbonMenuState {
+    item_key: &'static str,
+    x: f32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -92,9 +98,12 @@ enum ShellCommand {
     CancelKeybind,
     ResetKeybinds,
     ToggleSettingBool(&'static str, bool),
+    CycleStringSetting(&'static str, &'static [&'static str], &'static str),
+    AdjustSoundVolume(i32),
+    SetSoundCollection(String),
+    SetPieceSet(String),
     OpenNamedModal(&'static str),
     FileAction(&'static str),
-    #[allow(dead_code)]
     EngineAction(&'static str),
     SelectTab(String),
     CloseTab(String),
@@ -116,6 +125,7 @@ enum ShellCommand {
     SetBoardDock(NotationDockTab),
     BoardDock(BoardDockAction),
     CommandPaletteSubmit,
+    StartUpdateDownload,
 }
 
 pub struct ShellView {
@@ -136,6 +146,7 @@ pub struct ShellView {
     command_palette_input: Entity<InputState>,
     focus: FocusHandle,
     open_menu: Option<OpenMenu>,
+    ribbon_menu: Option<RibbonMenuState>,
     session: SessionStore,
     session_dirty: bool,
     session_revision: u64,
@@ -163,10 +174,20 @@ pub struct ShellView {
     vision_ui: VisionUiState,
     simulation_ui: SimulationUiState,
     updater_ui: UpdaterUiState,
+    updater_rx: Option<mpsc::Receiver<Result<online::updater::UpdateCheck, String>>>,
+    update_download_rx: Option<mpsc::Receiver<Result<PathBuf, String>>>,
+    pending_update: Option<online::updater::AvailableUpdate>,
+    downloaded_update: Option<(online::updater::AvailableUpdate, PathBuf)>,
+    import_modal: screens::modals::ImportModalState,
+    import_link_rx: Option<mpsc::Receiver<Result<String, String>>>,
+    pending_import_title: Option<String>,
+    engine_logs: Vec<String>,
+    clock_last_tick: Option<std::time::Instant>,
     recent_files: Vec<screens::modals::RecentFileEntry>,
     renaming_tab_id: Option<String>,
     tab_rename_draft: String,
     command_palette_open: bool,
+    coach_threshold_cp: i32,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -215,11 +236,36 @@ impl ShellView {
         let chrome = ShellChromeState::restore(settings.settings());
         let session_path = session_store_path(&settings.resolved_paths());
         let mut session = SessionStore::load(&session_path);
+        if let Some(export) = crate::persistence::import_legacy_profile(
+            &settings.resolved_paths().dirs,
+            platform,
+        ) {
+            if crate::persistence::merge_legacy_session_entries(&mut session, &export) > 0 {
+                let _ = session.save();
+            }
+        }
         let workspace = session.restore_workspace();
+        let active_tab_id_restore = workspace.active_tab_id().map(str::to_owned);
+        let restored_tree = active_tab_id_restore
+            .as_deref()
+            .and_then(|id| session.tab_tree_snapshot(id))
+            .and_then(parse_tree_snapshot);
+        let restored_training_mode = active_tab_id_restore
+            .as_deref()
+            .and_then(|id| session.training_tab_config(id))
+            .and_then(parse_training_snapshot);
         let session_dirty = session.save_workspace(&workspace);
         let window_state_path = settings.resolved_paths().dirs.window_state_file();
         let window_geometry =
-            WindowGeometry::load_from_path(&window_state_path, WINDOW_STATE_LABEL)
+            platform::window_state::get_window_state(&window_state_path, WINDOW_STATE_LABEL)
+                .map(|state| WindowGeometry {
+                    width: state.width.max(1) as f32,
+                    height: state.height.max(1) as f32,
+                    x: (state.x != 0).then_some(state.x as f32),
+                    y: (state.y != 0).then_some(state.y as f32),
+                    maximized: state.maximized,
+                })
+                .or_else(|| WindowGeometry::load_from_path(&window_state_path, WINDOW_STATE_LABEL))
                 .unwrap_or_default();
         let route = initial_route
             .map(Route::from_path)
@@ -231,8 +277,22 @@ impl ShellView {
             route
         };
         let focus = cx.focus_handle();
-        let board_model = screens::board::BoardWorkspaceModel::default();
+        let mut board_model = screens::board::BoardWorkspaceModel::default();
+        let restored_cursor = if let Some((tree, move_cursor)) = restored_tree {
+            board_model.tree = tree;
+            board_model.cursor = board_model.tree.cursor();
+            if let Some(node) = board_model.tree.mainline().get(move_cursor).copied() {
+                board_model.cursor.goto(&board_model.tree, node);
+            }
+            Some(move_cursor)
+        } else {
+            None
+        };
         let initial_pos = board_model.current_position().clone();
+        let mut training_state = TrainingWorkspaceState::default();
+        if let Some(mode) = restored_training_mode {
+            training_state.open_mode(mode);
+        }
         let is_3d = settings.settings().get_bool("is-3d").unwrap_or(false);
         let piece_set = settings
             .settings()
@@ -285,16 +345,17 @@ impl ShellView {
                 }
             },
         );
+        let sound_volume = settings
+            .settings()
+            .get_f64("sound-volume")
+            .unwrap_or(0.8) as f32;
         let sound = SoundPlayer::new(sound_player::SoundPreferences {
-            enabled: settings.settings().get_bool("sound-enabled").unwrap_or(true),
+            enabled: sound_volume > 0.0,
             collection: settings
                 .settings()
                 .get_string("sound-collection")
                 .unwrap_or_else(|| "standard".to_owned()),
-            volume: settings
-                .settings()
-                .get_f64("sound-volume")
-                .unwrap_or(0.8) as f32,
+            volume: sound_volume,
         });
         let mut view = Self {
             settings,
@@ -314,6 +375,7 @@ impl ShellView {
             command_palette_input,
             focus,
             open_menu: None,
+            ribbon_menu: None,
             session,
             session_dirty,
             session_revision: 0,
@@ -328,23 +390,40 @@ impl ShellView {
             keybind_recorded: None,
             board_flipped: false,
             board_blur: false,
-            move_cursor: 0,
+            move_cursor: restored_cursor.unwrap_or(0),
             game_index: 0,
             board_model,
             board_view,
             board_controls: BoardControlsState::default(),
             board_context_menu: BoardContextMenuState::default(),
             notation_dock_tab: NotationDockTab::Notation,
-            training: TrainingWorkspaceState::default(),
+            training: training_state,
             sound,
             tablebase: TablebaseUiState::default(),
             vision_ui: VisionUiState::default(),
             simulation_ui: SimulationUiState::default(),
-            updater_ui: UpdaterUiState::default(),
+            updater_ui: {
+                let mut ui = UpdaterUiState::default();
+                ui.refresh_channel();
+                ui.status = super::tools_bridge::UpdaterUiStatus::Checking;
+                ui
+            },
+            updater_rx: Some(
+                crate::gpui_app::online_bridge::spawn_check_update(),
+            ),
+            update_download_rx: None,
+            pending_update: None,
+            downloaded_update: None,
+            import_modal: screens::modals::ImportModalState::default(),
+            import_link_rx: None,
+            pending_import_title: None,
+            engine_logs: Vec::new(),
+            clock_last_tick: Some(std::time::Instant::now()),
             recent_files: Vec::new(),
             renaming_tab_id: None,
             tab_rename_draft: String::new(),
             command_palette_open: false,
+            coach_threshold_cp: 50,
             _subscriptions: vec![
                 search_subscription,
                 command_palette_subscription,
@@ -357,10 +436,22 @@ impl ShellView {
         view._subscriptions.push(bounds_subscription);
         view.refresh_recent_files();
         view.apply_board_view_options(cx);
+        view.sync_board_view(cx);
+        if view.workspace.tabs().is_empty() {
+            let name = ui::i18n::t("Menu.File.NewAnalysis").to_owned();
+            let id = view.workspace.create_tab(TabType::Analysis, name.clone());
+            let _ = view.workspace.rename_tab(&id, name);
+            view.workspace.select_tab(&id);
+            // Match v0.3.3: analysis tab open, no engine running (infinite mode is the default UI mode).
+            view.board_model.engine_running = false;
+            let _ = view.sync_workspace_session(cx);
+        }
         view.refresh_tool_states();
+        let _ = view.sync_engines_from_disk();
         if let Some(sound_dir) = super::bridge::resources(cx).and_then(|r| r.sound_dir) {
             view.sound.preload(&sound_dir);
         }
+        view.start_clock_timer(cx);
         view
     }
 
@@ -377,8 +468,456 @@ impl ShellView {
         self.engine_receiver = Some(receiver);
     }
 
-    /// Builds live auxiliary-window data from the current board and engine state.
-    pub fn build_aux_window_data(&self) -> screens::aux_windows::AuxWindowData {
+    fn coach_translate(message: &coach::Message) -> String {
+        let params: Vec<(&str, &str)> = message
+            .params
+            .iter()
+            .map(|(key, value)| (key.as_str(), value.as_str()))
+            .collect();
+        ui::i18n::t_with(&message.key, &params).into_owned()
+    }
+
+    fn load_pgn_text_into_new_analysis_tab(&mut self, content: &str, title: &str, cx: &mut Context<Self>) {
+        let tree = match chess_core::pgn::parse_pgn(content) {
+            Ok(games) => match games.into_iter().next() {
+                Some(tree) => tree,
+                None => {
+                    self.notify_action(
+                        "Common.Error",
+                        ui::i18n::t("Common.NoResults").to_owned(),
+                        NotificationKind::Error,
+                        cx,
+                    );
+                    return;
+                }
+            },
+            Err(err) => {
+                self.notify_action("Common.Error", err.to_string(), NotificationKind::Error, cx);
+                return;
+            }
+        };
+        let name = title.trim();
+        let name = if name.is_empty() { ui::i18n::t("Menu.File.NewAnalysis").to_owned() } else { name.to_owned() };
+        let id = self.workspace.create_tab(TabType::Analysis, name.clone());
+        let _ = self.workspace.rename_tab(&id, name);
+        self.workspace.select_tab(&id);
+        self.board_model = screens::board::BoardWorkspaceModel {
+            tree,
+            cursor: chess_core::Cursor::default(),
+            flipped: self.board_flipped,
+            white_clock_ms: 5 * 60 * 1000,
+            black_clock_ms: 5 * 60 * 1000,
+            eval_cp: Some(0),
+            eval_mate: None,
+            eval_history: vec![0.0],
+            pv_lines: Vec::new(),
+            engine_running: false,
+            engine_name: self.board_model.engine_name.clone(),
+        };
+        self.board_model.cursor = self.board_model.tree.cursor();
+        self.move_cursor = 0;
+        self.sync_board_view(cx);
+        self.sync_workspace_session(cx);
+        self.persist_active_tab_session(cx);
+        self.navigate(Route::Workbench, cx);
+        cx.notify();
+    }
+
+    fn start_import_url(&mut self, url: String, cx: &mut Context<Self>) {
+        let url = url.trim().to_owned();
+        if url.is_empty() {
+            self.import_modal.error = Some(ui::i18n::t("Import.GameURL").to_owned());
+            return;
+        }
+        self.import_modal.active_tab = screens::modals::ImportTab::Link;
+        self.import_modal.link_url = url.clone();
+        self.import_modal.error = None;
+        self.import_modal.loading = true;
+        self.pending_import_title = Some(
+            url.rsplit('/')
+                .next()
+                .filter(|name| !name.is_empty())
+                .unwrap_or("game")
+                .to_owned(),
+        );
+        self.import_link_rx = Some(crate::gpui_app::online_bridge::spawn_import_game_url(url));
+        self.chrome.open_named_modal("import");
+        cx.notify();
+    }
+
+    fn submit_import_modal(&mut self, cx: &mut Context<Self>) {
+        let tab = self.import_modal.active_tab;
+        match tab {
+            screens::modals::ImportTab::Pgn => {
+                if let Some(path) = self.import_modal.selected_file.clone() {
+                    if self.import_modal.save_to_collection {
+                        let name = std::path::Path::new(&path)
+                            .file_name()
+                            .map(|name| name.to_os_string())
+                            .unwrap_or_else(|| "game.pgn".into());
+                        let dir = self.settings.resolved_paths().document_dir;
+                        let _ = std::fs::create_dir_all(&dir);
+                        let _ = std::fs::copy(&path, dir.join(name));
+                    }
+                    self.import_modal = screens::modals::ImportModalState::default();
+                    self.chrome.close_modal();
+                    self.load_pgn_into_new_analysis_tab(std::path::Path::new(&path), cx);
+                    return;
+                }
+                let mut text = self.import_modal.pgn_text.trim().to_owned();
+                if text.is_empty() {
+                    text = cx
+                        .read_from_clipboard()
+                        .and_then(|item| item.text())
+                        .unwrap_or_default();
+                    text = text.trim().to_owned();
+                }
+                if text.is_empty() {
+                    self.import_modal.error = Some(ui::i18n::t("Common.PGNFile").to_owned());
+                    cx.notify();
+                    return;
+                }
+                self.import_modal = screens::modals::ImportModalState::default();
+                self.chrome.close_modal();
+                let title = ui::i18n::t("Home.Card.ImportGame.Title").to_owned();
+                self.load_pgn_text_into_new_analysis_tab(&text, &title, cx);
+            }
+            screens::modals::ImportTab::Link => {
+                let mut url = self.import_modal.link_url.trim().to_owned();
+                if url.is_empty() {
+                    url = cx
+                        .read_from_clipboard()
+                        .and_then(|item| item.text())
+                        .unwrap_or_default();
+                    url = url.trim().to_owned();
+                }
+                self.start_import_url(url, cx);
+            }
+            screens::modals::ImportTab::Fen => {
+                let mut fen = self.import_modal.fen_text.trim().to_owned();
+                if fen.is_empty() {
+                    fen = cx
+                        .read_from_clipboard()
+                        .and_then(|item| item.text())
+                        .unwrap_or_default();
+                    fen = fen.trim().to_owned();
+                }
+                if fen.is_empty() {
+                    self.import_modal.error = Some(ui::i18n::t("Board.EnterFen").to_owned());
+                    cx.notify();
+                    return;
+                }
+                let variant = chess_core::Variant::from_name(&self.import_modal.fen_variant)
+                    .unwrap_or(chess_core::Variant::Standard);
+                self.board_model.set_variant(variant);
+                match self.board_model.commit_position_edit(&fen) {
+                    Ok(()) => {
+                        self.board_model.flipped = self.board_flipped;
+                        self.sync_board_view(cx);
+                        self.mark_active_analysis_dirty(cx);
+                        self.import_modal = screens::modals::ImportModalState::default();
+                        self.chrome.close_modal();
+                        self.navigate(Route::Workbench, cx);
+                    }
+                    Err(err) => {
+                        self.import_modal.error = Some(err);
+                        cx.notify();
+                    }
+                }
+            }
+        }
+    }
+
+    pub(crate) fn handle_launch_event(
+        &mut self,
+        event: platform::launch::LaunchEvent,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            platform::launch::LaunchEvent::OpenFile(path) => {
+                self.load_pgn_into_new_analysis_tab(&path, cx);
+            }
+            platform::launch::LaunchEvent::DeepLink(link) => {
+                self.start_import_url(link.import_url().to_owned(), cx);
+            }
+        }
+    }
+
+    pub(crate) fn handle_core_modal_action(
+        &mut self,
+        action: screens::modals::CoreModalAction,
+        cx: &mut Context<Self>,
+    ) {
+        use screens::modals::{CoreModalAction as M, ImportTab};
+        match action {
+            M::Close => self.cancel_modal(cx),
+            M::ImportSelectTab(tab) => {
+                self.import_modal.active_tab = tab;
+                self.import_modal.error = None;
+                cx.notify();
+            }
+            M::ImportToggleSaveToCollection => {
+                self.import_modal.save_to_collection = !self.import_modal.save_to_collection;
+                cx.notify();
+            }
+            M::ImportSetCollectionType(kind) => {
+                self.import_modal.collection_type = kind;
+                cx.notify();
+            }
+            M::ImportSetFenVariant(variant) => {
+                self.import_modal.fen_variant = variant;
+                cx.notify();
+            }
+            M::ImportPickPgnFile => {
+                let answer = cx.prompt_for_paths(PathPromptOptions {
+                    files: true,
+                    directories: false,
+                    multiple: false,
+                    prompt: Some(ui::i18n::t("Common.PGNFile").into()),
+                });
+                let prompt = cx.background_spawn(answer);
+                cx.spawn(async move |this, cx| {
+                    if let Ok(Ok(Some(paths))) = prompt.await {
+                        if let Some(path) = paths.into_iter().next() {
+                            let path_string = path.to_string_lossy().into_owned();
+                            let content = std::fs::read_to_string(&path).unwrap_or_default();
+                            let _ = this.update(cx, |this, cx| {
+                                this.import_modal.selected_file = Some(path_string.clone());
+                                this.import_modal.pgn_text = content;
+                                this.import_modal.error = None;
+                                cx.notify();
+                            });
+                        }
+                    }
+                })
+                .detach();
+            }
+            M::ImportPickImage => {
+                let answer = cx.prompt_for_paths(PathPromptOptions {
+                    files: true,
+                    directories: false,
+                    multiple: false,
+                    prompt: Some(ui::i18n::t("Import.Image.Select").into()),
+                });
+                let prompt = cx.background_spawn(answer);
+                cx.spawn(async move |this, cx| {
+                    if let Ok(Ok(Some(paths))) = prompt.await {
+                        if let Some(path) = paths.into_iter().next() {
+                            let _ = this.update(cx, |this, cx| {
+                                #[cfg(feature = "tools-vision")]
+                                {
+                                    let vision_dir = this
+                                        .settings
+                                        .settings()
+                                        .get_string("vision-model-dir")
+                                        .map(PathBuf::from)
+                                        .or_else(|| super::bridge::resources(cx).and_then(|r| r.vision_model_dir()))
+                                        .unwrap_or_else(|| this.settings.resolved_paths().dirs.app_data.join("vision"));
+                                    this.vision_ui.refresh(&vision_dir);
+                                    if let Some(fen) = this.vision_ui.recognize(&path.to_string_lossy(), &vision_dir) {
+                                        this.import_modal.fen_text = fen;
+                                        this.import_modal.active_tab = ImportTab::Fen;
+                                        this.import_modal.error = None;
+                                    } else {
+                                        this.import_modal.error = Some(this.vision_ui.status.clone());
+                                    }
+                                }
+                                #[cfg(not(feature = "tools-vision"))]
+                                {
+                                    let _ = path;
+                                    this.vision_ui.refresh(&this.settings.resolved_paths().dirs.app_data.join("vision"));
+                                    this.import_modal.error = Some(this.vision_ui.status.clone());
+                                }
+                                cx.notify();
+                            });
+                        }
+                    }
+                })
+                .detach();
+            }
+            M::ImportSubmit => self.submit_import_modal(cx),
+            M::NewTabOpenImport => {
+                self.import_modal = screens::modals::ImportModalState::default();
+                self.chrome.open_named_modal("import");
+                cx.notify();
+            }
+            M::NewTabOpenPuzzles => {
+                push_training_action(BoardDockAction::TrainingHub(TrainingHubAction::OpenMode(
+                    screens::training::TrainingModeId::Puzzles,
+                )));
+            }
+            M::NewTabOpenPathTo2000 => {
+                push_training_action(BoardDockAction::TrainingHub(TrainingHubAction::OpenMode(
+                    screens::training::TrainingModeId::PathTo2000,
+                )));
+            }
+            M::NewTabOpenAnalysis => {
+                push_training_action(BoardDockAction::Panel(BoardPanelAction::AnalyzePosition));
+            }
+            M::NewTabOpenPlay => {
+                push_training_action(BoardDockAction::TrainingHub(TrainingHubAction::OpenMode(
+                    screens::training::TrainingModeId::PlayElo,
+                )));
+            }
+            M::NewTabOpenRecentFile(path) => {
+                let p = PathBuf::from(path);
+                if p.exists() {
+                    self.load_pgn_into_new_analysis_tab(&p, cx);
+                }
+            }
+            M::QuitConfirmProceed | M::DeepAnalysisMinimize => {
+                self.chrome.close_modal();
+                cx.notify();
+            }
+            _ => {}
+        }
+    }
+
+    fn tick_game_clock(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(last) = self.clock_last_tick else {
+            self.clock_last_tick = Some(std::time::Instant::now());
+            return false;
+        };
+        let now = std::time::Instant::now();
+        let elapsed = now.saturating_duration_since(last).as_millis().min(1000) as u64;
+        self.clock_last_tick = Some(now);
+        let Some(tab) = self.workspace.active_tab() else {
+            return false;
+        };
+        if tab.kind != TabType::Play || elapsed == 0 || self.board_model.is_game_over() {
+            return false;
+        }
+        let turn = self.board_model.current_position().turn();
+        let fell = self.board_model.tick_clock(elapsed);
+        if fell {
+            let result = match turn {
+                chess_core::Color::White => "0-1",
+                chess_core::Color::Black => "1-0",
+            };
+            self.board_model.tree.set_header("Result", result);
+            let sound_dir = super::bridge::resources(cx).and_then(|r| r.sound_dir);
+            if let Some(dir) = sound_dir {
+                let _ = self.sound.play_named(&dir, "LowTime");
+            }
+            self.sync_board_view(cx);
+        }
+        true
+    }
+
+    fn handle_engine_best_move(&mut self, best: &str, cx: &mut Context<Self>) -> bool {
+        let Some(tab) = self.workspace.active_tab() else {
+            return false;
+        };
+        if tab.kind != TabType::Play || self.board_model.is_game_over() {
+            return false;
+        }
+        let pos = self.board_model.current_position().clone();
+        let Ok(mv) = pos.parse_uci(best) else {
+            return false;
+        };
+        if !pos.is_legal(mv) {
+            return false;
+        }
+        self.handle_board_moved(mv, cx);
+        true
+    }
+
+    fn start_clock_timer(&self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor()
+                .timer(Duration::from_millis(250))
+                .await;
+            let alive = this
+                .update(cx, |view, cx| {
+                    if view.tick_game_clock(cx) {
+                        cx.notify();
+                    }
+                })
+                .is_ok();
+            if !alive {
+                break;
+            }
+        })
+        .detach();
+    }
+
+    fn build_explain_moves_state(&self) -> screens::analysis_panel::ExplainMovesState {
+        let fen = self.board_model.current_fen();
+        let variant_name = format!("{:?}", self.board_model.tree.variant);
+        let rows = coach::positional_fallback_rows(&fen, Some(&variant_name));
+        let moves = rows
+            .into_iter()
+            .map(|row| screens::analysis_panel::ExplainMoveItem {
+                san: row.san,
+                uci: row.uci,
+                quality: row.quality,
+                score_text: row.score_text,
+                depth: row.depth,
+                pv: row.pv.split_whitespace().map(str::to_owned).collect(),
+                reason: row.reason.render(&|message| Self::coach_translate(message)),
+            })
+            .collect();
+        screens::analysis_panel::ExplainMovesState {
+            selected_engine_id: super::hosts::selected_engine_id(),
+            selected_move_uci: None,
+            quality_filter: None,
+            limit: coach::DEFAULT_EXPLAIN_LIMIT as usize,
+            engine_running: self.board_model.engine_running,
+            moves,
+        }
+    }
+
+    fn build_deep_analysis_state(&self) -> screens::modals::DeepAnalysisModalState {
+        let options = coach::DeepAnalysisOptions::default();
+        let mut state = screens::modals::DeepAnalysisModalState::default();
+        state.branch_factor = options
+            .branch_factors
+            .first()
+            .copied()
+            .unwrap_or(5) as u32;
+        state.eval_window_cp = options.eval_window_cp;
+        state.time_seconds = options.time_seconds;
+        state.depth_moves = options.depth_moves;
+        let engines_file = self.settings.resolved_paths().engines_file();
+        let summaries = screens::engines::load_engine_summaries(&engines_file);
+        let selected_id = super::hosts::selected_engine_id()
+            .or_else(|| summaries.first().map(|summary| summary.id.clone()))
+            .unwrap_or_else(|| "default-engine".to_owned());
+        let selected_name = summaries
+            .iter()
+            .find(|summary| summary.id == selected_id)
+            .map(|summary| summary.name.clone())
+            .unwrap_or_else(|| ui::i18n::t("Workbench.Analysis").to_owned());
+        state.selected_project = Some(ui::i18n::t("DeepAnalysis.Project").to_owned());
+        state.projects = vec![ui::i18n::t("DeepAnalysis.Project").to_owned()];
+        state.engines = vec![screens::modals::DeepAnalysisEngineOption {
+            id: selected_id,
+            name: selected_name,
+            selected: true,
+        }];
+        state.lines = self
+            .board_model
+            .pv_lines
+            .iter()
+            .take(5)
+            .map(|line| screens::modals::DeepAnalysisLinePreview {
+                eval_text: line
+                    .score
+                    .map(engine::Score::display)
+                    .unwrap_or_else(|| "—".to_owned()),
+                moves: line.pv.join(" "),
+                depth: line.depth,
+            })
+            .collect();
+        state
+    }
+
+    /// Builds live auxiliary-window data from the current board, engine, and host state.
+    pub fn build_aux_window_data_for(
+        &self,
+        kind: &AuxWindowKind,
+    ) -> screens::aux_windows::AuxWindowData {
+        let mut data = super::hosts::aux_window_snapshot(kind);
         let primary = self.board_model.pv_lines.first();
         let score = primary
             .and_then(|line| line.score)
@@ -387,27 +926,42 @@ impl ShellView {
         let wdl = primary
             .and_then(|line| line.wdl)
             .map(|w| [w.win as i32, w.draw as i32, w.loss as i32]);
-        let detached_eval = screens::aux_windows::DetachedEvalSnapshot {
-            engine_name: self.board_model.engine_name.clone(),
-            running: self.board_model.engine_running,
-            depth: primary.map(|line| line.depth).unwrap_or(0),
-            nodes: primary.and_then(|line| line.nodes).unwrap_or(0),
-            nps: primary.and_then(|line| line.nps).unwrap_or(0),
-            score,
-            wdl,
-            pv_lines: self.board_model.pv_lines.clone(),
-        };
-        screens::aux_windows::AuxWindowData {
-            detached_eval,
-            ..Default::default()
+        data.detached_eval.engine_name = self
+            .board_model
+            .engine_name
+            .clone()
+            .or(data.detached_eval.engine_name);
+        data.detached_eval.running = self.board_model.engine_running || data.detached_eval.running;
+        if let Some(depth) = primary.map(|line| line.depth) {
+            data.detached_eval.depth = depth;
         }
+        if let Some(nodes) = primary.and_then(|line| line.nodes) {
+            data.detached_eval.nodes = nodes;
+        }
+        if let Some(nps) = primary.and_then(|line| line.nps) {
+            data.detached_eval.nps = nps;
+        }
+        if score.is_some() {
+            data.detached_eval.score = score;
+        }
+        if wdl.is_some() {
+            data.detached_eval.wdl = wdl;
+        }
+        if !self.board_model.pv_lines.is_empty() {
+            data.detached_eval.pv_lines = self.board_model.pv_lines.clone();
+        }
+        data
+    }
+
+    pub fn build_aux_window_data(&self) -> screens::aux_windows::AuxWindowData {
+        self.build_aux_window_data_for(&AuxWindowKind::DetachedEval)
     }
 
     /// Opens one of the detached/auxiliary windows from the pure
     /// `MultiWindowState` models (detached eval, game report, Explain Moves,
     /// training windows). Report windows reuse the clamped `ReportGeometry`.
     pub fn open_auxiliary(&mut self, kind: AuxWindowKind, cx: &mut Context<Self>) {
-        let aux_data = self.build_aux_window_data();
+        let aux_data = self.build_aux_window_data_for(&kind);
         if matches!(kind, AuxWindowKind::DetachedEval) && aux_data.detached_eval.running {
             let name = aux_data
                 .detached_eval
@@ -429,7 +983,7 @@ impl ShellView {
         } else {
             None
         };
-        open_aux_window(kind, geometry, self.theme, self.font_scale, cx);
+        open_aux_window(kind, geometry, aux_data, self.theme, self.font_scale, cx);
         cx.notify();
     }
 
@@ -491,9 +1045,13 @@ impl ShellView {
 
     fn board_options_from_settings(&self) -> ui::board::BoardOptions {
         let s = self.settings.settings();
-        let coords = match s.get_string("coordinates").as_deref() {
-            Some("none" | "off") => ui::board::CoordinateStyle::Off,
-            Some("outside") => ui::board::CoordinateStyle::Outside,
+        let coords = match s
+            .get_string("show-coordinates-v2")
+            .or_else(|| s.get_string("coordinates"))
+            .as_deref()
+        {
+            Some("no" | "none" | "off") => ui::board::CoordinateStyle::Off,
+            Some("outside" | "edge") => ui::board::CoordinateStyle::Outside,
             Some("all") => ui::board::CoordinateStyle::InsideAll,
             _ => ui::board::CoordinateStyle::Inside,
         };
@@ -512,15 +1070,15 @@ impl ShellView {
         ui::board::BoardOptions {
             movable,
             premoves: s.get_bool("premoves").unwrap_or(true),
-            show_legal: s.get_bool("piece-dest").unwrap_or(true),
+            show_legal: s.get_bool("show-dests").unwrap_or(true),
             coordinates: coords,
-            erase_annotations_on_click: s.get_bool("erase-drawables").unwrap_or(false),
-            auto_promote: s.get_bool("auto-promote").unwrap_or(false),
+            erase_annotations_on_click: s.get_bool("erase-drawables-on-click").unwrap_or(false),
+            auto_promote: s.get_bool("auto-promote").unwrap_or(true),
             promotion_preference: promo,
             allow_moves: s.get_bool("allow-moves").unwrap_or(true),
-            scroll_through_moves: true,
-            show_check: true,
-            highlight_last: true,
+            scroll_through_moves: s.get_bool("board-scroll").unwrap_or(true),
+            show_check: s.get_bool("move-highlight").unwrap_or(true),
+            highlight_last: s.get_bool("move-highlight").unwrap_or(true),
             ..ui::board::BoardOptions::default()
         }
     }
@@ -562,6 +1120,7 @@ impl ShellView {
             if tab.kind == TabType::Analysis {
                 let _ = self.workspace.mark_dirty(&tab.value, true);
                 self.sync_workspace_session(cx);
+                self.persist_active_tab_session(cx);
             }
         }
     }
@@ -622,9 +1181,7 @@ impl ShellView {
             self.play_board_sound_for_san(&san, cx);
             self.mark_active_analysis_dirty(cx);
             // If an engine is running, keep analysis in sync by restarting search on new position.
-            if self.board_model.engine_running {
-                self.handle_engine_action("analyze", cx);
-            }
+            self.maybe_trigger_engine_analysis(cx);
             self.try_take_ready_premove(cx);
             cx.notify();
         }
@@ -649,12 +1206,38 @@ impl ShellView {
         }
     }
 
-    fn pick_open_pgn_path(&self) -> Option<PathBuf> {
-        None
-    }
-
-    fn pick_save_pgn_path(&self, _suggested_name: &str) -> Option<PathBuf> {
-        None
+    fn save_pgn_as(
+        &mut self,
+        tab_id: &str,
+        target_path: PathBuf,
+        label_key: &'static str,
+        cx: &mut Context<Self>,
+    ) {
+        let pgn = chess_core::pgn::write_pgn(&self.board_model.tree);
+        let write_result = std::fs::create_dir_all(
+            target_path
+                .parent()
+                .unwrap_or_else(|| std::path::Path::new(".")),
+        )
+        .and_then(|()| std::fs::write(&target_path, pgn));
+        match write_result {
+            Ok(()) => {
+                let _ = self.workspace.mark_dirty(tab_id, false);
+                self.sync_workspace_session(cx);
+                self.persist_active_tab_session(cx);
+                self.refresh_recent_files();
+                let msg = format!(
+                    "{}: {}",
+                    ui::i18n::t(label_key),
+                    target_path.display()
+                );
+                self.notify_action("Board.Tabs.Info", msg, NotificationKind::Info, cx);
+            }
+            Err(err) => {
+                let msg = format!("{}: {err}", target_path.display());
+                self.notify_action("Common.Error", msg, NotificationKind::Error, cx);
+            }
+        }
     }
 
     fn load_pgn_into_new_analysis_tab(&mut self, path: &Path, cx: &mut Context<Self>) {
@@ -714,7 +1297,20 @@ impl ShellView {
         );
     }
 
+    fn sync_board_controls(&mut self) {
+        self.board_controls.editing_mode = matches!(
+            self.chrome.modal,
+            Some(ShellModal::Named { id: "position-setup", .. })
+        );
+        self.board_controls.can_take_back = self.move_cursor > 0;
+        self.board_controls.can_resign = !self.board_model.is_game_over();
+        self.board_controls.can_play_from_here = true;
+        self.board_controls.analyzing = self.board_model.engine_running;
+        self.board_controls.has_drawings = false;
+    }
+
     fn sync_board_view(&mut self, cx: &mut Context<Self>) {
+        self.sync_board_controls();
         let pos = self.board_model.current_position().clone();
         let last_move = self.board_model.last_move();
         let board_view = self.board_view.clone();
@@ -723,29 +1319,196 @@ impl ShellView {
         });
     }
 
-    fn poll_engine_events(&mut self) -> usize {
+    fn poll_engine_events(&mut self, cx: &mut Context<Self>) -> usize {
         let Some(receiver) = self.engine_receiver.clone() else {
             return 0;
         };
+        let active_tab = self
+            .workspace
+            .active_tab_id()
+            .unwrap_or("tab-0")
+            .to_owned();
         let mut applied = 0usize;
-        while let Ok(event) = receiver.try_recv() {
-            if let engine::EngineEventKind::AnalysisInfo(info) = &event.kind {
-                self.board_model.engine_running = true;
-                self.board_model.apply_analysis(info.clone());
-            } else if matches!(
-                event.kind,
-                engine::EngineEventKind::Exited(_) | engine::EngineEventKind::Failed(_)
-            ) {
-                self.board_model.engine_running = false;
+        let mut pending_best: Option<String> = None;
+        while applied < engine::EVENT_QUEUE_CAPACITY {
+            let Ok(event) = receiver.try_recv() else {
+                break;
+            };
+            let outcome = self.engine_bridge.apply(&event);
+            if !matches!(outcome, crate::engine_state::EventApply::Applied(_)) {
+                continue;
             }
-            let _ = self.engine_bridge.apply(&event);
             applied += 1;
+            let active_supervisor = self
+                .engine_bridge
+                .model()
+                .host_for_supervisor(event.engine_id)
+                .is_some_and(|host| host.tab == active_tab);
+            if !active_supervisor {
+                if let engine::EngineEventKind::Log { kind, text, seq } = &event.kind {
+                    self.record_engine_log(format!("[{seq}][{kind:?}] {text}"));
+                }
+                continue;
+            }
+            match &event.kind {
+                engine::EngineEventKind::Ready(info) => {
+                    self.board_model.engine_name = Some(info.name.clone());
+                }
+                engine::EngineEventKind::AnalysisInfo(info) => {
+                    self.board_model.apply_analysis(info.clone());
+                }
+                engine::EngineEventKind::BestMove { best, .. } => {
+                    if best.is_some() {
+                        pending_best = best.clone();
+                    }
+                }
+                engine::EngineEventKind::Exited(_) | engine::EngineEventKind::Failed(_) => {
+                    self.board_model.engine_running = false;
+                }
+                engine::EngineEventKind::StateChanged(_) => {}
+                engine::EngineEventKind::Log { kind, text, seq } => {
+                    self.record_engine_log(format!("[{seq}][{kind:?}] {text}"));
+                }
+            }
+            let searching = !self.engine_bridge.model().tab_searching(&active_tab).is_empty();
+            self.board_model.engine_running = searching;
+            self.sync_board_controls();
+        }
+        if let Some(best) = pending_best {
+            self.handle_engine_best_move(&best, cx);
         }
         applied
     }
 
+    fn record_engine_log(&mut self, line: String) {
+        if self.engine_logs.len() >= 200 {
+            self.engine_logs.remove(0);
+        }
+        self.engine_logs.push(line);
+    }
+
+    fn poll_async_tasks(&mut self) -> bool {
+        let mut changed = false;
+        if let Some(rx) = self.updater_rx.take() {
+            match rx.try_recv() {
+                Ok(result) => {
+                    changed = true;
+                    match result {
+                        Ok(online::updater::UpdateCheck::Available { update }) => {
+                            self.updater_ui.status =
+                                super::tools_bridge::UpdaterUiStatus::Available {
+                                    version: update.version.clone(),
+                                    notes: update.notes.clone().unwrap_or_default(),
+                                };
+                            self.pending_update = Some(update);
+                        }
+                        Ok(online::updater::UpdateCheck::None) => {
+                            self.updater_ui.status = super::tools_bridge::UpdaterUiStatus::UpToDate;
+                        }
+                        Ok(online::updater::UpdateCheck::Managed { channel }) => {
+                            let name = match channel {
+                                online::updater::UpdateChannel::Store => "store",
+                                online::updater::UpdateChannel::PackageManager => "package-manager",
+                                online::updater::UpdateChannel::SelfManaged => "self-managed",
+                            };
+                            self.updater_ui.status =
+                                super::tools_bridge::UpdaterUiStatus::Managed {
+                                    channel: name.to_owned(),
+                                };
+                        }
+                        Err(err) => {
+                            self.updater_ui.status =
+                                super::tools_bridge::UpdaterUiStatus::Error(err);
+                        }
+                    }
+                }
+                Err(mpsc::TryRecvError::Empty) => {
+                    self.updater_rx = Some(rx);
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.updater_ui.status = super::tools_bridge::UpdaterUiStatus::Error(
+                        "shutdown".to_owned(),
+                    );
+                    changed = true;
+                }
+            }
+        }
+        if let Some(rx) = self.update_download_rx.take() {
+            match rx.try_recv() {
+                Ok(result) => {
+                    changed = true;
+                    match result {
+                        Ok(path) => {
+                            self.updater_ui.status = super::tools_bridge::UpdaterUiStatus::Downloading { percent: 100 };
+                            if let Some(update) = self.pending_update.clone() {
+                                self.downloaded_update = Some((update, path));
+                            }
+                        }
+                        Err(err) => {
+                            self.updater_ui.status =
+                                super::tools_bridge::UpdaterUiStatus::Error(err);
+                        }
+                    }
+                }
+                Err(mpsc::TryRecvError::Empty) => {
+                    self.update_download_rx = Some(rx);
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    changed = true;
+                }
+            }
+        }
+        if let Some(rx) = self.import_link_rx.take() {
+            match rx.try_recv() {
+                Ok(result) => {
+                    changed = true;
+                    self.import_modal.loading = false;
+                    match result {
+                        Ok(pgn) => {
+                            let title = self
+                                .pending_import_title
+                                .take()
+                                .unwrap_or_else(|| ui::i18n::t("Import.Online").to_owned());
+                            self.import_modal.error = None;
+                            self.load_pgn_text_into_new_analysis_tab(&pgn, &title, cx);
+                            self.import_modal = screens::modals::ImportModalState::default();
+                            self.chrome.close_modal();
+                        }
+                        Err(err) => {
+                            self.import_modal.error = Some(err.clone());
+                            self.notify_action("Common.Error", err, NotificationKind::Error, cx);
+                        }
+                    }
+                }
+                Err(mpsc::TryRecvError::Empty) => self.import_link_rx = Some(rx),
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.import_modal.loading = false;
+                }
+            }
+        }
+        changed
+    }
+
     fn metrics(&self) -> LayoutMetrics {
         gpui_ui::layout_metrics(self.font_scale)
+    }
+
+    fn sync_sound_preferences(&mut self) {
+        let volume = self
+            .settings
+            .settings()
+            .get_f64("sound-volume")
+            .unwrap_or(0.8) as f32;
+        let prefs = sound_player::SoundPreferences {
+            enabled: volume > 0.0,
+            collection: self
+                .settings
+                .settings()
+                .get_string("sound-collection")
+                .unwrap_or_else(|| "standard".to_owned()),
+            volume,
+        };
+        self.sound.set_preferences(prefs);
     }
 
     fn persist_settings(&mut self, cx: &mut Context<Self>) {
@@ -754,25 +1517,16 @@ impl ShellView {
         self.splits.write_to_settings(self.settings.settings_mut());
         self.windows.persist(self.settings.settings_mut());
         self.settings.set_keymap(&self.keymap, self.platform);
-        let path = self.settings.paths().settings_file();
-        let settings = self.settings.settings().clone();
-        let worker = cx.background_spawn(async move {
-            platform::settings::save_settings(&path, &settings)
-        });
-        cx.spawn(async move |this, cx| {
-            let result = worker.await;
-            if result.is_err() {
-                let _ = this.update(cx, |this, cx| {
-                    this.chrome.push_notification(
-                        "Common.Error",
-                        ui::i18n::t("Tab.SaveFailed").to_owned(),
-                        NotificationKind::Error,
-                    );
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
+        let _guard = crate::persistence::SETTINGS_IO_LOCK
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if self.settings.save().is_err() {
+            self.chrome.push_notification(
+                "Common.Error",
+                ui::i18n::t("Tab.SaveFailed").to_owned(),
+                NotificationKind::Error,
+            );
+        }
     }
 
     fn schedule_session_save(&mut self, cx: &mut Context<Self>) {
@@ -810,6 +1564,70 @@ impl ShellView {
         }
     }
 
+    fn persist_active_tab_session(&mut self, cx: &mut Context<Self>) {
+        let Some(tab) = self.workspace.active_tab().cloned() else {
+            return;
+        };
+        let mut changed = false;
+        match tab.kind {
+            TabType::Analysis => {
+                let pgn = chess_core::pgn::write_pgn(&self.board_model.tree);
+                let raw = serde_json::json!({
+                    "version": 0,
+                    "state": {
+                        "pgn": pgn,
+                        "moveCursor": self.move_cursor,
+                        "dirty": self.workspace.is_dirty(&tab.value),
+                    }
+                })
+                .to_string();
+                changed |= self.session.set_tab_tree_snapshot(&tab.value, raw);
+            }
+            _ if tab.kind.is_training() => {
+                if let Some(mode) = self.training.active_mode {
+                    let raw = serde_json::json!({
+                        "version": 0,
+                        "state": { "mode": mode.storage_key() }
+                    })
+                    .to_string();
+                    changed |= self.session.set_training_tab_config(&tab.value, raw);
+                }
+            }
+            _ => {}
+        }
+        if changed {
+            self.schedule_session_save(cx);
+        }
+    }
+
+    fn restore_active_tab_session(&mut self, cx: &mut Context<Self>) {
+        let Some(tab) = self.workspace.active_tab().cloned() else {
+            return;
+        };
+        if tab.kind == TabType::Analysis {
+            if let Some(raw) = self.session.tab_tree_snapshot(&tab.value).map(str::to_owned) {
+                if let Some((tree, move_cursor)) = parse_tree_snapshot(&raw) {
+                    self.board_model.tree = tree;
+                    self.board_model.cursor = self.board_model.tree.cursor();
+                    if let Some(node) = self.board_model.tree.mainline().get(move_cursor).copied() {
+                        self.board_model.cursor.goto(&self.board_model.tree, node);
+                    }
+                    self.move_cursor = move_cursor;
+                    self.board_model.clear_analysis();
+                    self.sync_board_view(cx);
+                }
+            }
+        } else if tab.kind.is_training() {
+            if let Some(mode) = self
+                .session
+                .training_tab_config(&tab.value)
+                .and_then(parse_training_snapshot)
+            {
+                self.training.open_mode(mode);
+            }
+        }
+    }
+
     fn remember_window_bounds(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let bounds = window.window_bounds();
         if matches!(bounds, gpui::WindowBounds::Fullscreen(_)) {
@@ -837,7 +1655,7 @@ impl ShellView {
                 .timer(Duration::from_millis(250))
                 .await;
             let worker = cx.background_spawn(async move {
-                geometry.write_to_path(&path, WINDOW_STATE_LABEL, decorated)
+                save_window_geometry_platform(&path, &geometry, decorated)
             });
             let result = worker.await;
             let _ = this.update(cx, |this, cx| {
@@ -863,12 +1681,10 @@ impl ShellView {
             self.session_dirty = false;
         }
         if self.window_state_dirty {
-            let decorated = self.chrome.native_title_bar
-                || matches!(self.platform, PlatformKind::MacOs);
-            let _ = self.window_geometry.write_to_path(
+            let _ = save_window_geometry_platform(
                 &self.window_state_path,
-                WINDOW_STATE_LABEL,
-                decorated,
+                &self.window_geometry,
+                self.chrome.native_title_bar || matches!(self.platform, PlatformKind::MacOs),
             );
             self.window_state_dirty = false;
         }
@@ -930,7 +1746,19 @@ impl ShellView {
         }
     }
 
-    fn on_tab_removed(&mut self, id: &str) {
+    fn on_tab_removed(&mut self, id: &str, cx: &mut Context<Self>) {
+        let supervisors: Vec<engine::EngineId> = self
+            .engine_bridge
+            .model()
+            .hosts_for_tab(id)
+            .into_iter()
+            .map(|host| host.supervisor_id)
+            .collect();
+        if let Some(handle) = super::bridge::engine_handle(cx) {
+            for supervisor_id in supervisors {
+                let _ = handle.kill(supervisor_id);
+            }
+        }
         self.windows.on_tab_closed(id);
         self.engine_bridge.model_mut().release_tab(id);
         self.session.remove_tab(id);
@@ -1031,8 +1859,36 @@ impl ShellView {
             TabType::Analysis => ui::i18n::t("Menu.File.NewAnalysis").to_owned(),
             TabType::New => ui::i18n::t("Workbench.BoardWorkspace").to_owned(),
         });
-        self.workspace.create_tab(tab_type, name);
+        let tab_id = self.workspace.create_tab(tab_type, name);
+        if let Some(mode) = mode {
+            let raw = serde_json::json!({
+                "version": 0,
+                "state": { "mode": mode.storage_key() }
+            })
+            .to_string();
+            let _ = self.session.set_training_tab_config(&tab_id, raw);
+        }
         self.sync_workspace_session(cx);
+        self.schedule_session_save(cx);
+        self.navigate(Route::Workbench, cx);
+    }
+
+    fn new_game_with_variant(
+        &mut self,
+        variant: chess_core::Variant,
+        cx: &mut Context<Self>,
+    ) {
+        let name = variant.label().to_owned();
+        self.workspace.create_tab(TabType::Play, name);
+        self.board_model.new_game(variant);
+        self.sync_workspace_session(cx);
+        self.schedule_session_save(cx);
+        self.sync_board_view(cx);
+        self.chrome.last_action = Some(format!(
+            "{}: {}",
+            ui::i18n::t("Workbench.NewGame"),
+            variant.label()
+        ));
         self.navigate(Route::Workbench, cx);
     }
 
@@ -1046,6 +1902,8 @@ impl ShellView {
             "blitz" => "Workbench.BlitzGame",
             "long" => "Workbench.LongGame",
             "custom" => "Workbench.CustomTime",
+            "setup" => "Workbench.GameSetup",
+            "tutor" => "Workbench.PlayTutor",
             _ => "Workbench.NewGame",
         };
         let name = ui::i18n::t(label_key).to_owned();
@@ -1058,10 +1916,39 @@ impl ShellView {
 
     fn toggle_shell_setting(&mut self, name: &str, cx: &mut Context<Self>) {
         if let Some(value) = self.chrome.toggle_setting(name) {
+            match name {
+                "board-sounds" => {
+                    self.settings
+                        .settings_mut()
+                        .set("sound-enabled", serde_json::Value::Bool(value));
+                    self.settings
+                        .settings_mut()
+                        .set("sound-volume", serde_json::json!(if value { 0.8 } else { 0.0 }));
+                    self.sync_sound_preferences();
+                }
+                "always-promote-queen" => {
+                    self.settings
+                        .settings_mut()
+                        .set("auto-promote", serde_json::Value::Bool(value));
+                    self.apply_board_view_options(cx);
+                }
+                "board-2d" | "board-3d" => {
+                    self.settings
+                        .settings_mut()
+                        .set("is-3d", serde_json::Value::Bool(!self.chrome.board_2d));
+                    self.apply_board_view_options(cx);
+                }
+                _ => {}
+            }
             let label = match name {
                 "board-sounds" => ui::i18n::t("Workbench.BoardSounds").to_owned(),
                 "always-promote-queen" => ui::i18n::t("Workbench.AlwaysPromoteToQ").to_owned(),
-                "board-2d" => ui::i18n::t("Workbench.Board2D").to_owned(),
+                "board-2d" | "board-3d" => ui::i18n::t(if value {
+                    "Workbench.Board2D"
+                } else {
+                    "Workbench.Board3D"
+                })
+                .to_owned(),
                 "auto-flip-board" => ui::i18n::t("Workbench.AutoFlipBoard").to_owned(),
                 "engine-arrows" => ui::i18n::t("Workbench.ToggleEngineArrows").to_owned(),
                 "threat-overlay" => ui::i18n::t("Workbench.Threat").to_owned(),
@@ -1112,6 +1999,7 @@ impl ShellView {
             "standard" => {
                 self.layouts = crate::layout::BoardLayouts::default();
                 self.splits = crate::layout::SplitState::default();
+                hosts::reset_closed_panes();
                 self.chrome.pane_clocks = true;
                 self.chrome.pane_game_setup_notation = true;
                 self.chrome.pane_moves_controls = true;
@@ -1130,16 +2018,44 @@ impl ShellView {
     fn handle_file_action(&mut self, action: &str, cx: &mut Context<Self>) {
         match action {
             "open" => {
-                if let Some(path) = self.pick_open_pgn_path() {
-                    self.load_pgn_into_new_analysis_tab(&path, cx);
-                } else {
-                    self.notify_action(
-                        "Board.Tabs.Info",
-                        ui::i18n::t("Common.Cancel").to_owned(),
-                        NotificationKind::Info,
-                        cx,
-                    );
-                }
+                let answer = cx.prompt_for_paths(PathPromptOptions {
+                    files: true,
+                    directories: false,
+                    multiple: false,
+                    prompt: Some(ui::i18n::t("Menu.File.OpenFile").into()),
+                });
+                let prompt = cx.background_spawn(answer);
+                cx.spawn(async move |this, cx| match prompt.await {
+                    Ok(Ok(Some(paths))) => {
+                        if let Some(path) = paths.into_iter().next() {
+                            let _ = this.update(cx, |this, cx| {
+                                this.load_pgn_into_new_analysis_tab(&path, cx);
+                            });
+                        }
+                    }
+                    Ok(Ok(None)) => {}
+                    Ok(Err(err)) => {
+                        let _ = this.update(cx, |this, cx| {
+                            this.notify_action(
+                                "Common.Error",
+                                err.to_string(),
+                                NotificationKind::Error,
+                                cx,
+                            );
+                        });
+                    }
+                    Err(err) => {
+                        let _ = this.update(cx, |this, cx| {
+                            this.notify_action(
+                                "Common.Error",
+                                err.to_string(),
+                                NotificationKind::Error,
+                                cx,
+                            );
+                        });
+                    }
+                })
+                .detach();
             }
             "open-folder" => {
                 let dir = self.settings.resolved_paths().document_dir;
@@ -1185,35 +2101,49 @@ impl ShellView {
                     let stem = sanitized.trim();
                     let file_stem = if stem.is_empty() { "game" } else { stem };
                     let suggested = format!("{file_stem}.pgn");
-                    let Some(target_path) = self.pick_save_pgn_path(&suggested) else {
-                        self.notify_action("Board.Tabs.Info", ui::i18n::t("Common.Cancel").to_owned(), NotificationKind::Info, cx);
-                        return;
+                    let dir = self.settings.resolved_paths().document_dir;
+                    let label_key = if action == "export-pgn" {
+                        "Databases.Settings.ExportPGN"
+                    } else {
+                        "Common.Save"
                     };
-                    if target_path.exists() {
-                        // OS save dialog already confirmed overwrite in most cases; we still make it explicit.
-                        self.chrome.last_action = Some(format!("{}: {}", ui::i18n::t("Common.Overwrite"), target_path.display()));
-                    }
-                    let pgn = chess_core::pgn::write_pgn(&self.board_model.tree);
-                    let write_result = std::fs::create_dir_all(target_path.parent().unwrap_or_else(|| std::path::Path::new(".")))
-                        .and_then(|()| std::fs::write(&target_path, pgn));
-                    match write_result {
-                        Ok(()) => {
-                            let _ = self.workspace.mark_dirty(&tab_id, false);
-                            self.sync_workspace_session(cx);
-                            self.refresh_recent_files();
-                            let label_key = if action == "export-pgn" {
-                                "Databases.Settings.ExportPGN"
-                            } else {
-                                "Common.Save"
-                            };
-                            let msg = format!("{}: {}", ui::i18n::t(label_key), target_path.display());
-                            self.notify_action("Board.Tabs.Info", msg, NotificationKind::Info, cx);
+                    let answer = cx.prompt_for_new_path(&dir, Some(suggested.as_str()));
+                    let prompt = cx.background_spawn(async move {
+                        answer.await.map(|result| {
+                            result.map(|path| path.map(|path| vec![path]))
+                        })
+                    });
+                    cx.spawn(async move |this, cx| match prompt.await {
+                        Ok(Ok(Some(paths))) => {
+                            if let Some(path) = paths.into_iter().next() {
+                                let _ = this.update(cx, |this, cx| {
+                                    this.save_pgn_as(&tab_id, path, label_key, cx);
+                                });
+                            }
+                        }
+                        Ok(Ok(None)) => {}
+                        Ok(Err(err)) => {
+                            let _ = this.update(cx, |this, cx| {
+                                this.notify_action(
+                                    "Common.Error",
+                                    err.to_string(),
+                                    NotificationKind::Error,
+                                    cx,
+                                );
+                            });
                         }
                         Err(err) => {
-                            let msg = format!("{}: {err}", target_path.display());
-                            self.notify_action("Common.Error", msg, NotificationKind::Error, cx);
+                            let _ = this.update(cx, |this, cx| {
+                                this.notify_action(
+                                    "Common.Error",
+                                    err.to_string(),
+                                    NotificationKind::Error,
+                                    cx,
+                                );
+                            });
                         }
-                    }
+                    })
+                    .detach();
                 }
             }
             "copy-game" => {
@@ -1225,53 +2155,271 @@ impl ShellView {
                 cx.notify();
             }
             "insert-null-move" => {
-                if let Some(tab) = self.workspace.active_tab().cloned() {
-                    if tab.kind == TabType::Analysis {
-                        let _ = self.workspace.mark_dirty(&tab.value, true);
-                        self.sync_workspace_session(cx);
-                    }
-                    let msg = ui::i18n::t("Workbench.InsertNullMove").to_owned();
-                    self.chrome.last_action = Some(msg.clone());
-                    self.chrome.push_notification("Board.Tabs.Info", msg, NotificationKind::Info);
-                    cx.notify();
-                }
+                let msg = ui::i18n::t("Common.NotAvailable").to_owned();
+                self.chrome.last_action = Some(msg.clone());
+                self.chrome.push_notification("Board.Tabs.Info", msg, NotificationKind::Info);
+                cx.notify();
             }
             _ => {}
         }
     }
 
-    fn handle_engine_action(&mut self, action: &str, cx: &mut Context<Self>) {
-        use crate::engine_state::InstanceId;
-        use engine::{EngineEvent, EngineEventKind, EngineId, EngineState, ExitReason, Generation};
+    fn sync_engines_from_disk(&mut self) -> Vec<screens::engines::StoredEngineSummary> {
+        let engines_file = self.settings.resolved_paths().engines_file();
+        let summaries = screens::engines::load_engine_summaries(&engines_file);
+        let entries = summaries
+            .iter()
+            .map(|summary| {
+                let mut hash = 1469598103934665603u64;
+                for byte in summary.id.bytes() {
+                    hash ^= u64::from(byte);
+                    hash = hash.wrapping_mul(1099511628211);
+                }
+                let supervisor_id = engine::EngineId::new(hash.max(1));
+                crate::engine_state::EngineEntry::new(summary.id.clone(), supervisor_id)
+                    .local(summary.kind == "local")
+                    .loaded(summary.is_enabled() && summary.loaded.unwrap_or(true))
+                    .supports_variant(summary.engine_supports_variant(&format!("{:?}", self.board_model.tree.variant)))
+            })
+            .collect();
+        self.engine_bridge.model_mut().set_engines(entries);
+        summaries
+    }
+
+    fn engine_limits(summary: &screens::engines::StoredEngineSummary) -> engine::Limits {
+        let mut limits = engine::Limits::default();
+        match summary.go.as_ref().map(|go| (go.kind.as_str(), go.value)) {
+            Some((kind, Some(value))) if kind.eq_ignore_ascii_case("depth") => {
+                limits.depth = Some(value.max(1) as u32);
+            }
+            Some((kind, Some(value))) if kind.eq_ignore_ascii_case("nodes") => {
+                limits.nodes = Some(value.max(1) as u64);
+            }
+            Some((kind, Some(value))) if kind.eq_ignore_ascii_case("time") => {
+                limits.movetime_ms = Some(value.max(1) as u64);
+            }
+            _ => limits.infinite = true,
+        }
+        limits
+    }
+
+    fn ensure_engine_host(
+        &mut self,
+        tab_id: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<(
+        crate::engine_state::InstanceId,
+        engine::EngineId,
+        engine::Generation,
+        screens::engines::StoredEngineSummary,
+    )> {
+        let summaries = self.sync_engines_from_disk();
+        let tab_kind = self
+            .workspace
+            .tab(tab_id)
+            .map(|tab| tab.kind)
+            .unwrap_or(TabType::New);
+        let position_setup = matches!(
+            self.chrome.modal,
+            Some(ShellModal::Named { id: "position-setup", .. })
+        ) || self.board_controls.editing_mode;
+        let game_phase = if tab_kind == TabType::Play {
+            if self.board_model.is_game_over() {
+                crate::engine_state::GamePhase::GameOver
+            } else {
+                crate::engine_state::GamePhase::Playing
+            }
+        } else {
+            crate::engine_state::GamePhase::SettingUp
+        };
+        let coach_wanted = self
+            .settings
+            .settings()
+            .get_bool("wb-coach-watching")
+            .unwrap_or(true);
+        let kibitzer_wanted = crate::engine_state::kibitzer_needed(
+            tab_kind,
+            game_phase,
+            position_setup,
+            coach_wanted,
+        );
+
+        let selected_id = super::hosts::selected_engine_id()
+            .filter(|id| summaries.iter().any(|s| s.id == *id && s.is_enabled()))
+            .or_else(|| {
+                self.engine_bridge
+                    .model()
+                    .pinned_ids()
+                    .iter()
+                    .find(|id| summaries.iter().any(|s| s.id == **id && s.is_enabled()))
+                    .cloned()
+            })
+            .or_else(|| {
+                summaries
+                    .iter()
+                    .find(|s| s.kind == "local" && s.is_enabled() && !s.is_missing())
+                    .map(|s| s.id.clone())
+            })
+            .or_else(|| {
+                summaries
+                    .iter()
+                    .find(|s| s.kind == "local" && s.is_enabled())
+                    .map(|s| s.id.clone())
+            })?;
+        let summary = summaries
+            .iter()
+            .find(|s| s.id == selected_id)
+            .cloned()?;
+        let entry = self
+            .engine_bridge
+            .model()
+            .engines()
+            .iter()
+            .find(|entry| entry.id == selected_id)
+            .cloned()?;
+        let engine_id = entry.supervisor_id;
+
+        // Feed the pure ownership model before choosing the process instance.
+        {
+            let model = self.engine_bridge.model_mut();
+            if tab_kind == TabType::Play {
+                model.set_playing(tab_id, true, [selected_id.clone()]);
+            } else {
+                model.set_playing(tab_id, false, Vec::<String>::new());
+            }
+            if let Some(selection) = model.kibitzer_selection(Some(tab_id), None) {
+                if kibitzer_wanted {
+                    model.set_analysis_enabled(
+                        tab_id,
+                        selection.process_id.as_str(),
+                        true,
+                    );
+                }
+            }
+            model.set_analysis_enabled(tab_id, selected_id.as_str(), tab_kind != TabType::Play);
+        }
+
+        let instance = if tab_kind == TabType::Play {
+            crate::engine_state::InstanceId::engine(selected_id.clone())
+        } else if kibitzer_wanted {
+            self.engine_bridge
+                .model()
+                .kibitzer_selection(Some(tab_id), None)
+                .map(|selection| selection.process_id)
+                .unwrap_or_else(|| crate::engine_state::InstanceId::engine(selected_id.clone()))
+        } else {
+            crate::engine_state::InstanceId::engine(selected_id.clone())
+        };
+        let ownership = crate::engine_state::OwnershipContext {
+            position_setup_active: position_setup,
+            kibitzer_needed: kibitzer_wanted,
+            configured_kibitzer_default: None,
+        };
+        let owner = self
+            .engine_bridge
+            .model()
+            .owner_of(tab_id, &instance, ownership);
+        if owner.is_none() && position_setup {
+            return None;
+        }
+
+        if let Some(host) = self.engine_bridge.model().host(tab_id, &instance) {
+            if host.supervisor_id == engine_id
+                && !matches!(
+                    host.state,
+                    engine::EngineState::Exited | engine::EngineState::Failed
+                )
+            {
+                return Some((instance, engine_id, host.generation, summary));
+            }
+        }
+
+        let path = summary.path.clone().filter(|p| !p.trim().is_empty())?;
+        if !std::path::Path::new(&path).is_file() {
+            self.notify_action(
+                "Common.Error",
+                format!("{}: {}", ui::i18n::t("Notifications.EngineFileMissing"), path),
+                NotificationKind::Error,
+                cx,
+            );
+            return None;
+        }
+        let mut config = summary.to_engine_config(engine_id)?;
+        config.path = PathBuf::from(path);
+        config.options = summary
+            .settings
+            .iter()
+            .filter_map(|opt| opt.value.as_ref().map(|v| {
+                let value = match v {
+                    serde_json::Value::String(s) => s.clone(),
+                    serde_json::Value::Bool(b) => b.to_string(),
+                    serde_json::Value::Number(n) => n.to_string(),
+                    other => other.to_string(),
+                };
+                (opt.name.clone(), value)
+            }))
+            .collect();
+        let supervisor = super::bridge::engine_handle(cx)?;
+        match supervisor.start(config) {
+            Ok(generation) => {
+                self.engine_bridge.model_mut().register_host(
+                    tab_id,
+                    instance.clone(),
+                    engine_id,
+                    generation,
+                );
+                self.board_model.engine_name = Some(summary.name.clone());
+                Some((instance, engine_id, generation, summary))
+            }
+            Err(err) => {
+                self.notify_action(
+                    "Common.Error",
+                    format!("Engine start failed: {err}"),
+                    NotificationKind::Error,
+                    cx,
+                );
+                None
+            }
+        }
+    }
+
+    pub(crate) fn handle_engine_action(&mut self, action: &str, cx: &mut Context<Self>) {
+        use engine::{EngineEvent, EngineEventKind, EngineState};
 
         let tab_id = self
             .workspace
             .active_tab_id()
             .unwrap_or("tab-0")
             .to_owned();
-        let instance = InstanceId::new("primary-engine");
-        let has_host = self.engine_bridge.model().host(&tab_id, &instance).is_some();
-        if !has_host {
-            let engine_id = EngineId::new(1);
-            let generation = Generation::new(1);
-            self.engine_bridge
-                .model_mut()
-                .register_host(&tab_id, instance.clone(), engine_id, generation);
-        }
-
-        let (engine_id, generation, next_search_id, searching) = {
-            let host = self.engine_bridge.model().host(&tab_id, &instance);
-            if let Some(h) = host {
-                (h.supervisor_id, h.generation, h.last_search_id.saturating_add(1), h.is_searching())
-            } else {
-                (EngineId::new(1), Generation::new(1), 1, false)
+        let Some((instance, engine_id, generation, summary)) =
+            self.ensure_engine_host(&tab_id, cx)
+        else {
+            if action == "analyze" || action == "start" || action == "deep-analysis" {
+                self.board_model.engine_running = false;
+                self.notify_action(
+                    "Common.Error",
+                    ui::i18n::t("Board.Analysis.NoEngineHint").to_owned(),
+                    NotificationKind::Error,
+                    cx,
+                );
             }
+            return;
         };
-
+        let next_search_id = self
+            .engine_bridge
+            .model()
+            .host(&tab_id, &instance)
+            .map(|host| host.last_search_id.saturating_add(1))
+            .unwrap_or(1);
+        let searching = self
+            .engine_bridge
+            .model()
+            .host(&tab_id, &instance)
+            .is_some_and(|host| host.is_searching());
         let owner_tag = {
             use std::hash::{Hash, Hasher};
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
-            tab_id.hash(&mut hasher);
+            (tab_id.as_str(), instance.as_str()).hash(&mut hasher);
             hasher.finish()
         };
         let supervisor = super::bridge::engine_handle(cx);
@@ -1283,23 +2431,23 @@ impl ShellView {
                         next_search_id,
                         owner_tag,
                         self.board_model.current_fen(),
-                        engine::Limits {
-                            infinite: true,
-                            ..Default::default()
-                        },
+                        Self::engine_limits(&summary),
                     );
                     let _ = handle.analyze(engine_id, request);
                 }
-                let _ = self.engine_bridge.model_mut().begin_search(&tab_id, &instance, next_search_id);
+                let _ = self
+                    .engine_bridge
+                    .model_mut()
+                    .begin_search(&tab_id, &instance, next_search_id);
                 let _ = self.engine_bridge.apply(&EngineEvent {
                     engine_id,
                     generation,
                     search_id: Some(next_search_id),
                     kind: EngineEventKind::StateChanged(EngineState::Searching),
                 });
+                self.board_model.engine_running = true;
                 let label = ui::i18n::t("Workbench.DeepAnalysis").to_owned();
                 self.chrome.last_action = Some(label.clone());
-                self.chrome.push_notification("Workbench.DeepAnalysis", label, NotificationKind::Info);
                 cx.notify();
             }
             "start" | "analyze" | "threat-check" => {
@@ -1308,27 +2456,28 @@ impl ShellView {
                         next_search_id,
                         owner_tag,
                         self.board_model.current_fen(),
-                        engine::Limits {
-                            infinite: true,
-                            ..Default::default()
-                        },
+                        Self::engine_limits(&summary),
                     );
                     let _ = handle.analyze(engine_id, request);
                 }
-                let _ = self.engine_bridge.model_mut().begin_search(&tab_id, &instance, next_search_id);
+                let _ = self
+                    .engine_bridge
+                    .model_mut()
+                    .begin_search(&tab_id, &instance, next_search_id);
                 let _ = self.engine_bridge.apply(&EngineEvent {
                     engine_id,
                     generation,
                     search_id: Some(next_search_id),
                     kind: EngineEventKind::StateChanged(EngineState::Searching),
                 });
+                self.board_model.engine_running = true;
+                self.board_model.engine_name = Some(summary.name.clone());
                 let label = match action {
                     "threat-check" => ui::i18n::t("Workbench.ThreatCheck").to_owned(),
                     "analyze" => ui::i18n::t("Workbench.Analysis").to_owned(),
                     _ => ui::i18n::t("Workbench.StartStopEngine").to_owned(),
                 };
                 self.chrome.last_action = Some(label.clone());
-                self.chrome.push_notification("Board.Tabs.Info", label, NotificationKind::Info);
                 cx.notify();
             }
             "stop" => {
@@ -1345,7 +2494,6 @@ impl ShellView {
                 });
                 let label = ui::i18n::t("Workbench.GoStop").to_owned();
                 self.chrome.last_action = Some(label.clone());
-                self.chrome.push_notification("Board.Tabs.Info", label, NotificationKind::Info);
                 cx.notify();
             }
             "kill" => {
@@ -1358,11 +2506,14 @@ impl ShellView {
                     engine_id,
                     generation,
                     search_id: None,
-                    kind: EngineEventKind::Failed(ExitReason::UserKill),
+                    kind: EngineEventKind::Failed(engine::ExitReason::UserKill),
                 });
                 let label = ui::i18n::t("Workbench.Engine").to_owned();
-                self.chrome.last_action = Some(format!("{}: {}", label, ui::i18n::t("Common.Stop")));
-                self.chrome.push_notification("Board.Tabs.Info", format!("{}: {}", label, ui::i18n::t("Common.Stop")), NotificationKind::Info);
+                self.chrome.last_action = Some(format!(
+                    "{}: {}",
+                    label,
+                    ui::i18n::t("Common.Stop")
+                ));
                 cx.notify();
             }
             "toggle" => {
@@ -1374,12 +2525,14 @@ impl ShellView {
             }
             _ => {}
         }
+        self.sync_board_controls();
     }
 
     fn handle_board_dock_action(&mut self, action: BoardDockAction, cx: &mut Context<Self>) {
         match action {
             BoardDockAction::SelectTab(tab) => {
                 self.notation_dock_tab = tab;
+                hosts::set_notation_dock_tab(tab);
                 cx.notify();
             }
             BoardDockAction::Panel(panel_action) => {
@@ -1418,7 +2571,7 @@ impl ShellView {
                 return;
             }
             BoardPanelAction::SetEvalChartMode(_mode) => { self.chrome.last_action = Some(ui::i18n::t("Board.Analysis.EvalChart").to_owned()); }
-            BoardPanelAction::SelectDockTab(tab) => { self.notation_dock_tab = tab; }
+            BoardPanelAction::SelectDockTab(tab) => { self.notation_dock_tab = tab; hosts::set_notation_dock_tab(tab); }
             BoardPanelAction::ToggleAutoAnalysis => { self.board_model.engine_running = !self.board_model.engine_running; if self.board_model.engine_running { self.handle_engine_action("analyze", cx); } else { self.handle_engine_action("stop", cx); } }
             BoardPanelAction::ToggleBlurMoves => { self.board_blur = !self.board_blur; }
             BoardPanelAction::ToggleTableView => { self.chrome.last_action = Some(ui::i18n::t("Board.Tabs.Notation").to_owned()); }
@@ -1701,29 +2854,24 @@ impl ShellView {
                 self.toggle_pane_visibility("eval-bar", cx);
             }
             KeyAction::PracticeTab => {
-                self.notation_dock_tab = NotationDockTab::OpeningsBook;
                 self.chrome.last_action = Some(ui::i18n::t("Board.Tabs.Practice").to_owned());
-                self.navigate(Route::Workbench, cx);
+                self.run_command(ShellCommand::SetBoardDock(NotationDockTab::OpeningsBook), window, cx);
             }
             KeyAction::AnalysisTab => {
-                self.notation_dock_tab = NotationDockTab::Notation;
                 self.chrome.last_action = Some(ui::i18n::t("Board.Tabs.Analysis").to_owned());
-                self.navigate(Route::Workbench, cx);
+                self.run_command(ShellCommand::SetBoardDock(NotationDockTab::Notation), window, cx);
             }
             KeyAction::DatabaseTab => {
-                self.notation_dock_tab = NotationDockTab::OpeningsBook;
                 self.chrome.last_action = Some(ui::i18n::t("Board.Tabs.Database").to_owned());
-                self.navigate(Route::Workbench, cx);
+                self.run_command(ShellCommand::SetBoardDock(NotationDockTab::OpeningsBook), window, cx);
             }
             KeyAction::AnnotateTab => {
-                self.notation_dock_tab = NotationDockTab::Annotate;
                 self.chrome.last_action = Some(ui::i18n::t("Board.Tabs.Annotate").to_owned());
-                self.navigate(Route::Workbench, cx);
+                self.run_command(ShellCommand::BoardDock(BoardDockAction::SelectTab(NotationDockTab::Annotate)), window, cx);
             }
             KeyAction::InfoTab => {
-                self.notation_dock_tab = NotationDockTab::Info;
                 self.chrome.last_action = Some(ui::i18n::t("Board.Tabs.Info").to_owned());
-                self.navigate(Route::Workbench, cx);
+                self.run_command(ShellCommand::BoardDock(BoardDockAction::SelectTab(NotationDockTab::Info)), window, cx);
             }
             KeyAction::CloseTab => {
                 if let Some(id) = self.workspace.active_tab_id().map(str::to_owned) {
@@ -1891,6 +3039,16 @@ impl ShellView {
             let active = self.session.active_database_title();
             route = Route::databases_destination(active.as_deref());
         }
+        if let Route::DatabaseDetail { database_id } = &route {
+            let raw = serde_json::json!({
+                "state": { "database": { "title": database_id } },
+                "version": 0
+            })
+            .to_string();
+            if self.session.set_database_view_json(raw) {
+                self.schedule_session_save(cx);
+            }
+        }
         self.navigation.navigate(route);
         self.chrome.on_route_changed();
         self.open_menu = None;
@@ -1903,20 +3061,20 @@ impl ShellView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.ribbon_menu = None;
         match command {
             ShellCommand::Ribbon(ribbon) => self.handle_ribbon_command(ribbon, window, cx),
             ShellCommand::Navigate(path) => self.navigate(Route::from_path(path), cx),
             ShellCommand::NewAnalysis => self.new_analysis_tab(cx),
             ShellCommand::NewGame => {
-                let name = ui::i18n::t("Workbench.NewGame").to_owned();
-                self.workspace.create_tab(TabType::Play, name);
-                self.sync_workspace_session(cx);
-                self.navigate(Route::Workbench, cx);
+                self.new_game_with_variant(chess_core::Variant::Standard, cx);
             }
             ShellCommand::PositionSetup => {
                 let name = ui::i18n::t("Workbench.PositionSetup").to_owned();
                 self.workspace.create_tab(TabType::Analysis, name);
                 self.sync_workspace_session(cx);
+                self.notation_dock_tab = NotationDockTab::Info;
+                hosts::set_notation_dock_tab(NotationDockTab::Info);
                 self.navigate(Route::Workbench, cx);
             }
             ShellCommand::RequestQuit => self.request_quit(window, cx),
@@ -1979,11 +3137,55 @@ impl ShellView {
                 self.settings
                     .settings_mut()
                     .set(key, serde_json::Value::Bool(!current));
-                let mut prefs = self.sound.preferences();
-                prefs.enabled = self.settings.settings().get_bool("sound-enabled").unwrap_or(true);
-                prefs.collection = self.settings.settings().get_string("sound-collection").unwrap_or_else(|| "standard".to_owned());
-                prefs.volume = self.settings.settings().get_f64("sound-volume").unwrap_or(0.8) as f32;
-                self.sound.set_preferences(prefs);
+                self.sync_sound_preferences();
+                self.apply_board_view_options(cx);
+                self.persist_settings(cx);
+                cx.notify();
+            }
+            ShellCommand::CycleStringSetting(key, values, default) => {
+                let current = self
+                    .settings
+                    .settings()
+                    .get_string(key)
+                    .unwrap_or_else(|| default.to_owned());
+                let next = values
+                    .iter()
+                    .position(|value| *value == current)
+                    .map(|index| values[(index + 1) % values.len()])
+                    .unwrap_or(default);
+                self.settings
+                    .settings_mut()
+                    .set(key, serde_json::Value::String(next.to_owned()));
+                self.apply_board_view_options(cx);
+                self.sync_sound_preferences();
+                self.persist_settings(cx);
+                cx.notify();
+            }
+            ShellCommand::AdjustSoundVolume(delta) => {
+                let current = self.settings.settings().get_f64("sound-volume").unwrap_or(0.8);
+                let next = (current + f64::from(delta) / 20.0).clamp(0.0, 1.0);
+                self.settings
+                    .settings_mut()
+                    .set("sound-volume", serde_json::json!(next));
+                self.sync_sound_preferences();
+                self.persist_settings(cx);
+                cx.notify();
+            }
+            ShellCommand::SetSoundCollection(collection) => {
+                self.settings
+                    .settings_mut()
+                    .set("sound-collection", serde_json::Value::String(collection));
+                self.sync_sound_preferences();
+                self.persist_settings(cx);
+                cx.notify();
+            }
+            ShellCommand::SetPieceSet(set) => {
+                self.settings
+                    .settings_mut()
+                    .set("piece-set-v3", serde_json::Value::String(set));
+                self.settings
+                    .settings_mut()
+                    .set("is-3d", serde_json::Value::Bool(false));
                 self.apply_board_view_options(cx);
                 self.persist_settings(cx);
                 cx.notify();
@@ -2022,7 +3224,12 @@ impl ShellView {
                 self.open_menu = None;
                 match id {
                     "check-update" => {
-                        self.updater_ui.check();
+                        self.updater_ui.refresh_channel();
+                        self.updater_ui.status =
+                            super::tools_bridge::UpdaterUiStatus::Checking;
+                        self.updater_rx = Some(
+                            crate::gpui_app::online_bridge::spawn_check_update(),
+                        );
                     }
                     "tablebase" => {
                         let gaviota_dir = self
@@ -2045,7 +3252,9 @@ impl ShellView {
             ShellCommand::FileAction(action) => self.handle_file_action(action, cx),
             ShellCommand::EngineAction(action) => self.handle_engine_action(action, cx),
             ShellCommand::SelectTab(id) => {
+                self.persist_active_tab_session(cx);
                 if self.workspace.select_tab(&id) {
+                    self.restore_active_tab_session(cx);
                     self.sync_workspace_session(cx);
                     self.navigate(Route::Workbench, cx);
                 }
@@ -2066,7 +3275,22 @@ impl ShellView {
                 }
             }
             ShellCommand::RenameTab(id, name) => {
-                if self.workspace.rename_tab(&id, name) {
+                if name.is_empty() {
+                    let current = self
+                        .workspace
+                        .tabs()
+                        .iter()
+                        .find(|t| t.value == id)
+                        .map(|t| t.name.clone())
+                        .unwrap_or_default();
+                    self.renaming_tab_id = Some(id);
+                    self.tab_rename_draft = current.clone();
+                    self.command_palette_open = true;
+                    self.command_palette_input.update(cx, |input, cx| {
+                        input.set_value(current, window, cx);
+                    });
+                    cx.notify();
+                } else if self.workspace.rename_tab(&id, name) {
                     self.sync_workspace_session(cx);
                     cx.notify();
                 }
@@ -2090,6 +3314,7 @@ impl ShellView {
             }
             ShellCommand::PageClose => self.navigate(Route::Workbench, cx),
             ShellCommand::SelectRibbon(tab) => {
+                self.ribbon_menu = None;
                 if self.chrome.active_ribbon == tab && self.chrome.ribbon_collapsed {
                     self.chrome.ribbon_collapsed = false;
                     self.persist_settings(cx);
@@ -2117,6 +3342,7 @@ impl ShellView {
             }
             ShellCommand::SetBoardDock(tab) => {
                 self.notation_dock_tab = tab;
+                hosts::set_notation_dock_tab(tab);
                 self.navigate(Route::Workbench, cx);
             }
             ShellCommand::BoardDock(action) => {
@@ -2124,6 +3350,46 @@ impl ShellView {
             }
             ShellCommand::CommandPaletteSubmit => {
                 self.execute_command_palette(cx);
+            }
+            ShellCommand::StartUpdateDownload => {
+                if let Some((update, path)) = self.downloaded_update.clone() {
+                    self.updater_ui.status = super::tools_bridge::UpdaterUiStatus::Installing;
+                    match crate::gpui_app::online_bridge::install_and_relaunch_update(
+                        &update,
+                        &path,
+                        self.platform,
+                    ) {
+                        Ok(true) => {
+                            self.updater_ui.status = super::tools_bridge::UpdaterUiStatus::Installing;
+                        }
+                        Ok(false) => {}
+                        Err(err) => {
+                            self.downloaded_update = Some((update, path));
+                            self.updater_ui.status = super::tools_bridge::UpdaterUiStatus::Error(err);
+                        }
+                    }
+                } else if let Some(update) = self.pending_update.clone() {
+                    let file_name = update
+                        .url
+                        .rsplit('/')
+                        .next()
+                        .filter(|name| !name.is_empty())
+                        .unwrap_or("update.bin")
+                        .to_owned();
+                    let path = self
+                        .settings
+                        .resolved_paths()
+                        .dirs
+                        .app_data
+                        .join("updates")
+                        .join(file_name);
+                    self.update_download_rx = Some(
+                        crate::gpui_app::online_bridge::spawn_download_update(update, path),
+                    );
+                    self.updater_ui.status =
+                        super::tools_bridge::UpdaterUiStatus::Downloading { percent: 0 };
+                }
+                cx.notify();
             }
         }
     }
@@ -2134,10 +3400,17 @@ impl ShellView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.ribbon_menu = None;
         match command {
             RibbonCommand::Navigate(path) => self.navigate(Route::from_path(path), cx),
             RibbonCommand::NewAnalysis => self.new_analysis_tab(cx),
-            RibbonCommand::NewGame => self.run_command(ShellCommand::NewGame, window, cx),
+            RibbonCommand::NewGame => {
+                self.new_game_with_variant(chess_core::Variant::Standard, cx)
+            }
+            RibbonCommand::NewGameVariant(key) => {
+                let variant = chess_core::Variant::from_name(key).unwrap_or_default();
+                self.new_game_with_variant(variant, cx);
+            }
             RibbonCommand::PositionSetup => {
                 self.run_command(ShellCommand::PositionSetup, window, cx)
             }
@@ -2162,16 +3435,142 @@ impl ShellView {
             RibbonCommand::TogglePane(name) => self.toggle_pane_visibility(name, cx),
             RibbonCommand::LayoutPreset(name) => self.apply_layout_preset(name, cx),
             RibbonCommand::OpenModal(id) => self.run_command(ShellCommand::OpenNamedModal(id), window, cx),
-            RibbonCommand::EngineAction(action) => self.handle_engine_action(action, cx),
+            RibbonCommand::EngineAction(action) => {
+                self.run_command(ShellCommand::EngineAction(action), window, cx)
+            }
             RibbonCommand::FileAction(action) => self.handle_file_action(action, cx),
+            RibbonCommand::SetCoordinateStyle(style) => {
+                self.settings.settings_mut().set(
+                    "coordinates",
+                    serde_json::Value::String(style.to_owned()),
+                );
+                self.apply_board_view_options(cx);
+                self.persist_settings(cx);
+                self.chrome.last_action = Some(format!(
+                    "{}: {}",
+                    ui::i18n::t("Workbench.Coordinates"),
+                    ui::i18n::t(match style {
+                        "off" => "Workbench.Coordinates.Off",
+                        "all" => "Workbench.Coordinates.AllSquares",
+                        _ => "Workbench.Coordinates.Edge",
+                    })
+                ));
+                cx.notify();
+            }
+            RibbonCommand::SetSetting(name, value) => {
+                self.settings
+                    .settings_mut()
+                    .set(name, serde_json::Value::String(value.to_owned()));
+                self.persist_settings(cx);
+                self.chrome.last_action = Some(format!("{name}: {value}"));
+                cx.notify();
+            }
+            RibbonCommand::SetBoardImage(file) => {
+                self.settings.settings_mut().set(
+                    "board-image-v3",
+                    serde_json::Value::String(file.to_owned()),
+                );
+                self.settings
+                    .settings_mut()
+                    .set("is-3d", serde_json::Value::Bool(false));
+                self.apply_board_view_options(cx);
+                self.persist_settings(cx);
+                self.chrome.last_action = Some(format!(
+                    "{}: {file}",
+                    ui::i18n::t("Workbench.BoardColorPresets")
+                ));
+                cx.notify();
+            }
+            RibbonCommand::SetPieceSet(set) => {
+                self.settings.settings_mut().set(
+                    "piece-set-v3",
+                    serde_json::Value::String(set.to_owned()),
+                );
+                self.settings
+                    .settings_mut()
+                    .set("is-3d", serde_json::Value::Bool(false));
+                self.apply_board_view_options(cx);
+                self.persist_settings(cx);
+                self.chrome.last_action = Some(format!(
+                    "{}: {set}",
+                    ui::i18n::t("Workbench.PieceSets2D")
+                ));
+                cx.notify();
+            }
+            RibbonCommand::CycleCoachThreshold => {
+                const STEPS: [i32; 7] = [30, 50, 80, 100, 150, 200, 300];
+                let next = STEPS
+                    .iter()
+                    .copied()
+                    .find(|step| *step > self.coach_threshold_cp)
+                    .unwrap_or(STEPS[0]);
+                self.coach_threshold_cp = next;
+                self.chrome.last_action =
+                    Some(format!("{}: {next} cp", ui::i18n::t("Annotate.Mistake")));
+                cx.notify();
+            }
+            RibbonCommand::ApplyThemePreset(name) => {
+                match name {
+                    "midnight" => {
+                        self.settings.settings_mut().set(
+                            "accent-color",
+                            serde_json::Value::String("#4c93e6".to_owned()),
+                        );
+                        self.apply_color_scheme(ColorScheme::Dark, cx);
+                    }
+                    "sepia" => {
+                        self.settings.settings_mut().set(
+                            "accent-color",
+                            serde_json::Value::String("#b7791f".to_owned()),
+                        );
+                        self.apply_color_scheme(ColorScheme::Light, cx);
+                    }
+                    _ => {
+                        self.settings.settings_mut().remove("accent-color");
+                        let scheme = self.theme.scheme;
+                        self.apply_color_scheme(scheme, cx);
+                    }
+                }
+                self.settings.settings_mut().set(
+                    "theme-preset",
+                    serde_json::Value::String(name.to_owned()),
+                );
+                self.persist_settings(cx);
+                self.chrome.last_action = Some(format!(
+                    "{}: {name}",
+                    ui::i18n::t("Workbench.Presets")
+                ));
+                cx.notify();
+            }
+            RibbonCommand::SetAccentTheme(hex) => {
+                if Color::parse_hex(hex).is_ok() {
+                    self.settings.settings_mut().set(
+                        "accent-color",
+                        serde_json::Value::String(hex.to_owned()),
+                    );
+                    let scheme = self.theme.scheme;
+                    self.apply_color_scheme(scheme, cx);
+                    self.chrome.last_action = Some(format!(
+                        "{}: {hex}",
+                        ui::i18n::t("Settings.Appearance.AccentColor")
+                    ));
+                    cx.notify();
+                }
+            }
         }
     }
 
     fn apply_color_scheme(&mut self, scheme: ColorScheme, cx: &mut Context<Self>) {
+        let accent = self
+            .settings
+            .settings()
+            .get_string("accent-color")
+            .and_then(|hex| Color::parse_hex(&hex).ok());
         self.theme = match scheme {
             ColorScheme::Light => ThemeTokens::light(),
             ColorScheme::Dark => ThemeTokens::dark(),
-        };
+        }
+        .with_accent(accent);
         gpui_ui::set_theme(cx, &self.theme, self.font_scale);
         persist_color_scheme(self.settings.settings_mut(), scheme);
         self.persist_settings(cx);
@@ -2251,7 +3650,7 @@ impl ShellView {
 
     fn after_tab_closed(&mut self, id: &str, cx: &mut Context<Self>) {
         self.chrome.close_modal();
-        self.on_tab_removed(id);
+        self.on_tab_removed(id, cx);
         self.sync_workspace_session(cx);
         cx.notify();
     }
@@ -2262,7 +3661,7 @@ impl ShellView {
         };
         let result = self.workspace.close_other_tabs(&active, false);
         for id in &result.closed {
-            self.on_tab_removed(id);
+            self.on_tab_removed(id, cx);
         }
         if let Some(id) = result.confirmation_required.first() {
             let name = self
@@ -2331,6 +3730,12 @@ impl ShellView {
                 }
                 self.chrome.close_modal();
                 self.open_menu = None;
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+            if self.ribbon_menu.is_some() {
+                self.ribbon_menu = None;
                 cx.stop_propagation();
                 cx.notify();
                 return;
@@ -2529,6 +3934,31 @@ fn shortcut_caps(
     row
 }
 
+fn parse_tree_snapshot(raw: &str) -> Option<(chess_core::GameTree, usize)> {
+    let value: serde_json::Value = serde_json::from_str(raw).ok()?;
+    let pgn = value
+        .pointer("/state/pgn")
+        .or_else(|| value.get("pgn"))
+        .and_then(|v| v.as_str())?;
+    let games = chess_core::pgn::parse_pgn(pgn).ok()?;
+    let tree = games.into_iter().next()?;
+    let move_cursor = value
+        .pointer("/state/moveCursor")
+        .or_else(|| value.get("moveCursor"))
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0) as usize;
+    Some((tree, move_cursor))
+}
+
+fn parse_training_snapshot(raw: &str) -> Option<screens::training::TrainingModeId> {
+    let value: serde_json::Value = serde_json::from_str(raw).ok()?;
+    let mode = value
+        .pointer("/state/mode")
+        .or_else(|| value.get("mode"))
+        .and_then(|v| v.as_str())?;
+    screens::training::TrainingModeId::from_storage_key(mode)
+}
+
 impl Drop for ShellView {
     fn drop(&mut self) {
         self.flush_pending_files();
@@ -2637,19 +4067,20 @@ fn menu_item(
     metrics: &LayoutMetrics,
 ) -> Stateful<Div> {
     let padding = metrics.controls.menu_item_padding();
-    let hover_bg = rgba(tokens.hover);
+    let hover_bg = rgba(tokens.accent_soft);
+    let hover_fg = rgba(tokens.accent_ink);
     let scale = metrics.scale();
     gpui_ui::h_flex()
         .id(id)
         .h(px(metrics.controls.menu_item_height()))
-        .px(px(padding.left))
+        .px(px(metrics.spacing.md.max(padding.left)))
         .gap(px(metrics.controls.menu_item_icon_gap()))
         .rounded(px(tokens.radii.sm))
         .font_sans()
         .text_size(px(metrics.typography.px(TextRole::BodyLarge)))
         .text_aero(tokens.ink)
         .cursor_pointer()
-        .hover(move |style| style.bg(hover_bg))
+        .hover(move |style| style.bg(hover_bg).text_color(hover_fg))
         .on_click(move |_, window, cx| {
             let command = command.clone();
             entity.update(cx, |this, cx| {
@@ -2661,6 +4092,72 @@ fn menu_item(
         .children(shortcut.map(|shortcut| {
             gpui_ui::text(shortcut, TextRole::Caption, scale, tokens.ink_subtle)
         }))
+}
+
+fn ribbon_geometry(metrics: &LayoutMetrics) -> (f32, f32, f32, f32) {
+    let factor = metrics.typography.scale.factor();
+    let row_h = metrics.controls.ribbon_small_height();
+    let body_h = (row_h * 3.0 + 4.0 * factor).max(84.0 * factor);
+    let label_size = 12.0 * factor;
+    let group_pad = metrics.controls.ribbon_group_padding();
+    let group_height = group_pad.top
+        + body_h
+        + 4.0 * factor
+        + label_size * 1.25
+        + group_pad.bottom;
+    let panel_pad = metrics.controls.ribbon_panel_padding();
+    let panel_height = (group_height + panel_pad.top + panel_pad.bottom)
+        .max(metrics.controls.ribbon_panel_min_height());
+    (body_h, label_size, group_height, panel_height)
+}
+
+fn ribbon_menu_row(
+    id: (&'static str, usize),
+    label: SharedString,
+    icon_key: Option<&'static str>,
+    checked: bool,
+    command: ShellCommand,
+    tokens: &ThemeTokens,
+    metrics: &LayoutMetrics,
+    entity: &Entity<ShellView>,
+) -> Stateful<Div> {
+    let factor = metrics.typography.scale.factor();
+    let hover_bg = rgba(tokens.hover);
+    let hover_fg = rgba(tokens.accent_ink);
+    let click_entity = entity.clone();
+    gpui_ui::h_flex()
+        .id(id)
+        .w_full()
+        .h(px(metrics.controls.menu_item_height()))
+        .px(px(metrics.spacing.md.max(metrics.controls.menu_item_padding().left)))
+        .gap(px(metrics.controls.menu_item_icon_gap()))
+        .rounded(px(tokens.radii.sm))
+        .font_sans()
+        .text_size(px(metrics.typography.px(TextRole::Body)))
+        .text_aero(tokens.ink)
+        .cursor_pointer()
+        .hover(move |style| style.bg(hover_bg).text_color(hover_fg))
+        .on_click(move |_, window, cx| {
+            let command = command.clone();
+            click_entity.update(cx, |this, cx| {
+                this.ribbon_menu = None;
+                this.run_command(command, window, cx);
+            });
+        })
+        .children(
+            icon_key.map(|key| super::ribbon_icons::render_ribbon_icon(key, 15.0 * factor, tokens)),
+        )
+        .child(div().flex_1().min_w(0.0).truncate().child(label))
+        .when(checked, |el| {
+            el.child(
+                div()
+                    .flex_none()
+                    .font_sans()
+                    .text_size(px(metrics.typography.px(TextRole::Caption)))
+                    .text_aero(tokens.accent_ink)
+                    .child("✓"),
+            )
+        })
 }
 
 fn menu_label(
@@ -2807,8 +4304,9 @@ impl ShellView {
                 .justify_center()
                 .rounded(px(orb_size / 2.0))
                 .border_1()
-                .border_color(rgba(tokens.border))
+                .border_color(rgba(tokens.border_subtle))
                 .cursor_pointer()
+                .hover(move |style| style.bg(rgba(tokens.hover)))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.open_menu = if this.open_menu == Some(OpenMenu::Main) {
                         None
@@ -2897,11 +4395,12 @@ impl ShellView {
             .bottom_0()
             .justify_center()
             .child(
-                text_el(PRODUCT_NAME, TextRole::Label, scale, tokens.ink)
-                    .font_weight(FontWeight::SEMIBOLD),
+                text_el(PRODUCT_NAME, TextRole::Label, scale, tokens.ink_muted)
+                    .font_weight(FontWeight::MEDIUM),
             );
 
         let hover_bg = rgba(tokens.hover);
+        let hover_fg = rgba(tokens.ink);
         let close_hover_bg = gpui::rgba(0xe811_23ff);
         let close_hover_fg = rgba(Color::rgb(255, 255, 255));
         let maximized = window.is_maximized();
@@ -2915,12 +4414,12 @@ impl ShellView {
                 .h_full()
                 .items_center()
                 .justify_center()
-                .text_aero(tokens.ink)
+                .text_aero(tokens.ink_muted)
                 .font_sans()
                 .text_size(px(metrics.typography.px(TextRole::Body)))
-                .font_weight(FontWeight::SEMIBOLD)
+                .font_weight(FontWeight::MEDIUM)
                 .cursor_pointer()
-                .hover(move |style| style.bg(hover_bg))
+                .hover(move |style| style.bg(hover_bg).text_color(hover_fg))
                 .on_click(|_, window, _| window.minimize_window())
                 .child("—"),
         );
@@ -2934,12 +4433,12 @@ impl ShellView {
                 .h_full()
                 .items_center()
                 .justify_center()
-                .text_aero(tokens.ink)
+                .text_aero(tokens.ink_muted)
                 .font_sans()
                 .text_size(px(metrics.typography.px(TextRole::Body)))
-                .font_weight(FontWeight::SEMIBOLD)
+                .font_weight(FontWeight::MEDIUM)
                 .cursor_pointer()
-                .hover(move |style| style.bg(hover_bg))
+                .hover(move |style| style.bg(hover_bg).text_color(hover_fg))
                 .on_click(|_, window, _| window.zoom_window())
                 .child(if maximized { "❐" } else { "□" }),
         );
@@ -2953,10 +4452,10 @@ impl ShellView {
                 .h_full()
                 .items_center()
                 .justify_center()
-                .text_aero(tokens.ink)
+                .text_aero(tokens.ink_muted)
                 .font_sans()
                 .text_size(px(metrics.typography.px(TextRole::BodyLarge)))
-                .font_weight(FontWeight::SEMIBOLD)
+                .font_weight(FontWeight::MEDIUM)
                 .cursor_pointer()
                 .hover(move |style| style.bg(close_hover_bg).text_color(close_hover_fg))
                 .on_click(command_click(shared.clone(), ShellCommand::RequestQuit))
@@ -2976,6 +4475,8 @@ impl ShellView {
         gpui_ui::adaptive_title_bar(tokens, metrics)
             .relative()
             .w_full()
+            .border_b_1()
+            .border_color(rgba(tokens.border_subtle))
             .child(drag_region())
             .child(
                 gpui_ui::h_flex()
@@ -2992,22 +4493,353 @@ impl ShellView {
             )
     }
 
+    fn ribbon_toggle_is_checked(&self, command: RibbonCommand) -> bool {
+        match command {
+            RibbonCommand::ToggleStatusBar => self.chrome.show_status_bar,
+            RibbonCommand::TogglePane(name) => match name {
+                "clocks" => self.chrome.pane_clocks,
+                "game-setup-notation" => self.chrome.pane_game_setup_notation,
+                "moves-controls" => self.chrome.pane_moves_controls,
+                "material" => self.chrome.pane_material,
+                "eval-chart" => self.chrome.pane_eval_chart,
+                "eval-bar" => self.chrome.pane_eval_bar,
+                "analysis-board" => self.chrome.pane_analysis_board,
+                _ => false,
+            },
+            RibbonCommand::ToggleSetting(name) => match name {
+                "board-sounds" => self.chrome.board_sounds,
+                "always-promote-queen" => self.chrome.always_promote_queen,
+                "board-2d" => self.chrome.board_2d,
+                "board-3d" => !self.chrome.board_2d,
+                "auto-flip-board" => self.chrome.auto_flip_board,
+                "engine-arrows" => self.chrome.engine_arrows,
+                "threat-overlay" => self.chrome.threat_overlay,
+                "coach-watching" => self.chrome.coach_watching,
+                "dynamic-hints" => self.chrome.dynamic_hints,
+                "spy-overlay" => self.chrome.spy_overlay,
+                "opening-hints" => self.chrome.opening_hints,
+                "threatened-squares" => self.chrome.threatened_squares,
+                "show-plans" => self.chrome.show_plans,
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    fn ribbon_display_label(&self, label_key: &'static str) -> String {
+        match label_key {
+            "Workbench.Board3D" => ui::i18n::t(if self.chrome.board_2d {
+                "Workbench.Board3D"
+            } else {
+                "Workbench.Board2D"
+            })
+            .to_owned(),
+            "Workbench.Threat" => ui::i18n::t(if self.chrome.threat_overlay {
+                "Workbench.HideThreat"
+            } else {
+                "Workbench.Threat"
+            })
+            .to_owned(),
+            "Workbench.HideEvalBar" => ui::i18n::t(if self.chrome.pane_eval_bar {
+                "Workbench.HideEvalBar"
+            } else {
+                "Workbench.ShowEvalBar"
+            })
+            .to_owned(),
+            "Workbench.LightTheme" => ui::i18n::t(if self.theme.scheme == ColorScheme::Dark {
+                "Workbench.LightTheme"
+            } else {
+                "Workbench.DarkTheme"
+            })
+            .to_owned(),
+            "Coach.Threshold" => format!(
+                "{}: {} cp",
+                ui::i18n::t("Annotate.Mistake"),
+                self.coach_threshold_cp
+            ),
+            _ => ui::i18n::t(label_key).to_owned(),
+        }
+    }
+
+    fn ribbon_display_icon_key(&self, item: &RibbonItemDef) -> &'static str {
+        if item.label_key == "Workbench.Board3D" && !self.chrome.board_2d {
+            "Workbench.Board2D"
+        } else {
+            item.icon_key
+        }
+    }
+
+    fn ribbon_item_is_active(&self, item: &RibbonItemDef) -> bool {
+        match item.command {
+            RibbonCommand::ToggleSetting(name) => {
+                if matches!(name, "board-2d" | "board-3d") {
+                    return !self.chrome.board_2d;
+                }
+                return self.ribbon_toggle_is_checked(item.command);
+            }
+            RibbonCommand::TogglePane(_) | RibbonCommand::ToggleStatusBar => {
+                return self.ribbon_toggle_is_checked(item.command);
+            }
+            _ => {}
+        }
+        match item.label_key {
+            "Workbench.InfiniteAnalysis" => self
+                .workspace
+                .active_tab()
+                .is_some_and(|tab| tab.kind == TabType::Analysis),
+            "Workbench.BlitzGame" => self.active_tab_matches_label("Workbench.BlitzGame"),
+            "Workbench.LongGame" => self.active_tab_matches_label("Workbench.LongGame"),
+            "Workbench.CustomTime" => self.active_tab_matches_label("Workbench.CustomTime"),
+            "Workbench.Board3D" => !self.chrome.board_2d,
+            "Workbench.GoStop" | "Workbench.StartStopEngine" => self.board_model.engine_running,
+            "Workbench.ExplainMoves" => matches!(
+                &self.chrome.modal,
+                Some(ShellModal::Named { id, .. }) if *id == "explain-moves"
+            ),
+            "Workbench.AssistedCalculation" => matches!(
+                &self.chrome.modal,
+                Some(ShellModal::Named { id, .. }) if *id == "assisted-calculation"
+            ),
+            "Workbench.ThreatCheck" => self.chrome.threat_overlay,
+            "Workbench.ToggleEngineArrows" => self.chrome.engine_arrows,
+            _ => false,
+        }
+    }
+
+    fn active_tab_matches_label(&self, label_key: &str) -> bool {
+        let label = ui::i18n::t(label_key);
+        self.workspace
+            .active_tab()
+            .is_some_and(|tab| tab.kind == TabType::Play && tab.name == label)
+    }
+
+    fn ribbon_menu_item_checked(&self, command: RibbonCommand) -> bool {
+        let s = self.settings.settings();
+        match command {
+            RibbonCommand::SetCoordinateStyle(style) => {
+                let current = s
+                    .get_string("coordinates")
+                    .unwrap_or_else(|| "inside".to_owned());
+                current == style || (style == "outside" && current == "inside")
+            }
+            RibbonCommand::SetBoardImage(file) => {
+                s.get_string("board-image-v3").unwrap_or_else(|| "aero-blue.svg".to_owned())
+                    == file
+            }
+            RibbonCommand::SetPieceSet(set) => {
+                s.get_string("piece-set-v3").unwrap_or_else(|| "merida".to_owned()) == set
+            }
+            RibbonCommand::SetSetting(name, value) => {
+                s.get_string(name).as_deref() == Some(value)
+            }
+            RibbonCommand::ApplyThemePreset(name) => {
+                s.get_string("theme-preset").unwrap_or_else(|| "default".to_owned()) == name
+            }
+            RibbonCommand::SetAccentTheme(hex) => s.get_string("accent-color").as_deref() == Some(hex),
+            RibbonCommand::NewGameVariant(key) => self.board_model.variant().key() == key,
+            RibbonCommand::ToggleSetting(_) | RibbonCommand::TogglePane(_) => {
+                self.ribbon_toggle_is_checked(command)
+            }
+            _ => false,
+        }
+    }
+
+    fn open_ribbon_dropdown(
+        &mut self,
+        item_key: &'static str,
+        x: f32,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_menu = None;
+        if self
+            .ribbon_menu
+            .as_ref()
+            .is_some_and(|menu| menu.item_key == item_key)
+        {
+            self.ribbon_menu = None;
+        } else {
+            self.ribbon_menu = Some(RibbonMenuState { item_key, x });
+        }
+        cx.notify();
+    }
+
+    fn render_ribbon_dropdown(
+        &self,
+        menu: &RibbonMenuState,
+        tokens: &ThemeTokens,
+        metrics: &LayoutMetrics,
+        scale: FontScale,
+        entity: &Entity<ShellView>,
+    ) -> Div {
+        let factor = metrics.typography.scale.factor();
+        let is_pieces = matches!(
+            menu.item_key,
+            "Workbench.Pieces" | "Workbench.PieceSets2D" | "Workbench.PieceSets3D"
+        );
+        let width = if is_pieces {
+            400.0 * factor
+        } else if menu.item_key == "Workbench.NewGame" {
+            280.0 * factor
+        } else {
+            215.0 * factor
+        };
+        let mut panel = gpui_ui::v_flex()
+            .id("ribbon-dropdown")
+            .occlude()
+            .w(px(width))
+            .p(px(4.0 * factor))
+            .gap(px(2.0 * factor))
+            .rounded(px(tokens.radii.md))
+            .bg_aero(tokens.surface)
+            .border_aero(tokens.border)
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation());
+
+        if is_pieces {
+            let current = self
+                .settings
+                .settings()
+                .get_string("piece-set-v3")
+                .unwrap_or_else(|| "merida".to_owned());
+            panel = panel.child(
+                div()
+                    .px(px(8.0 * factor))
+                    .py(px(5.0 * factor))
+                    .font_sans()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(px(metrics.typography.px(TextRole::Label)))
+                    .text_aero(tokens.ink_muted)
+                    .child(ui::i18n::t("Workbench.PieceSets2D")),
+            );
+            let sets = assets::list_piece_sets(false);
+            for (row_index, chunk) in sets.chunks(2).enumerate() {
+                let mut row = gpui_ui::h_flex()
+                    .w_full()
+                    .gap(px(4.0 * factor))
+                    .items_stretch();
+                for (col_index, set) in chunk.iter().enumerate() {
+                    let selected = *set == current;
+                    let command = ShellCommand::SetPieceSet(set.clone());
+                    let label = set.clone();
+                    let click_entity = entity.clone();
+                    let hover_bg = rgba(tokens.hover);
+                    let hover_fg = rgba(tokens.accent_ink);
+                    let row_btn = gpui_ui::h_flex()
+                        .id((if col_index == 0 {
+                            "ribbon-piece-left"
+                        } else {
+                            "ribbon-piece-right"
+                        }, row_index))
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .h(px(metrics.controls.menu_item_height()))
+                        .px(px(10.0 * factor))
+                        .gap(px(6.0 * factor))
+                        .items_center()
+                        .rounded(px(tokens.radii.sm))
+                        .border_1()
+                        .border_color(rgba(if selected {
+                            tokens.accent_border
+                        } else {
+                            tokens.border_subtle
+                        }))
+                        .bg_aero(if selected {
+                            tokens.accent_soft
+                        } else {
+                            tokens.surface
+                        })
+                        .font_sans()
+                        .text_size(px(metrics.typography.px(TextRole::Compact)))
+                        .text_aero(if selected {
+                            tokens.accent_ink
+                        } else {
+                            tokens.ink
+                        })
+                        .cursor_pointer()
+                        .hover(move |style| style.bg(hover_bg).text_color(hover_fg))
+                        .on_click(move |_, window, cx| {
+                            let command = command.clone();
+                            click_entity.update(cx, |this, cx| {
+                                this.ribbon_menu = None;
+                                this.run_command(command, window, cx);
+                            });
+                        })
+                        .child(div().flex_1().min_w_0().truncate().child(label));
+                    row = row.child(row_btn);
+                }
+                panel = panel.child(row);
+            }
+            let add_entity = entity.clone();
+            panel = panel.child(
+                gpui_ui::h_flex()
+                    .id("ribbon-piece-add")
+                    .w_full()
+                    .h(px(metrics.controls.menu_item_height()))
+                    .px(px(10.0 * factor))
+                    .items_center()
+                    .justify_center()
+                    .gap(px(5.0 * factor))
+                    .mt(px(4.0 * factor))
+                    .rounded(px(tokens.radii.sm))
+                    .bg_aero(tokens.accent_soft)
+                    .text_aero(tokens.accent_ink)
+                    .font_sans()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(px(metrics.typography.px(TextRole::Compact)))
+                    .cursor_pointer()
+                    .on_click(move |_, window, cx| {
+                        add_entity.update(cx, |this, cx| {
+                            this.ribbon_menu = None;
+                            this.run_command(
+                                ShellCommand::OpenNamedModal("piece-sets"),
+                                window,
+                                cx,
+                            );
+                        });
+                    })
+                    .child(format!("+ {}", ui::i18n::t("Workbench.AddPieceDesign"))),
+            );
+            return panel;
+        }
+
+        let items = ribbon_dropdown(menu.item_key);
+        for (index, item) in items.iter().enumerate() {
+            let checked = self.ribbon_menu_item_checked(item.command);
+            panel = panel.child(ribbon_menu_row(
+                ("ribbon-menu-row", index),
+                ui::i18n::t(item.label_key).to_owned().into(),
+                Some(item.icon_key),
+                checked,
+                ShellCommand::Ribbon(item.command),
+                tokens,
+                metrics,
+                entity,
+            ));
+        }
+        let _ = scale;
+        panel
+    }
+
     fn render_ribbon(
         &mut self,
         tokens: &ThemeTokens,
         metrics: &LayoutMetrics,
-        scale: FontScale,
-        _viewport_w: f32,
+        _scale: FontScale,
+        viewport_w: f32,
         cx: &mut Context<Self>,
     ) -> Div {
         let shared = self.entity(cx);
+        let factor = metrics.typography.scale.factor();
+        let (group_body_height, group_label_size, group_height, panel_height) =
+            ribbon_geometry(metrics);
+        let tab_pad = metrics.controls.ribbon_tab_padding();
         let mut tabs_row = gpui_ui::h_flex()
             .relative()
             .w_full()
             .h(px(metrics.controls.ribbon_tabs_height()))
             .items_end()
-            .gap(px(metrics.spacing.xxs))
-            .px(px(metrics.spacing.lg))
+            .gap(px(3.0 * factor))
+            .px(px(10.0 * factor))
             .bg_aero(tokens.chrome)
             .border_b_1()
             .border_color(rgba(tokens.border));
@@ -3015,21 +4847,25 @@ impl ShellView {
         for tab in RibbonTab::ALL {
             let label = ui::i18n::t(tab.label_key()).to_owned();
             let active = self.chrome.active_ribbon == tab;
-            let padding = metrics.controls.ribbon_tab_padding();
-            let hover_bg = rgba(tokens.hover);
+            let hover_bg = rgba(if active { tokens.surface } else { tokens.hover });
             let mut element = gpui_ui::h_flex()
                 .id(tab.id())
                 .flex_none()
                 .h(px(metrics.controls.ribbon_tab_height()))
-                .px(px(padding.left))
-                .rounded(px(tokens.radii.sm))
+                .px(px(tab_pad.left))
+                .rounded_t(px(tokens.radii.sm))
                 .border_1()
+                .border_b_0()
                 .border_color(rgba(if active {
-                    tokens.border
+                    tokens.accent
                 } else {
-                    tokens.chrome
+                    Color::rgba(0, 0, 0, 0.0)
                 }))
-                .bg_aero(if active { tokens.surface } else { tokens.chrome })
+                .bg_aero(if active {
+                    tokens.surface
+                } else {
+                    Color::rgba(0, 0, 0, 0.0)
+                })
                 .text_aero(if active {
                     tokens.accent_ink
                 } else {
@@ -3054,58 +4890,106 @@ impl ShellView {
                         this.run_command(ShellCommand::SelectRibbon(tab), window, cx);
                     }
                 }))
-                .child(div().min_w_0().truncate().child(label.clone()));
+                .child(div().min_w(0.0).truncate().child(label.clone()));
             element = with_tooltip(element, label.into());
             tabs_row = tabs_row.child(element);
         }
 
         let count = self.workspace.tabs().len().to_string();
-        let tabs_count = ui::i18n::t_with("Workbench.TabsCount", &[("count", count.as_str())])
-            .into_owned();
+        let tabs_count = format!(
+            "{} ▾",
+            ui::i18n::t_with("Workbench.TabsCount", &[("count", count.as_str())])
+        );
+        let style_btn = |id: &'static str,
+                         text: String,
+                         open: bool,
+                         command: ShellCommand| -> Stateful<Div> {
+            let hover_bg = rgba(tokens.hover);
+            let border = if open {
+                rgba(tokens.accent_border)
+            } else {
+                gpui::rgba(0x0000_0000)
+            };
+            gpui_ui::h_flex()
+                .id(id)
+                .flex_none()
+                .h(px(metrics.controls.ribbon_style_button_height()))
+                .px(px(11.0 * factor))
+                .mr(px(2.0 * factor))
+                .gap(px(5.0 * factor))
+                .items_center()
+                .rounded(px(tokens.radii.sm))
+                .border_1()
+                .border_color(border)
+                .bg_aero(if open { tokens.accent_soft } else { Color::rgba(0, 0, 0, 0.0) })
+                .text_aero(if open { tokens.accent_ink } else { tokens.ink_muted })
+                .font_sans()
+                .font_weight(FontWeight::MEDIUM)
+                .text_size(px(metrics.typography.px(TextRole::Compact)))
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover_bg).text_color(rgba(tokens.ink)))
+                .on_click(command_click(shared.clone(), command))
+                .child(text)
+        };
         let open_tabs = with_tooltip(
-            styled_button(
+            style_btn(
                 "ribbon-open-tabs",
-                tabs_count.into(),
+                tabs_count,
                 self.open_menu == Some(OpenMenu::OpenTabs),
-                tokens,
-                metrics,
-            )
-            .on_click(command_click(
-                shared.clone(),
                 ShellCommand::ToggleMenu(OpenMenu::OpenTabs),
-            )),
+            ),
             ui::i18n::t("Common.OpenTabs").into(),
         );
         let style = with_tooltip(
-            styled_button(
+            style_btn(
                 "ribbon-style",
-                ui::i18n::t("Workbench.Style").into(),
+                format!("{} ▾", ui::i18n::t("Workbench.Style")),
                 self.open_menu == Some(OpenMenu::Style),
-                tokens,
-                metrics,
-            )
-            .on_click(command_click(
-                shared.clone(),
                 ShellCommand::ToggleMenu(OpenMenu::Style),
-            )),
+            ),
             ui::i18n::t("Workbench.WorkbenchStyle").into(),
         );
+        let help_hover = rgba(tokens.hover);
         let help = with_tooltip(
-            icon_button("ribbon-help", "?", tokens, metrics).on_click(command_click(
-                shared.clone(),
-                ShellCommand::About,
-            )),
+            gpui_ui::h_flex()
+                .id("ribbon-help")
+                .flex_none()
+                .size(px(22.0 * factor))
+                .items_center()
+                .justify_center()
+                .ml(px(2.0 * factor))
+                .rounded(px(11.0 * factor))
+                .border_1()
+                .border_color(rgba(tokens.border))
+                .bg_aero(tokens.surface)
+                .text_aero(tokens.ink_muted)
+                .font_sans()
+                .font_weight(FontWeight::BOLD)
+                .text_size(px(11.0 * factor))
+                .cursor_pointer()
+                .hover(move |s| s.bg(help_hover).text_color(rgba(tokens.ink)))
+                .on_click(command_click(shared.clone(), ShellCommand::About))
+                .child("?"),
             ui::i18n::t("Menu.Application.About").into(),
         );
         let collapsed = self.chrome.ribbon_collapsed;
+        let collapse_hover = rgba(tokens.hover);
         let collapse = with_tooltip(
-            icon_button(
-                "ribbon-collapse",
-                if collapsed { "▾" } else { "▴" },
-                tokens,
-                metrics,
-            )
-            .on_click(command_click(shared.clone(), ShellCommand::ToggleRibbon)),
+            gpui_ui::h_flex()
+                .id("ribbon-collapse")
+                .flex_none()
+                .size(px(22.0 * factor))
+                .items_center()
+                .justify_center()
+                .ml(px(3.0 * factor))
+                .rounded(px(tokens.radii.sm))
+                .text_aero(tokens.ink_muted)
+                .font_sans()
+                .text_size(px(11.0 * factor))
+                .cursor_pointer()
+                .hover(move |s| s.bg(collapse_hover).text_color(rgba(tokens.ink)))
+                .on_click(command_click(shared.clone(), ShellCommand::ToggleRibbon))
+                .child(if collapsed { "⌄" } else { "⌃" }),
             ui::i18n::t(if collapsed {
                 "Workbench.ExpandRibbonShortcut"
             } else {
@@ -3115,19 +4999,11 @@ impl ShellView {
         );
 
         tabs_row = tabs_row
-            .child(div().flex_1().min_w_0())
+            .child(div().flex_1().min_w(0.0))
             .child(open_tabs)
             .child(style)
             .child(help)
             .child(collapse);
-
-        let group_body_height = metrics.controls.ribbon_small_height() * 3.0
-            + metrics.spacing.xxs * 2.0;
-        let group_height = group_body_height
-            + metrics.spacing.xs
-            + metrics.line_height(TextRole::Label)
-            + metrics.spacing.xs;
-        let panel_height = group_height + metrics.spacing.sm * 2.0;
 
         let mut ribbon = gpui_ui::v_flex()
             .relative()
@@ -3139,86 +5015,358 @@ impl ShellView {
             .child(tabs_row);
 
         if !collapsed {
+            let panel_pad = metrics.controls.ribbon_panel_padding();
+            let group_pad = metrics.controls.ribbon_group_padding();
             let mut panel = gpui_ui::h_flex()
                 .w_full()
                 .min_h(px(panel_height))
-                .py(px(metrics.spacing.sm))
-                .px(px(metrics.spacing.xl))
-                .gap(px(metrics.spacing.xs))
+                .pt(px(panel_pad.top))
+                .pb(px(panel_pad.bottom))
+                .px(px(panel_pad.left))
+                .gap(px(0.0))
                 .items_start()
                 .overflow_hidden()
                 .bg_aero(tokens.surface);
+            let row_h = metrics.controls.ribbon_small_height();
+            let small_icon_size = 16.0 * factor;
+            let large_icon_size = 30.0 * factor;
+            let active_border = rgba(tokens.accent_border);
+            let hover_bg = rgba(tokens.hover);
+            let hover_border = rgba(tokens.border);
+            let clear_border = gpui::rgba(0x0000_0000);
+            let groups = ribbon_groups(self.chrome.active_ribbon);
+            let group_count = groups.len();
             let mut item_index = 0usize;
-            for group in ribbon_groups(self.chrome.active_ribbon) {
+            for (group_index, group) in groups.iter().enumerate() {
                 let mut body = gpui_ui::h_flex()
                     .h(px(group_body_height))
                     .items_center()
-                    .gap(px(metrics.spacing.sm));
+                    .gap(px(6.0 * factor));
+                let mut compact_col: Option<gpui::Div> = None;
+                let mut compact_kind: Option<RibbonItemKind> = None;
+                let mut compact_count = 0usize;
                 for item in group.items.iter() {
-                    let label = ui::i18n::t(item.label_key).to_owned();
-                    let factor = metrics.typography.scale.factor();
-                    let min_width = 74.0 * factor;
-                    let max_width = 108.0 * factor;
-                    let icon_size = 30.0 * factor;
-                    let hover_bg = rgba(tokens.hover);
-                    let hover_border = rgba(tokens.border);
-                    let button = gpui_ui::v_flex()
-                        .id(("ribbon-item", item_index))
-                        .flex_none()
-                        .min_w(px(min_width))
-                        .max_w(px(max_width))
-                        .h(px(group_body_height))
-                        .items_center()
-                        .justify_start()
-                        .gap(px(4.0 * factor))
-                        .pt(px(4.0 * factor))
-                        .pb(px(3.0 * factor))
-                        .px(px(5.0 * factor))
-                        .rounded(px(tokens.radii.sm))
-                        .border_1()
-                        .border_color(gpui::rgba(0x0000_0000))
-                        .cursor_pointer()
-                        .hover(move |style| style.bg(hover_bg).border_color(hover_border))
-                        .on_click(command_click(
-                            shared.clone(),
-                            ShellCommand::Ribbon(item.command),
-                        ))
-                        .child(super::ribbon_icons::render_ribbon_icon(
-                            item.label_key,
-                            icon_size,
-                            tokens,
-                        ))
-                        .child(
-                            div()
-                                .w_full()
-                                .max_w(px(100.0 * factor))
-                                .text_center()
-                                .font_sans()
-                                .text_size(px(metrics.typography.px(TextRole::Compact)))
-                                .text_aero(tokens.ink)
-                                .child(label.clone()),
-                        );
+                    let label = self.ribbon_display_label(item.label_key);
+                    let icon_key = self.ribbon_display_icon_key(item);
+                    match item.kind {
+                        RibbonItemKind::Large | RibbonItemKind::LargeDropdown => {
+                            if let Some(col) = compact_col.take() {
+                                body = body.child(col);
+                            }
+                            compact_kind = None;
+                            compact_count = 0;
+                            let active = self.ribbon_item_is_active(item);
+                            if item.kind == RibbonItemKind::LargeDropdown {
+                                let menu_width = if matches!(
+                                    item.label_key,
+                                    "Workbench.Pieces" | "Workbench.PieceSets2D"
+                                ) {
+                                    420.0 * factor
+                                } else {
+                                    240.0 * factor
+                                };
+                                let menu_key = item.label_key;
+                                let mut top_btn = gpui_ui::h_flex()
+                                    .id(("ribbon-item-top", item_index))
+                                    .flex_1()
+                                    .w_full()
+                                    .justify_center()
+                                    .items_center()
+                                    .pt(px(4.0 * factor))
+                                    .pb(px(2.0 * factor))
+                                    .px(px(8.0 * factor))
+                                    .cursor_pointer()
+                                    .on_click(command_click(
+                                        shared.clone(),
+                                        ShellCommand::Ribbon(item.command),
+                                    ))
+                                    .child(super::ribbon_icons::render_ribbon_icon(
+                                        icon_key,
+                                        large_icon_size,
+                                        tokens,
+                                    ));
+                                top_btn = with_tooltip(top_btn, label.clone().into());
+                                let mut bottom_btn = gpui_ui::h_flex()
+                                    .id(("ribbon-item-menu", item_index))
+                                    .w_full()
+                                    .flex_none()
+                                    .justify_center()
+                                    .items_center()
+                                    .gap(px(2.0 * factor))
+                                    .pt(px(2.0 * factor))
+                                    .pb(px(4.0 * factor))
+                                    .px(px(6.0 * factor))
+                                    .cursor_pointer()
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                                            let raw_x = f32::from(event.position.x) - 20.0 * factor;
+                                            let max_x = (viewport_w - menu_width).max(8.0);
+                                            let x = raw_x.clamp(8.0, max_x);
+                                            this.open_ribbon_dropdown(menu_key, x, cx);
+                                        }),
+                                    )
+                                    .child(
+                                        div()
+                                            .font_sans()
+                                            .font_weight(if active {
+                                                FontWeight::SEMIBOLD
+                                            } else {
+                                                FontWeight::MEDIUM
+                                            })
+                                            .text_size(px(metrics.typography.px(TextRole::Compact)))
+                                            .text_aero(if active {
+                                                tokens.accent_ink
+                                            } else {
+                                                tokens.ink
+                                            })
+                                            .text_center()
+                                            .child(label.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_none()
+                                            .font_sans()
+                                            .text_size(px(10.0 * factor))
+                                            .text_aero(tokens.ink_muted)
+                                            .child("▾"),
+                                    );
+                                bottom_btn = with_tooltip(
+                                    bottom_btn,
+                                    ui::i18n::t_with(
+                                        "Workbench.MoreOptions",
+                                        &[("label", label.as_str())],
+                                    )
+                                    .into_owned()
+                                    .into(),
+                                );
+                                let split = gpui_ui::v_flex()
+                                    .id(("ribbon-item", item_index))
+                                    .flex_none()
+                                    .min_w(px(62.0 * factor))
+                                    .max_w(px(108.0 * factor))
+                                    .h(px(82.0 * factor))
+                                    .rounded(px(tokens.radii.md))
+                                    .border_1()
+                                    .border_color(if active { active_border } else { clear_border })
+                                    .bg_aero(if active { tokens.accent_soft } else { Color::rgba(0, 0, 0, 0.0) })
+                                    .overflow_hidden()
+                                    .hover(move |s| {
+                                        if active {
+                                            s
+                                        } else {
+                                            s.bg(hover_bg).border_color(hover_border)
+                                        }
+                                    })
+                                    .child(top_btn)
+                                    .child(
+                                        div()
+                                            .h(px(1.0))
+                                            .mx(px(6.0 * factor))
+                                            .bg_aero(tokens.border),
+                                    )
+                                    .child(bottom_btn);
+                                body = body.child(split);
+                            } else {
+                                let button = gpui_ui::v_flex()
+                                    .id(("ribbon-item", item_index))
+                                    .flex_none()
+                                    .min_w(px(74.0 * factor))
+                                    .max_w(px(108.0 * factor))
+                                    .h(px(82.0 * factor))
+                                    .items_center()
+                                    .justify_start()
+                                    .gap(px(4.0 * factor))
+                                    .pt(px(4.0 * factor))
+                                    .pb(px(3.0 * factor))
+                                    .px(px(5.0 * factor))
+                                    .rounded(px(tokens.radii.sm))
+                                    .border_1()
+                                    .border_color(if active { active_border } else { clear_border })
+                                    .bg_aero(if active { tokens.accent_soft } else { Color::rgba(0, 0, 0, 0.0) })
+                                    .text_aero(if active { tokens.accent_ink } else { tokens.ink })
+                                    .cursor_pointer()
+                                    .hover(move |s| {
+                                        if active {
+                                            s
+                                        } else {
+                                            s.bg(hover_bg).border_color(hover_border)
+                                        }
+                                    })
+                                    .on_click(command_click(
+                                        shared.clone(),
+                                        ShellCommand::Ribbon(item.command),
+                                    ))
+                                    .child(super::ribbon_icons::render_ribbon_icon(
+                                        icon_key,
+                                        large_icon_size,
+                                        tokens,
+                                    ))
+                                    .child(
+                                        div()
+                                            .w_full()
+                                            .max_w(px(100.0 * factor))
+                                            .text_center()
+                                            .font_sans()
+                                            .font_weight(if active {
+                                                FontWeight::SEMIBOLD
+                                            } else {
+                                                FontWeight::MEDIUM
+                                            })
+                                            .text_size(px(metrics.typography.px(TextRole::Compact)))
+                                            .text_aero(if active {
+                                                tokens.accent_ink
+                                            } else {
+                                                tokens.ink
+                                            })
+                                            .child(label.clone()),
+                                    );
+                                body = body.child(with_tooltip(button, label.into()));
+                            }
+                        }
+                        RibbonItemKind::Small | RibbonItemKind::Checkbox => {
+                            if compact_col.is_none() || compact_kind != Some(item.kind) {
+                                if let Some(col) = compact_col.take() {
+                                    body = body.child(col);
+                                }
+                                compact_col = Some(
+                                    gpui_ui::v_flex()
+                                        .h(px(group_body_height))
+                                        .justify_start()
+                                        .gap(px(2.0 * factor)),
+                                );
+                                compact_kind = Some(item.kind);
+                                compact_count = 0;
+                            }
+                            let is_check = item.kind == RibbonItemKind::Checkbox;
+                            let active = !is_check && self.ribbon_item_is_active(item);
+                            let row_btn = if is_check {
+                                let checked = self.ribbon_toggle_is_checked(item.command);
+                                let box_sz = 14.0 * factor;
+                                gpui_ui::h_flex()
+                                    .id(("ribbon-item", item_index))
+                                    .h(px(row_h))
+                                    .pl(px(4.0 * factor))
+                                    .pr(px(5.0 * factor))
+                                    .gap(px(6.0 * factor))
+                                    .items_center()
+                                    .rounded(px(tokens.radii.sm))
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(hover_bg))
+                                    .on_click(command_click(
+                                        shared.clone(),
+                                        ShellCommand::Ribbon(item.command),
+                                    ))
+                                    .child(
+                                        div()
+                                            .flex_none()
+                                            .size(px(box_sz))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .rounded(px(3.0 * factor))
+                                            .border_1()
+                                            .border_color(rgba(if checked {
+                                                tokens.accent
+                                            } else {
+                                                tokens.border
+                                            }))
+                                            .bg_aero(if checked {
+                                                tokens.accent
+                                            } else {
+                                                tokens.input
+                                            })
+                                            .font_sans()
+                                            .text_size(px(10.0 * factor))
+                                            .font_weight(FontWeight::BOLD)
+                                            .text_aero(tokens.on_accent)
+                                            .child(if checked { "✓" } else { "" }),
+                                    )
+                                    .child(
+                                        div()
+                                            .font_sans()
+                                            .text_size(px(metrics.typography.px(TextRole::Compact)))
+                                            .text_aero(tokens.ink)
+                                            .whitespace_nowrap()
+                                            .child(label.clone()),
+                                    )
+                            } else {
+                                gpui_ui::h_flex()
+                                    .id(("ribbon-item", item_index))
+                                    .h(px(row_h))
+                                    .pl(px(4.0 * factor))
+                                    .pr(px(5.0 * factor))
+                                    .gap(px(5.0 * factor))
+                                    .items_center()
+                                    .rounded(px(tokens.radii.sm))
+                                    .border_1()
+                                    .border_color(if active { active_border } else { clear_border })
+                                    .bg_aero(if active { tokens.accent_soft } else { Color::rgba(0, 0, 0, 0.0) })
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(hover_bg))
+                                    .on_click(command_click(
+                                        shared.clone(),
+                                        ShellCommand::Ribbon(item.command),
+                                    ))
+                                    .child(super::ribbon_icons::render_ribbon_icon(
+                                        icon_key,
+                                        small_icon_size,
+                                        tokens,
+                                    ))
+                                    .child(
+                                        div()
+                                            .font_sans()
+                                            .text_size(px(metrics.typography.px(TextRole::Compact)))
+                                            .text_aero(if active {
+                                                tokens.accent_ink
+                                            } else {
+                                                tokens.ink
+                                            })
+                                            .whitespace_nowrap()
+                                            .child(label.clone()),
+                                    )
+                            };
+                            let row_btn = with_tooltip(row_btn, label.into());
+                            if let Some(col) = compact_col.take() {
+                                compact_col = Some(col.child(row_btn));
+                            }
+                            compact_count += 1;
+                            if compact_count >= 3 {
+                                if let Some(col) = compact_col.take() {
+                                    body = body.child(col);
+                                }
+                                compact_kind = None;
+                                compact_count = 0;
+                            }
+                        }
+                    }
                     item_index += 1;
-                    body = body.child(with_tooltip(button, label.into()));
                 }
-                let group_label = text_el(
-                    ui::i18n::t(group.label_key),
-                    TextRole::Label,
-                    scale,
-                    tokens.ink_subtle,
-                )
-                .truncate();
-                panel = panel.child(
-                    gpui_ui::v_flex()
-                        .flex_none()
-                        .h(px(group_height))
-                        .gap(px(metrics.spacing.xs))
-                        .px(px(metrics.spacing.xxl))
+                if let Some(col) = compact_col.take() {
+                    body = body.child(col);
+                }
+                let group_label = div()
+                    .font_sans()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_size(px(group_label_size))
+                    .text_aero(tokens.ink_subtle)
+                    .whitespace_nowrap()
+                    .child(ui::i18n::t(group.label_key).to_owned());
+                let mut group_el = gpui_ui::v_flex()
+                    .flex_none()
+                    .h(px(group_height))
+                    .justify_between()
+                    .pt(px(group_pad.top))
+                    .pb(px(group_pad.bottom))
+                    .px(px(group_pad.left))
+                    .child(body)
+                    .child(gpui_ui::h_flex().justify_center().child(group_label));
+                if group_index + 1 < group_count {
+                    group_el = group_el
                         .border_r_1()
-                        .border_color(rgba(tokens.border_subtle))
-                        .child(body)
-                        .child(gpui_ui::h_flex().justify_center().child(group_label)),
-                );
+                        .border_color(rgba(tokens.border_subtle));
+                }
+                panel = panel.child(group_el);
             }
             ribbon = ribbon.child(panel);
         }
@@ -3256,7 +5404,11 @@ impl ShellView {
             .gap(px(metrics.spacing.xxs));
         for (index, (id, name, active, dirty)) in tabs.into_iter().enumerate() {
             let padding = metrics.controls.tab_padding();
-            let hover_bg = rgba(tokens.hover);
+            let hover_bg = rgba(if active {
+                tokens.surface
+            } else {
+                tokens.hover
+            });
             let close_id = id.clone();
             let select_id = id.clone();
             let select_entity = shared.clone();
@@ -3282,9 +5434,9 @@ impl ShellView {
                 .rounded(px(tokens.radii.sm))
                 .border_1()
                 .border_color(rgba(if active {
-                    tokens.accent_border
+                    tokens.border
                 } else {
-                    tokens.chrome
+                    tokens.chrome.with_alpha(0.0)
                 }))
                 .bg_aero(if active {
                     tokens.surface
@@ -3323,6 +5475,11 @@ impl ShellView {
                         .truncate()
                         .font_sans()
                         .text_size(px(metrics.typography.px(TextRole::Tab)))
+                        .font_weight(if active {
+                            FontWeight::MEDIUM
+                        } else {
+                            FontWeight::NORMAL
+                        })
                         .text_aero(if active {
                             tokens.ink
                         } else {
@@ -3349,7 +5506,11 @@ impl ShellView {
                             .justify_center()
                             .rounded(px(tokens.radii.xs))
                             .cursor_pointer()
-                            .hover(move |style| style.bg(rgba(tokens.danger_soft)))
+                            .hover(move |style| {
+                                style
+                                    .bg(rgba(tokens.danger_soft))
+                                    .text_color(rgba(tokens.danger))
+                            })
                             .on_click(move |_, window, cx| {
                                 cx.stop_propagation();
                                 close_entity.update(cx, |this, cx| {
@@ -3361,7 +5522,7 @@ impl ShellView {
                                 });
                             })
                             .child(
-                                text_el("×", TextRole::Body, scale, tokens.ink)
+                                text_el("×", TextRole::Body, scale, tokens.ink_muted)
                                     .font_weight(FontWeight::MEDIUM),
                             ),
                         close_tip.into(),
@@ -3403,7 +5564,7 @@ impl ShellView {
             .px(px(metrics.spacing.lg))
             .bg_aero(tokens.chrome)
             .border_b_1()
-            .border_color(rgba(tokens.border))
+            .border_color(rgba(tokens.border_subtle))
             .child(strip)
             .child(new_analysis)
             .child(reopen)
@@ -3424,6 +5585,53 @@ impl ShellView {
             .min_h_0()
             .w_full()
             .overflow_hidden();
+
+        if !self.navigation.is_board_route() && !self.fullscreen_board_mode {
+            let route = self.navigation.route.clone();
+            let body = if matches!(&route, Route::Settings) {
+                self.render_settings_body(tokens, metrics, scale, cx)
+            } else {
+                let resolved = self.settings.resolved_paths();
+                let settings_file = resolved.settings_file();
+                let engines_file = resolved.engines_file();
+                let active_database = self.session.active_database_title();
+                let engines_loaded = self
+                    .engine_bridge
+                    .model()
+                    .engines()
+                    .iter()
+                    .filter(|entry| entry.loaded)
+                    .count();
+                hosts::render_page_body(
+                    &route,
+                    tokens,
+                    metrics,
+                    scale,
+                    &hosts::PageContext {
+                        splits: &self.splits,
+                        active_database: active_database.as_deref(),
+                        engines_loaded,
+                        databases_dir: &resolved.databases_dir,
+                        engines_file: &engines_file,
+                        document_dir: &resolved.document_dir,
+                        settings_file: &settings_file,
+                        settings: self.settings.settings(),
+                        settings_search: None,
+                    },
+                    cx,
+                )
+            };
+            let page = div()
+                .flex()
+                .flex_col()
+                .size_full()
+                .min_h_0()
+                .min_w_0()
+                .overflow_hidden()
+                .bg_aero(tokens.surface_subtle)
+                .child(body);
+            return area.child(page);
+        }
 
         let board = if let Some(tab) = self.workspace.active_tab().cloned() {
             if tab.kind.has_dock_layout() {
@@ -3480,14 +5688,7 @@ impl ShellView {
         } else {
             hosts::render_tab_screen(None, tokens, metrics, scale)
         };
-        area = area.child(gpui_ui::v_flex().size_full().min_h_0().w_full().child(board));
-
-        if !self.navigation.is_board_route() && !self.fullscreen_board_mode {
-            area = area.child(self.render_page_pane(
-                tokens, metrics, scale, viewport_w, viewport_h, cx,
-            ));
-        }
-        area
+        area.child(gpui_ui::v_flex().size_full().min_h_0().w_full().child(board))
     }
 
     fn render_page_pane(
@@ -3792,13 +5993,12 @@ impl ShellView {
     }
 
     fn render_home_body(
-        &mut self,
+        &self,
         tokens: &ThemeTokens,
         metrics: &LayoutMetrics,
         scale: FontScale,
-        cx: &mut Context<Self>,
+        shared: &Entity<ShellView>,
     ) -> Div {
-        let shared = self.entity(cx);
         let mut panel = gpui_ui::adaptive_panel(tokens, metrics)
             .flex()
             .flex_col()
@@ -3807,8 +6007,8 @@ impl ShellView {
             .min_h_0()
             .p(px(metrics.spacing.xl))
             .gap(px(metrics.spacing.md))
-            .child(text_el(ui::i18n::t("Home.Title"), TextRole::Heading, scale, tokens.ink).font_weight(FontWeight::BOLD))
-            .child(text_el(ui::i18n::t("Home.Subtitle"), TextRole::Body, scale, tokens.ink_muted));
+            .child(text_el(ui::i18n::t("Home.Card.AnalysisBoard.Title"), TextRole::Heading, scale, tokens.ink).font_weight(FontWeight::BOLD))
+            .child(text_el(ui::i18n::t("Home.Card.AnalysisBoard.Desc"), TextRole::Body, scale, tokens.ink_muted));
 
         let actions = gpui_ui::h_flex()
             .gap(px(metrics.spacing.sm))
@@ -3817,17 +6017,23 @@ impl ShellView {
             .child(styled_button("home-new-game", ui::i18n::t("Workbench.NewGame").into(), false, tokens, metrics).on_click(command_click(shared.clone(), ShellCommand::NewGame)));
         panel = panel.child(actions);
 
-        let due_total: u32 = self.recent_files.iter().map(|f| f.due_positions).sum();
-        panel = panel.child(value_row(tokens, metrics, ui::i18n::t("Home.DuePositions"), due_total.to_string(), scale));
-        panel = panel.child(text_el(ui::i18n::t("Home.RecentFiles"), TextRole::Subhead, scale, tokens.ink).font_weight(FontWeight::SEMIBOLD));
+        let status_summary = if self.board_controls.analyzing {
+            ui::i18n::t("Common.Loading").to_owned()
+        } else if self.board_controls.can_take_back {
+            ui::i18n::t("Board.Tabs.Analysis").to_owned()
+        } else {
+            ui::i18n::t("Common.Ready").to_owned()
+        };
+        panel = panel.child(value_row(tokens, metrics, ui::i18n::t("Common.Status"), status_summary, scale));
+        panel = panel.child(text_el(ui::i18n::t("Home.RecentFiles.Title"), TextRole::Subhead, scale, tokens.ink).font_weight(FontWeight::SEMIBOLD));
         if self.recent_files.is_empty() {
-            panel = panel.child(text_el(ui::i18n::t("Common.NoResults"), TextRole::Body, scale, tokens.ink_muted));
+            panel = panel.child(text_el(ui::i18n::t("Home.RecentFiles.NoRecentFiles"), TextRole::Body, scale, tokens.ink_muted));
         } else {
             for (idx, file) in self.recent_files.clone().iter().take(12).enumerate() {
                 let path = file.path.clone();
                 let name = file.name.clone();
                 let due = file.due_positions;
-                let due_label = if due > 0 { format!("{}: {due}", ui::i18n::t("Home.DuePositions")) } else { ui::i18n::t("Common.None").to_owned() };
+                let due_label = if due > 0 { format!("{due}") } else { "—".to_owned() };
                 let row = gpui_ui::h_flex()
                     .id(("recent-file", idx))
                     .w_full()
@@ -3868,9 +6074,9 @@ impl ShellView {
             .min_h_0()
             .gap(px(metrics.spacing.xxs))
             .p(px(metrics.spacing.md))
-            .rounded(px(tokens.radii.md))
+            .rounded(px(tokens.radii.lg))
             .bg_aero(tokens.surface)
-            .border_aero(tokens.border)
+            .border_aero(tokens.border_subtle)
             .child(
                 text_el(
                     ui::i18n::t("SideBar.Settings"),
@@ -3884,7 +6090,11 @@ impl ShellView {
         for (index, category) in SettingsCategory::ALL.into_iter().enumerate() {
             let active = self.settings_category == category;
             let padding = metrics.controls.tab_padding();
-            let hover_bg = rgba(tokens.hover);
+            let hover_bg = rgba(if active {
+                tokens.accent_soft
+            } else {
+                tokens.hover
+            });
             let label = ui::i18n::t(category.label_key()).to_owned();
             nav = nav.child(with_tooltip(
                 gpui_ui::h_flex()
@@ -3896,7 +6106,7 @@ impl ShellView {
                     .border_color(rgba(if active {
                         tokens.accent_border
                     } else {
-                        tokens.surface
+                        tokens.surface.with_alpha(0.0)
                     }))
                     .bg_aero(if active {
                         tokens.accent_soft
@@ -3909,6 +6119,11 @@ impl ShellView {
                         tokens.ink_muted
                     })
                     .font_sans()
+                    .font_weight(if active {
+                        FontWeight::MEDIUM
+                    } else {
+                        FontWeight::NORMAL
+                    })
                     .text_size(px(metrics.typography.px(TextRole::Label)))
                     .cursor_pointer()
                     .hover(move |style| style.bg(hover_bg))
@@ -3943,8 +6158,10 @@ impl ShellView {
             .min_w_0()
             .min_h_0()
             .overflow_hidden()
+            .rounded(px(tokens.radii.lg))
+            .border_color(rgba(tokens.border_subtle))
             .p(px(metrics.spacing.xl))
-            .gap(px(metrics.spacing.md));
+            .gap(px(metrics.spacing.lg));
         content = content.child(
             gpui_ui::adaptive_input_frame(tokens, metrics)
                 .h(px(metrics.controls.input_height()))
@@ -4025,7 +6242,7 @@ impl ShellView {
             .w_full()
             .h_full()
             .min_h_0()
-            .gap(px(metrics.spacing.sm))
+            .gap(px(metrics.spacing.md))
             .child(nav)
             .child(content)
     }
@@ -4042,27 +6259,23 @@ impl ShellView {
         let query = filter.unwrap_or("").trim().to_ascii_lowercase();
         let toggles: &[(&'static str, &'static str, &'static str, bool)] = match category {
             SettingsCategory::Board => &[
-                ("piece-dest", "Settings.PieceDest", "Settings.PieceDest.Desc", true),
+                ("show-dests", "Settings.PieceDest", "Settings.PieceDest.Desc", true),
                 ("move-highlight", "Settings.MoveHighlight", "Settings.MoveHighlight.Desc", true),
-                ("arrows", "Settings.Arrows", "Settings.Arrows.Desc", true),
-                ("variation-arrows", "Settings.VariationArrows", "Settings.VariationArrows.Desc", true),
-                ("snap-arrows", "Settings.SnapArrows", "Settings.SnapArrows.Desc", true),
-                ("consecutive-arrows", "Settings.ConsecutiveArrows", "Settings.ConsecutiveArrows.Desc", false),
-                ("erase-drawables", "Settings.EraseDrawablesOnClick", "Settings.EraseDrawablesOnClick.Desc", true),
-                ("auto-save", "Settings.AutoSave", "Settings.AutoSave.Desc", false),
-                ("preview-board", "Settings.PreviewBoard", "Settings.PreviewBoard.Desc", true),
+                ("show-arrows", "Settings.Arrows", "Settings.Arrows.Desc", true),
+                ("show-variation-arrows", "Settings.VariationArrows", "Settings.VariationArrows.Desc", false),
+                ("snap-dests", "Settings.SnapArrows", "Settings.SnapArrows.Desc", true),
+                ("show-consecutive-arrows", "Settings.ConsecutiveArrows", "Settings.ConsecutiveArrows.Desc", false),
+                ("erase-drawables-on-click", "Settings.EraseDrawablesOnClick", "Settings.EraseDrawablesOnClick.Desc", false),
+                ("auto-save", "Settings.AutoSave", "Settings.AutoSave.Desc", true),
+                ("preview-board-on-hover", "Settings.PreviewBoard", "Settings.PreviewBoard.Desc", true),
                 ("flip-board-after-move", "Settings.FlipBoardAfterMove", "Settings.FlipBoardAfterMove.Desc", false),
-                ("is-3d", "Workbench.Board3D", "Settings.Board.Desc", false),
+                ("auto-promote", "Settings.AutoPromotion", "Settings.AutoPromotion.Desc", true),
+                ("board-scroll", "Settings.ScrollThroughMoves", "Settings.ScrollThroughMoves.Desc", true),
+                ("is-3d", "Settings.Appearance.3DMode", "Settings.Appearance.3DMode.Desc", false),
             ],
             SettingsCategory::Inputs => &[
-                ("text-input", "Settings.Inputs", "Settings.Inputs.Desc", false),
-                ("spell-check", "Settings.Inputs", "Settings.Inputs.Desc", false),
-            ],
-            SettingsCategory::Sound => &[
-                ("sound-enabled", "Settings.Sound", "Settings.Sound.Collection.Desc", true),
-            ],
-            SettingsCategory::Repertoire => &[
-                ("practice-auto-difficulty", "Settings.Repertoire.AutoDifficulty", "Settings.Repertoire.AutoDifficulty.Desc", true),
+                ("move-input", "Settings.Inputs.TextInput", "Settings.Inputs.TextInput.Desc", false),
+                ("spell-check", "Settings.Inputs.SpellCheck", "Settings.Inputs.SpellCheck.Desc", false),
             ],
             _ => &[],
         };
@@ -4110,57 +6323,160 @@ impl ShellView {
             );
         }
 
-        // Extra action/info rows for categories backed by dedicated pages or stored values.
-        let extra_rows: Vec<(&'static str, String, Option<(&'static str, ShellCommand)>)> = match category {
+        // Interactive string/setting rows using the v0.3.3 localStorage keys.
+        let cycle_rows: Vec<(&'static str, &'static str, &'static str, &'static str, &'static [&'static str], &'static [&'static str])> = match category {
             SettingsCategory::Board => vec![
+                ("Settings.MoveNotation", "Settings.MoveNotation.Desc", "letters", "symbols", &["symbols", "letters", "lan"], &["Settings.MoveNotation.Symbols", "Settings.MoveNotation.Letters", "Settings.MoveNotation.LAN"]),
+                ("Settings.MoveMethod", "Settings.MoveMethod.Desc", "move-method", "both", &["both", "click", "drag"], &["Settings.MoveMethod.Both", "Settings.MoveMethod.Click", "Settings.MoveMethod.Drag"]),
+                ("Settings.PieceAnimation", "Settings.PieceAnimation.Desc", "piece-animation", "normal", &["normal", "fast", "slow", "none"], &["Settings.PieceAnimation.Normal", "Settings.PieceAnimation.Fast", "Settings.PieceAnimation.Slow", "Settings.PieceAnimation.None"]),
+                ("Settings.Coordinates", "Settings.Coordinates.Desc", "show-coordinates-v2", "no", &["no", "inside", "all"], &["Settings.Coordinates.None", "Settings.Coordinates.Edge", "Settings.Coordinates.All"]),
+                ("Settings.MaterialDisplay", "Settings.MaterialDisplay.Desc", "material-display", "diff", &["none", "diff", "all"], &["Settings.MaterialDisplay.None", "Settings.MaterialDisplay.Diff", "Settings.MaterialDisplay.All"]),
+                ("Settings.DefaultPanelTab", "Settings.DefaultPanelTab.Desc", "default-panel-tab-v2", "notation", &["notation", "analysis", "annotation", "info"], &["Board.Tabs.Notation", "Workbench.Analysis", "Board.Tabs.Annotate", "Board.Tabs.Info"]),
+            ],
+            SettingsCategory::Repertoire => vec![
+                ("Settings.Repertoire.AutoDifficulty", "Settings.Repertoire.AutoDifficulty.Desc", "practice-auto-difficulty", "none", &["none", "standard", "essential", "deep", "custom"], &["Settings.Repertoire.AutoDifficulty.None", "Settings.Repertoire.Standard", "Settings.Repertoire.Essential", "Settings.Repertoire.Deep", "Settings.Repertoire.Custom"]),
+            ],
+            _ => vec![],
+        };
+        for (idx, (label_key, desc_key, setting_key, default, values, value_keys)) in cycle_rows.into_iter().enumerate() {
+            let label = ui::i18n::t(label_key).to_owned();
+            let current = self
+                .settings
+                .settings()
+                .get_string(setting_key)
+                .unwrap_or_else(|| default.to_owned());
+            let value_label = values
+                .iter()
+                .position(|value| *value == current)
+                .and_then(|index| value_keys.get(index))
+                .map(|key| ui::i18n::t(key).to_owned())
+                .unwrap_or_else(|| current.clone());
+            if !query.is_empty()
+                && !label.to_ascii_lowercase().contains(&query)
+                && !current.to_ascii_lowercase().contains(&query)
+                && !setting_key.contains(&query)
+            {
+                continue;
+            }
+            let control = styled_button(
+                ("setting-cycle", idx + (category as usize) * 64),
+                value_label.into(),
+                false,
+                tokens,
+                metrics,
+            )
+            .on_click(command_click(
+                entity.clone(),
+                ShellCommand::CycleStringSetting(setting_key, values, default),
+            ));
+            rows.push(settings_row(
+                label,
+                ui::i18n::t(desc_key).to_owned(),
+                control,
+                tokens,
+                metrics,
+                scale,
+            ));
+        }
+
+        // Sound controls (collection + volume) backed by v0.3.3 keys.
+        if category == SettingsCategory::Sound {
+            let current_collection = self
+                .settings
+                .settings()
+                .get_string("sound-collection")
+                .unwrap_or_else(|| "standard".to_owned());
+            let collections = crate::resources::ResourcePaths::discover()
+                .sound_dir
+                .map(|dir| sound_player::available_collections(&dir))
+                .unwrap_or_default();
+            if matches!(category, SettingsCategory::Sound) {
+                let mut grid = gpui_ui::h_flex().flex_wrap().gap(px(metrics.spacing.xs));
+                for collection in collections.iter().take(20) {
+                    let active = current_collection == *collection;
+                    grid = grid.child(
+                        styled_button(
+                            format!("sound-col-{collection}"),
+                            collection.clone().into(),
+                            active,
+                            tokens,
+                            metrics,
+                        )
+                        .on_click(command_click(
+                            entity.clone(),
+                            ShellCommand::SetSoundCollection(collection.clone()),
+                        )),
+                    );
+                }
+                if !collections.is_empty() {
+                    let label = ui::i18n::t("Settings.Sound.Collection").to_owned();
+                    if query.is_empty() || label.to_ascii_lowercase().contains(&query) {
+                        rows.push(settings_row(
+                            label,
+                            ui::i18n::t("Settings.Sound.Collection.Desc").to_owned(),
+                            grid,
+                            tokens,
+                            metrics,
+                            scale,
+                        ));
+                    }
+                }
+            }
+            let volume = self.settings.settings().get_f64("sound-volume").unwrap_or(0.8);
+            let volume_label = format!("{:.0}%", (volume * 100.0).round());
+            let volume_control = gpui_ui::h_flex()
+                .gap(px(metrics.spacing.xs))
+                .child(
+                    styled_button("sound-volume-down", "−".into(), false, tokens, metrics)
+                        .on_click(command_click(entity.clone(), ShellCommand::AdjustSoundVolume(-1))),
+                )
+                .child(text_el(volume_label, TextRole::Label, scale, tokens.ink))
+                .child(
+                    styled_button("sound-volume-up", "+".into(), false, tokens, metrics)
+                        .on_click(command_click(entity.clone(), ShellCommand::AdjustSoundVolume(1))),
+                );
+            let label = ui::i18n::t("Settings.Sound.Volume").to_owned();
+            if query.is_empty() || label.to_ascii_lowercase().contains(&query) {
+                rows.push(settings_row(
+                    label,
+                    ui::i18n::t("Settings.Sound.Volume.Desc").to_owned(),
+                    volume_control,
+                    tokens,
+                    metrics,
+                    scale,
+                ));
+            }
+        }
+
+        // Extra action/info rows for categories backed by dedicated pages.
+        let extra_rows: Vec<(&'static str, String, Option<(&'static str, ShellCommand)>)> = match category {
+            SettingsCategory::Engines => vec![
                 (
-                    "Settings.MoveNotation",
-                    self.settings.settings().get_string("move-notation").unwrap_or_else(|| "san".to_owned()),
-                    None,
+                    "Settings.DefaultEngine.Title",
+                    ui::i18n::t("Settings.DefaultEngine.Summary").to_owned(),
+                    Some(("SideBar.Engines", ShellCommand::Navigate("/engines"))),
                 ),
                 (
-                    "Settings.MoveMethod",
-                    self.settings.settings().get_string("move-method").unwrap_or_else(|| "both".to_owned()),
-                    None,
-                ),
-                (
-                    "Settings.PieceAnimation",
-                    self.settings.settings().get_string("piece-animation").unwrap_or_else(|| "medium".to_owned()),
-                    None,
-                ),
-                (
-                    "Settings.Coordinates",
-                    self.settings.settings().get_string("coordinates").unwrap_or_else(|| "inside".to_owned()),
-                    None,
-                ),
-                (
-                    "Settings.MaterialDisplay",
-                    self.settings.settings().get_string("material-display").unwrap_or_else(|| "diff".to_owned()),
-                    None,
-                ),
-                (
-                    "Settings.DefaultPanelTab",
-                    self.settings.settings().get_string("default-panel-tab").unwrap_or_else(|| "analysis".to_owned()),
-                    None,
+                    "Settings.DefaultKibitzer.Title",
+                    ui::i18n::t("Settings.DefaultKibitzer.Summary").to_owned(),
+                    Some(("SideBar.Engines", ShellCommand::Navigate("/engines"))),
                 ),
             ],
-            SettingsCategory::Sound => vec![
+            SettingsCategory::Kibitzers => vec![
                 (
-                    "Settings.Sound.Collection",
-                    self.settings.settings().get_string("sound-collection").unwrap_or_else(|| "standard".to_owned()),
-                    None,
+                    "Kibitzers.Title",
+                    ui::i18n::t("Settings.Kibitzers.Desc").to_owned(),
+                    Some(("Kibitzers.Title", ShellCommand::OpenNamedModal("kibitzers"))),
+                ),
+                (
+                    "Settings.DefaultKibitzer.SameAsEngines",
+                    ui::i18n::t("Settings.DefaultKibitzer.ToggleHint").to_owned(),
+                    Some((
+                        "Common.On",
+                        ShellCommand::ToggleSettingBool("kibitzer-same-as-engines-v1", true),
+                    )),
                 ),
             ],
-            SettingsCategory::Engines => vec![(
-                "SideBar.Engines",
-                ui::i18n::t("SideBar.Engines").to_owned(),
-                Some(("SideBar.Engines", ShellCommand::Navigate("/engines"))),
-            )],
-            SettingsCategory::Kibitzers => vec![(
-                "Kibitzers.Title",
-                ui::i18n::t("Settings.Kibitzers.Desc").to_owned(),
-                Some(("Kibitzers.Title", ShellCommand::OpenNamedModal("kibitzers"))),
-            )],
             SettingsCategory::Training => vec![(
                 "Settings.TrainingResources",
                 ui::i18n::t("Settings.Training.Desc").to_owned(),
@@ -4392,6 +6708,63 @@ impl ShellView {
             rows.push(settings_row(
                 titlebar_title,
                 titlebar_desc,
+                control,
+                tokens,
+                metrics,
+                scale,
+            ));
+        }
+        if matches(query, &[ui::i18n::t("Settings.Appearance.PieceSet"), ui::i18n::t("Settings.Appearance.PieceSet.Desc"), "piece", "pieces"]) || query.is_empty() {
+            let current_piece = self.settings.settings().get_string("piece-set-v3").unwrap_or_else(|| "merida".to_owned());
+            let control = gpui_ui::h_flex()
+                .gap(px(metrics.spacing.xs))
+                .child(text_el(current_piece, TextRole::Label, scale, tokens.ink))
+                .child(
+                    styled_button("appearance-piece-sets", ui::i18n::t("Common.Open").into(), false, tokens, metrics)
+                        .on_click(command_click(entity.clone(), ShellCommand::OpenNamedModal("piece-sets"))),
+                );
+            rows.push(settings_row(
+                ui::i18n::t("Settings.Appearance.PieceSet").to_owned(),
+                ui::i18n::t("Settings.Appearance.PieceSet.Desc").to_owned(),
+                control,
+                tokens,
+                metrics,
+                scale,
+            ));
+        }
+        if matches(query, &[ui::i18n::t("Settings.Appearance.BoardImage"), ui::i18n::t("Settings.Appearance.BoardImage.Desc"), "board"]) || query.is_empty() {
+            let is_3d = self.settings.settings().get_bool("is-3d").unwrap_or(false);
+            let current_board = self.settings.settings().get_string("board-image-v3").unwrap_or_else(|| "aero-blue.svg".to_owned());
+            let modal_id = if is_3d { "surface-presets" } else { "board-presets" };
+            let control = gpui_ui::h_flex()
+                .gap(px(metrics.spacing.xs))
+                .child(text_el(current_board, TextRole::Label, scale, tokens.ink))
+                .child(
+                    styled_button("appearance-board-presets", ui::i18n::t("Common.Open").into(), false, tokens, metrics)
+                        .on_click(command_click(entity.clone(), ShellCommand::OpenNamedModal(modal_id))),
+                );
+            rows.push(settings_row(
+                ui::i18n::t("Settings.Appearance.BoardImage").to_owned(),
+                ui::i18n::t("Settings.Appearance.BoardImage.Desc").to_owned(),
+                control,
+                tokens,
+                metrics,
+                scale,
+            ));
+        }
+        if matches(query, &[ui::i18n::t("Settings.Appearance.3DMode"), ui::i18n::t("Settings.Appearance.3DMode.Desc"), "3d"]) || query.is_empty() {
+            let enabled = self.settings.settings().get_bool("is-3d").unwrap_or(false);
+            let control = styled_button(
+                "appearance-3d-toggle",
+                ui::i18n::t(if enabled { "Common.On" } else { "Common.Off" }).into(),
+                enabled,
+                tokens,
+                metrics,
+            )
+            .on_click(command_click(entity.clone(), ShellCommand::ToggleSettingBool("is-3d", false)));
+            rows.push(settings_row(
+                ui::i18n::t("Settings.Appearance.3DMode").to_owned(),
+                ui::i18n::t("Settings.Appearance.3DMode.Desc").to_owned(),
                 control,
                 tokens,
                 metrics,
@@ -4679,10 +7052,14 @@ impl ShellView {
                 .border_r_1()
                 .border_color(rgba(tokens.border_subtle))
                 .whitespace_nowrap()
-                .text_aero(if brand { tokens.ink } else { tokens.ink_muted })
+                .text_aero(if brand {
+                    tokens.ink_muted
+                } else {
+                    tokens.ink_subtle
+                })
                 .font_sans()
                 .font_weight(if brand {
-                    FontWeight::SEMIBOLD
+                    FontWeight::MEDIUM
                 } else {
                     FontWeight::NORMAL
                 })
@@ -4697,7 +7074,7 @@ impl ShellView {
             .items_center()
             .bg_aero(tokens.chrome)
             .border_t_1()
-            .border_color(rgba(tokens.border));
+            .border_color(rgba(tokens.border_subtle));
         if let Some(action) = self.chrome.last_action.clone() {
             bar = bar.child(status_item(action.into(), false));
         }
@@ -4795,6 +7172,49 @@ impl ShellView {
             overlays = overlays.child(backdrop).child(positioned);
         }
 
+        if let Some(menu) = self.ribbon_menu.clone() {
+            let factor = metrics.typography.scale.factor();
+            let (_body_h, _label_size, _group_height, panel_height) = ribbon_geometry(metrics);
+            let title_bar_h = if custom_title_bar {
+                metrics.controls.title_bar_height()
+            } else {
+                0.0
+            };
+            let ribbon_top = title_bar_h + metrics.controls.ribbon_tabs_height();
+            let top = if self.chrome.ribbon_collapsed {
+                ribbon_top
+            } else {
+                ribbon_top + panel_height
+            };
+            let panel = self.render_ribbon_dropdown(&menu, tokens, metrics, scale, &shared);
+            let positioned = panel
+                .absolute()
+                .left(px(menu.x))
+                .top(px(top + 2.0 * factor))
+                .occlude()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation());
+            let dismiss_left = shared.clone();
+            let dismiss_right = shared.clone();
+            let backdrop = div()
+                .id("ribbon-dropdown-backdrop")
+                .absolute()
+                .inset_0()
+                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                    dismiss_left.update(cx, |this, cx| {
+                        this.ribbon_menu = None;
+                        cx.notify();
+                    });
+                })
+                .on_mouse_down(MouseButton::Right, move |_, _, cx| {
+                    dismiss_right.update(cx, |this, cx| {
+                        this.ribbon_menu = None;
+                        cx.notify();
+                    });
+                });
+            overlays = overlays.child(backdrop).child(positioned);
+        }
+
         // Auto-dismiss every toast notification after 5 seconds (matches v0.3.3).
         thread_local! {
             static SCHEDULED_TOASTS: std::cell::RefCell<std::collections::BTreeSet<u64>> =
@@ -4844,9 +7264,9 @@ impl ShellView {
             .id("main-menu")
             .occlude()
             .w(px(width))
-            .p(px(padding.top))
+            .p(px(metrics.spacing.sm.max(padding.top)))
             .gap(px(metrics.spacing.xxs))
-            .rounded(px(tokens.radii.md))
+            .rounded(px(tokens.radii.lg))
             .bg_aero(tokens.surface)
             .border_aero(tokens.border)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
@@ -4916,9 +7336,9 @@ impl ShellView {
             .id("open-tabs-menu")
             .occlude()
             .w(px(width))
-            .p(px(padding.top))
+            .p(px(metrics.spacing.sm.max(padding.top)))
             .gap(px(metrics.spacing.xxs))
-            .rounded(px(tokens.radii.md))
+            .rounded(px(tokens.radii.lg))
             .bg_aero(tokens.surface)
             .border_aero(tokens.border)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -4946,15 +7366,33 @@ impl ShellView {
                 metrics,
             ));
         }
+        let active_tab_id = self.workspace.active_tab_id().unwrap_or_default().to_owned();
+        let home_entity = entity.clone();
         panel = panel
             .child(menu_separator(tokens, metrics))
+            .child(menu_item(
+                "open-tabs-duplicate-active",
+                ui::i18n::t("Tabs.Duplicate").into(),
+                None,
+                ShellCommand::DuplicateTab(active_tab_id.clone()),
+                entity.clone(),
+                tokens,
+                metrics,
+            ))
+            .child(menu_item(
+                "open-tabs-rename-active",
+                ui::i18n::t("Tabs.Rename").into(),
+                Some("F2"),
+                ShellCommand::RenameTab(active_tab_id.clone(), String::new()),
+                entity.clone(),
+                tokens,
+                metrics,
+            ))
             .child(menu_item(
                 "open-tabs-close-active",
                 ui::i18n::t("Workbench.CloseActiveTab").into(),
                 None,
-                ShellCommand::CloseTab(
-                    self.workspace.active_tab_id().unwrap_or_default().to_owned(),
-                ),
+                ShellCommand::CloseTab(active_tab_id),
                 entity.clone(),
                 tokens,
                 metrics,
@@ -4985,8 +7423,33 @@ impl ShellView {
                 entity.clone(),
                 tokens,
                 metrics,
-            ));
-        let _ = scale;
+            ))
+            .child(menu_separator(tokens, metrics))
+            .child(
+                gpui_ui::h_flex()
+                    .id("open-tabs-recent-files")
+                    .w_full()
+                    .h(px(metrics.controls.menu_item_height()))
+                    .px(px(metrics.spacing.md.max(metrics.controls.menu_label_padding().left)))
+                    .rounded(px(tokens.radii.sm))
+                    .items_center()
+                    .cursor_pointer()
+                    .hover(move |s| {
+                        s.bg(rgba(tokens.accent_soft))
+                            .text_color(rgba(tokens.accent_ink))
+                    })
+                    .on_click(move |_, _, cx| {
+                        home_entity.update(cx, |this, cx| {
+                            this.open_menu = None;
+                            this.chrome.modal = Some(ShellModal::Named {
+                                id: "home",
+                                title_key: "Home.RecentFiles.Title",
+                            });
+                            cx.notify();
+                        });
+                    })
+                    .child(text_el(ui::i18n::t("Home.RecentFiles.Title"), TextRole::Compact, scale, tokens.ink)),
+            );
         panel
     }
 
@@ -5002,9 +7465,9 @@ impl ShellView {
             .id("customize-menu")
             .occlude()
             .w(px(width))
-            .p(px(padding.top))
+            .p(px(metrics.spacing.sm.max(padding.top)))
             .gap(px(metrics.spacing.xxs))
-            .rounded(px(tokens.radii.md))
+            .rounded(px(tokens.radii.lg))
             .bg_aero(tokens.surface)
             .border_aero(tokens.border)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -5045,9 +7508,9 @@ impl ShellView {
             .id("style-menu")
             .occlude()
             .w(px(width))
-            .p(px(padding.top))
+            .p(px(metrics.spacing.sm.max(padding.top)))
             .gap(px(metrics.spacing.xxs))
-            .rounded(px(tokens.radii.md))
+            .rounded(px(tokens.radii.lg))
             .bg_aero(tokens.surface)
             .border_aero(tokens.border)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -5110,17 +7573,34 @@ impl ShellView {
             .occlude()
             .w(px(metrics.typography.rem_px(28.0)))
             .max_w_full()
-            .p(px(metrics.spacing.md))
-            .gap(px(metrics.spacing.sm))
+            .p(px(metrics.spacing.lg))
+            .gap(px(metrics.spacing.md))
             .rounded(px(tokens.radii.lg))
             .bg_aero(tokens.surface)
             .border_aero(tokens.border)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(text_el(title, TextRole::Subhead, scale, tokens.ink).font_weight(FontWeight::SEMIBOLD))
             .child(
-                gpui_ui::adaptive_input_frame(tokens, metrics)
-                    .h(px(metrics.controls.input_height()))
-                    .child(Input::new(&self.command_palette_input).appearance(false).text_size(px(metrics.typography.px(TextRole::Body)))),
+                gpui_ui::h_flex()
+                    .w_full()
+                    .gap(px(metrics.spacing.sm))
+                    .items_center()
+                    .child(
+                        gpui_ui::adaptive_input_frame(tokens, metrics)
+                            .flex_1()
+                            .h(px(metrics.controls.input_height()))
+                            .child(Input::new(&self.command_palette_input).appearance(false).text_size(px(metrics.typography.px(TextRole::Body)))),
+                    )
+                    .child(
+                        styled_button(
+                            "command-palette-submit",
+                            ui::i18n::t(if self.renaming_tab_id.is_some() { "Common.Save" } else { "Common.Open" }).into(),
+                            true,
+                            tokens,
+                            metrics,
+                        )
+                        .on_click(command_click(entity.clone(), ShellCommand::CommandPaletteSubmit)),
+                    ),
             )
             .child(text_el(ui::i18n::t("CommandPalette.EnterToRun"), TextRole::Caption, scale, tokens.ink_muted));
         div()
@@ -5192,17 +7672,17 @@ impl ShellView {
                     .w_full()
                     .items_stretch()
                     .gap(px(12.0 * metrics.typography.scale.factor()))
-                    .py(px(10.0 * metrics.typography.scale.factor()))
-                    .pl(px(8.0 * metrics.typography.scale.factor()))
-                    .pr(px(10.0 * metrics.typography.scale.factor()))
-                    .rounded(px(tokens.radii.md))
+                    .py(px(11.0 * metrics.typography.scale.factor()))
+                    .pl(px(10.0 * metrics.typography.scale.factor()))
+                    .pr(px(12.0 * metrics.typography.scale.factor()))
+                    .rounded(px(tokens.radii.lg))
                     .bg_aero(tokens.surface)
                     .border_1()
                     .border_color(rgba(tokens.border))
                     .child(
                         div()
                             .flex_none()
-                            .w(px(5.0 * metrics.typography.scale.factor()))
+                            .w(px(4.0 * metrics.typography.scale.factor()))
                             .rounded(px(tokens.radii.sm))
                             .bg_aero(accent),
                     )
@@ -5264,6 +7744,8 @@ impl ShellView {
                         | "endgame-library"
                         | "assisted-calculation"
                         | "game-info"
+                        | "import"
+                        | "home"
                 ) =>
             {
                 metrics.typography.rem_px(46.0)
@@ -5358,25 +7840,23 @@ impl ShellView {
                         .child(text_el(ui::i18n::t(body), TextRole::Body, scale, tokens.ink_muted))
                 };
                 let modal_cb: std::sync::Arc<dyn Fn(super::screens::modals::CoreModalAction) + 'static> =
-                    std::sync::Arc::new(move |action| {
-                        match action {
-                            super::screens::modals::CoreModalAction::Close => push_training_action(BoardDockAction::Panel(BoardPanelAction::CloseContextMenu)),
-                            super::screens::modals::CoreModalAction::NewTabOpenPuzzles => push_training_action(BoardDockAction::TrainingHub(TrainingHubAction::OpenMode(super::screens::training::TrainingModeId::Puzzles))),
-                            super::screens::modals::CoreModalAction::NewTabOpenPathTo2000 => push_training_action(BoardDockAction::TrainingHub(TrainingHubAction::OpenMode(super::screens::training::TrainingModeId::PathTo2000))),
-                            super::screens::modals::CoreModalAction::NewTabOpenAnalysis => push_training_action(BoardDockAction::Panel(BoardPanelAction::AnalyzePosition)),
-                            super::screens::modals::CoreModalAction::NewTabOpenPlay => push_training_action(BoardDockAction::TrainingHub(TrainingHubAction::OpenMode(super::screens::training::TrainingModeId::PlayElo))),
-                            super::screens::modals::CoreModalAction::NewTabOpenImport => push_training_action(BoardDockAction::Panel(BoardPanelAction::PastePgn)),
-                            super::screens::modals::CoreModalAction::ImportSubmit => push_training_action(BoardDockAction::Panel(BoardPanelAction::PastePgn)),
-                            _ => {}
-                        }
-                    });
+                    std::sync::Arc::new(|action| push_core_modal_action(action));
                 let body = match modal_id {
+                    "import" => {
+                        super::screens::modals::render_import_modal(
+                            &self.import_modal,
+                            tokens,
+                            metrics,
+                            scale,
+                            modal_cb.clone(),
+                        )
+                    }
                     "explain-moves" => {
                         let engines = vec![super::screens::analysis_panel::EngineInstanceState::new(
                             "default-engine",
                             ui::i18n::t("Workbench.Analysis").to_owned(),
                         )];
-                        let explain = super::screens::analysis_panel::ExplainMovesState::default();
+                        let explain = self.build_explain_moves_state();
                         super::screens::analysis_panel::render_explain_moves_panel(
                             &explain,
                             &engines,
@@ -5387,7 +7867,7 @@ impl ShellView {
                         )
                     }
                     "deep-analysis" => {
-                        let state = super::screens::modals::DeepAnalysisModalState::default();
+                        let state = self.build_deep_analysis_state();
                         super::screens::modals::render_deep_analysis_modal(&state, tokens, metrics, scale, modal_cb.clone())
                     }
                     "analyze-dataset" => {
@@ -5401,6 +7881,59 @@ impl ShellView {
                             scale,
                         )
                     }
+                    "new-game-menu" => {
+                        let mut list = gpui_ui::v_flex()
+                            .gap(px(metrics.spacing.xxs))
+                            .child(
+                                styled_button(
+                                    "new-game-standard",
+                                    ui::i18n::t("Workbench.NewGame").into(),
+                                    true,
+                                    tokens,
+                                    metrics,
+                                )
+                                .on_click(command_click(entity.clone(), ShellCommand::NewGame)),
+                            )
+                            .child(
+                                styled_button(
+                                    "new-game-setup",
+                                    ui::i18n::t("Workbench.PositionSetup").into(),
+                                    false,
+                                    tokens,
+                                    metrics,
+                                )
+                                .on_click(command_click(entity.clone(), ShellCommand::PositionSetup)),
+                            );
+                        for (idx, variant) in chess_core::Variant::ALL.iter().copied().enumerate() {
+                            if variant == chess_core::Variant::Standard {
+                                continue;
+                            }
+                            let click_entity = entity.clone();
+                            let vname = variant.name().to_owned();
+                            list = list.child(
+                                styled_button(
+                                    ("new-game-variant", idx),
+                                    vname.clone().into(),
+                                    false,
+                                    tokens,
+                                    metrics,
+                                )
+                                .on_click(move |_, _, cx| {
+                                    let label = vname.clone();
+                                    click_entity.update(cx, |this, cx| {
+                                        this.workspace.create_tab(TabType::Play, label);
+                                        this.board_model.new_game(variant);
+                                        this.sync_workspace_session(cx);
+                                        this.sync_board_view(cx);
+                                        this.chrome.close_modal();
+                                        this.navigate(Route::Workbench, cx);
+                                    });
+                                }),
+                            );
+                        }
+                        list
+                    }
+                    "home" => self.render_home_body(tokens, metrics, scale, entity),
                     "game-info" => {
                         let mut draft = super::screens::modals::GameInfoDraft::default();
                         draft.result = self.board_model.result_from_outcome().unwrap_or_else(|| "*".to_owned());
@@ -5452,10 +7985,31 @@ impl ShellView {
                         } else {
                             self.updater_ui.channel.clone()
                         };
-                        gpui_ui::v_flex()
+                        let mut panel = gpui_ui::v_flex()
                             .gap(px(metrics.spacing.sm))
                             .child(text_el(status_text, TextRole::Body, scale, tokens.ink))
-                            .child(text_el(format!("{}: {channel}", ui::i18n::t("Update.Channel")), TextRole::Caption, scale, tokens.ink_muted))
+                            .child(text_el(format!("{}: {channel}", ui::i18n::t("Update.Channel")), TextRole::Caption, scale, tokens.ink_muted));
+                        if self.pending_update.is_some() {
+                            let button_key = if self.downloaded_update.is_some() {
+                                "Common.Install"
+                            } else {
+                                "Common.Download"
+                            };
+                            panel = panel.child(
+                                styled_button(
+                                    "update-download",
+                                    ui::i18n::t(button_key).into(),
+                                    true,
+                                    tokens,
+                                    metrics,
+                                )
+                                .on_click(command_click(
+                                    entity.clone(),
+                                    ShellCommand::StartUpdateDownload,
+                                )),
+                            );
+                        }
+                        panel
                     }
                     "tablebase" => {
                         gpui_ui::v_flex()
@@ -5483,8 +8037,59 @@ impl ShellView {
                     "openings-book" => simple_modal_frame("Workbench.OpeningsBook", "Workbench.OpeningsBook"),
                     "coach-hint" | "coach-suggestion" => simple_modal_frame(if modal_id == "coach-hint" { "Workbench.Hint" } else { "Workbench.Suggestion" }, "Workbench.Coach"),
                     "piece-sets" | "board-presets" | "surface-presets" => {
-                        let key = if modal_id == "piece-sets" { "Workbench.PieceSets2D" } else if modal_id == "board-presets" { "Workbench.BoardColorPresets" } else { "Workbench.SurfacePresets3D" };
-                        simple_modal_frame(key, key)
+                        let is_3d = modal_id == "surface-presets";
+                        let is_piece = modal_id == "piece-sets";
+                        let key = if is_piece {
+                            "Workbench.PieceSets2D"
+                        } else if is_3d {
+                            "Workbench.SurfacePresets3D"
+                        } else {
+                            "Workbench.BoardColorPresets"
+                        };
+                        let items = if is_piece {
+                            assets::list_piece_sets(false)
+                        } else {
+                            assets::list_board_images(is_3d)
+                        };
+                        let current = if is_piece {
+                            self.settings.settings().get_string("piece-set-v3").unwrap_or_else(|| "merida".to_owned())
+                        } else {
+                            self.settings.settings().get_string("board-image-v3").unwrap_or_else(|| "aero-blue.svg".to_owned())
+                        };
+                        let mut list = gpui_ui::v_flex()
+                            .gap(px(metrics.spacing.xs))
+                            .child(text_el(ui::i18n::t(key), TextRole::Subhead, scale, tokens.ink));
+                        for (idx, item) in items.into_iter().enumerate() {
+                            let active = item == current;
+                            let click_entity = entity.clone();
+                            let value = item.clone();
+                            let label_text = item.strip_suffix(".svg").or_else(|| item.strip_suffix(".png")).unwrap_or(&item).to_owned();
+                            list = list.child(
+                                styled_button(
+                                    ("preset-item", idx),
+                                    label_text.into(),
+                                    active,
+                                    tokens,
+                                    metrics,
+                                )
+                                .on_click(move |_, _, cx| {
+                                    let val = value.clone();
+                                    click_entity.update(cx, |this, cx| {
+                                        if is_piece {
+                                            this.settings.settings_mut().set("piece-set-v3", serde_json::Value::String(val));
+                                            this.settings.settings_mut().set("is-3d", serde_json::Value::Bool(false));
+                                        } else {
+                                            this.settings.settings_mut().set("board-image-v3", serde_json::Value::String(val));
+                                            this.settings.settings_mut().set("is-3d", serde_json::Value::Bool(is_3d));
+                                        }
+                                        this.apply_board_view_options(cx);
+                                        this.persist_settings(cx);
+                                        cx.notify();
+                                    });
+                                }),
+                            );
+                        }
+                        list
                     }
                     "kibitzers" => {
                         // Real screen state via accounts/engines not fully owned here; show real panel shell.
@@ -5504,9 +8109,24 @@ impl ShellView {
                             .child(text_el(self.board_model.current_fen(), TextRole::Caption, scale, tokens.ink_muted))
                     }
                     "engine-logs" => {
-                        gpui_ui::v_flex().gap(px(metrics.spacing.sm))
-                            .child(text_el(ui::i18n::t("Workbench.EngineLogs"), TextRole::Body, scale, tokens.ink))
-                            .child(text_el(self.chrome.last_action.clone().unwrap_or_else(|| ui::i18n::t("Common.None").to_owned()), TextRole::Caption, scale, tokens.ink_muted))
+                        let mut list = gpui_ui::v_flex()
+                            .gap(px(metrics.spacing.xxs))
+                            .max_h(px(360.0))
+                            .overflow_y_scroll()
+                            .child(text_el(ui::i18n::t("Workbench.EngineLogs"), TextRole::Body, scale, tokens.ink));
+                        if self.engine_logs.is_empty() {
+                            list = list.child(text_el(
+                                ui::i18n::t("Common.None"),
+                                TextRole::Caption,
+                                scale,
+                                tokens.ink_muted,
+                            ));
+                        } else {
+                            for line in self.engine_logs.iter().rev().take(80) {
+                                list = list.child(text_el(line.clone(), TextRole::Caption, scale, tokens.ink_muted));
+                            }
+                        }
+                        list
                     }
                     _ => {
                         let detail = ui::i18n::t(title_key).to_owned();
@@ -5618,6 +8238,32 @@ fn command_click_mouse(
 
 thread_local! {
     static TRAINING_UI_ACTIONS: std::cell::RefCell<Vec<BoardDockAction>> = const { std::cell::RefCell::new(Vec::new()) };
+    static CORE_MODAL_ACTIONS: std::cell::RefCell<Vec<screens::modals::CoreModalAction>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+pub(crate) fn push_core_modal_action(action: screens::modals::CoreModalAction) {
+    CORE_MODAL_ACTIONS.with(|q| q.borrow_mut().push(action));
+}
+
+fn drain_core_modal_actions() -> Vec<screens::modals::CoreModalAction> {
+    CORE_MODAL_ACTIONS.with(|q| std::mem::take(&mut *q.borrow_mut()))
+}
+
+fn save_window_geometry_platform(
+    path: &Path,
+    geometry: &WindowGeometry,
+    decorated: bool,
+) -> Result<platform::atomic::WriteOutcome, platform::PlatformError> {
+    let mut state = platform::window_state::get_window_state(path, WINDOW_STATE_LABEL)
+        .unwrap_or_default();
+    state.width = geometry.width.round().max(1.0) as u32;
+    state.height = geometry.height.round().max(1.0) as u32;
+    state.x = geometry.x.unwrap_or(0.0).round() as i32;
+    state.y = geometry.y.unwrap_or(0.0).round() as i32;
+    state.maximized = geometry.maximized;
+    state.visible = true;
+    state.decorated = decorated;
+    platform::window_state::set_window_state(path, WINDOW_STATE_LABEL, state)
 }
 
 fn push_training_action(action: BoardDockAction) {
@@ -5630,11 +8276,23 @@ fn drain_training_actions() -> Vec<BoardDockAction> {
 
 impl Render for ShellView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.poll_engine_events() > 0 {
+        if self.poll_engine_events(cx) > 0 {
+            cx.notify();
+        }
+        if self.poll_async_tasks() {
             cx.notify();
         }
         for action in drain_training_actions() {
             self.handle_board_dock_action(action, cx);
+        }
+        for action in drain_core_modal_actions() {
+            self.handle_core_modal_action(action, cx);
+        }
+        for event in super::bridge::take_launch_events(cx) {
+            self.handle_launch_event(event, cx);
+        }
+        if let Some(action) = hosts::take_pending_engine_action() {
+            self.handle_engine_action(&action, cx);
         }
         let tokens = self.theme;
         let scale = self.font_scale;
@@ -5726,7 +8384,6 @@ impl Render for ShellView {
         }
         if !self.fullscreen_board_mode {
             root = root.child(self.render_ribbon(&tokens, &metrics, scale, viewport_w, cx));
-            root = root.child(self.render_tab_bar(&tokens, &metrics, scale, cx));
         }
         root = root.child(self.render_workspace(
             &tokens,

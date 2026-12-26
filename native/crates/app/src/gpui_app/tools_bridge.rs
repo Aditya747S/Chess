@@ -67,7 +67,32 @@ impl TablebaseUiState {
             self.probe_result = Some("Position is not a supported Gaviota tablebase candidate (legal, castling-free, <=5 pieces)".to_owned());
             return;
         }
-        // Real probing requires the gaviota native library/files; we report readiness.
+        #[cfg(feature = "tools-gaviota")]
+        {
+            if let Some(dir) = self.gaviota_dir.as_deref() {
+                match tools::probe_gaviota(fen, dir) {
+                    Ok(Some(probe)) => {
+                        let mut text = format!("{}", probe.outcome);
+                        if let Some(dtm) = probe.dtm {
+                            text.push_str(&format!(" DTM {dtm}"));
+                        }
+                        if let Some(best) = probe.best_move.as_deref() {
+                            text.push_str(&format!(" best {best}"));
+                        }
+                        self.probe_result = Some(text);
+                        return;
+                    }
+                    Ok(None) => {
+                        self.probe_result = Some("No tablebase result for position".to_owned());
+                        return;
+                    }
+                    Err(err) => {
+                        self.probe_result = Some(format!("Gaviota probe failed: {err}"));
+                        return;
+                    }
+                }
+            }
+        }
         self.probe_result = if self.available {
             Some(format!("Ready to probe: {fen}"))
         } else {
@@ -133,6 +158,23 @@ impl VisionUiState {
         } else {
             format!("Missing model: {}", vision_model_file_name())
         };
+    }
+
+    /// Recognizes a board image through the `tools` vision model when the
+    /// optional `tools-vision` feature is enabled.
+    #[cfg(feature = "tools-vision")]
+    pub fn recognize(&mut self, image_path: &str, vision_dir: &Path) -> Option<String> {
+        match tools::vision::model::import_chess_image_fen(image_path, vision_dir) {
+            Ok(fen) => {
+                self.last_fen = Some(fen.clone());
+                self.status = format!("Recognized FEN: {fen}");
+                Some(fen)
+            }
+            Err(err) => {
+                self.status = format!("Recognition failed: {err}");
+                None
+            }
+        }
     }
 }
 
@@ -384,91 +426,6 @@ impl UpdaterUiState {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use tools::SimulationOutcome;
-
-    #[test]
-    fn tablebase_status_and_candidate_check() {
-        let dir = tempfile::tempdir().unwrap();
-        assert_eq!(tablebase_status(dir.path()), (false, 0));
-
-        std::fs::write(dir.path().join("kqk.gtb.cp4"), b"data").unwrap();
-        std::fs::write(dir.path().join("notes.txt"), b"ignore").unwrap();
-        assert_eq!(tablebase_status(dir.path()), (true, 1));
-
-        assert!(is_tablebase_candidate("4k3/8/8/8/8/8/3Q4/4K3 w - - 0 1"));
-        assert!(!is_tablebase_candidate(
-            "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1"
-        ));
-    }
-
-    #[test]
-    fn vision_model_status_uses_model_path() {
-        let dir = tempfile::tempdir().unwrap();
-        assert!(vision_model_status(dir.path()).is_none());
-
-        let expected = dir.path().join(vision_model_file_name());
-        std::fs::write(&expected, b"weights").unwrap();
-        assert_eq!(vision_model_status(dir.path()), Some(expected));
-    }
-
-    #[test]
-    fn builds_config_and_summarizes_tally() {
-        let mut state = MonteCarloState::default();
-        state.selected_engine_id = Some("stockfish".to_owned());
-        state.games = 80;
-        state.movetime_ms = 250;
-        state.multipv = 6;
-        state.temperature = 100;
-
-        let config = build_simulation_config(&state, Variant::Atomic);
-        assert_eq!(config.variant, "Atomic");
-        assert_eq!(config.games, 80);
-        assert_eq!(config.movetime_ms, 250);
-        assert_eq!(config.multipv, 6);
-        assert!((config.temperature - 1.0).abs() < f64::EPSILON);
-
-        let mut agg = SimulationAggregator::new("mc-1");
-        let ev = agg.record_game(
-            Some("e2e4"),
-            Some("e4"),
-            50,
-            SimulationOutcome::White,
-            &[("e2".to_owned(), "e4".to_owned())],
-        );
-        apply_simulation_update(&mut state, &ev);
-        assert_eq!(state.games_done, 1);
-        assert_eq!(state.white_wins, 1);
-
-        let result = summarize_simulation_tally(&agg);
-        apply_simulation_result(&mut state, result);
-        assert_eq!(state.first_moves.len(), 1);
-        assert_eq!(state.piece_paths.len(), 1);
-        assert!(!state.in_progress);
-    }
-
-    #[test]
-    fn polyglot_book_available_checks_alignment() {
-        let dir = tempfile::tempdir().unwrap();
-        let good = dir.path().join("book.bin");
-        let bad = dir.path().join("bad.bin");
-        let lkop = dir.path().join("openings.lkop");
-        std::fs::write(&good, [0u8; 32]).unwrap();
-        std::fs::write(&bad, [0u8; 15]).unwrap();
-        std::fs::write(&lkop, b"Opening|e2e4 e7e5\n").unwrap();
-
-        assert!(polyglot_book_available(&good));
-        assert!(!polyglot_book_available(&bad));
-        assert!(polyglot_book_available(&lkop));
-        assert!(!polyglot_book_available(&dir.path().join("missing.bin")));
-        assert!(!bundled_polyglot_books().is_empty());
-        assert_eq!(decode_polyglot_uci((4u16) | (3u16 << 3) | (4u16 << 6) | (1u16 << 9)), "e2e4");
-    }
-}
-
 
 #[cfg(test)]
 mod tests {

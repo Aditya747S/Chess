@@ -159,6 +159,20 @@ pub const TRAINING_RESOURCE_FORMATS: [(&str, &str); 10] = [
     (".zip", "ZIP archive"),
 ];
 
+/// Locale keys for the v0.3.3 display-only format labels.
+pub const TRAINING_RESOURCE_FORMAT_KEYS: [(&str, &str); 10] = [
+    (".xgm", "Training.ResourceFormat.Xgm"),
+    (".fns", "Training.ResourceFormat.Fns"),
+    (".dkv", "Training.ResourceFormat.Dkv"),
+    (".mfn", "Training.ResourceFormat.Mfn"),
+    (".vis", "Training.ResourceFormat.Vis"),
+    (".bm", "Training.ResourceFormat.Bm"),
+    (".ini", "Training.ResourceFormat.Ini"),
+    (".bin", "Training.ResourceFormat.Bin"),
+    (".pgn", "Training.ResourceFormat.Pgn"),
+    (".zip", "Training.ResourceFormat.Zip"),
+];
+
 pub fn training_resource_extensions() -> Vec<&'static str> {
     TRAINING_RESOURCE_FORMATS
         .iter()
@@ -177,6 +191,15 @@ pub fn get_resource_format_label(file_name: &str) -> Option<&'static str> {
         .iter()
         .find(|(candidate, _)| *candidate == extension)
         .map(|(_, label)| *label)
+}
+
+/// Locale key for a training-resource format label (UI display path).
+pub fn get_resource_format_key(file_name: &str) -> Option<&'static str> {
+    let extension = get_resource_extension(file_name)?;
+    TRAINING_RESOURCE_FORMAT_KEYS
+        .iter()
+        .find(|(candidate, _)| *candidate == extension)
+        .map(|(_, key)| *key)
 }
 
 pub fn is_supported_training_resource(file_name: &str) -> bool {
@@ -272,6 +295,7 @@ mod tests {
             assert!(is_supported_training_resource(&format!("collection{extension}")));
         }
         assert_eq!(get_resource_format_label("games.pgn"), Some("PGN games"));
+        assert_eq!(get_resource_format_key("games.pgn"), Some("Training.ResourceFormat.Pgn"));
         assert_eq!(get_resource_format_label("book.dkv"), Some("Opening book"));
         assert_eq!(get_resource_format_label("readme.txt"), None);
         assert_eq!(get_resource_extension("no-extension"), None);

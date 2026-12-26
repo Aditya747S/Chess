@@ -11,7 +11,7 @@ use ui::metrics::LayoutMetrics;
 use ui::theme::{Color, ThemeTokens};
 use ui::typography::{FontScale, TextRole};
 
-use super::{badge, card, label, mono_row, muted, section_title, t};
+use super::{badge, label, mono_row, muted, section_title, t};
 
 /// Bounded number of MultiPV lines shown in the live analysis panel.
 pub const MAX_MULTIPV_LINES: usize = 5;
@@ -583,34 +583,33 @@ pub fn sync_board_view(
     });
 }
 
+fn dock_pane(metrics: &LayoutMetrics) -> Div {
+    gpui_ui::v_flex()
+        .w_full()
+        .h_full()
+        .min_w_0()
+        .min_h_0()
+        .overflow_hidden()
+        .gap(px(metrics.spacing.sm))
+        .p(px(metrics.spacing.sm))
+}
+
 /// Renders the live interactive `BoardView` inside the workbench dock pane.
 pub fn render_live_board_pane(
     board_view: &Entity<BoardView>,
     tokens: &ThemeTokens,
     metrics: &LayoutMetrics,
 ) -> Div {
-    card(tokens, metrics)
-        .w_full()
-        .h_full()
+    let _ = tokens;
+    div()
+        .flex()
+        .size_full()
         .min_w_0()
         .min_h_0()
         .overflow_hidden()
-        .p(px(metrics.spacing.sm))
-        .items_center()
-        .justify_center()
-        .child(
-            div()
-                .flex_1()
-                .w_full()
-                .h_full()
-                .min_w_0()
-                .min_h_0()
-                .overflow_hidden()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(board_view.clone()),
-        )
+        .py(px(metrics.spacing.lg))
+        .px(px(metrics.spacing.xl))
+        .child(board_view.clone())
 }
 
 /// Renders the vertical evaluation bar dock pane.
@@ -623,11 +622,12 @@ pub fn render_eval_bar(
     let ratio = model.white_bar_ratio();
     let white_color = Color::rgb(244, 247, 251);
     let black_color = Color::rgb(18, 23, 30);
-    card(tokens, metrics)
+    dock_pane(metrics)
         .w_full()
         .h_full()
         .min_h_0()
         .items_center()
+        .overflow_hidden()
         .p(px(metrics.spacing.sm))
         .child(
             div()
@@ -644,7 +644,8 @@ pub fn render_eval_bar(
         )
         .child(
             label(model.eval_label(), TextRole::Caption, scale, tokens.ink)
-                .font_weight(FontWeight::SEMIBOLD),
+                .font_weight(FontWeight::SEMIBOLD)
+                .truncate(),
         )
 }
 
@@ -708,7 +709,7 @@ pub fn render_clocks_pane(
             )
             .child(label(side_label, TextRole::Caption, scale, tokens.ink_subtle).truncate())
     };
-    card(tokens, metrics)
+    dock_pane(metrics)
         .w_full()
         .h_full()
         .min_h_0()
@@ -742,10 +743,11 @@ pub fn render_material_pane(
         (_, Some(b)) => format!("-{b}"),
         _ => "0".to_owned(),
     };
-    card(tokens, metrics)
+    dock_pane(metrics)
         .w_full()
         .h_full()
         .min_h_0()
+        .overflow_hidden()
         .child(section_title(t("Workbench.MaterialBalance"), tokens, scale))
         .child(mono_row(
             tokens,
@@ -784,10 +786,12 @@ pub fn render_analysis_pane(
 
     let toolbar = gpui_ui::h_flex()
         .w_full()
+        .min_w_0()
         .gap(px(metrics.spacing.xs))
         .pb(px(metrics.spacing.xs))
         .border_b_1()
         .border_color(gpui::rgba(tokens.border.to_rgba_u32()))
+        .overflow_hidden()
         .child(
             badge(
                 engine_title.clone(),
@@ -806,8 +810,10 @@ pub fn render_analysis_pane(
     // Score bubble strip (`S1. +0.81`, `S2. ...`).
     let mut bubbles = gpui_ui::h_flex()
         .w_full()
+        .min_w_0()
         .gap(px(metrics.spacing.sm))
-        .py(px(metrics.spacing.xxs));
+        .py(px(metrics.spacing.xxs))
+        .overflow_hidden();
     if model.pv_lines.is_empty() {
         bubbles = bubbles.child(
             gpui_ui::h_flex()
@@ -840,7 +846,7 @@ pub fn render_analysis_pane(
         }
     }
 
-    let mut panel = card(tokens, metrics)
+    let mut panel = dock_pane(metrics)
         .w_full()
         .h_full()
         .min_h_0()
@@ -892,6 +898,12 @@ pub fn render_analysis_pane(
             );
         panel = panel.child(stats_card);
 
+        let mut lines = gpui_ui::v_flex()
+            .id("analysis-pv-lines")
+            .w_full()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll();
         for (idx, line) in model.pv_lines.iter().enumerate() {
             let score_str = line
                 .score
@@ -907,9 +919,11 @@ pub fn render_analysis_pane(
                     .collect::<Vec<_>>()
                     .join(" ")
             };
-            panel = panel.child(
+            lines = lines.child(
                 gpui_ui::h_flex()
                     .w_full()
+                    .min_w_0()
+                    .flex_none()
                     .gap(px(metrics.spacing.sm))
                     .px(px(metrics.spacing.xs))
                     .py(px(metrics.spacing.xxs))
@@ -930,6 +944,7 @@ pub fn render_analysis_pane(
                     ),
             );
         }
+        panel = panel.child(lines);
     } else {
         panel = panel.child(muted(t("Board.Analysis.InactiveEngine"), tokens, scale));
     }
@@ -971,7 +986,7 @@ pub fn render_notation_pane(
         .child(label(t("Board.Tabs.Annotate"), TextRole::Caption, scale, tokens.ink_muted))
         .child(label(t("Board.Tabs.Info"), TextRole::Caption, scale, tokens.ink_muted));
 
-    let mut panel = card(tokens, metrics)
+    let mut panel = dock_pane(metrics)
         .w_full()
         .h_full()
         .min_h_0()
@@ -999,11 +1014,12 @@ pub fn render_notation_pane(
         );
     } else {
         let mut moves = gpui_ui::v_flex()
+            .id("notation-moves")
             .w_full()
             .flex_1()
             .min_h_0()
             .gap(px(metrics.spacing.xxs))
-            .overflow_hidden();
+            .overflow_y_scroll();
 
         let mut i = 1usize;
         while i < mainline.len() {
@@ -1020,6 +1036,8 @@ pub fn render_notation_pane(
             moves = moves.child(
                 gpui_ui::h_flex()
                     .w_full()
+                    .min_w_0()
+                    .flex_none()
                     .gap(px(metrics.spacing.sm))
                     .px(px(metrics.spacing.xs))
                     .py(px(metrics.spacing.xxs))
@@ -1070,6 +1088,7 @@ pub fn render_notation_pane(
     // Bottom move-control bar (`«  <  >  »`).
     let ctrl_bar = gpui_ui::h_flex()
         .w_full()
+        .flex_none()
         .justify_around()
         .pt(px(metrics.spacing.xs))
         .border_t_1()
@@ -1090,7 +1109,7 @@ pub fn render_explain_pane(
     scale: FontScale,
 ) -> Div {
     let legal_count = model.current_position().legal_moves_len();
-    card(tokens, metrics)
+    dock_pane(metrics)
         .w_full()
         .h_full()
         .min_h_0()
@@ -1180,7 +1199,7 @@ pub fn render_eval_chart_pane(
     )
     .size_full();
 
-    card(tokens, metrics)
+    dock_pane(metrics)
         .w_full()
         .h_full()
         .min_h_0()
@@ -1195,7 +1214,7 @@ pub fn render_eval_chart_pane(
         .child(
             div()
                 .flex_1()
-                .min_h(px(metrics.controls.button_height() * 2.0))
+                .min_h_0()
                 .w_full()
                 .rounded(px(tokens.radii.sm))
                 .border_aero(tokens.border)
@@ -1230,7 +1249,7 @@ pub fn render_position_setup_pane(
         chess_core::Color::White => t("Common.White"),
         chess_core::Color::Black => t("Common.Black"),
     };
-    card(tokens, metrics)
+    dock_pane(metrics)
         .w_full()
         .h_full()
         .min_h_0()
