@@ -142,6 +142,7 @@ pub struct BoardView {
     max_side: Option<Pixels>,
     bounds: Bounds<Pixels>,
     drag_point: Option<Point<Pixels>>,
+    suppress_next_animation: bool,
     /// Bounds of the black/white pocket sides (`0` black, `1` white) for
     /// Crazyhouse board-to-pocket drops while editing.
     pocket_bounds: [Bounds<Pixels>; 2],
@@ -161,6 +162,7 @@ impl BoardView {
             max_side: None,
             bounds: Bounds::default(),
             drag_point: None,
+            suppress_next_animation: false,
             pocket_bounds: [Bounds::default(), Bounds::default()],
         }
     }
@@ -265,7 +267,13 @@ impl BoardView {
         last_move: Option<LastMove>,
         cx: &mut Context<Self>,
     ) {
+        if self.model.position() == &position && self.model.last_move() == last_move {
+            return;
+        }
         self.model.set_position_with_last_move(position, last_move);
+        if std::mem::take(&mut self.suppress_next_animation) {
+            self.model.clear_animation();
+        }
         self.drag_point = None;
         cx.notify();
     }
@@ -532,8 +540,12 @@ impl BoardView {
             cx.notify();
             return;
         }
+        let was_drag = self.model.drag().is_some_and(|drag| drag.moved);
         let mv = self.model.pointer_up(target, button);
         self.drag_point = None;
+        if was_drag && mv.is_some() {
+            self.suppress_next_animation = true;
+        }
         if self.model.premove() != before_premove {
             cx.emit(BoardEvent::PremoveChanged(self.model.premove()));
         }

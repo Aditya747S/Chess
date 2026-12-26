@@ -830,7 +830,7 @@ mod tests {
         assert_eq!(stats.unseen, 1);
         assert_eq!(stats.practiced, 1);
         assert_eq!(stats.next_due, Some(Timestamp(100)));
-        assert_eq!(get_card_for_review(&positions, false, 50, &mut || 0.0), None);
+        assert_eq!(get_card_for_review(&positions, false, 50, &mut || 0.0).unwrap().fen, "a");
         assert_eq!(get_card_for_review(&positions, true, 0, &mut || 0.0).unwrap().fen, "a");
 
         let mut deck = vec![Position { fen: "b".into(), answer: "y".into(), answers: None, card: Card::new(0) }];

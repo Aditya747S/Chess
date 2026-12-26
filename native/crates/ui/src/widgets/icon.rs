@@ -135,12 +135,12 @@ mod tests {
         assert_eq!(tabler_asset_path("IconX"), "icons/tabler/x.svg");
         assert_eq!(tabler_asset_path("IconCPU"), "icons/tabler/c-p-u.svg");
         assert_eq!(tabler_asset_path("IconPlayerPlayFilled"), "icons/tabler/player-play-filled.svg");
-        assert_eq!(ribbon_asset_path("FiSaveAero"), "icons/ribbon/fi-save-aero.svg");
-        assert_eq!(ribbon_asset_path("FiCube3D"), "icons/ribbon/fi-cube3-d.svg");
-        assert_eq!(ribbon_asset_path("FiOpeningsBook"), "icons/ribbon/fi-openings-book.svg");
+        assert_eq!(ribbon_asset_path("FiSaveAero"), "icons/ribbon/save-aero.svg");
+        assert_eq!(ribbon_asset_path("FiCube3D"), "icons/ribbon/cube3-d.svg");
+        assert_eq!(ribbon_asset_path("FiOpeningsBook"), "icons/ribbon/openings-book.svg");
         assert!(is_ribbon_icon("FiSaveAero"));
         assert!(!is_ribbon_icon("IconX"));
-        assert_eq!(icon_asset_path("FiTrophy"), "icons/ribbon/fi-trophy.svg");
+        assert_eq!(icon_asset_path("FiTrophy"), "icons/ribbon/trophy.svg");
         assert_eq!(icon_asset_path("IconSearch"), "icons/tabler/search.svg");
     }
 

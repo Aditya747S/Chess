@@ -499,7 +499,8 @@ mod tests {
         assert_eq!(state.cursor, 4);
         state.advance(true); // 4 + 3 = 7 % 5 = 2; all 5? visited {0,3,2,4}=4
         assert_eq!(state.cursor, 2);
-        // cursor 2 visited; next jump 5 -> 2; then 9 -> 1; all 5 visited -> repeat.
+        // cursor 2 visited; next jump 5 -> 2; then 9 -> 1; then visit 1 -> repeat.
+        state.advance(true);
         state.advance(true);
         state.advance(true);
         assert_eq!(state.phase, TacticalRepetitionPhase::RepeatOriginal);

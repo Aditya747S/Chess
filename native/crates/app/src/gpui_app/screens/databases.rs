@@ -820,7 +820,7 @@ pub fn render_database_detail_interactive(
         .child(action_button("db-detail-ref", if is_ref { format!("★ {}", t("Databases.Settings.ReferenceDatabase")) } else { format!("☆ {}", t("Databases.Settings.ReferenceDatabase")) }, if is_ref { ButtonVariant::Light } else { ButtonVariant::Default }, DatabasesAction::ToggleReference(entry.name.clone()), &on_action, tokens, metrics))
         .child(action_button("db-detail-add-games", t("Databases.Settings.AddGames"), ButtonVariant::Default, DatabasesAction::AddGames(entry.name.clone()), &on_action, tokens, metrics))
         .child(action_button("db-detail-export", t("Databases.Settings.ExportPGN"), ButtonVariant::Default, DatabasesAction::ExportPgn(entry.name.clone()), &on_action, tokens, metrics))
-        .child(action_button("db-detail-delete", t("Common.Delete"), ButtonVariant::Subtle, DatabasesAction::RequestDelete(entry.name.clone()), &on_action, tokens, metrics));
+        .child(action_button("db-detail-delete", t("Common.Delete"), ButtonVariant::Default, DatabasesAction::RequestDelete(entry.name.clone()), &on_action, tokens, metrics));
 
     let mut body = gpui_ui::v_flex()
         .id("db-detail-scroll")
@@ -850,7 +850,7 @@ pub fn render_database_detail_interactive(
             .child(action_button("db-tool-empty", t("Databases.Settings.RemoveEmpty"), ButtonVariant::Default, DatabasesAction::RemoveEmptyGames(entry.name.clone()), &on_action, tokens, metrics))
             .child(action_button("db-tool-compact", t("Databases.Settings.Compact"), ButtonVariant::Default, DatabasesAction::CompactDatabase(entry.name.clone()), &on_action, tokens, metrics))
             .child(action_button("db-tool-scoutfish", t("Databases.Game.Filters.AdvancedScoutfishSearch"), ButtonVariant::Light, DatabasesAction::OpenScoutfishModal, &on_action, tokens, metrics))
-            .child(action_button("db-tool-lucas", t("Common.GeneralSettings"), ButtonVariant::Subtle, DatabasesAction::OpenLucasSettings, &on_action, tokens, metrics))));
+            .child(action_button("db-tool-lucas", t("Common.GeneralSettings"), ButtonVariant::Default, DatabasesAction::OpenLucasSettings, &on_action, tokens, metrics))));
 
     card(tokens, metrics)
         .rounded(px(tokens.radii.lg))

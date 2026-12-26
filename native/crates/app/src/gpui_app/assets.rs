@@ -186,8 +186,8 @@ fn upscale_svg_intrinsic_size(bytes: Vec<u8>) -> Vec<u8> {
     if !tag.contains("viewBox") {
         return bytes;
     }
-    let rewritten = rewrite_svg_dim(tag, "width", "512");
-    let rewritten = rewrite_svg_dim(&rewritten, "height", "512");
+    let rewritten = rewrite_svg_dim(tag, "width", "256");
+    let rewritten = rewrite_svg_dim(&rewritten, "height", "256");
     if rewritten == tag {
         return bytes;
     }

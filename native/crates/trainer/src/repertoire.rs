@@ -1100,9 +1100,10 @@ mod tests {
         rep.grade(&a, Grade::Easy, 10);
         assert_eq!(rep.card_for(&a), rep.card_for(&b));
         assert_eq!(rep.coverage(10).total(), 5);
+        // `Bg2` was just graded Easy at t=10, so it is not due again at t=11.
         assert_eq!(
             rep.drills(11).iter().filter(|d| d.answer.as_ref() == "Bg2").count(),
-            1
+            0
         );
         assert_eq!(rep.moves_after(&b[..4]).unwrap()[0].san.as_ref(), "Bg2");
         // A move order absent from the visible tree can still reach prepared knowledge.

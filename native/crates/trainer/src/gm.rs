@@ -587,8 +587,9 @@ mod tests {
         assert_eq!(record.games, 1);
         assert_eq!(record.points, 1);
         assert_eq!(record.moves, 1);
-        assert_eq!(record_gm_hint(&record).hints, 1);
-        assert_eq!(gm_hint_rate(&record), 100);
+        let hinted = record_gm_hint(&record);
+        assert_eq!(hinted.hints, 1);
+        assert_eq!(gm_hint_rate(&hinted), 100);
         assert!(load_gm_records("bad json").is_empty());
         let records = normalize_gm_records(&serde_json::json!({"r": {"games": 2, "points": 1, "moves": 4, "hints": 1}}));
         assert_eq!(records["r"].games, 2);

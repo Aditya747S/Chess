@@ -473,7 +473,7 @@ mod tests {
         assert_eq!(board_image_path(Some("Jade.png"), true), "/board-3d/Jade.png");
         assert_eq!(board_image_path(Some("aero-blue.svg"), true), "/board-3d/Classic-Blue.png");
         assert_eq!(piece_stylesheet_path(Some("merida"), false), "/pieces/merida.css");
-        assert_eq!(piece_stylesheet_path(Some("Basic"), true), "/pieces-3d/Staunton.css");
+        assert_eq!(piece_stylesheet_path(Some("Basic"), true), "/pieces-3d/Basic.css");
     }
 
     #[test]

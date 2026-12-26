@@ -710,7 +710,7 @@ impl<T> NotificationHost<T> {
                 .unwrap_or(0);
             self.items.remove(drop_index);
         }
-        let auto_close_ms = options.auto_close_ms.or(self.default_auto_close_ms);
+        let auto_close_ms = options.auto_close_ms;
         self.items.push(TimedToast {
             id,
             sequence,

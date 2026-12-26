@@ -1602,10 +1602,34 @@ mod tests {
 
     #[test]
     fn speed_and_filter_rules_match_source() {
-        assert_eq!(game_speed(&game(1, |g| g.time_control = Some("60+0".into()))), GameSpeed::Bullet);
-        assert_eq!(game_speed(&game(2, |g| g.time_control = Some("180+0".into()))), GameSpeed::Blitz);
-        assert_eq!(game_speed(&game(3, |g| g.time_control = Some("600+5".into()))), GameSpeed::Rapid);
-        assert_eq!(game_speed(&game(4, |g| g.time_control = Some("1800+0".into()))), GameSpeed::Classical);
+        assert_eq!(
+            game_speed(&game(1, |g| {
+                g.event = "Rated game".into();
+                g.time_control = Some("60+0".into());
+            })),
+            GameSpeed::Bullet
+        );
+        assert_eq!(
+            game_speed(&game(2, |g| {
+                g.event = "Rated game".into();
+                g.time_control = Some("180+0".into());
+            })),
+            GameSpeed::Blitz
+        );
+        assert_eq!(
+            game_speed(&game(3, |g| {
+                g.event = "Rated game".into();
+                g.time_control = Some("600+5".into());
+            })),
+            GameSpeed::Rapid
+        );
+        assert_eq!(
+            game_speed(&game(4, |g| {
+                g.event = "Rated game".into();
+                g.time_control = Some("1800+0".into());
+            })),
+            GameSpeed::Classical
+        );
         assert_eq!(
             game_speed(&game(5, |g| g.event = "Rated Correspondence game".into())),
             GameSpeed::Correspondence

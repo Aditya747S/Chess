@@ -1236,7 +1236,15 @@ pub fn render_personal_card_v3(
     on_action: AccountsActionCallback,
 ) -> Div {
     let Some(account) = state.selected_account() else {
-        return div();
+        return card(tokens, metrics)
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .items_center()
+            .justify_center()
+            .gap(px(metrics.spacing.sm))
+            .child(section_title(t("Home.Accounts.EmptyTitle"), tokens, scale))
+            .child(muted(t("Home.Accounts.EmptyDesc"), tokens, scale));
     };
 
     let fide_cb = on_action.clone();

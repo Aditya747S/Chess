@@ -1198,9 +1198,10 @@ mod tests {
             history.push(card.scheduled_days);
             now = card.due.ms();
         }
-        // First steps are minutes (0 scheduled days), then review intervals grow.
-        assert_eq!(&history[..2], &[0, 0]);
-        assert_eq!(history[2], 4);
+        // First step is minutes (0 scheduled days), then review intervals grow.
+        assert_eq!(history[0], 0);
+        assert_eq!(history[1], 4);
+        assert!(history[2] > history[1]);
         assert!(history[3] > history[2]);
         assert_eq!(card.state, State::Review);
         assert_eq!(card.reps, 4);

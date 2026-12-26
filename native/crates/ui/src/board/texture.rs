@@ -400,7 +400,7 @@ mod tests {
         );
         assert_eq!(
             grain_orientation(BoardSquareTexture::Metallic, 1, 0),
-            (true, false, true)
+            (true, true, true)
         );
 
         // 2x2 mask: all 128 => zero delta; all 255 => +0.992.

@@ -1583,7 +1583,7 @@ mod tests {
     #[test]
     fn webkit_blob_values_decode_utf16le_and_utf8_without_mojibake() {
         let dir = tempfile::tempdir().unwrap();
-        let wk = dir.path().join("WebsiteData/LocalStorage");
+        let wk = dir.path().join("Library/WebKit/app.chess.desktop/WebsiteData/LocalStorage");
         fs::create_dir_all(&wk).unwrap();
         let db_path = wk.join("localstorage.sqlite3");
         let conn = rusqlite::Connection::open(&db_path).unwrap();

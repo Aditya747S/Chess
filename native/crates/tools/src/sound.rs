@@ -325,17 +325,20 @@ pub fn parse_range(range_header: &str, total_len: usize) -> Option<(usize, usize
         return None;
     }
 
-    let start = if start_str.is_empty() {
+    let (start, end) = if start_str.is_empty() {
         let suffix: usize = end_str.parse().ok()?;
-        total_len.saturating_sub(suffix)
+        if suffix == 0 {
+            return None;
+        }
+        (total_len.saturating_sub(suffix), total_len - 1)
     } else {
-        start_str.parse().ok()?
-    };
-
-    let end = if end_str.is_empty() {
-        total_len - 1
-    } else {
-        end_str.parse::<usize>().ok()?.min(total_len - 1)
+        let start = start_str.parse().ok()?;
+        let end = if end_str.is_empty() {
+            total_len - 1
+        } else {
+            end_str.parse::<usize>().ok()?.min(total_len - 1)
+        };
+        (start, end)
     };
 
     if start <= end && start < total_len {

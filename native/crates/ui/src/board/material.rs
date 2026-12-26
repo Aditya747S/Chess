@@ -332,8 +332,10 @@ mod tests {
         assert_eq!(white_diff.lead, Some(8));
         assert_eq!(white_diff.roles().collect::<Vec<_>>(), vec![(Role::Queen, 1)]);
 
-        // Black is behind, so diff mode shows nothing.
-        assert!(diff.row(MaterialDisplayMode::Diff, Color::Black).is_none());
+        // Black has an extra pawn even though White leads overall (+8).
+        let black_diff = diff.row(MaterialDisplayMode::Diff, Color::Black).unwrap();
+        assert_eq!(black_diff.counts.pawn, 1);
+        assert_eq!(black_diff.lead, None);
 
         // All mode: White sees captured black queen; Black sees captured white pawn.
         let white_all = diff.row(MaterialDisplayMode::All, Color::White).unwrap();
@@ -369,6 +371,6 @@ mod tests {
         assert_eq!(black.lead, Some(9));
         let black_all = diff.row(MaterialDisplayMode::All, Color::Black).unwrap();
         assert_eq!(black_all.counts.queen, 1);
-        assert_eq!(black_all.lead, None);
+        assert_eq!(black_all.lead, Some(9));
     }
 }

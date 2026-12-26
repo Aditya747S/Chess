@@ -232,6 +232,161 @@ pub fn format_clock_v3(remaining_ms: u64) -> String {
     out
 }
 
+/// Clock visual styles matching v0.3.3 `src/components/workbench/ClockFace.tsx`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ClockStyle {
+    #[default]
+    Digital,
+    Minimal,
+    DualDigital,
+    Vertical,
+}
+
+impl ClockStyle {
+    pub fn from_setting(raw: Option<&str>) -> Self {
+        match raw.unwrap_or("digital") {
+            "minimal" => Self::Minimal,
+            "dual-digital" | "dual_digital" => Self::DualDigital,
+            "vertical" => Self::Vertical,
+            _ => Self::Digital,
+        }
+    }
+}
+
+/// Formats milliseconds as `H:MM:SS` matching v0.3.3 `ClockFace.tsx::formatClock`.
+pub fn format_clock_hms(ms: u64) -> String {
+    let total = ms / 1000;
+    let hours = total / 3600;
+    let minutes = (total % 3600) / 60;
+    let secs = total % 60;
+    format!("{hours}:{minutes:02}:{secs:02}")
+}
+
+fn side_dot(color: ChessColor, tokens: &ThemeTokens) -> Div {
+    let (fill, border) = match color {
+        ChessColor::White => (Color::rgb(248, 250, 252), Color::rgb(148, 163, 184)),
+        ChessColor::Black => (Color::rgb(30, 41, 59), tokens.border),
+    };
+    div()
+        .flex_none()
+        .size(px(10.0))
+        .rounded_full()
+        .bg_aero(fill)
+        .border_aero(border)
+}
+
+/// Renders both clocks using any of the 4 v0.3.3 `ClockFace.tsx` styles.
+pub fn render_clocks_pair(
+    top: &ClockDisplayState,
+    bottom: &ClockDisplayState,
+    style: ClockStyle,
+    tokens: &ThemeTokens,
+    metrics: &LayoutMetrics,
+    scale: FontScale,
+) -> Div {
+    let card_colors = |state: &ClockDisplayState| {
+        let (bg, fg, border) = match state.color {
+            ChessColor::White => (
+                Color::rgb(248, 250, 252),
+                Color::rgb(15, 23, 42),
+                if state.is_active { tokens.accent } else { Color::rgb(203, 213, 225) },
+            ),
+            ChessColor::Black => (
+                Color::rgb(24, 30, 40),
+                Color::rgb(241, 245, 249),
+                if state.is_active { tokens.accent } else { Color::rgb(51, 65, 85) },
+            ),
+        };
+        (bg, fg, border)
+    };
+
+    let lcd_card = |state: &ClockDisplayState, text: String, compact: bool| {
+        let (bg, fg, border) = card_colors(state);
+        let mut el = gpui_ui::h_flex()
+            .flex_1()
+            .min_w_0()
+            .items_center()
+            .justify_center()
+            .gap(px(metrics.spacing.xs))
+            .px(px(metrics.spacing.sm))
+            .py(px(if compact { 4.0 } else { 8.0 }))
+            .rounded(px(tokens.radii.sm))
+            .bg_aero(bg)
+            .border_aero(border)
+            .child(side_dot(state.color, tokens))
+            .child(
+                div()
+                    .font_mono()
+                    .text_role(if compact { TextRole::Label } else { TextRole::Subhead }, scale)
+                    .font_weight(FontWeight::BOLD)
+                    .text_aero(fg)
+                    .child(text),
+            );
+        if !state.is_active {
+            el = el.opacity(0.65);
+        }
+        el
+    };
+
+    match style {
+        ClockStyle::Digital => gpui_ui::h_flex()
+            .w_full()
+            .min_w_0()
+            .gap(px(metrics.spacing.xs))
+            .child(lcd_card(
+                top,
+                format_clock_hms(top.remaining_ms.unwrap_or(0)),
+                false,
+            ))
+            .child(lcd_card(
+                bottom,
+                format_clock_hms(bottom.remaining_ms.unwrap_or(0)),
+                false,
+            )),
+        ClockStyle::DualDigital => gpui_ui::v_flex()
+            .w_full()
+            .min_w_0()
+            .gap(px(metrics.spacing.xxs))
+            .child(
+                gpui_ui::h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .gap(px(metrics.spacing.xs))
+                    .child(lcd_card(
+                        top,
+                        format_clock_hms(top.remaining_ms.unwrap_or(0)),
+                        false,
+                    ))
+                    .child(lcd_card(
+                        bottom,
+                        format_clock_hms(bottom.remaining_ms.unwrap_or(0)),
+                        false,
+                    )),
+            )
+            .child(
+                gpui_ui::h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .gap(px(metrics.spacing.xs))
+                    .child(lcd_card(top, "0:00:00".to_owned(), true))
+                    .child(lcd_card(bottom, "0:00:00".to_owned(), true)),
+            ),
+        ClockStyle::Minimal => gpui_ui::h_flex()
+            .w_full()
+            .min_w_0()
+            .gap(px(metrics.spacing.xs))
+            .child(render_clock_v3(top, tokens, metrics, scale))
+            .child(render_clock_v3(bottom, tokens, metrics, scale)),
+        ClockStyle::Vertical => gpui_ui::v_flex()
+            .w_full()
+            .min_w_0()
+            .justify_between()
+            .gap(px(metrics.spacing.sm))
+            .child(render_clock_v3(top, tokens, metrics, scale))
+            .child(render_clock_v3(bottom, tokens, metrics, scale)),
+    }
+}
+
 /// Renders a single clock matching v0.3.3 polarity (White light / Black dark),
 /// dimmed opacity when inactive, `mm:ss` / `ss.s` formatting, and progress bar.
 pub fn render_clock_v3(
@@ -1735,7 +1890,7 @@ pub fn render_notation_dock_v3(
             .id(id)
             .flex_1()
             .min_w_0()
-            .h(px(metrics.controls.button_height() * 0.85))
+            .h(px(metrics.controls.button_height().max(30.0)))
             .px(px(metrics.spacing.xs))
             .flex()
             .items_center()
@@ -1746,8 +1901,8 @@ pub fn render_notation_dock_v3(
             .bg_aero(tokens.surface_subtle)
             .hover(move |s| s.bg(nav_hover_bg).border_color(nav_hover_border))
             .child(
-                label(glyph, TextRole::Body, scale, tokens.ink)
-                    .font_weight(FontWeight::SEMIBOLD),
+                label(glyph, TextRole::Subhead, scale, tokens.ink)
+                    .font_weight(FontWeight::BOLD),
             );
         wire_click(el, &on_action, action)
     };
@@ -1769,11 +1924,13 @@ pub fn render_notation_dock_v3(
     );
 
     let controls = gpui_ui::h_flex()
+        .flex_none()
         .w_full()
+        .min_h(px(30.0))
         .items_center()
         .justify_between()
         .gap(px(metrics.spacing.xs))
-        .pt(px(metrics.spacing.sm))
+        .pt(px(metrics.spacing.xs))
         .border_t_1()
         .border_color(rgba(tokens.border))
         .child(
@@ -1799,8 +1956,16 @@ pub fn render_notation_dock_v3(
         .overflow_hidden()
         .p(px(metrics.spacing.sm))
         .gap(px(metrics.spacing.xs))
-        .child(tab_strip)
-        .child(body)
+        .child(div().flex_none().w_full().child(tab_strip))
+        .child(
+            div()
+                .flex_1()
+                .w_full()
+                .min_h_0()
+                .min_w_0()
+                .overflow_hidden()
+                .child(body),
+        )
         .child(controls)
 }
 
@@ -1845,7 +2010,7 @@ fn render_score_sheet_panel(
             .child(
                 label(name, TextRole::Caption, scale, tokens.ink_muted)
                     .flex_none()
-                    .w(px(78.0)),
+                    .whitespace_nowrap(),
             )
             .child(
                 div()
@@ -1903,7 +2068,12 @@ fn render_score_sheet_panel(
                 .w_full()
                 .gap(px(metrics.spacing.xs))
                 .px(px(metrics.spacing.xs))
-                .child(label(t("Board.Analysis.Move"), TextRole::Caption, scale, tokens.ink_subtle).w(px(30.0)).flex_none())
+                .child(
+                    label(t("Board.Analysis.Move"), TextRole::Caption, scale, tokens.ink_subtle)
+                        .w(px(48.0))
+                        .flex_none()
+                        .whitespace_nowrap(),
+                )
                 .child(label(t("Common.White"), TextRole::Caption, scale, tokens.ink_subtle).flex_1())
                 .child(label(t("Common.Black"), TextRole::Caption, scale, tokens.ink_subtle).flex_1()),
         );
@@ -1925,7 +2095,8 @@ fn render_score_sheet_panel(
             .child(
                 div()
                     .flex_none()
-                    .w(px(30.0))
+                    .w(px(48.0))
+                    .whitespace_nowrap()
                     .font_mono()
                     .text_role(TextRole::Compact, scale)
                     .text_aero(tokens.ink_muted)

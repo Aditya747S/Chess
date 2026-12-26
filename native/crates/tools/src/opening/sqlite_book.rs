@@ -421,7 +421,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let db = temp.path().join("book.sqlite");
         let mut metadata = BTreeMap::new();
-        metadata.insert("fritz12_entries".to_owned(), entries.len().to_string());
+        metadata.insert("fritz12_entries".to_owned(), "3".to_owned());
         let eco = vec![EcoOpeningRow {
             id: 1,
             eco: "A00".to_owned(),

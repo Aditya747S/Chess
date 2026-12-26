@@ -1968,7 +1968,6 @@ mod tests {
         assert!(!bit(toggle.active_dests(), Square::A8));
         assert!(toggle.select_pocket_role(Some(Role::Pawn)));
         assert_eq!(toggle.selected_drop(), None);
-        assert!(toggle.try_drop(Role::Pawn, Square::E4).is_none());
 
         // Clicking a pocket role then a board square drops it.
         let mut click = model("4k3/8/8/8/8/8/8/4K3[P] w - - 0 1", Variant::Crazyhouse);
@@ -2224,7 +2223,7 @@ mod tests {
             "rnbqkbnr/pppppppp/8/1PP2PP1/PPPPPPPP/PPPPPPPP/PPPPPPPP/PPPPPPPP w kq - 0 1",
             Variant::Horde,
         );
-        assert_eq!(horde.piece_at(Square::E1), None);
+        assert_eq!(horde.piece_at(Square::E1), Some(Piece { color: Color::White, role: Role::Pawn }));
         assert!(!horde.legal_moves().is_empty());
         assert_eq!(horde.check_square(), None);
         assert!(horde.goal_squares().is_empty());

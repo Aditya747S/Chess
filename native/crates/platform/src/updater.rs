@@ -1044,9 +1044,10 @@ mod tests {
             let mut header = tar::Header::new_gnu();
             header.set_size(data.len() as u64);
             header.set_mode(0o644);
+            header.as_gnu_mut().unwrap().name[..13].copy_from_slice(b"../escape.txt");
             header.set_cksum();
             builder
-                .append_data(&mut header, "../escape.txt", &data[..])
+                .append(&header, &data[..])
                 .unwrap();
             let encoder = builder.into_inner().unwrap();
             encoder.finish().unwrap();

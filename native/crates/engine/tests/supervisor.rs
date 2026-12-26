@@ -780,8 +780,8 @@ fn drop_force_kills_all_children() {
         let mut second_config = config(18, "slow_stop");
         second_config.stop_timeout = Duration::from_millis(1_500);
         let first_generation = handle.start(first_config).unwrap();
-        let second_generation = handle.start(second_config).unwrap();
         wait_ready(&rx, first_id, first_generation);
+        let second_generation = handle.start(second_config).unwrap();
         wait_ready(&rx, second_id, second_generation);
         let first_pid = wait_pid(&handle, first_id);
         let second_pid = wait_pid(&handle, second_id);
@@ -791,13 +791,17 @@ fn drop_force_kills_all_children() {
         handle
             .analyze(second_id, search(2, 2, Limits::default()))
             .unwrap();
+        let mut seen_first = false;
+        let mut seen_second = false;
         collect_until(&rx, TIMEOUT, |event| {
-            matches!(&event.kind, EngineEventKind::AnalysisInfo(_))
-                && event.search_id == Some(1)
-        });
-        collect_until(&rx, TIMEOUT, |event| {
-            matches!(&event.kind, EngineEventKind::AnalysisInfo(_))
-                && event.search_id == Some(2)
+            if matches!(&event.kind, EngineEventKind::AnalysisInfo(_)) {
+                if event.search_id == Some(1) {
+                    seen_first = true;
+                } else if event.search_id == Some(2) {
+                    seen_second = true;
+                }
+            }
+            seen_first && seen_second
         });
         (first_pid, second_pid)
     };

@@ -541,8 +541,10 @@ mod tests {
         assert_eq!(tree.leaves()[0].len(), 3);
         assert!(tree.step_back());
         assert_eq!(tree.current_id, 1);
-        assert_eq!(tree.commit_move("e2", "e4", None, &lines).unwrap(), 1);
+        assert_eq!(tree.commit_move("e7", "e5", None, &black_lines).unwrap(), 2);
         assert_eq!(tree.nodes.len(), 3);
+        assert!(tree.step_back());
+        assert_eq!(tree.current_id, 1);
         assert!(tree.step_forward());
         assert_eq!(tree.current_id, 2);
         assert!(tree.step_back());

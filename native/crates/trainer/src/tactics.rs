@@ -708,7 +708,7 @@ mod tests {
         assert_eq!(loaded.len(), 1);
         assert_eq!(loaded[0].id, "mate-1:0:0");
         let with_reader = load_tactics_collection_with(&collection, |url| {
-            url.ends_with("/Mate in 1.fns").then(|| text.to_owned())
+            url.ends_with("/Mate%20in%201.fns").then(|| text.to_owned())
         });
         assert_eq!(with_reader.len(), 1);
         assert!(load_tactics_collection_with(&collection, |_| None).is_empty());

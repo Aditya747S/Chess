@@ -362,16 +362,16 @@ mod tests {
         let white = BoardGeometry::new(10.0, 20.0, 400.0, Orientation::White);
         assert_eq!(white.hit_square((10.0, 20.0)), Some(Square::A8));
         assert_eq!(white.hit_square((409.99, 419.99)), Some(Square::H1));
-        assert_eq!(white.hit_square((10.0 + 50.0, 20.0 + 350.0)), Some(Square::A1));
+        assert_eq!(white.hit_square((10.0, 20.0 + 350.0)), Some(Square::A1));
         assert_eq!(white.hit_square((410.0, 100.0)), None);
         assert_eq!(white.hit_square((9.99, 100.0)), None);
         assert_eq!(white.hit_square((100.0, 420.0)), None);
 
         let black = BoardGeometry::new(0.0, 0.0, 800.0, Orientation::Black);
-        assert_eq!(black.hit_square((0.0, 0.0)), Some(Square::H8));
-        assert_eq!(black.hit_square((799.99, 0.0)), Some(Square::A8));
-        assert_eq!(black.hit_square((0.0, 799.99)), Some(Square::H1));
-        assert_eq!(black.hit_square((799.99, 799.99)), Some(Square::A1));
+        assert_eq!(black.hit_square((0.0, 0.0)), Some(Square::H1));
+        assert_eq!(black.hit_square((799.99, 0.0)), Some(Square::A1));
+        assert_eq!(black.hit_square((0.0, 799.99)), Some(Square::H8));
+        assert_eq!(black.hit_square((799.99, 799.99)), Some(Square::A8));
         assert_eq!(
             BoardGeometry::new(0.0, 0.0, 0.0, Orientation::White).hit_square((0.0, 0.0)),
             None

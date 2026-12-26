@@ -200,11 +200,13 @@ pub fn render_split_host(
         .relative()
         .on_drag_move(cx.listener(
             move |this, event: &gpui::DragMoveEvent<ResizeHandleDrag>, _, cx| {
-                if let ResizeKind::Split(pane) = &event.drag(cx).kind {
+                if let ResizeKind::Split(drag_pane) = &event.drag(cx).kind
+                    && *drag_pane == pane
+                {
                     let origin = f32::from(event.bounds.origin.x);
                     let width = f32::from(event.bounds.size.width).max(1.0);
                     let pointer = f32::from(event.event.position.x);
-                    this.drag_split_host(*pane, (pointer - origin) / width * 100.0);
+                    this.drag_split_host(*drag_pane, (pointer - origin) / width * 100.0);
                     cx.notify();
                 }
             },
@@ -878,7 +880,8 @@ pub fn render_mosaic(
             || state.board_workspace.engine_name != board_model.engine_name
             || state.board_workspace.pv_lines != board_model.pv_lines
             || state.board_workspace.eval_cp != board_model.eval_cp
-            || state.board_workspace.eval_mate != board_model.eval_mate;
+            || state.board_workspace.eval_mate != board_model.eval_mate
+            || state.board_workspace.flipped != board_model.flipped;
         let external_changed = state.last_shell_board_fen.as_deref() != Some(shell_fen.as_str())
             || state.last_shell_board_node != Some(shell_node)
             || analysis_changed;
@@ -887,18 +890,22 @@ pub fn render_mosaic(
             state.last_shell_board_fen = Some(shell_fen);
             state.last_shell_board_node = Some(shell_node);
         }
+        let had_pending = !state.pending_board_actions.is_empty();
         apply_pending_board_actions(&mut state, board_view, cx);
-        // Keep board view in sync with real model.
-        let pos = state.board_workspace.current_position().clone();
-        let last = state.board_workspace.last_move();
-        let flipped = state.board_workspace.flipped;
-        let editing = state.editing_open;
-        board_view.update(cx, |view, cx| {
-            let orient = if flipped { ui::board::Orientation::Black } else { ui::board::Orientation::White };
-            view.set_orientation(orient, cx);
-            view.set_editing(editing, cx);
-            view.set_position(pos, last, cx);
-        });
+        // Only push updates into BoardView when something actually changed;
+        // calling set_position every render kills drags and flickers on resize.
+        if external_changed || had_pending {
+            let pos = state.board_workspace.current_position().clone();
+            let last = state.board_workspace.last_move();
+            let flipped = state.board_workspace.flipped;
+            let editing = state.editing_open;
+            board_view.update(cx, |view, cx| {
+                let orient = if flipped { ui::board::Orientation::Black } else { ui::board::Orientation::White };
+                view.set_orientation(orient, cx);
+                view.set_editing(editing, cx);
+                view.set_position(pos, last, cx);
+            });
+        }
         state.board_workspace.clone()
     });
     let board_model = &board_model;
@@ -1100,6 +1107,7 @@ fn render_mosaic_node(
                         .child(second_wrap.child(second_el))
                 }
             };
+            let own_path = path.to_vec();
             container
                 .id(("mosaic-split", split_id))
                 .on_drag_move(cx.listener(
@@ -1112,6 +1120,7 @@ fn render_mosaic_node(
                             path,
                             direction,
                         } = &event.drag(cx).kind
+                            && path == &own_path
                         {
                             let origin_x = f32::from(event.bounds.origin.x);
                             let origin_y = f32::from(event.bounds.origin.y);
@@ -1573,12 +1582,12 @@ fn render_mosaic_leaf(
                 .size_full()
                 .min_w_0()
                 .min_h_0()
-                .justify_between()
-                .gap(gpui::px(metrics.spacing.sm))
+                .justify_center()
                 .p(gpui::px(metrics.spacing.sm))
-                .child(board_panels::render_clock_v3(&top_clock, tokens, metrics, scale))
-                .child(board_panels::render_clock_v3(
+                .child(board_panels::render_clocks_pair(
+                    &top_clock,
                     &bottom_clock,
+                    board_panels::ClockStyle::Digital,
                     tokens,
                     metrics,
                     scale,
@@ -2480,26 +2489,19 @@ fn handle_databases_action(
             DatabasesAction::RemoveDuplicates(name) => { s.last_status = Some(format!("Removing duplicates in {name}...")); spawn_database_maintenance(databases_dir, name, "remove_duplicates"); }
             DatabasesAction::RemoveEmptyGames(name) => { s.last_status = Some(format!("Removing empty games in {name}...")); spawn_database_maintenance(databases_dir, name, "remove_empty_games"); }
             DatabasesAction::Explore(name) => {
-                // Open selected/first game in analysis.
-                if let Some(path) = resolve_database_path(databases_dir, &name) {
-                    let game = crate::gpui_app::db_bridge::query_games(&path, &db::query::GameQuery::default())
-                        .ok().and_then(|r| r.data.into_iter().next());
-                    if let Some(g) = game {
-                        match chess_core::pgn::parse_pgn(&g.moves) {
-                            Ok(mut games) if !games.is_empty() => {
-                                let tree = games.remove(0);
-                                s.board_workspace.tree = tree;
-                                s.board_workspace.cursor = s.board_workspace.tree.cursor();
-                                let _ = s.board_workspace.goto_last();
-                                s.info = InfoPanelState::from_model(&s.board_workspace);
-                                s.last_status = Some(format!("Opened game from {name} in analysis"));
-                            }
-                            Ok(_) => s.last_status = Some("No game found in PGN".to_owned()),
-                            Err(err) => s.last_status = Some(format!("Failed to parse selected game PGN: {err}")),
-                        }
-                    } else {
-                        s.last_status = Some(format!("No games to explore in {name}"));
-                    }
+                // Always open the database detail view so Explore gives immediate visual feedback,
+                // even when DuckDB is disabled or empty.
+                s.databases_ui.selected_id = Some(name.clone());
+                s.databases_ui.active_view = DatabaseActiveView::Detail;
+                s.databases_ui.detail_tab = screens::databases::DatabaseDetailTab::Games;
+                let (detail, games, insights, err) = load_db_detail_cache(databases_dir, &name);
+                s.db_detail_cache.insert(name.clone(), detail);
+                s.db_games_cache.insert(name.clone(), games);
+                s.db_insights_cache.insert(name.clone(), insights);
+                if let Some(err) = err {
+                    s.last_status = Some(format!("DB load error: {err}"));
+                } else {
+                    s.last_status = Some(format!("Exploring {name}"));
                 }
             }
             DatabasesAction::AddGames(name) => {
@@ -3475,14 +3477,29 @@ fn page_frame(
     content: impl gpui::IntoElement,
     tokens: &ThemeTokens,
     metrics: &LayoutMetrics,
-    scale: FontScale,
+    _scale: FontScale,
 ) -> Div {
     gpui_ui::v_flex()
         .w_full()
         .h_full()
         .min_h_0()
-        .gap(gpui::px(metrics.spacing.sm))
-        .child(section_title(t(title_key), tokens, scale))
+        .px(gpui::px(metrics.spacing.xl))
+        .pt(gpui::px(metrics.spacing.lg))
+        .pb(gpui::px(metrics.spacing.lg))
+        .gap(gpui::px(metrics.spacing.md))
+        .child(
+            gpui_ui::h_flex()
+                .flex_none()
+                .w_full()
+                .items_center()
+                .child(
+                    gpui::div()
+                        .text_size(gpui::px(metrics.typography.px(TextRole::Title) * 1.15))
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_color(rgba(tokens.ink))
+                        .child(t(title_key)),
+                ),
+        )
         .child(
             gpui::div()
                 .flex_1()

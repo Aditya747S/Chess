@@ -757,7 +757,7 @@ mod tests {
             "font-size-v2": "115"
         }"#;
         let mut settings = LegacySettings::from_storage_json(dump).unwrap();
-        assert_eq!(settings.get_string("tabs").as_deref(), Some("[{\"name\":\"Analysis\"}]"));
+        assert_eq!(settings.get_raw("tabs"), Some(&json!("[{\"name\":\"Analysis\"}]")));
         assert_eq!(settings.get_raw("pinned-engine-ids"), Some(&json!("[\"engine-1\"]")));
         // Reads use v3 only; migrated v3 rebases old 115% to 92%, keeping v2.
         migrate_settings(&mut settings);

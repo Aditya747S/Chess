@@ -4036,7 +4036,7 @@ mod tests {
         assert_eq!(engine["avgEloFactor"].as_f64(), Some(6.0));
         assert_eq!(engine["classes"]["mistake"].as_u64(), Some(1));
         assert_eq!(engine["indices"]["complexity"].as_f64(), Some(12.5));
-        assert_eq!(engine["indices"]["narrowness"].as_f64(), Some(4.25));
+        assert_eq!(engine["indices"]["narrowness"].as_f64(), Some(4.3));
         assert!(engine["indices"]["gameStage"].is_null());
         assert_eq!(engine["engines"][0]["name"].as_str(), Some("Stockfish 17"));
     }

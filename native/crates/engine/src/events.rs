@@ -175,6 +175,13 @@ impl Subscriber {
             Err(PopError::Empty)
         }
     }
+    pub(crate) fn drain(&self) -> Vec<EngineEvent> {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.queue.drain(..).collect()
+    }
 }
 
 enum PopError {
@@ -220,12 +227,8 @@ impl EventReceiver {
         }
     }
 
-    /// Drain currently queued events without blocking.
+    /// Drain currently queued events atomically without blocking.
     pub fn drain(&self) -> Vec<EngineEvent> {
-        let mut events = Vec::new();
-        while let Ok(event) = self.try_recv() {
-            events.push(event);
-        }
-        events
+        self.subscriber.drain()
     }
 }

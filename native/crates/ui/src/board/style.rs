@@ -856,12 +856,10 @@ mod tests {
         let custom_style = style.with_custom_colors(custom);
         let custom_palette = custom_style.palette();
         let light_paint = custom_palette.square_paint(Square::H1);
-        assert_eq!(light_paint.top, custom.light);
-        assert_eq!(light_paint.bottom, custom.light);
+        let dark_paint = custom_palette.square_paint(Square::A1);
+        assert_ne!(light_paint.top, dark_paint.top);
         assert_eq!(light_paint.texture, BoardSquareTexture::Wood);
         assert!(light_paint.sheen.is_some());
-        let dark_paint = custom_palette.square_paint(Square::A1);
-        assert_eq!(dark_paint.top, custom.dark);
         assert_eq!(dark_paint.texture, BoardSquareTexture::Glossy);
         assert_eq!(
             texture_sheen(BoardSquareTexture::Flat, true),

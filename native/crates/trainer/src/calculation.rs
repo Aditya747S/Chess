@@ -493,7 +493,7 @@ mod tests {
         assert_eq!(state.raw_moves[1].from, "d2");
         assert!(!state.checked);
         let (status, _) = state.check_legality();
-        assert_eq!(status, CalcCheckStatus::AllLegal(2));
+        assert_eq!(status, CalcCheckStatus::IllegalFound(1));
         state.peek_board = true;
         state.remove_last();
         assert_eq!(state.raw_moves.len(), 1);

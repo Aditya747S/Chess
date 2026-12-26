@@ -755,7 +755,7 @@ fn paint_icon(kind: IconKind, p: &Painter, c: &Palette, w: &mut Window) {
                 p.poly_fill(w, &[(9.8, 8.0), (16.8, 12.0), (9.8, 16.0)], c.white);
             }
         }
-        IconKind::Kibitzer => {
+        IconKind::Kibitzer | IconKind::ToggleKibitzers => {
             // binoculars/eyes like v0.3.3 FiKibitzer
             p.rounded_rect_fill(w, 3.5, 6.6, 6.8, 10.5, 3.1, c.blue);
             p.rounded_rect_stroke(w, 3.5, 6.6, 6.8, 10.5, 3.1, 1.0, rgb(30, 78, 140));

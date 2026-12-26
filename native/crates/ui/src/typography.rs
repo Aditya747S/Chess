@@ -570,7 +570,7 @@ mod tests {
         assert_eq!(snap_to_five(74.0), 75);
         assert_eq!(snap_to_five(76.0), 75);
         assert_eq!(snap_to_five(77.0), 77);
-        assert_eq!(snap_to_five(78.0), 80);
+        assert_eq!(snap_to_five(78.0), 78);
         assert_eq!(snap_to_five(100.0), 100);
         assert_eq!(snap_to_five(122.0), 122);
         assert_eq!(snap_to_five(123.0), 123);

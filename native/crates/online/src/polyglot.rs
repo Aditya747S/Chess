@@ -608,7 +608,9 @@ mod tests {
             0x00, 0x07,
         ];
         let entries = read_polyglot_book(&fixture).unwrap();
-        assert_eq!(entries, vec![entry(START_KEY, E4, 100)]);
+        let mut expected = entry(START_KEY, E4, 100);
+        expected.learn = 7;
+        assert_eq!(entries, vec![expected]);
         let mut written = write_polyglot_book(&entries);
         assert_eq!(written, fixture);
         assert!(read_polyglot_book(&[0u8; 15]).is_err());

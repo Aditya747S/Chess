@@ -649,7 +649,7 @@ impl ShellView {
         action: screens::modals::CoreModalAction,
         cx: &mut Context<Self>,
     ) {
-        use screens::modals::{CoreModalAction as M, ImportTab};
+        use screens::modals::CoreModalAction as M;
         match action {
             M::Close => self.cancel_modal(cx),
             M::ImportSelectTab(tab) => {
@@ -768,6 +768,51 @@ impl ShellView {
             }
             M::QuitConfirmProceed | M::DeepAnalysisMinimize => {
                 self.chrome.close_modal();
+                cx.notify();
+            }
+            M::DeepAnalysisToggleRunning => {
+                self.handle_engine_action(
+                    if self.board_model.engine_running { "stop" } else { "deep-analysis" },
+                    cx,
+                );
+            }
+            M::DeepAnalysisCopyTree => {
+                let pgn = chess_core::pgn::write_pgn(&self.board_model.tree);
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(pgn));
+                self.notify_action(
+                    "DeepAnalysis.Title",
+                    ui::i18n::t("Workbench.CopyPGN").to_owned(),
+                    NotificationKind::Info,
+                    cx,
+                );
+            }
+            M::DeepAnalysisInsertLine(index) => {
+                if let Some(line) = self.board_model.pv_lines.get(index).cloned() {
+                    let mut pos = self.board_model.current_position().clone();
+                    let mut parent = self.board_model.current_node_id();
+                    let mut inserted = false;
+                    for token in &line.pv {
+                        if let Ok(mv) = pos.parse_uci(token) {
+                            let _ = pos.play(mv.clone());
+                            parent = self.board_model.tree.add_move(parent, mv);
+                            inserted = true;
+                        } else {
+                            break;
+                        }
+                    }
+                    if inserted {
+                        self.mark_active_analysis_dirty(cx);
+                        self.sync_board_view(cx);
+                    }
+                }
+            }
+            M::DeepAnalysisToggleEngine(_)
+            | M::DeepAnalysisSelectProject(_)
+            | M::DeepAnalysisNewProject
+            | M::DeepAnalysisSetSearchMode(_)
+            | M::DeepAnalysisSetViewMode(_)
+            | M::DeepAnalysisStepBranchFactor(_)
+            | M::DeepAnalysisStepEvalWindow(_) => {
                 cx.notify();
             }
             _ => {}
@@ -2392,6 +2437,10 @@ impl ShellView {
         let Some((instance, engine_id, generation, summary)) =
             self.ensure_engine_host(&tab_id, cx)
         else {
+            if action == "deep-analysis" {
+                self.chrome.open_named_modal("deep-analysis");
+                cx.notify();
+            }
             if action == "analyze" || action == "start" || action == "deep-analysis" {
                 self.board_model.engine_running = false;
                 self.notify_action(
@@ -4038,18 +4087,20 @@ fn icon_button(
     tokens: &ThemeTokens,
     metrics: &LayoutMetrics,
 ) -> Stateful<Div> {
-    let side = metrics.controls.title_bar_height() * 1.15;
+    let side = (metrics.controls.title_bar_height() - 4.0).max(20.0);
     let hover_bg = rgba(tokens.hover);
     let scale = metrics.scale();
     gpui_ui::h_flex()
         .id(id)
+        .flex_none()
         .size(px(side))
+        .items_center()
         .justify_center()
         .rounded(px(tokens.radii.sm))
         .cursor_pointer()
         .hover(move |style| style.bg(hover_bg))
         .child(
-            gpui_ui::text(glyph, TextRole::Body, scale, tokens.ink_muted)
+            gpui_ui::text(glyph, TextRole::Body, scale, tokens.ink)
                 .font_weight(FontWeight::SEMIBOLD),
         )
 }
@@ -4320,11 +4371,27 @@ impl ShellView {
             ui::i18n::t("Workbench.ChessMenu").into(),
         );
 
+        let quick_size = (metrics.controls.title_bar_height() - 4.0).max(20.0);
+        let quick_icon_size = (quick_size * 0.68).max(14.0);
         let quick = |id: &'static str,
-                     glyph: &'static str,
+                     _glyph: &'static str,
                      label_key: &'static str,
                      action: KeyAction| {
-            let button = icon_button(id, glyph, tokens, metrics)
+            let hover_bg = rgba(tokens.hover);
+            let button = gpui_ui::h_flex()
+                .id(id)
+                .flex_none()
+                .size(px(quick_size))
+                .items_center()
+                .justify_center()
+                .rounded(px(tokens.radii.sm))
+                .cursor_pointer()
+                .hover(move |style| style.bg(hover_bg))
+                .child(super::ribbon_icons::render_ribbon_icon(
+                    label_key,
+                    quick_icon_size,
+                    tokens,
+                ))
                 .on_click(command_click(
                     shared.clone(),
                     ShellCommand::Ribbon(RibbonCommand::Key(action)),
@@ -4385,15 +4452,15 @@ impl ShellView {
             );
 
         let center = gpui_ui::h_flex()
-            .absolute()
-            .left_0()
-            .right_0()
-            .top_0()
-            .bottom_0()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .items_center()
             .justify_center()
             .child(
                 text_el(PRODUCT_NAME, TextRole::Label, scale, tokens.ink_muted)
-                    .font_weight(FontWeight::MEDIUM),
+                    .font_weight(FontWeight::MEDIUM)
+                    .truncate(),
             );
 
         let hover_bg = rgba(tokens.hover);
@@ -5142,7 +5209,7 @@ impl ShellView {
                                     .flex_none()
                                     .min_w(px(62.0 * factor))
                                     .max_w(px(108.0 * factor))
-                                    .h(px(82.0 * factor))
+                                    .min_h(px(82.0 * factor))
                                     .rounded(px(tokens.radii.md))
                                     .border_1()
                                     .border_color(if active { active_border } else { clear_border })
@@ -5169,14 +5236,14 @@ impl ShellView {
                                     .id(("ribbon-item", item_index))
                                     .flex_none()
                                     .min_w(px(74.0 * factor))
-                                    .max_w(px(108.0 * factor))
-                                    .h(px(82.0 * factor))
+                                    .max_w(px(116.0 * factor))
+                                    .min_h(px(82.0 * factor))
                                     .items_center()
-                                    .justify_start()
-                                    .gap(px(4.0 * factor))
-                                    .pt(px(4.0 * factor))
-                                    .pb(px(3.0 * factor))
-                                    .px(px(5.0 * factor))
+                                    .justify_center()
+                                    .gap(px(3.0 * factor))
+                                    .pt(px(5.0 * factor))
+                                    .pb(px(5.0 * factor))
+                                    .px(px(6.0 * factor))
                                     .rounded(px(tokens.radii.sm))
                                     .border_1()
                                     .border_color(if active { active_border } else { clear_border })
@@ -5573,7 +5640,7 @@ impl ShellView {
         metrics: &LayoutMetrics,
         scale: FontScale,
         viewport_w: f32,
-        _viewport_h: f32,
+        viewport_h: f32,
         cx: &mut Context<Self>,
     ) -> Div {
         let area = div()
@@ -5584,49 +5651,7 @@ impl ShellView {
             .overflow_hidden();
 
         if !self.navigation.is_board_route() && !self.fullscreen_board_mode {
-            let route = self.navigation.route.clone();
-            let body = if matches!(&route, Route::Settings) {
-                self.render_settings_body(tokens, metrics, scale, cx)
-            } else {
-                let resolved = self.settings.resolved_paths();
-                let settings_file = resolved.settings_file();
-                let engines_file = resolved.engines_file();
-                let active_database = self.session.active_database_title();
-                let engines_loaded = self
-                    .engine_bridge
-                    .model()
-                    .engines()
-                    .iter()
-                    .filter(|entry| entry.loaded)
-                    .count();
-                hosts::render_page_body(
-                    &route,
-                    tokens,
-                    metrics,
-                    scale,
-                    &hosts::PageContext {
-                        splits: &self.splits,
-                        active_database: active_database.as_deref(),
-                        engines_loaded,
-                        databases_dir: &resolved.databases_dir,
-                        engines_file: &engines_file,
-                        document_dir: &resolved.document_dir,
-                        settings_file: &settings_file,
-                        settings: self.settings.settings(),
-                        settings_search: None,
-                    },
-                    cx,
-                )
-            };
-            let page = div()
-                .flex()
-                .flex_col()
-                .size_full()
-                .min_h_0()
-                .min_w_0()
-                .overflow_hidden()
-                .bg_aero(tokens.surface_subtle)
-                .child(body);
+            let page = self.render_page_pane(tokens, metrics, scale, viewport_w, viewport_h, cx);
             return area.child(page);
         }
 
@@ -5919,6 +5944,7 @@ impl ShellView {
             .id("page-pane")
             .relative()
             .occlude()
+            .size_full()
             .min_w_0()
             .min_h_0()
             .overflow_hidden()
@@ -6066,9 +6092,12 @@ impl ShellView {
         let shared = self.entity(cx);
         let nav_width = metrics.typography.rem_px(14.0);
         let mut nav = gpui_ui::v_flex()
+            .id("settings-nav-scroll")
             .w(px(nav_width))
             .flex_none()
+            .h_full()
             .min_h_0()
+            .overflow_y_scroll()
             .gap(px(metrics.spacing.xxs))
             .p(px(metrics.spacing.md))
             .rounded(px(tokens.radii.lg))
@@ -6149,12 +6178,14 @@ impl ShellView {
         );
 
         let mut content = gpui_ui::adaptive_panel(tokens, metrics)
+            .id("settings-content-scroll")
             .flex()
             .flex_col()
             .flex_1()
+            .h_full()
             .min_w_0()
             .min_h_0()
-            .overflow_hidden()
+            .overflow_y_scroll()
             .rounded(px(tokens.radii.lg))
             .border_color(rgba(tokens.border_subtle))
             .p(px(metrics.spacing.xl))
@@ -7350,10 +7381,16 @@ impl ShellView {
                     .truncate()
                     .child(label),
             );
+        let mut tabs_scroll = gpui_ui::v_flex()
+            .id("open-tabs-list-scroll")
+            .w_full()
+            .max_h(px(metrics.typography.rem_px(16.0)))
+            .overflow_y_scroll()
+            .gap(px(metrics.spacing.xxs));
         for (index, tab) in self.workspace.tabs().iter().enumerate() {
             let active = Some(tab.value.as_str()) == self.workspace.active_tab_id();
             let marker = if active { "● " } else { "" };
-            panel = panel.child(menu_item(
+            tabs_scroll = tabs_scroll.child(menu_item(
                 ("open-tab-row", index),
                 format!("{marker}{}", tab.name).into(),
                 None,
@@ -7363,6 +7400,7 @@ impl ShellView {
                 metrics,
             ));
         }
+        panel = panel.child(tabs_scroll);
         let active_tab_id = self.workspace.active_tab_id().unwrap_or_default().to_owned();
         let home_entity = entity.clone();
         panel = panel
@@ -8124,7 +8162,7 @@ impl ShellView {
                                 list = list.child(text_el(line.clone(), TextRole::Caption, scale, tokens.ink_muted));
                             }
                         }
-                        list
+                        gpui_ui::v_flex().child(list)
                     }
                     _ => {
                         let detail = ui::i18n::t(title_key).to_owned();
