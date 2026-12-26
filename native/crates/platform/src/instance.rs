@@ -291,7 +291,7 @@ fn forward_with_retry(
     timeout: Duration,
 ) -> Result<(), PlatformError> {
     let deadline = Instant::now() + timeout;
-    let mut last_error: Option<PlatformError> = None;
+    let mut last_error: Option<PlatformError>;
     loop {
         match read_endpoint(endpoint_path) {
             Ok(endpoint) => {

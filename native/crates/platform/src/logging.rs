@@ -248,7 +248,8 @@ impl RotatingLogFile {
             else {
                 continue;
             };
-            files.push((path, date.to_owned()));
+            let date = date.to_owned();
+            files.push((path, date));
         }
         files.sort_by(|a, b| a.1.cmp(&b.1));
         if files.len() > keep_count {

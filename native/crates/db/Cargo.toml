@@ -28,7 +28,6 @@ serde_json.workspace = true
 shakmaty.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
-trainer.workspace = true
 zstd = { version = "0.14.3", optional = true }
 
 aix-chess-compression = { git = "https://github.com/franciscoBSalgueiro/aix", package = "aix-chess-compression", optional = true }

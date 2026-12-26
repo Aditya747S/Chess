@@ -20,7 +20,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use crate::error::PlatformError;
 
@@ -282,8 +282,8 @@ pub fn register_windows_uri_scheme(
     for args in windows_uri_registration_commands(scheme, identifier, exe) {
         let status = Command::new("reg.exe")
             .args(&args)
-            .stdout(std::io::Stdio::null())
-            .stderr(std::io::Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
             .status()
             .map_err(|error| PlatformError::io("reg.exe", error))?;
         if !status.success() {

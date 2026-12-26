@@ -205,7 +205,8 @@ pub fn update_target_key(platform: PlatformKind, arch: &str) -> String {
         PlatformKind::MacOs => "darwin",
         PlatformKind::Windows => "windows",
     };
-    let arch = match arch.to_ascii_lowercase().as_str() {
+    let arch = arch.to_ascii_lowercase();
+    let arch = match arch.as_str() {
         "amd64" | "x86_64" | "x64" => "x86_64",
         "aarch64" | "arm64" => "aarch64",
         other => other,
