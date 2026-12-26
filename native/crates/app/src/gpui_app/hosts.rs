@@ -1875,12 +1875,24 @@ fn render_mosaic_leaf(
                             }
                             AnalysisPanelAction::SelectEngine(id) => state.analysis.selected_engine_id = Some(id),
                             AnalysisPanelAction::ToggleEngineEnabled(id) => {
-                                if let Some(e) = state.analysis.engines.iter_mut().find(|e| e.id == id) {
-                                    e.enabled = !e.enabled;
-                                    e.running = e.enabled;
-                                    state.board_workspace.engine_running = e.running;
-                                    state.board_workspace.engine_name = Some(e.name.clone());
-                                    state.last_status = Some(format!("Engine {} {}", e.name, if e.enabled { "enabled" } else { "disabled" }));
+                                let updated = state
+                                    .analysis
+                                    .engines
+                                    .iter_mut()
+                                    .find(|e| e.id == id)
+                                    .map(|e| {
+                                        e.enabled = !e.enabled;
+                                        e.running = e.enabled;
+                                        (e.running, e.name.clone())
+                                    });
+                                if let Some((running, name)) = updated {
+                                    state.board_workspace.engine_running = running;
+                                    state.board_workspace.engine_name = Some(name.clone());
+                                    state.last_status = Some(format!(
+                                        "Engine {} {}",
+                                        name,
+                                        if running { "enabled" } else { "disabled" }
+                                    ));
                                 }
                             }
                             AnalysisPanelAction::ToggleEngineThreat(id) => {
