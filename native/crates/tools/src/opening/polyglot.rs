@@ -701,6 +701,7 @@ pub fn build_book_from_pgn_files(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use shakmaty::san::San;
 
     const START_KEY: &str = "463b96181691fc9c";
     const E4: u16 = (12 << 6) | 28;
@@ -814,9 +815,9 @@ mod tests {
                 learn: 7
             }]
         );
-        let mut entry = entry(START_KEY, E4, 100);
-        entry.learn = 7;
-        assert_eq!(write_polyglot_book(&[entry]), fixture.to_vec());
+        let mut learned_entry = entry(START_KEY, E4, 100);
+        learned_entry.learn = 7;
+        assert_eq!(write_polyglot_book(&[learned_entry]), fixture.to_vec());
 
         let fixture_entries = vec![entry(START_KEY, E4, 100), entry(START_KEY, D4, 50)];
         let bytes = write_polyglot_book(&fixture_entries);

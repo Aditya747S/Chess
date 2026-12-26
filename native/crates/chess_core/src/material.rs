@@ -75,7 +75,6 @@ pub fn material_balance(board: &Board) -> MaterialBalance {
 mod tests {
     use super::*;
     use crate::GameTree;
-    use shakmaty::Position as _;
 
     fn board(fen: &str) -> Board {
         GameTree::from_fen(fen)
