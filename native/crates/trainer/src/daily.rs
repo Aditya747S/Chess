@@ -196,7 +196,7 @@ pub fn daily_day_result(
     times_ms: &[u64],
     positions: usize,
 ) -> DayResult {
-    let scores: Vec<u32> = losses.iter().map(|loss| position_score(*loss)).collect();
+    let scores: Vec<i32> = losses.iter().map(|loss| position_score(*loss) as i32).collect();
     DayResult {
         date: date.to_owned(),
         score: average_score(&scores),

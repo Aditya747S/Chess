@@ -124,7 +124,7 @@ pub struct MaterialHandicapOption {
 
 
 impl MaterialHandicapOption {
-    pub const fn group_key(self) -> &'static str {
+    pub fn group_key(self) -> &'static str {
         match self.group {
             "Standard" => HANDICAP_GROUP_STANDARD,
             "Pawn Odds" => HANDICAP_GROUP_PAWN,

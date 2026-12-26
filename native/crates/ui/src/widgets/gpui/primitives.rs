@@ -1690,9 +1690,9 @@ pub fn calendar_panel(
                             }
                         });
                 }
-                day_btn
+                day_btn.into_any_element()
             } else {
-                div().flex_1().min_w_0().h(px(metrics.controls.compact_button_height()))
+                div().flex_1().min_w_0().h(px(metrics.controls.compact_button_height())).into_any_element()
             };
             row_el = row_el.child(day_el);
         }
@@ -2448,7 +2448,7 @@ impl<V: Copy + PartialEq + 'static> RenderOnce for SegmentedControl<V> {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let token = self.tokens;
         let metrics = self.metrics;
-        let label = field_label(Some(&self.id), self.label, None, false, &token, &metrics);
+        let label = field_label(Some(&self.id), None, None, false, &token, &metrics);
         let sizing = button_sizing(ControlSize::Compact, &metrics);
         let option_count = self.options.len();
         let values: Rc<[V]> = self

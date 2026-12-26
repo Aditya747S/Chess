@@ -654,7 +654,7 @@ fn ending_tasks(text: &str, level: u32, counter: &mut u32) -> Vec<PathTask> {
         .collect();
     let mut tasks = Vec::new();
     for entry in sample_evenly(&entries, TASK_MIX_ENDINGS) {
-        let solution = find_mate_line(&entry.fen).unwrap_or_default();
+        let solution = find_mate_line(&entry.fen, 10).unwrap_or_default();
         let label = if entry.label.is_empty() {
             format!("Endgame {}", tasks.len() + 1)
         } else {

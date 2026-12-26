@@ -136,7 +136,7 @@ is split by concern:
 - **Persistence compatibility**
   - Persisted structs use camelCase JSON keys matching v0.3.3 where the TS
     models use camelCase (`bestTimeMs`, `hintsUsed`, `whiteWon`, `nodeId`,
-    `opponentElo`, `suppress`/version fields preserved where present), accept
+    `opponentElo`, version fields preserved where present), accept
     missing defaults, skip malformed entries, and keep bounded histories/logs.
   - Storage keys are exported for host adapters (`daily-test-history-v1`,
     `challenge-101-history-v1`, `strength-attempts-v1`,
@@ -190,10 +190,12 @@ this synchronous crate; pure parsing/building/state around it is here:
   logs/cards.
 - **PGN import of user databases**: delegated to `chess_core::parse_pgn`;
   streaming huge PGN databases is a host/db concern.
-- **Assisted-calculation traffic-light piece analysis** from
-  `src/utils/coach.ts` (`describeMove`/`computeAssistedCalculation`) is coach
-  domain; the assisted-calculation window's own tree/rating logic is ported in
-  `assisted_calculation.rs`.
+- **Coach analysis utilities** from `src/utils/coach.ts`
+  (`describeMove`, `computeAssistedCalculation`, threat/plan helpers) belong to
+  the separate coach domain; `computeAssistedCalculation` is referenced only by
+  `src/utils/coach.ts` and `src/utils/tests/coach.test.ts` in v0.3.3 (no
+  training window calls it). The assisted-calculation window's own tree/rating
+  logic is ported in `assisted_calculation.rs`.
 
 ## Notes / bounded behaviour
 

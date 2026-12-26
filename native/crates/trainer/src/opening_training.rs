@@ -183,7 +183,7 @@ pub const DEFAULT_OPENING_TRAINING_OPTIONS: OpeningTrainingOptions = OpeningTrai
 
 impl Default for OpeningTrainingOptions {
     fn default() -> Self {
-        Self::DEFAULT_OPENING_TRAINING_OPTIONS
+        DEFAULT_OPENING_TRAINING_OPTIONS
     }
 }
 

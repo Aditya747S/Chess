@@ -121,7 +121,7 @@ pub fn rate_assisted_move(
     });
     let rating = match line_index {
         Some(0) => AssistedMoveRating::Green,
-        Some(index) => AssistedMoveRating::Yellow,
+        Some(_index) => AssistedMoveRating::Yellow,
         None if !best_lines.is_empty() => AssistedMoveRating::Red,
         None => AssistedMoveRating::Yellow,
     };

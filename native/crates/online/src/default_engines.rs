@@ -386,7 +386,7 @@ pub fn plan_fun_engines(
 ) -> (Vec<LocalEngine>, FunEngineSeeds) {
     let mut seeds = seeded;
     let mut created: Vec<LocalEngine> = Vec::new();
-    let mut add = |base: Option<&LocalEngine>,
+    let add = |base: Option<&LocalEngine>,
                    presets: &[FunEnginePreset],
                    key: &str,
                    seeds: &mut FunEngineSeeds,

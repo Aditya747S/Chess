@@ -120,7 +120,7 @@ pub fn parse_lkop(text: &str) -> Vec<PolyglotEntry> {
                     id,
                     PolyglotEntry {
                         key,
-                        move: raw,
+                        r#move: raw,
                         weight: 1,
                         learn: 0,
                     },
@@ -159,10 +159,10 @@ pub fn book_moves_for_position(pos: &GamePosition, entries: &[PolyglotEntry]) ->
         if entry.key != key {
             continue;
         }
-        let Some(decoded) = decode_polyglot_move(pos, entry.move) else {
+        let Some(decoded) = decode_polyglot_move(pos, entry.r#move) else {
             continue;
         };
-        let Some(legal) = decode_polyglot_legal_move(pos, entry.move) else {
+        let Some(legal) = decode_polyglot_legal_move(pos, entry.r#move) else {
             continue;
         };
         let id = format!(
@@ -388,7 +388,7 @@ mod tests {
         let entries = vec![
             PolyglotEntry {
                 key: "0000000000000001".into(),
-                move: (12 << 6) | 28,
+                r#move: (12 << 6) | 28,
                 weight: 10,
                 learn: 0,
             },
@@ -412,7 +412,7 @@ mod tests {
             &pos,
             &[PolyglotEntry {
                 key: polyglot_key(&pos),
-                move: (12 << 6) | 28,
+                r#move: (12 << 6) | 28,
                 weight: 0,
                 learn: 0,
             }],

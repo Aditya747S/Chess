@@ -346,7 +346,7 @@ pub fn normalize_default_engines(
     raw: &serde_json::Value,
     query: &DefaultEnginesQuery,
 ) -> Vec<LocalEngine> {
-    let mut engines = filter_and_normalize_engines(raw, query);
+    let engines = filter_and_normalize_engines(raw, query);
     with_fairy(engines, query)
 }
 

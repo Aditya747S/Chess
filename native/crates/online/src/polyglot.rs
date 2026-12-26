@@ -30,7 +30,8 @@ static RANDOM: LazyLock<Vec<(u32, u32)>> = LazyLock::new(|| {
 pub struct PolyglotEntry {
     /// 16 lowercase hex digits, big-endian. Sorts like the numeric key.
     pub key: String,
-    pub move: u16,
+    #[serde(rename = "move")]
+    pub r#move: u16,
     pub weight: u32,
     pub learn: u32,
 }
@@ -219,7 +220,7 @@ pub fn decode_polyglot_legal_move(pos: &GamePosition, raw: u16) -> Option<Move> 
         if let (Some(piece), Some(target)) = (piece, target) {
         if piece.role == Role::King && target.role == Role::Rook && target.color == piece.color {
             return pos.legal_moves().iter().copied().find(|mv| {
-                matches!(mv, Move::Castle { king, rook } if king == raw_from && rook == raw_to)
+                matches!(mv, Move::Castle { king, rook } if *king == raw_from && *rook == raw_to)
             });
         }
     }
@@ -251,7 +252,7 @@ pub fn read_polyglot_book(data: &[u8]) -> Result<Vec<PolyglotEntry>, OnlineError
     while offset < data.len() {
         entries.push(PolyglotEntry {
             key: key_from_bytes(data, offset),
-            move: u16::from_be_bytes([data[offset + 8], data[offset + 9]]),
+            r#move: u16::from_be_bytes([data[offset + 8], data[offset + 9]]),
             weight: u16::from_be_bytes([data[offset + 10], data[offset + 11]]) as u32,
             learn: u32::from_be_bytes([
                 data[offset + 12],
@@ -273,7 +274,7 @@ fn compare_entries(a: &PolyglotEntry, b: &PolyglotEntry) -> std::cmp::Ordering {
     a.key
         .cmp(&b.key)
         .then_with(|| b.weight.cmp(&a.weight))
-        .then_with(|| a.move.cmp(&b.move))
+        .then_with(|| a.r#move.cmp(&b.r#move))
 }
 
 /// Writes entries as `.bin`, sorted by key. Weights are clamped to 16 bits.
@@ -291,7 +292,7 @@ pub fn write_polyglot_book(entries: &[PolyglotEntry]) -> Vec<u8> {
                 .unwrap_or(0);
             bytes.push(byte);
         }
-        bytes.extend_from_slice(&(entry.move & 0xffff).to_be_bytes());
+        bytes.extend_from_slice(&(entry.r#move & 0xffff).to_be_bytes());
         let weight = js_round(entry.weight as f64).clamp(0.0, 65535.0) as u16;
         bytes.extend_from_slice(&weight.to_be_bytes());
         bytes.extend_from_slice(&entry.learn.to_be_bytes());
@@ -304,7 +305,7 @@ pub fn dedupe_entries(entries: &[PolyglotEntry]) -> Vec<PolyglotEntry> {
     let mut order: Vec<String> = Vec::new();
     let mut merged: HashMap<String, PolyglotEntry> = HashMap::new();
     for entry in entries {
-        let id = format!("{}:{}", entry.key, entry.move);
+        let id = format!("{}:{}", entry.key, entry.r#move);
         if let Some(current) = merged.get_mut(&id) {
             current.weight = current.weight.saturating_add(entry.weight);
         } else {
@@ -444,7 +445,7 @@ pub fn build_book(pgns: &[String], options: &BuildBookOptions) -> BuiltBook {
         }
         entries.push(PolyglotEntry {
             key: key.clone(),
-            move: *mv,
+            r#move: *mv,
             weight: if uniform { 1 } else { *count },
             learn: 0,
         });
@@ -492,7 +493,7 @@ pub fn book_to_pgn(
         sorted.sort_by(|a, b| b.weight.cmp(&a.weight));
         let mut sans: Vec<String> = Vec::new();
         for entry in sorted {
-            if let Some(mv) = decode_polyglot_legal_move(&pos, entry.move) {
+            if let Some(mv) = decode_polyglot_legal_move(&pos, entry.r#move) {
                 sans.push(pos.san(mv));
             }
         }
@@ -539,7 +540,7 @@ mod tests {
     fn entry(key: &str, mv: u16, weight: u32) -> PolyglotEntry {
         PolyglotEntry {
             key: key.to_owned(),
-            move: mv,
+            r#move: mv,
             weight,
             learn: 0,
         }
@@ -689,7 +690,7 @@ mod tests {
             .entries
             .iter()
             .filter(|e| e.key == START_KEY)
-            .map(|e| e.move)
+            .map(|e| e.r#move)
             .collect();
         assert_eq!(moves, vec![E4]);
         let score_filtered = build_book(

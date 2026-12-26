@@ -458,7 +458,7 @@ impl HalfMateSession {
         progress: &HalfMateProgress,
     ) -> (Self, HalfMateProgress) {
         let next = play_half_mate_move(&self.state, uci);
-        let mut session = Self {
+        let session = Self {
             index: self.index,
             entry: self.entry.clone(),
             state: next,
