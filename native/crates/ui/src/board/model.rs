@@ -1708,6 +1708,7 @@ impl BoardModel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::board::AnimationSpeed;
     use chess_core::{GamePosition, Piece};
 
     fn pos(fen: &str, variant: Variant) -> GamePosition {
@@ -1781,7 +1782,7 @@ mod tests {
         let checking = model("4k3/8/8/8/8/8/4r3/4K3 w - - 0 1", Variant::Standard);
         assert_eq!(checking.check_square(), Some(Square::E1));
         assert!(checking.is_check());
-        let mate = model("7k/6Q1/5K2/8/8/8/8/8 b - - 0 1", Variant::Standard);
+        let mut mate = model("7k/6Q1/5K2/8/8/8/8/8 b - - 0 1", Variant::Standard);
         assert!(mate.is_checkmate());
         assert!(mate.is_game_over());
         assert!(mate.check_square().is_some());

@@ -911,7 +911,7 @@ mod tests {
         assert_eq!(queue.dismiss(id), None);
         queue.clear();
         assert!(queue.is_empty());
-        assert!(ToastQueue::new(0).capacity() >= 1);
+        assert!(ToastQueue::<i32>::new(0).capacity() >= 1);
     }
 
     #[test]

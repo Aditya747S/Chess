@@ -1208,10 +1208,10 @@ mod tests {
             Err(ThemeError::InvalidPreset(_))
         ));
         assert!(matches!(
-            ThemePreset::parse_all(r#"[{"id":"x","name":"Bad","accent":"#ffffff","scheme":"neon"}]"#),
+            ThemePreset::parse_all(r##"[{"id":"x","name":"Bad","accent":"#ffffff","scheme":"neon"}]"##),
             Err(ThemeError::InvalidPreset(_))
         ));
-        assert!(ThemePreset::parse_all(r#"[{"id":"","name":"x","accent":"#ffffff","scheme":"light"}]"#).is_err());
+        assert!(ThemePreset::parse_all(r##"[{"id":"","name":"x","accent":"#ffffff","scheme":"light"}]"##).is_err());
 
         let mut list = Vec::new();
         add_theme_preset(

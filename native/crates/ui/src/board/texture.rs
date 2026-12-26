@@ -428,7 +428,7 @@ mod tests {
             2,
             &mut pixels,
         ));
-        let expected = (128.0 + (127.0 / 128.0) * 58.0)
+        let expected = (128.0_f64 + (127.0 / 128.0) * 58.0)
             .clamp(0.0, 255.0)
             .round() as u8;
         assert_eq!(pixels[0], expected);
@@ -449,7 +449,7 @@ mod tests {
             1,
             &mut black_pixels,
         );
-        let expected_black = ((127.0 / 128.0) * 58.0 * 1.35).round() as u8;
+        let expected_black = ((127.0_f64 / 128.0) * 58.0 * 1.35).round() as u8;
         assert_eq!(black_pixels[0], expected_black);
 
         // Metallic adds 0.75/0.75/0.78 to existing pixels (clamped, rounded).
@@ -465,7 +465,7 @@ mod tests {
             1,
             &mut metal,
         );
-        let delta = (127.0 / 128.0) * 46.0;
+        let delta: f64 = (127.0 / 128.0) * 46.0;
         assert_eq!(metal[0], (100.0 + delta * 0.75).round() as u8);
         assert_eq!(metal[1], (100.0 + delta * 0.75).round() as u8);
         assert_eq!(metal[2], (100.0 + delta * 0.78).round() as u8);

@@ -439,7 +439,7 @@ mod tests {
 
         // Captured piece becomes a fading ghost at its old square.
         let mut before = [None; 64];
-        let mut after = [None; 64];
+        let after = [None; 64];
         before[Square::D5.to_u32() as usize] = Some(piece(Color::Black, Role::Pawn));
         let plan = compute_plan(&before, &after);
         assert!(plan.is_fading(Square::D5).is_some());
