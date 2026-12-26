@@ -26,6 +26,95 @@ pub const TRAINING_RAIL_DEFAULT: f32 = 340.0;
 
 pub const COMPACT_WIDTH_THRESHOLD: f32 = 850.0;
 
+/// Board dock tabs (v0.3.3 board right-panel tabs). Keybind actions switch these.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BoardDockTab {
+    Notation,
+    Database,
+    Annotate,
+    Info,
+    Practice,
+}
+
+impl BoardDockTab {
+    pub const ALL: [Self; 5] = [
+        Self::Notation,
+        Self::Database,
+        Self::Annotate,
+        Self::Info,
+        Self::Practice,
+    ];
+
+    pub const fn label_key(self) -> &'static str {
+        match self {
+            Self::Notation => "SideBar.Notation",
+            Self::Database => "SideBar.Databases",
+            Self::Annotate => "Workbench.Annotations",
+            Self::Info => "Workbench.GameInfo",
+            Self::Practice => "Workbench.Practice",
+        }
+    }
+
+    pub const fn key_action(self) -> crate::keybinds::KeyAction {
+        match self {
+            Self::Notation => crate::keybinds::KeyAction::AnalysisTab,
+            Self::Database => crate::keybinds::KeyAction::DatabaseTab,
+            Self::Annotate => crate::keybinds::KeyAction::AnnotateTab,
+            Self::Info => crate::keybinds::KeyAction::InfoTab,
+            Self::Practice => crate::keybinds::KeyAction::PracticeTab,
+        }
+    }
+
+    pub fn from_key_action(action: crate::keybinds::KeyAction) -> Option<Self> {
+        match action {
+            crate::keybinds::KeyAction::AnalysisTab => Some(Self::Notation),
+            crate::keybinds::KeyAction::DatabaseTab => Some(Self::Database),
+            crate::keybinds::KeyAction::AnnotateTab => Some(Self::Annotate),
+            crate::keybinds::KeyAction::InfoTab => Some(Self::Info),
+            crate::keybinds::KeyAction::PracticeTab => Some(Self::Practice),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BoardDockState {
+    pub active: BoardDockTab,
+    pub show_status_bar: bool,
+    pub show_ribbon: bool,
+}
+
+impl Default for BoardDockState {
+    fn default() -> Self {
+        Self {
+            active: BoardDockTab::Notation,
+            show_status_bar: true,
+            show_ribbon: true,
+        }
+    }
+}
+
+impl BoardDockState {
+    pub fn apply_key_action(&mut self, action: crate::keybinds::KeyAction) -> bool {
+        if let Some(tab) = BoardDockTab::from_key_action(action) {
+            self.active = tab;
+            return true;
+        }
+        match action {
+            crate::keybinds::KeyAction::ToggleStatusBar => {
+                self.show_status_bar = !self.show_status_bar;
+                true
+            }
+            crate::keybinds::KeyAction::ToggleRibbon => {
+                self.show_ribbon = !self.show_ribbon;
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum PaneId {
     #[serde(rename = "left")]

@@ -26,7 +26,7 @@ pub const LICHESS_EXPLORER_BASE: &str = "https://explorer.lichess.org";
 pub const LICHESS_TABLEBASE_BASE: &str = "https://tablebase.lichess.org";
 pub const LICHESS_GAME_EXPORT_BASE: &str = "https://lichess.org/game/export";
 pub const START_FEN: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
-pub const MIN_DATE_MS: i64 = -568_036_800_000; // 1952-01-01T00:00:00.000Z
+pub const MIN_DATE_MS: i64 = -568_080_000_000; // 1952-01-01T00:00:00.000Z
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LichessPerf {
@@ -1233,7 +1233,7 @@ pub fn response_json<T: serde::de::DeserializeOwned>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::http::{BoxFuture, DownloadRequest, DownloadSummary, HttpRequest};
+    use crate::http::{BoxFuture, DownloadRequest, DownloadSummary, HttpRequest, HttpResponse};
     use std::sync::Mutex;
 
     #[derive(Default)]
@@ -1424,8 +1424,14 @@ mod tests {
         .unwrap();
         assert_eq!(result.progress, 100);
         assert_eq!(result.lines.len(), 2);
-        assert_eq!(result.lines[0].san_moves, vec!["e4", "e5", "Nf3"]);
-        assert_eq!(result.lines[0].uci_moves, vec!["e2e4", "e7e5", "g1f3"]);
+        assert_eq!(
+            result.lines[0].san_moves,
+            vec!["e4".to_owned(), "e5".to_owned(), "Nf3".to_owned()]
+        );
+        assert_eq!(
+            result.lines[0].uci_moves,
+            vec!["e2e4".to_owned(), "e7e5".to_owned(), "g1f3".to_owned()]
+        );
         assert_eq!(result.lines[0].nodes, 2000);
         assert_eq!(result.lines[0].depth, 15);
         assert_eq!(result.lines[0].score.value, ScoreValue::Cp { value: 30 });

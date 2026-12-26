@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use chess_core::{GamePosition, Variant};
 use serde::{Deserialize, Serialize};
 
-use crate::formats::{GameRecord, parse_fns};
+use crate::formats::{GameRecord, parse_fns, parse_games_mfn};
 use crate::lines::solution_to_uci;
 use crate::progress::{SeededRng, difficulty_from_label, hash_string};
 
@@ -56,10 +56,19 @@ pub fn date_key(year: i32, month: u32, day: u32) -> String {
     format!("{year:04}-{month:02}-{day:02}")
 }
 
-pub fn seeded_shuffle<T: Clone>(items: &[T], seed: u32) -> Vec<T> {
+pub fn seeded_rng(seed: u32) -> impl FnMut() -> f64 {
     let mut rng = SeededRng::new(seed);
+    move || rng.next_f64()
+}
+
+pub fn seeded_shuffle<T: Clone>(items: &[T], rng: &mut impl FnMut() -> f64) -> Vec<T> {
     let mut out = items.to_vec();
-    rng.shuffle(&mut out);
+    for index in (1..out.len()).rev() {
+        let roll = rng();
+        let roll = if roll.is_finite() { roll.clamp(0.0, 1.0) } else { 0.0 };
+        let target = ((roll * (index + 1) as f64).floor() as usize).min(index);
+        out.swap(index, target);
+    }
     out
 }
 
@@ -164,6 +173,83 @@ pub fn pick_miniature<'a>(
     short.get(index).copied()
 }
 
+/// Centipawn loss for a daily-test move (best/after are for the mover).
+pub fn daily_move_loss(best_cp: Option<i32>, after_cp: Option<i32>, solved: bool) -> i32 {
+    match (best_cp, after_cp) {
+        (Some(best), Some(after)) => centipawn_loss(best, -after),
+        _ if solved => 0,
+        _ => 300,
+    }
+}
+
+/// Centipawn loss for a strength-test move (falls back to a fixed 500 cp loss).
+pub fn strength_move_loss(best_cp: Option<i32>, after_cp: Option<i32>) -> i32 {
+    match (best_cp, after_cp) {
+        (Some(best), Some(after)) => centipawn_loss(best, -after),
+        _ => 500,
+    }
+}
+
+pub fn daily_day_result(
+    date: &str,
+    losses: &[i32],
+    times_ms: &[u64],
+    positions: usize,
+) -> DayResult {
+    let scores: Vec<u32> = losses.iter().map(|loss| position_score(*loss)).collect();
+    DayResult {
+        date: date.to_owned(),
+        score: average_score(&scores),
+        avg_time_ms: average_time(times_ms),
+        positions: positions as u32,
+    }
+}
+
+pub fn strength_attempt_for(date: &str, losses: &[i32], positions: usize) -> StrengthAttempt {
+    let as_f64: Vec<f64> = losses.iter().map(|loss| f64::from(*loss)).collect();
+    let avg_cp_loss = if as_f64.is_empty() {
+        0.0
+    } else {
+        (as_f64.iter().sum::<f64>() / as_f64.len() as f64).round()
+    };
+    let rate = solve_rate(&as_f64);
+    StrengthAttempt {
+        date: date.to_owned(),
+        elo: estimate_elo(avg_cp_loss, rate),
+        avg_cp_loss,
+        solve_rate: rate,
+        positions: positions as u32,
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Challenge101State {
+    pub earned: u32,
+    pub possible: u32,
+    pub solved: u32,
+}
+
+impl Challenge101State {
+    pub fn record_answer(&mut self, difficulty: u32, correct: bool) -> u32 {
+        let points = challenge_points(difficulty);
+        self.possible = self.possible.saturating_add(points);
+        if correct {
+            self.earned = self.earned.saturating_add(points);
+            self.solved = self.solved.saturating_add(1);
+        }
+        points
+    }
+
+    pub fn day_result(&self, date: &str, positions: usize) -> DayResult {
+        DayResult {
+            date: date.to_owned(),
+            score: challenge_day_score(self.earned, self.possible),
+            avg_time_ms: 0,
+            positions: positions as u32,
+        }
+    }
+}
+
 /// `.fns` text -> playable positions with their UCI solutions.
 pub fn pool_from_fns_text(text: &str, source: &str) -> Vec<PoolPosition> {
     let mut pool = Vec::new();
@@ -182,6 +268,40 @@ pub fn pool_from_fns_text(text: &str, source: &str) -> Vec<PoolPosition> {
             solution,
             label: entry.label,
         });
+    }
+    pool
+}
+
+/// Loads all bundled tactic texts supplied by the host reader callback.
+pub fn load_tactics_pool_with(
+    mut read_text: impl FnMut(&str) -> Option<String>,
+) -> Vec<PoolPosition> {
+    let mut pool = Vec::new();
+    for file in TACTICS_FILES {
+        if let Some(text) = read_text(file) {
+            pool.extend(pool_from_fns_text(&text, file));
+        }
+    }
+    pool
+}
+
+/// Loads the bundled game collection through the host's text reader.
+pub fn load_games_with(mut read_text: impl FnMut(&str) -> Option<String>) -> Vec<GameRecord> {
+    read_text(GAMES_FILE)
+        .map(|text| parse_games_mfn(&text))
+        .unwrap_or_default()
+}
+
+/// Synchronous text form of `loadTacticsPool` for already-read files.
+pub fn load_tactics_pool_from_texts(texts: &[String]) -> Vec<PoolPosition> {
+    let mut pool = Vec::new();
+    for (index, text) in texts.iter().enumerate() {
+        let source = TACTICS_FILES
+            .get(index)
+            .copied()
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("tactics#{index}"));
+        pool.extend(pool_from_fns_text(text, &source));
     }
     pool
 }
@@ -315,4 +435,58 @@ mod tests {
         assert_eq!(attempts.len(), 2);
         assert_eq!(attempts[0].elo, 1600);
     }
+    #[test]
+    fn seeded_rng_shuffle_and_text_loaders() {
+        let mut a = seeded_rng(123);
+        let mut b = seeded_rng(123);
+        assert_eq!(a(), b());
+        assert_eq!(a(), b());
+        let mut rng = seeded_rng(7);
+        let shuffled = seeded_shuffle(&[1, 2, 3, 4, 5], &mut rng);
+        let mut sorted = shuffled.clone();
+        sorted.sort();
+        assert_eq!(sorted, vec![1, 2, 3, 4, 5]);
+
+        let entries = load_tactics_pool_from_texts(&[
+            "6k1/5ppp/8/8/8/8/8/R6K w - - 0 1|back rank|1. Ra8#".to_owned(),
+            "8/8/8/8/8/8/8/K6k w - - 0 1|nothing|".to_owned(),
+        ]);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].id, format!("{}#0", TACTICS_FILES[0]));
+        let loaded = load_tactics_pool_with(|file| {
+            (file == TACTICS_FILES[0]).then(|| {
+                "6k1/5ppp/8/8/8/8/8/R6K w - - 0 1|back rank|1. Ra8#".to_owned()
+            })
+        });
+        assert_eq!(loaded.len(), 1);
+        let games = load_games_with(|file| {
+            (file == GAMES_FILE).then(|| "Event T||e2e4 e7e5||1".to_owned())
+        });
+        assert_eq!(games.len(), 1);
+        assert_eq!(games[0].moves, vec!["e2e4", "e7e5"]);
+    }
+
+    #[test]
+    fn modal_loss_fallbacks_and_summaries() {
+        assert_eq!(daily_move_loss(None, None, true), 0);
+        assert_eq!(daily_move_loss(None, None, false), 300);
+        assert_eq!(daily_move_loss(Some(100), Some(-40), false), 60);
+        assert_eq!(strength_move_loss(None, Some(0)), 500);
+        assert_eq!(strength_move_loss(Some(100), Some(-20)), 80);
+        let result = daily_day_result("2026-01-01", &[0, 250], &[1000, 3000], 2);
+        assert_eq!(result.score, 88);
+        assert_eq!(result.avg_time_ms, 2000);
+        assert_eq!(result.positions, 2);
+        let attempt = strength_attempt_for("2026-01-01", &[0, 50, 400], 3);
+        assert_eq!(attempt.avg_cp_loss, 150);
+        assert!((attempt.solve_rate - 2.0 / 3.0).abs() < 1e-12);
+        let mut challenge = Challenge101State::default();
+        assert_eq!(challenge.record_answer(2, true), 20);
+        assert_eq!(challenge.record_answer(4, false), 40);
+        assert_eq!(challenge.earned, 20);
+        assert_eq!(challenge.possible, 60);
+        assert_eq!(challenge.solved, 1);
+        assert_eq!(challenge.day_result("2026-01-01", 2).score, 33);
+    }
+
 }

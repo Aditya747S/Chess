@@ -447,7 +447,7 @@ pub fn render_import_modal(
             let cb = on_action.clone();
             chip_btn(
                 "import-tab-fen",
-                "FEN",
+                t("Board.EnterFen"),
                 state.active_tab == ImportTab::Fen,
                 tokens,
                 metrics,
@@ -507,7 +507,7 @@ pub fn render_import_modal(
                 .child(input_field_box(
                     t("Common.PGNGame"),
                     state.pgn_text.clone(),
-                    "[Event \"...\"]",
+                    "?",
                     tokens,
                     metrics,
                     scale,
@@ -540,7 +540,7 @@ pub fn render_import_modal(
             .child(input_field_box(
                 t("Import.GameURL"),
                 state.link_url.clone(),
-                "https://lichess.org/...",
+                t("Import.GameURL"),
                 tokens,
                 metrics,
                 scale,
@@ -569,7 +569,7 @@ pub fn render_import_modal(
                 .w_full()
                 .gap(px(metrics.spacing.sm))
                 .child(input_field_box(
-                    "FEN",
+                    t("Board.EnterFen"),
                     state.fen_text.clone(),
                     "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
                     tokens,
@@ -900,7 +900,7 @@ pub fn render_deep_analysis_modal(
                     gpui_ui::h_flex()
                         .items_center()
                         .gap(px(metrics.spacing.xs))
-                        .child(muted("Branch factor", tokens, scale))
+                        .child(muted(t("DeepAnalysis.DepthMoves"), tokens, scale))
                         .child({
                             let cb = on_action.clone();
                             chip_btn(
@@ -1119,13 +1119,13 @@ pub fn render_game_info_modal(
                 .child(div().flex_1().child(input_field_box(
                     t("Common.White"),
                     draft.white.clone(),
-                    "White",
+                    t("Common.White"),
                     tokens,
                     metrics,
                     scale,
                 )))
                 .child(div().w(px(110.0)).child(input_field_box(
-                    "Elo",
+                    t("Puzzle.Strength.EloUnit"),
                     draft.white_elo.clone(),
                     "—",
                     tokens,
@@ -1140,13 +1140,13 @@ pub fn render_game_info_modal(
                 .child(div().flex_1().child(input_field_box(
                     t("Common.Black"),
                     draft.black.clone(),
-                    "Black",
+                    t("Common.Black"),
                     tokens,
                     metrics,
                     scale,
                 )))
                 .child(div().w(px(110.0)).child(input_field_box(
-                    "Elo",
+                    t("Puzzle.Strength.EloUnit"),
                     draft.black_elo.clone(),
                     "—",
                     tokens,
@@ -1167,7 +1167,7 @@ pub fn render_game_info_modal(
                 .w_full()
                 .gap(px(metrics.spacing.sm))
                 .child(div().flex_1().child(input_field_box(
-                    "Site",
+                    t("Insights.Dimension.Site"),
                     draft.site.clone(),
                     t("Appearance.UnknownSite"),
                     tokens,
@@ -1175,7 +1175,7 @@ pub fn render_game_info_modal(
                     scale,
                 )))
                 .child(div().w(px(100.0)).child(input_field_box(
-                    "Round",
+                    t("ScoreSheet.Round"),
                     draft.round.clone(),
                     "?",
                     tokens,
@@ -1190,13 +1190,13 @@ pub fn render_game_info_modal(
                 .child(div().flex_1().child(input_field_box(
                     t("Common.Date"),
                     draft.date.clone(),
-                    "YYYY.MM.DD",
+                    t("Common.PickDate"),
                     tokens,
                     metrics,
                     scale,
                 )))
                 .child(div().w(px(110.0)).child(input_field_box(
-                    "Result",
+                    t("ScoreSheet.Result"),
                     draft.result.clone(),
                     "*",
                     tokens,
@@ -1317,7 +1317,7 @@ pub fn render_training_setup_modal(
                 .w_full()
                 .justify_between()
                 .items_center()
-                .child(muted("Difficulty", tokens, scale))
+                .child(muted(t("Puzzle.Challenge.Difficulty"), tokens, scale))
                 .child(difficulty_chips),
         )
         .child(
@@ -1333,7 +1333,7 @@ pub fn render_training_setup_modal(
                 .w_full()
                 .justify_between()
                 .items_center()
-                .child(muted("Positions", tokens, scale))
+                .child(muted(t("Workbench.Positions"), tokens, scale))
                 .child(
                     gpui_ui::h_flex()
                         .items_center()
@@ -1609,4 +1609,146 @@ pub fn render_quit_confirm_body(
                     move || quit_cb(CoreModalAction::QuitConfirmProceed),
                 )),
         )
+}
+
+// ---------------------------------------------------------------------------
+// Additional parity modals (state + renderers)
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug, Default)]
+pub struct CheckUpdateModalState {
+    pub channel: String,
+    pub status: String,
+    pub available_version: Option<String>,
+    pub download_progress: Option<f32>,
+    pub error: Option<String>,
+}
+
+pub fn render_check_update_modal(
+    state: &CheckUpdateModalState,
+    tokens: &ThemeTokens,
+    metrics: &LayoutMetrics,
+    scale: FontScale,
+    on_action: CoreModalActionCallback,
+) -> Div {
+    let close = on_action.clone();
+    let mut m = card(tokens, metrics).w(px(420.0)).gap(px(metrics.spacing.sm))
+        .child(section_title(t("Settings.About.CheckForUpdates"), tokens, scale))
+        .child(row(tokens, metrics, "Channel".to_owned(), if state.channel.is_empty() { "self-managed".to_owned() } else { state.channel.clone() }, scale))
+        .child(muted(if state.status.is_empty() { "Ready to check for updates.".to_owned() } else { state.status.clone() }, tokens, scale));
+    if let Some(v) = &state.available_version { m = m.child(badge(format!("New version: {v}"), tokens.success, tokens, metrics, scale)); }
+    if let Some(p) = state.download_progress { m = m.child(progress_bar(p, tokens)); }
+    if let Some(err) = &state.error { m = m.child(label(err.clone(), TextRole::Caption, scale, tokens.danger)); }
+    m.child(gpui_ui::h_flex().w_full().justify_end().child(action_btn("upd-close", t("Common.Close"), true, tokens, metrics, scale, move || close(CoreModalAction::Close))))
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct PieceSetsModalState {
+    pub selected: String,
+    pub options: Vec<String>,
+}
+pub fn render_piece_sets_modal(state: &PieceSetsModalState, tokens: &ThemeTokens, metrics: &LayoutMetrics, scale: FontScale, on_action: CoreModalActionCallback) -> Div {
+    let close = on_action;
+    let mut m = card(tokens, metrics).w(px(420.0)).gap(px(metrics.spacing.sm))
+        .child(section_title(t("Settings.Appearance.PieceSet"), tokens, scale));
+    let opts = if state.options.is_empty() { vec!["staunty".into(),"cburnett".into(),"alpha".into(),"merida".into()] } else { state.options.clone() };
+    for opt in opts { let selected = opt == state.selected; m = m.child(row(tokens, metrics, opt, if selected { "selected".into() } else { "".into() }, scale)); }
+    m.child(gpui_ui::h_flex().w_full().justify_end().child(action_btn("pieces-close", t("Common.Close"), true, tokens, metrics, scale, move || close(CoreModalAction::Close))))
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct BoardPresetsModalState { pub selected: String, pub options: Vec<String> }
+pub fn render_board_presets_modal(state: &BoardPresetsModalState, tokens: &ThemeTokens, metrics: &LayoutMetrics, scale: FontScale, on_action: CoreModalActionCallback) -> Div {
+    let close = on_action;
+    let mut m = card(tokens, metrics).w(px(420.0)).gap(px(metrics.spacing.sm)).child(section_title(t("Settings.Appearance.BoardImage"), tokens, scale));
+    let opts = if state.options.is_empty() { vec!["wood".into(),"green".into(),"blue".into(),"brown".into()] } else { state.options.clone() };
+    for opt in opts { let selected = opt == state.selected; m = m.child(row(tokens, metrics, opt, if selected { "selected".into() } else { "".into() }, scale)); }
+    m.child(gpui_ui::h_flex().w_full().justify_end().child(action_btn("board-close", t("Common.Close"), true, tokens, metrics, scale, move || close(CoreModalAction::Close))))
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct SurfacePresetsModalState { pub selected: String, pub options: Vec<String> }
+pub fn render_surface_presets_modal(state: &SurfacePresetsModalState, tokens: &ThemeTokens, metrics: &LayoutMetrics, scale: FontScale, on_action: CoreModalActionCallback) -> Div {
+    let close = on_action;
+    let mut m = card(tokens, metrics).w(px(420.0)).gap(px(metrics.spacing.sm)).child(section_title(t("Settings.Appearance.Theme"), tokens, scale));
+    let opts = if state.options.is_empty() { vec!["default".into(),"paper".into(),"dark".into()] } else { state.options.clone() };
+    for opt in opts { let selected = opt == state.selected; m = m.child(row(tokens, metrics, opt, if selected { "selected".into() } else { "".into() }, scale)); }
+    m.child(gpui_ui::h_flex().w_full().justify_end().child(action_btn("surface-close", t("Common.Close"), true, tokens, metrics, scale, move || close(CoreModalAction::Close))))
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct EngineMatchModalState {
+    pub white_engine: String,
+    pub black_engine: String,
+    pub rounds: u32,
+    pub movetime_ms: u32,
+    pub status: String,
+}
+pub fn render_engine_match_modal(state: &EngineMatchModalState, tokens: &ThemeTokens, metrics: &LayoutMetrics, scale: FontScale, on_action: CoreModalActionCallback) -> Div {
+    let close = on_action;
+    card(tokens, metrics).w(px(480.0)).gap(px(metrics.spacing.sm))
+        .child(section_title("Engine Match", tokens, scale))
+        .child(row(tokens, metrics, "White".into(), if state.white_engine.is_empty() { "-".into() } else { state.white_engine.clone() }, scale))
+        .child(row(tokens, metrics, "Black".into(), if state.black_engine.is_empty() { "-".into() } else { state.black_engine.clone() }, scale))
+        .child(row(tokens, metrics, "Rounds".into(), state.rounds.to_string(), scale))
+        .child(row(tokens, metrics, "Move time (ms)".into(), state.movetime_ms.to_string(), scale))
+        .child(muted(if state.status.is_empty() { "Configure engines in Engines screen, then start match from host.".into() } else { state.status.clone() }, tokens, scale))
+        .child(gpui_ui::h_flex().w_full().justify_end().child(action_btn("match-close", t("Common.Close"), true, tokens, metrics, scale, move || close(CoreModalAction::Close))))
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct TournamentModalState {
+    pub name: String,
+    pub players: Vec<String>,
+    pub rounds: u32,
+    pub status: String,
+}
+pub fn render_tournament_modal(state: &TournamentModalState, tokens: &ThemeTokens, metrics: &LayoutMetrics, scale: FontScale, on_action: CoreModalActionCallback) -> Div {
+    let close = on_action;
+    let mut m = card(tokens, metrics).w(px(520.0)).gap(px(metrics.spacing.sm))
+        .child(section_title(t("Files.FileType.Tournament"), tokens, scale))
+        .child(row(tokens, metrics, t("Common.Name"), if state.name.is_empty() { "New tournament".into() } else { state.name.clone() }, scale))
+        .child(row(tokens, metrics, "Rounds".into(), state.rounds.to_string(), scale));
+    if state.players.is_empty() { m = m.child(muted("No players added yet.", tokens, scale)); }
+    for p in &state.players { m = m.child(muted(p.clone(), tokens, scale)); }
+    m.child(muted(if state.status.is_empty() { "Pairings generated via tools::generate_round_robin_pairings when started by host.".into() } else { state.status.clone() }, tokens, scale))
+        .child(gpui_ui::h_flex().w_full().justify_end().child(action_btn("tourn-close", t("Common.Close"), true, tokens, metrics, scale, move || close(CoreModalAction::Close))))
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct EpdSuiteModalState { pub path: String, pub total: usize, pub passed: usize, pub failed: usize, pub status: String }
+pub fn render_epd_suite_modal(state: &EpdSuiteModalState, tokens: &ThemeTokens, metrics: &LayoutMetrics, scale: FontScale, on_action: CoreModalActionCallback) -> Div {
+    let close = on_action;
+    card(tokens, metrics).w(px(480.0)).gap(px(metrics.spacing.sm))
+        .child(section_title("EPD Suite", tokens, scale))
+        .child(row(tokens, metrics, "Suite".into(), if state.path.is_empty() { "No suite selected".into() } else { state.path.clone() }, scale))
+        .child(row(tokens, metrics, "Total".into(), state.total.to_string(), scale))
+        .child(row(tokens, metrics, "Passed".into(), state.passed.to_string(), scale))
+        .child(row(tokens, metrics, "Failed".into(), state.failed.to_string(), scale))
+        .child(muted(if state.status.is_empty() { "Load an .epd file and run with selected engine (host).".into() } else { state.status.clone() }, tokens, scale))
+        .child(gpui_ui::h_flex().w_full().justify_end().child(action_btn("epd-close", t("Common.Close"), true, tokens, metrics, scale, move || close(CoreModalAction::Close))))
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct OpeningsBookModalState { pub path: String, pub moves: Vec<String>, pub status: String }
+pub fn render_openings_book_modal(state: &OpeningsBookModalState, tokens: &ThemeTokens, metrics: &LayoutMetrics, scale: FontScale, on_action: CoreModalActionCallback) -> Div {
+    let close = on_action;
+    let mut m = card(tokens, metrics).w(px(480.0)).gap(px(metrics.spacing.sm))
+        .child(section_title("Opening Book", tokens, scale))
+        .child(row(tokens, metrics, "Book".into(), if state.path.is_empty() { "No book selected".into() } else { state.path.clone() }, scale));
+    if state.moves.is_empty() { m = m.child(muted("No moves loaded. Select a .bin/.lkop book.", tokens, scale)); }
+    for mv in state.moves.iter().take(20) { m = m.child(muted(mv.clone(), tokens, scale)); }
+    m.child(muted(if state.status.is_empty() { "Uses tools::opening polyglot book reader.".into() } else { state.status.clone() }, tokens, scale))
+        .child(gpui_ui::h_flex().w_full().justify_end().child(action_btn("book-close", t("Common.Close"), true, tokens, metrics, scale, move || close(CoreModalAction::Close))))
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct CoachModalState { pub title: String, pub message: String, pub hint: Option<String> }
+pub fn render_coach_modal(state: &CoachModalState, tokens: &ThemeTokens, metrics: &LayoutMetrics, scale: FontScale, on_action: CoreModalActionCallback) -> Div {
+    let close = on_action;
+    let mut m = card(tokens, metrics).w(px(420.0)).gap(px(metrics.spacing.sm))
+        .child(section_title(if state.title.is_empty() { t("Coach.Title") } else { state.title.clone() }, tokens, scale))
+        .child(muted(if state.message.is_empty() { "No coach message.".into() } else { state.message.clone() }, tokens, scale));
+    if let Some(hint) = &state.hint { m = m.child(badge(hint.clone(), tokens.accent, tokens, metrics, scale)); }
+    m.child(gpui_ui::h_flex().w_full().justify_end().child(action_btn("coach-close", t("Common.Close"), true, tokens, metrics, scale, move || close(CoreModalAction::Close))))
 }

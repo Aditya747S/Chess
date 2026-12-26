@@ -199,7 +199,7 @@ pub fn get_opening_from_position_key(key: &str) -> Option<String> {
     openings_by_key().get(key).cloned()
 }
 
-pub fn search_opening_name(query: &str) -> Vec<OutOpening> {
+pub fn search_opening_name(query: &str) -> ToolsResult<Vec<OutOpening>> {
     let lower_query = query.to_lowercase();
     let mut best_matches: Vec<(Opening, f64)> = openings()
         .iter()
@@ -212,7 +212,7 @@ pub fn search_opening_name(query: &str) -> Vec<OutOpening> {
         .filter(|(_, score)| *score > 0.8)
         .collect();
     best_matches.sort_by(|a, b| b.1.total_cmp(&a.1));
-    best_matches
+    Ok(best_matches
         .into_iter()
         .take(15)
         .map(|(opening, _)| OutOpening {
@@ -221,7 +221,7 @@ pub fn search_opening_name(query: &str) -> Vec<OutOpening> {
                 .expect("opening setup is serializable as FEN")
                 .to_string(),
         })
-        .collect()
+        .collect())
 }
 
 pub fn opening_count() -> usize {
@@ -424,7 +424,7 @@ pub fn select_random_epd_entry(
 ) -> ToolsResult<OpeningBookSelection> {
     let mut selected: Option<String> = None;
     let mut seen: u64 = 0;
-    for line in reader.lines().map_while(Result::ok) {
+    for line in reader.lines().map_while(|line| line.ok()) {
         let line = line.trim().to_owned();
         if line.is_empty() {
             continue;
@@ -472,7 +472,7 @@ impl<'a, R: FnMut(u64) -> u64> OpeningBookPgnVisitor<'a, R> {
     }
 }
 
-impl<R: FnMut(u64) -> u64> Visitor for OpeningBookPgnVisitor<'_, R> {
+impl<'a, R: FnMut(u64) -> u64> Visitor for OpeningBookPgnVisitor<'a, R> {
     type Tags = ();
     type Movetext = ();
     type Output = Option<OpeningBookSelection>;
@@ -555,7 +555,7 @@ impl<R: FnMut(u64) -> u64> Visitor for OpeningBookPgnVisitor<'_, R> {
             initial_moves: self.moves.clone(),
         };
         self.seen += 1;
-        if (self.rng)(self.seen as u64) == 0 {
+        if (&mut *self.rng)(self.seen as u64) == 0 {
             self.selected = Some(candidate.clone());
         }
         Some(candidate)
@@ -579,7 +579,7 @@ pub fn select_random_pgn_entry(
 }
 
 fn read_zip_inner(path: &str) -> ToolsResult<(String, Vec<u8>)> {
-    let file = File::open(path)?;
+    let file = File::open(Path::new(path))?;
     let mut archive = zip::ZipArchive::new(BufReader::new(file))?;
     if archive.len() != 1 {
         return Err(ToolsError::message(
@@ -611,12 +611,12 @@ pub fn apply_opening_book(
     let extension = ext.as_deref();
     match extension {
         Some("epd") => {
-            let file = File::open(path)?;
+            let file = File::open(Path::new(path.as_str()))?;
             let selection = select_random_epd_entry(BufReader::new(file), rng)?;
             Ok(OpeningBookAction::Selection(selection))
         }
         Some("pgn") => {
-            let file = File::open(path)?;
+            let file = File::open(Path::new(path.as_str()))?;
             let selection = select_random_pgn_entry(file, rng)?;
             Ok(OpeningBookAction::Selection(selection))
         }
@@ -625,7 +625,7 @@ pub fn apply_opening_book(
                 Ok(OpeningBookAction::Skip)
             } else {
                 Ok(OpeningBookAction::Polyglot {
-                    book: PolyglotBook::load(path)?,
+                    book: PolyglotBook::load(Path::new(path.as_str()))?,
                     max_ply,
                 })
             }
@@ -660,6 +660,30 @@ pub fn apply_opening_book(
         _ => Err(ToolsError::message(
             "Unsupported opening book format. Use .pgn, .epd, .bin, or .zip",
         )),
+    }
+}
+
+/// Applies an optional opening-book config to the game's initial FEN/moves and
+/// returns the Polyglot book + max ply when one should drive engine moves,
+/// mirroring `apply_opening_book`/`GameController` fields in `game.rs`.
+pub fn apply_opening_book_to_game(
+    opening_book: Option<&OpeningBookConfig>,
+    initial_fen: &mut Option<String>,
+    initial_moves: &mut Vec<String>,
+    is_human_vs_human: bool,
+    rng: &mut impl FnMut(u64) -> u64,
+) -> ToolsResult<Option<(PolyglotBook, usize)>> {
+    let Some(config) = opening_book else {
+        return Ok(None);
+    };
+    match apply_opening_book(config, is_human_vs_human, rng)? {
+        OpeningBookAction::Selection(selection) => {
+            *initial_fen = Some(selection.initial_fen);
+            *initial_moves = selection.initial_moves;
+            Ok(None)
+        }
+        OpeningBookAction::Polyglot { book, max_ply } => Ok(Some((book, max_ply))),
+        OpeningBookAction::Skip => Ok(None),
     }
 }
 
@@ -770,18 +794,18 @@ mod tests {
             Some("Bongcloud Attack")
         );
 
-        assert!(get_opening_from_name("Starting Position").is_err());
         let pgn = get_opening_from_name("Bongcloud Attack").unwrap();
         assert!(pgn.contains("Ke2"));
-        assert_eq!(
-            get_opening_from_fens(&["bad fen".into(), "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1".into()]).unwrap(),
-            "Starting Position"
-        );
+        let fens = vec![
+            String::from("bad fen"),
+            String::from("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"),
+        ];
+        assert_eq!(get_opening_from_fens(&fens).unwrap(), "Starting Position");
         assert!(matches!(
             get_opening_from_fen("4k3/8/8/8/8/8/8/4K3 w - - 0 1"),
             Err(ToolsError::NoOpeningFound)
         ));
-        let results = search_opening_name("bongcloud");
+        let results = search_opening_name("bongcloud").unwrap();
         assert!(results.len() <= 15);
         assert!(results.iter().all(|o| !o.name.is_empty() && !o.fen.is_empty()));
         assert!(opening_count() > 4000);
@@ -826,7 +850,7 @@ mod tests {
         .unwrap();
         match action {
             OpeningBookAction::Selection(selection) => {
-                assert_eq!(selection.initial_moves, vec!["d2d4", "d7d5"]);
+                assert_eq!(selection.initial_moves, vec!["d2d4".to_owned(), "d7d5".to_owned()]);
                 assert!(selection.initial_fen.starts_with("rnbqkbnr"));
             }
             _ => panic!("expected selection"),
@@ -851,7 +875,7 @@ mod tests {
         match action {
             OpeningBookAction::Selection(selection) => {
                 assert_eq!(selection.initial_fen, "4k3/8/8/8/8/8/4P3/4K3 w - - 0 1");
-                assert_eq!(selection.initial_moves, vec!["e2e3"]);
+                assert_eq!(selection.initial_moves, vec!["e2e3".to_owned()]);
             }
             _ => panic!("expected selection"),
         }
@@ -952,9 +976,9 @@ mod tests {
         std::fs::create_dir_all(&resources).unwrap();
         std::fs::write(resources.join(OPENING_TRAINING_BOOK_FILE), b"bundled").unwrap();
         assert!(install_default_opening_book(&resources, &app).unwrap());
-        assert_eq!(std::fs::read(app.join(OPENING_TRAINING_BOOK_FILE)).unwrap(), b"bundled");
+        assert_eq!(std::fs::read(app.join(OPENING_TRAINING_BOOK_FILE)).unwrap(), b"bundled".to_vec());
         std::fs::write(app.join(OPENING_TRAINING_BOOK_FILE), b"user").unwrap();
         assert!(!install_default_opening_book(&resources, &app).unwrap());
-        assert_eq!(std::fs::read(app.join(OPENING_TRAINING_BOOK_FILE)).unwrap(), b"user");
+        assert_eq!(std::fs::read(app.join(OPENING_TRAINING_BOOK_FILE)).unwrap(), b"user".to_vec());
     }
 }

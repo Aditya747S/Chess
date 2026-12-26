@@ -60,6 +60,7 @@ pub enum BoardPanelAction {
     ToggleAnnotationEditorMode,
     ClearComment,
     SaveComment,
+    SetCommentText(String),
     SetHeaderField { key: &'static str, value: String },
     SetResult(String),
     SetVariant(Variant),
@@ -72,8 +73,84 @@ pub enum BoardPanelAction {
     TogglePgnOption(PgnExportOption),
     CopyPgn,
     UpdatePgn,
+    PasteFen,
+    PastePgn,
     SelectEditPiece(Option<EditPiece>),
     CloseEditingCard,
+    ToggleEditingMode,
+    SnapshotPosition,
+    TakeBack,
+    Resign(ChessColor),
+    NewGame,
+    PlayFromHere,
+    AnalyzePosition,
+    ClearDrawings,
+    SavePgn,
+    FlipBoard,
+    OpenContextMenu(BoardContextMenuKind),
+    CloseContextMenu,
+    ContextMenuAction(BoardContextAction),
+    PromoteVariation(NodeId),
+    DeleteVariation(NodeId),
+    ForceVariation(NodeId),
+    AddCommentToNode(NodeId),
+    SetNodeComment { node_id: NodeId, text: String },
+}
+
+/// Context menu anchor/kind for board and notation interactions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BoardContextMenuKind {
+    Board,
+    Move(NodeId),
+    Variation(NodeId),
+}
+
+/// Concrete context-menu actions surfaced by board/notation UI.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BoardContextAction {
+    CopyFen,
+    PasteFen,
+    CopyPgn,
+    PastePgn,
+    PlayFromHere,
+    AnalyzePosition,
+    ClearDrawings,
+    ToggleEditingMode,
+    SnapshotPosition,
+    PromoteVariation(NodeId),
+    DeleteVariation(NodeId),
+    ForceVariation(NodeId),
+    AddComment(NodeId),
+}
+
+/// Snapshot of visible board-control toggles/buttons.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BoardControlsState {
+    pub editing_mode: bool,
+    pub can_take_back: bool,
+    pub can_resign: bool,
+    pub can_play_from_here: bool,
+    pub analyzing: bool,
+    pub has_drawings: bool,
+}
+
+/// Context menu model.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BoardContextMenuState {
+    pub open: bool,
+    pub kind: Option<BoardContextMenuKind>,
+}
+
+impl BoardContextMenuState {
+    pub fn board() -> Self {
+        Self { open: true, kind: Some(BoardContextMenuKind::Board) }
+    }
+    pub fn for_move(node: NodeId) -> Self {
+        Self { open: true, kind: Some(BoardContextMenuKind::Move(node)) }
+    }
+    pub fn closed() -> Self {
+        Self::default()
+    }
 }
 
 fn wire_click<E>(
@@ -876,6 +953,140 @@ pub fn render_eval_chart_v3(
 }
 
 // ---------------------------------------------------------------------------
+// 3b. Board controls & context menu (v0.3.3 BoardControls.tsx / context menu)
+// ---------------------------------------------------------------------------
+
+/// Renders board action controls (snapshot, take-back, play-from-here/analyze,
+/// clear drawings, edit toggle, save PGN, flip).
+pub fn render_board_controls(
+    state: &BoardControlsState,
+    tokens: &ThemeTokens,
+    metrics: &LayoutMetrics,
+    scale: FontScale,
+    on_action: Option<PanelActionHandler>,
+) -> Div {
+    let btn = |id: &'static str,
+               label_key: &'static str,
+               action: BoardPanelAction,
+               active: bool,
+               enabled: bool| {
+        let mut el = div()
+            .id(id)
+            .px(px(metrics.spacing.sm))
+            .py(px(metrics.spacing.xs))
+            .rounded(px(tokens.radii.sm))
+            .border_aero(tokens.border)
+            .bg_aero(if active { tokens.accent_muted } else { tokens.surface_alt })
+            .cursor_pointer()
+            .child(label(t(label_key), TextRole::Caption, scale, tokens.ink));
+        if !enabled {
+            el = el.opacity(0.45);
+        } else {
+            el = wire_click(el, &on_action, action);
+        }
+        el
+    };
+
+    card(tokens, metrics)
+        .w_full()
+        .gap(px(metrics.spacing.xs))
+        .child(section_title(t("Board.Tabs.Board"), tokens, scale))
+        .child(
+            gpui_ui::h_flex()
+                .w_full()
+                .gap(px(metrics.spacing.xs))
+                .flex_wrap()
+                .child(btn("board-ctrl-snapshot", "Board.Action.Snapshot", BoardPanelAction::SnapshotPosition, false, true))
+                .child(btn("board-ctrl-takeback", "Board.Action.TakeBack", BoardPanelAction::TakeBack, false, state.can_take_back))
+                .child(btn("board-ctrl-play-here", "Board.Action.PlayFromHere", BoardPanelAction::PlayFromHere, false, state.can_play_from_here))
+                .child(btn(
+                    "board-ctrl-analyze",
+                    if state.analyzing { "Board.Analysis.Disable" } else { "Board.Analysis.Enable" },
+                    BoardPanelAction::AnalyzePosition,
+                    state.analyzing,
+                    true,
+                ))
+                .child(btn("board-ctrl-clear-drawings", "Board.Action.ClearDrawings", BoardPanelAction::ClearDrawings, false, state.has_drawings))
+                .child(btn("board-ctrl-edit", "Board.Action.EditPosition", BoardPanelAction::ToggleEditingMode, state.editing_mode, true))
+                .child(btn("board-ctrl-save-pgn", "Common.Save", BoardPanelAction::SavePgn, false, true))
+                .child(btn("board-ctrl-flip", "Board.Action.FlipBoard", BoardPanelAction::FlipBoard, false, true))
+                .child(btn("board-ctrl-resign-white", "Board.Action.ResignWhite", BoardPanelAction::Resign(ChessColor::White), false, state.can_resign))
+                .child(btn("board-ctrl-resign-black", "Board.Action.ResignBlack", BoardPanelAction::Resign(ChessColor::Black), false, state.can_resign))
+                .child(btn("board-ctrl-new-game", "Board.Action.NewGame", BoardPanelAction::NewGame, false, true)),
+        )
+}
+
+/// Renders a lightweight context menu for board/notation actions.
+pub fn render_board_context_menu(
+    state: &BoardContextMenuState,
+    tokens: &ThemeTokens,
+    metrics: &LayoutMetrics,
+    scale: FontScale,
+    on_action: Option<PanelActionHandler>,
+) -> Div {
+    if !state.open {
+        return div().id("board-context-menu-closed");
+    }
+    let Some(kind) = state.kind else {
+        return div().id("board-context-menu-empty");
+    };
+    let mut items: Vec<(&'static str, BoardContextAction)> = vec![
+        ("Board.Action.CopyFen", BoardContextAction::CopyFen),
+        ("Board.Action.PasteFen", BoardContextAction::PasteFen),
+        ("Board.Action.CopyPgn", BoardContextAction::CopyPgn),
+        ("Board.Action.PastePgn", BoardContextAction::PastePgn),
+        ("Board.Action.PlayFromHere", BoardContextAction::PlayFromHere),
+        ("Board.Action.Analyze", BoardContextAction::AnalyzePosition),
+        ("Board.Action.ClearDrawings", BoardContextAction::ClearDrawings),
+        ("Board.Action.EditPosition", BoardContextAction::ToggleEditingMode),
+        ("Board.Action.Snapshot", BoardContextAction::SnapshotPosition),
+    ];
+    match kind {
+        BoardContextMenuKind::Move(node) | BoardContextMenuKind::Variation(node) => {
+            items.push(("Board.Action.PromoteVariation", BoardContextAction::PromoteVariation(node)));
+            items.push(("Board.Action.DeleteVariation", BoardContextAction::DeleteVariation(node)));
+            items.push(("Board.Action.ForceVariation", BoardContextAction::ForceVariation(node)));
+            items.push(("Board.Action.AddComment", BoardContextAction::AddComment(node)));
+        }
+        BoardContextMenuKind::Board => {}
+    }
+
+    let mut menu = card(tokens, metrics)
+        .w(px(260.0))
+        .gap(px(metrics.spacing.xs))
+        .child(section_title(t("Board.ContextMenu"), tokens, scale));
+    for (idx, (label_key, action)) in items.into_iter().enumerate() {
+        let mut row = div()
+            .id(("board-context-item", idx))
+            .w_full()
+            .px(px(metrics.spacing.sm))
+            .py(px(metrics.spacing.xs))
+            .rounded(px(tokens.radii.sm))
+            .bg_aero(tokens.surface_alt)
+            .border_aero(tokens.border)
+            .cursor_pointer()
+            .child(label(t(label_key), TextRole::Body, scale, tokens.ink));
+        row = wire_click(row, &on_action, BoardPanelAction::ContextMenuAction(action));
+        menu = menu.child(row);
+    }
+    menu = menu.child(wire_click(
+        div()
+            .id("board-context-close")
+            .w_full()
+            .px(px(metrics.spacing.sm))
+            .py(px(metrics.spacing.xs))
+            .rounded(px(tokens.radii.sm))
+            .bg_aero(tokens.surface)
+            .border_aero(tokens.border)
+            .cursor_pointer()
+            .child(label(t("Common.Close"), TextRole::Body, scale, tokens.ink_muted)),
+        &on_action,
+        BoardPanelAction::CloseContextMenu,
+    ));
+    menu
+}
+
+// ---------------------------------------------------------------------------
 // 4. GameNotation & MoveControls (v0.3.3 `GameNotation.tsx`, `MoveControls.tsx`)
 // ---------------------------------------------------------------------------
 
@@ -924,7 +1135,7 @@ impl Default for NotationViewState {
 
 fn toolbar_toggle_btn(
     id: &'static str,
-    text: &'static str,
+    text: impl Into<gpui::SharedString>,
     active: bool,
     tokens: &ThemeTokens,
     metrics: &LayoutMetrics,
@@ -1160,7 +1371,7 @@ pub fn render_notation_dock_v3(
                 .border_color(rgba(tokens.border))
                 .child(toolbar_toggle_btn(
                     "not-toggle-auto",
-                    "Auto",
+                    t("Settings.Appearance.Theme.Auto"),
                     state.auto_analysis,
                     tokens,
                     metrics,
@@ -1170,7 +1381,7 @@ pub fn render_notation_dock_v3(
                 ))
                 .child(toolbar_toggle_btn(
                     "not-toggle-blur",
-                    if state.blur_moves { "Show" } else { "Blur" },
+                    if state.blur_moves { t("Common.On") } else { t("Common.Off") },
                     state.blur_moves,
                     tokens,
                     metrics,
@@ -1180,7 +1391,7 @@ pub fn render_notation_dock_v3(
                 ))
                 .child(toolbar_toggle_btn(
                     "not-toggle-table",
-                    if state.table_view { "Tbl" } else { "Line" },
+                    if state.table_view { t("Common.Table") } else { t("DeepAnalysis.LineScore") },
                     state.table_view,
                     tokens,
                     metrics,
@@ -1190,7 +1401,7 @@ pub fn render_notation_dock_v3(
                 ))
                 .child(toolbar_toggle_btn(
                     "not-toggle-comments",
-                    "Cmt",
+                    t("PgnInput.Comments"),
                     state.show_comments,
                     tokens,
                     metrics,
@@ -1200,7 +1411,7 @@ pub fn render_notation_dock_v3(
                 ))
                 .child(toolbar_toggle_btn(
                     "not-toggle-vars",
-                    "Var",
+                    t("PgnInput.Variations"),
                     state.show_variations,
                     tokens,
                     metrics,
@@ -1292,7 +1503,7 @@ pub fn render_notation_dock_v3(
                                         .cursor_pointer()
                                         .child(label(
                                             if expanded {
-                                                "− Variations".to_owned()
+                                                format!("- {}", t("PgnInput.Variations"))
                                             } else {
                                                 format!("+ {} ({})", t("Board.Practice.Variations"), siblings.len() - 1)
                                             },
@@ -1314,24 +1525,53 @@ pub fn render_notation_dock_v3(
                                                 .map(|&vid| tree.node(vid).san.to_string())
                                                 .collect::<Vec<_>>()
                                                 .join(" ");
-                                            let var_row = div()
+                                            let var_row = gpui_ui::h_flex()
                                                 .id(SharedString::from(format!("var-line-{var_id}")))
+                                                .w_full()
                                                 .pl(px(metrics.spacing.xl))
-                                                .cursor_pointer()
+                                                .gap(px(metrics.spacing.xs))
+                                                .items_center()
                                                 .child(
-                                                    label(
-                                                        preview,
-                                                        TextRole::Caption,
-                                                        scale,
-                                                        tokens.ink_subtle,
-                                                    )
-                                                    .truncate(),
-                                                );
-                                            list = list.child(wire_click(
-                                                var_row,
-                                                &on_action,
-                                                BoardPanelAction::JumpToNode(var_id),
-                                            ));
+                                                    wire_click(
+                                                        div()
+                                                            .id(SharedString::from(format!("var-jump-{var_id}")))
+                                                            .flex_1()
+                                                            .min_w_0()
+                                                            .cursor_pointer()
+                                                            .child(
+                                                                label(
+                                                                    preview,
+                                                                    TextRole::Caption,
+                                                                    scale,
+                                                                    tokens.ink_subtle,
+                                                                )
+                                                                .truncate(),
+                                                            ),
+                                                        &on_action,
+                                                        BoardPanelAction::JumpToNode(var_id),
+                                                    ),
+                                                )
+                                                .child(wire_click(
+                                                    div().id(SharedString::from(format!("var-promote-{var_id}"))).cursor_pointer().child(label("↑".to_owned(), TextRole::Caption, scale, tokens.accent)),
+                                                    &on_action,
+                                                    BoardPanelAction::PromoteVariation(var_id),
+                                                ))
+                                                .child(wire_click(
+                                                    div().id(SharedString::from(format!("var-delete-{var_id}"))).cursor_pointer().child(label("✕".to_owned(), TextRole::Caption, scale, tokens.error)),
+                                                    &on_action,
+                                                    BoardPanelAction::DeleteVariation(var_id),
+                                                ))
+                                                .child(wire_click(
+                                                    div().id(SharedString::from(format!("var-force-{var_id}"))).cursor_pointer().child(label("!".to_owned(), TextRole::Caption, scale, tokens.warning)),
+                                                    &on_action,
+                                                    BoardPanelAction::ForceVariation(var_id),
+                                                ))
+                                                .child(wire_click(
+                                                    div().id(SharedString::from(format!("var-comment-{var_id}"))).cursor_pointer().child(label("+C".to_owned(), TextRole::Caption, scale, tokens.ink_muted)),
+                                                    &on_action,
+                                                    BoardPanelAction::AddCommentToNode(var_id),
+                                                ));
+                                            list = list.child(var_row);
                                         }
                                     }
                                 }
@@ -2008,8 +2248,8 @@ pub fn render_annotation_panel(
     }
 
     let mode_label = match state.editor_mode {
-        AnnotationEditorMode::Rich => "Rich",
-        AnnotationEditorMode::Source => "Markdown",
+        AnnotationEditorMode::Rich => t("Common.View"),
+        AnnotationEditorMode::Source => t("Common.Edit"),
     };
     let editor_toolbar = gpui_ui::h_flex()
         .w_full()
@@ -2142,6 +2382,41 @@ fn tree_stats(tree: &GameTree) -> (usize, usize, usize) {
 }
 
 impl InfoPanelState {
+    /// Apply a board-panel action to info state. Returns true when handled.
+    pub fn apply_action(&mut self, action: &BoardPanelAction) -> bool {
+        match action {
+            BoardPanelAction::SetHeaderField { key, value } => {
+                match *key {
+                    "White" => self.white = value.clone(),
+                    "Black" => self.black = value.clone(),
+                    "Event" => self.event = value.clone(),
+                    "Site" => self.site = value.clone(),
+                    "Date" => self.date = value.clone(),
+                    "Round" => self.round = value.clone(),
+                    "Result" => self.result = value.clone(),
+                    _ => {}
+                }
+                true
+            }
+            BoardPanelAction::SetResult(r) => { self.result = r.clone(); true }
+            BoardPanelAction::SetVariant(v) => { self.variant = *v; true }
+            BoardPanelAction::SetFen(fen) => { self.fen = fen.clone(); self.pgn_dirty = true; true }
+            BoardPanelAction::TogglePgnOption(opt) => {
+                match opt {
+                    PgnExportOption::Comments => self.include_comments = !self.include_comments,
+                    PgnExportOption::Glyphs => self.include_glyphs = !self.include_glyphs,
+                    PgnExportOption::Variations => self.include_variations = !self.include_variations,
+                    PgnExportOption::ExtraMarkups => self.include_extra_markups = !self.include_extra_markups,
+                }
+                true
+            }
+            BoardPanelAction::CopyFen => { self.fen_copied = true; true }
+            BoardPanelAction::CopyPgn => { self.pgn_copied = true; true }
+            BoardPanelAction::UpdatePgn => { self.pgn_dirty = false; true }
+            _ => false,
+        }
+    }
+
     pub fn from_model(model: &BoardWorkspaceModel) -> Self {
         let tree = &model.tree;
         let (variation_count, max_depth, total_moves) = tree_stats(tree);
@@ -2336,14 +2611,14 @@ pub fn render_info_panel(
             gpui_ui::h_flex()
                 .w_full()
                 .justify_between()
-                .child(section_title("FEN", tokens, scale))
+                .child(section_title(t("Board.EnterFen"), tokens, scale))
                 .child(
                     gpui_ui::h_flex()
                         .gap(px(metrics.spacing.xxs))
                         .child(wire_click(
                             gpui_ui::adaptive_button(
                                 "info-fen-copy",
-                                if state.fen_copied { t("Common.Copied") } else { "Copy".to_owned() },
+                                if state.fen_copied { t("Common.Copied") } else { t("Menu.Edit.Copy") },
                                 ButtonVariant::Light,
                                 tokens,
                                 metrics,
@@ -2354,7 +2629,7 @@ pub fn render_info_panel(
                         .child(wire_click(
                             gpui_ui::adaptive_button(
                                 "info-fen-set",
-                                "Set",
+                                t("Common.Save"),
                                 ButtonVariant::Default,
                                 tokens,
                                 metrics,
@@ -2432,7 +2707,7 @@ pub fn render_info_panel(
             gpui_ui::h_flex()
                 .w_full()
                 .justify_between()
-                .child(section_title("PGN", tokens, scale))
+                .child(section_title(t("Common.PGNFile"), tokens, scale))
                 .child(
                     gpui_ui::h_flex()
                         .gap(px(metrics.spacing.xxs))
@@ -2554,6 +2829,39 @@ impl Default for EditingCardState {
 }
 
 impl EditingCardState {
+    /// Apply a board-panel action to editing state. Returns true when the action was handled.
+    pub fn apply_action(&mut self, action: &BoardPanelAction) -> bool {
+        match action {
+            BoardPanelAction::SetFen(fen) => { self.fen = fen.clone(); true }
+            BoardPanelAction::FenStart => { self.fen = chess_core::Variant::Standard.start_fen().to_owned(); true }
+            BoardPanelAction::FenEmpty => { self.fen = "8/8/8/8/8/8/8/8 w - - 0 1".to_owned(); true }
+            BoardPanelAction::ToggleSideToMove => {
+                let mut parts: Vec<String> = self.fen.split_whitespace().map(str::to_owned).collect();
+                if parts.len() >= 2 {
+                    parts[1] = if parts[1] == "w" { "b".to_owned() } else { "w".to_owned() };
+                    self.fen = parts.join(" ");
+                }
+                true
+            }
+            BoardPanelAction::ToggleCastling { white, kingside } => {
+                let mut parts: Vec<String> = self.fen.split_whitespace().map(str::to_owned).collect();
+                if parts.len() < 3 { return false; }
+                let ch = match (white, kingside) { (true,true)=>'K',(true,false)=>'Q',(false,true)=>'k',(false,false)=>'q' };
+                let mut rights: Vec<char> = if parts[2] == "-" { vec![] } else { parts[2].chars().collect() };
+                if let Some(pos) = rights.iter().position(|c| *c == ch) { rights.remove(pos); } else { rights.push(ch); }
+                let order = ['K','Q','k','q'];
+                rights.sort_by_key(|c| order.iter().position(|o| o == c).unwrap_or(9));
+                parts[2] = if rights.is_empty() { "-".to_owned() } else { rights.into_iter().collect() };
+                self.fen = parts.join(" ");
+                true
+            }
+            BoardPanelAction::SetVariant(v) => { self.variant = *v; true }
+            BoardPanelAction::SelectEditPiece(piece) => { self.selected_piece = *piece; true }
+            BoardPanelAction::CloseEditingCard => true,
+            _ => false,
+        }
+    }
+
     pub fn from_model(model: &BoardWorkspaceModel) -> Self {
         let fen = model.current_fen();
         let parts: Vec<&str> = fen.split_whitespace().collect();
@@ -2610,7 +2918,7 @@ pub fn render_editing_card(
     let header = gpui_ui::h_flex()
         .w_full()
         .justify_between()
-        .child(section_title("FEN", tokens, scale))
+        .child(section_title(t("Board.EnterFen"), tokens, scale))
         .child(wire_click(
             gpui_ui::adaptive_button(
                 "edit-card-close",
@@ -2765,10 +3073,10 @@ pub fn render_editing_card(
     // Variant helper note matching v0.3.3 `EditingCard.tsx` for Crazyhouse & Three-check.
     let variant_note = match state.variant {
         Variant::Crazyhouse => Some(
-            "Edit pieces in hand with the bracketed part of the FEN, e.g. …/8/4K3[QNq] w - - 0 1.",
+            t("Board.EnterFen"),
         ),
         Variant::ThreeCheck => {
-            Some("Edit remaining checks with the +N+N fields in the FEN.")
+            Some(t("Board.Variant"))
         }
         _ => None,
     };

@@ -507,6 +507,7 @@ impl MateCourseProgress {
 
 // --------------------------------------------------------------------------- tutor
 
+pub const TUTOR_PROGRESS_KEY: &str = "tutor-progress";
 pub const TUTOR_PROGRESS_VERSION: u32 = 1;
 pub const DEFAULT_RIVAL_ELO: u32 = 1500;
 
@@ -534,6 +535,19 @@ pub fn tutor_grade(id: &str) -> TutorGrade {
         .copied()
         .find(|grade| grade.id == id)
         .unwrap_or(TUTOR_GRADES[0])
+}
+
+pub fn grade_by_id(id: &str) -> TutorGrade {
+    tutor_grade(id)
+}
+
+pub fn remaining_hints(id: &str, hints_used: u32) -> u32 {
+    tutor_grade(id).hints.saturating_sub(hints_used)
+}
+
+pub fn grade_level_points(id: &str) -> u32 {
+    let grade = tutor_grade(id);
+    grade.level.saturating_mul(grade.points)
 }
 
 /// Points needed to play a rival of this Elo.
@@ -672,6 +686,72 @@ impl TutorProgress {
     }
 }
 
+pub fn empty_grade_progress() -> TutorGradeProgress {
+    TutorGradeProgress::default()
+}
+
+pub fn empty_tutor_progress() -> TutorProgress {
+    TutorProgress::default()
+}
+
+pub fn get_grade_progress(
+    progress: &TutorProgress,
+    rival_id: &str,
+    grade_id: &str,
+) -> TutorGradeProgress {
+    progress.get_grade(rival_id, grade_id)
+}
+
+pub fn level_passed(record: &TutorGradeProgress) -> bool {
+    record.level_passed()
+}
+
+pub fn total_tutor_points(progress: &TutorProgress) -> u32 {
+    progress.total_points()
+}
+
+pub fn summarize_tutor_progress(progress: &TutorProgress) -> TutorSummary {
+    progress.summary()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TutorGameColor {
+    White,
+    Black,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TutorGameInput {
+    pub rival_id: String,
+    pub grade_id: String,
+    pub color: TutorGameColor,
+    pub won: bool,
+    #[serde(default)]
+    pub hints_used: u32,
+}
+
+pub fn record_tutor_game(progress: &TutorProgress, input: &TutorGameInput) -> TutorProgress {
+    let mut next = progress.clone();
+    next.record_game(
+        &input.rival_id,
+        &input.grade_id,
+        input.color == TutorGameColor::White,
+        input.won,
+        input.hints_used,
+    );
+    next
+}
+
+pub fn reset_tutor_progress() -> TutorProgress {
+    empty_tutor_progress()
+}
+
+pub fn clear_tutor_progress() -> TutorProgress {
+    empty_tutor_progress()
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TutorRival {
@@ -730,7 +810,11 @@ pub fn parse_tutor_progress(raw: &Value) -> TutorProgress {
     let Some(object) = raw.as_object() else {
         return empty;
     };
-    if object.get("version").and_then(Value::as_u64) != Some(u64::from(TUTOR_PROGRESS_VERSION)) {
+    if object
+        .get("version")
+        .and_then(Value::as_f64)
+        .is_none_or(|version| version != f64::from(TUTOR_PROGRESS_VERSION))
+    {
         return empty;
     }
     let Some(rivals_obj) = object.get("rivals").and_then(Value::as_object) else {
@@ -1042,4 +1126,42 @@ mod tests {
             serde_json::from_str(&serde_json::to_string(&progress).unwrap()).unwrap();
         assert_eq!(back, progress);
     }
+    #[test]
+    fn tutor_wrappers_persist_and_points_match_prices() {
+        assert_eq!(grade_level_points("beginner"), 5);
+        assert_eq!(grade_level_points("amateur"), 20);
+        assert_eq!(grade_level_points("gm"), 960);
+        let mut progress = empty_tutor_progress();
+        progress = record_tutor_game(
+            &progress,
+            &TutorGameInput {
+                rival_id: "rival".into(),
+                grade_id: "gm".into(),
+                color: TutorGameColor::White,
+                won: true,
+                hints_used: 0,
+            },
+        );
+        progress = record_tutor_game(
+            &progress,
+            &TutorGameInput {
+                rival_id: "rival".into(),
+                grade_id: "gm".into(),
+                color: TutorGameColor::Black,
+                won: true,
+                hints_used: 1,
+            },
+        );
+        assert!(level_passed(&get_grade_progress(&progress, "rival", "gm")));
+        assert_eq!(total_tutor_points(&progress), 960);
+        let summary = summarize_tutor_progress(&progress);
+        assert_eq!(summary.passed_levels, 1);
+        assert_eq!(summary.hints_used, 1);
+        let saved = save_tutor_progress(&progress);
+        assert!(saved.contains("\"blackWon\":true"));
+        assert_eq!(load_tutor_progress(&saved), progress);
+        assert_eq!(parse_tutor_progress(&serde_json::json!({"version": 1.0, "rivals": {}})), empty_tutor_progress());
+        assert_eq!(reset_tutor_progress(), empty_tutor_progress());
+    }
+
 }

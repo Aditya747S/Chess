@@ -88,6 +88,12 @@ pub mod keys {
     pub const DATABASES_FIDE_SEARCH_ERROR: &str = "Databases.FIDE.SearchError";
     pub const DATABASES_FIDE_NOT_RATED: &str = "Databases.FIDE.NotRated";
     pub const DATABASES_FIDE_TITLE: &str = "Databases.FIDE.Title";
+    pub const DATABASES_FIDE_INFO: &str = "Databases.FIDE.Info";
+    pub const DATABASES_FIDE_BORN: &str = "Databases.FIDE.Born";
+    pub const DATABASES_FIDE_CLOSEST_MATCH: &str = "Databases.FIDE.ClosestMatchTo";
+    pub const DATABASES_FIDE_STANDARD: &str = "Databases.FIDE.Standard";
+    pub const DATABASES_FIDE_RAPID: &str = "Databases.FIDE.Rapid";
+    pub const DATABASES_FIDE_BLITZ: &str = "Databases.FIDE.Blitz";
 
     pub const NOTIFICATIONS_NO_UPDATES_AVAILABLE: &str = "Notifications.NoUpdatesAvailable";
     pub const NOTIFICATIONS_UPDATE_AVAILABLE_TITLE: &str = "Notifications.UpdateAvailableTitle";
@@ -100,6 +106,7 @@ pub mod keys {
     pub const NOTIFICATIONS_GAME_IMPORTED: &str = "Notifications.GameImported";
     pub const NOTIFICATIONS_IMPORT_FAILED: &str = "Notifications.ImportFailed";
     pub const NOTIFICATIONS_IMPORT_ERROR: &str = "Notifications.ImportError";
+    pub const NOTIFICATIONS_FAILED_OPEN_FILE: &str = "Notifications.FailedOpenFile";
 
     pub const COMMON_ERROR: &str = "Common.Error";
     pub const COMMON_DOWNLOAD: &str = "Common.Download";

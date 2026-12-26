@@ -13,9 +13,7 @@ use chess_core::Color;
 use db::{NormalizedGame, Outcome};
 use serde::{Deserialize, Serialize};
 
-use crate::insights::{
-    classify_by_win_chance_drop, resolve_mate_zero as resolve_score_mate_zero, InsightScore,
-};
+use crate::insights::{resolve_mate_zero as resolve_score_mate_zero, InsightScore};
 
 pub const INITIAL_CP: i32 = 15;
 
@@ -236,6 +234,13 @@ pub struct TrendStat {
     pub samples: usize,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PhaseValues {
+    pub opening: Option<f64>,
+    pub middlegame: Option<f64>,
+    pub endgame: Option<f64>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InsightSample {
@@ -257,8 +262,8 @@ pub struct InsightSample {
     pub peak_win_chance: Option<f64>,
     pub final_win_chance: Option<f64>,
     pub worst_loss_cp: f64,
-    pub phase_accuracy: GamePhaseAccuracy,
-    pub phase_acpl: GamePhaseAccuracy,
+    pub phase_accuracy: PhaseValues,
+    pub phase_acpl: PhaseValues,
     pub plies: Option<u32>,
     pub player_elo: Option<i32>,
     pub opponent_accuracy: Option<f64>,
@@ -628,10 +633,6 @@ fn color_of(color: &str) -> Color {
     }
 }
 
-fn score_from_insight(score: &InsightScore) -> Option<InsightScore> {
-    Some(score.clone())
-}
-
 fn resolve_mate_zero_frontend(score: InsightScore, color: Color) -> InsightScore {
     resolve_score_mate_zero(score, color)
 }
@@ -794,8 +795,6 @@ fn compute_accuracy_from_plies(plies: &[ParsedPly]) -> GameAccuracySummary {
             black_counts.add_key(move_quality);
         }
         prev_eval = eval_after;
-        let _ = score_from_insight;
-        let _ = classify_by_win_chance_drop;
     }
 
     GameAccuracySummary {
@@ -845,7 +844,7 @@ fn get_header_value(game: &NormalizedGame, keys: &[&str]) -> Option<String> {
             let lower_moves = game.moves.to_ascii_lowercase();
             let needle = format!("[{}", key.to_ascii_lowercase());
             let mut from = 0usize;
-            while let Some(found) = lower_moves[from..].find(&needle) {
+            while let Some(found) = lower_moves[from..].find(needle.as_str()) {
                 let after = from + found + needle.len();
                 let rest = &game.moves[after..];
                 if rest.starts_with(|c: char| c.is_whitespace()) {
@@ -949,7 +948,7 @@ pub fn detect_account_player(
         .iter()
         .find_map(|suffix| {
             let needle = format!("{}", suffix);
-            let idx = lower_base.rfind(&needle)?;
+            let idx = lower_base.rfind(needle.as_str())?;
             let rest = &base[..idx];
             let trimmed = rest.trim_end_matches(|c: char| c == '_' || c == '-' || c.is_whitespace());
             if trimmed.len() == rest.len() {
@@ -1055,7 +1054,7 @@ pub fn time_control_seconds(time_control: Option<&str>) -> Option<f64> {
 pub fn compute_performance_rating(opponent_avg_elo: f64, score_pct: f64) -> i32 {
     let p = (score_pct / 100.0).clamp(0.001, 0.999);
     let dp = (400.0 * (p / (1.0 - p)).log10()).clamp(-800.0, 800.0);
-    (opponent_avg_elo + dp).round() as i32
+    (opponent_avg_elo + dp + 0.5).floor() as i32
 }
 
 // --------------------------------------------------------- chart builder
@@ -1313,6 +1312,45 @@ pub fn key_for<'a>(table: &[(&str, &'a str)], label: &str) -> Option<&'a str> {
         .map(|(_, key)| *key)
 }
 
+fn js_round_i64(value: f64) -> i64 {
+    (value + 0.5).floor() as i64
+}
+
+/// Formatting used by `INSIGHT_METRICS[*].format` in v0.3.3.
+pub fn format_metric_value(metric: InsightMetricKey, value: f64) -> String {
+    match metric {
+        InsightMetricKey::Accuracy
+        | InsightMetricKey::PeakWinChance
+        | InsightMetricKey::FinalWinChance
+        | InsightMetricKey::OpponentAccuracy => format!("{}%", round1(value)),
+        InsightMetricKey::Acpl
+        | InsightMetricKey::Blunders
+        | InsightMetricKey::Mistakes
+        | InsightMetricKey::Misses
+        | InsightMetricKey::WorstLoss
+        | InsightMetricKey::PlayerErrors
+        | InsightMetricKey::OpponentErrors => format!("{}", round1(value)),
+        InsightMetricKey::Score | InsightMetricKey::FastShare | InsightMetricKey::ExpectedScore => {
+            format!("{}%", js_round_i64(value * 100.0))
+        }
+        InsightMetricKey::AccuracyDiff => {
+            format!(
+                "{}{}%",
+                if value > 0.0 { "+" } else { "" },
+                round1(value)
+            )
+        }
+        InsightMetricKey::ClockDiff => {
+            format!(
+                "{}{}%",
+                if value > 0.0 { "+" } else { "" },
+                js_round_i64(value)
+            )
+        }
+        InsightMetricKey::MinClock => format!("{}%", js_round_i64(value)),
+    }
+}
+
 pub fn metric_supports_phase(metric: InsightMetricKey) -> bool {
     matches!(metric, InsightMetricKey::Accuracy | InsightMetricKey::Acpl)
 }
@@ -1480,9 +1518,9 @@ where
                 add(
                     Some(phase_name.to_string()),
                     if metric == InsightMetricKey::Accuracy {
-                        accuracy.accuracy
+                        accuracy
                     } else {
-                        acpl.accuracy
+                        acpl
                     },
                 );
             }
@@ -1499,7 +1537,7 @@ where
             let label = match dimension {
                 InsightDimensionKey::Opening => sample.opening.clone(),
                 InsightDimensionKey::OpponentRating => {
-                    rating_slot.as_ref().and_then(|slot| slot(sample.opponent_elo))
+                    rating_slot.as_deref().and_then(|slot| slot(sample.opponent_elo))
                 }
                 InsightDimensionKey::Speed => (sample.speed != "unknown").then(|| sample.speed.clone()),
                 InsightDimensionKey::Color => Some(
@@ -1551,6 +1589,7 @@ where
             add(label, value);
         }
     }
+    drop(add);
 
     let mut points: Vec<InsightChartPoint> = groups
         .into_iter()
@@ -1665,7 +1704,7 @@ where
 
 /// Convenience used by callers that have the JSON samples from
 /// [`crate::insights_dataset::compute_insights_value`].
-pub fn chart_points_from_json<F>(
+pub fn chart_points_from_json(
     samples: &serde_json::Value,
     metric: InsightMetricKey,
     dimension: InsightDimensionKey,
@@ -1858,8 +1897,8 @@ mod tests {
                 peak_win_chance: None,
                 final_win_chance: None,
                 worst_loss_cp: 0.0,
-                phase_accuracy: GamePhaseAccuracy::default(),
-                phase_acpl: GamePhaseAccuracy::default(),
+                phase_accuracy: PhaseValues::default(),
+                phase_acpl: PhaseValues::default(),
                 plies: None,
                 player_elo: None,
                 opponent_accuracy: None,
@@ -1902,8 +1941,8 @@ mod tests {
                 peak_win_chance: None,
                 final_win_chance: None,
                 worst_loss_cp: 0.0,
-                phase_accuracy: GamePhaseAccuracy::default(),
-                phase_acpl: GamePhaseAccuracy::default(),
+                phase_accuracy: PhaseValues::default(),
+                phase_acpl: PhaseValues::default(),
                 plies: None,
                 player_elo: None,
                 opponent_accuracy: None,

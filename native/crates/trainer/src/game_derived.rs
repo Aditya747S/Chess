@@ -13,6 +13,8 @@ use crate::vision::{ThreatStatus, threatened_squares};
 
 pub const LEARN_PLIES: usize = 6;
 pub const MEMORIZE_SECONDS: u32 = 10;
+pub const GAME_DRILL_STATS_STORAGE_KEY: &str = "wb-game-drill-stats";
+pub const HALF_MATE_PROGRESS_STORAGE_KEY: &str = "wb-half-mate-progress";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -405,6 +407,113 @@ pub fn record_half_mate_attempt(
     next
 }
 
+pub fn load_game_drill_stats_json(json: &str) -> GameDrillStats {
+    serde_json::from_str::<GameDrillStats>(json).unwrap_or_default()
+}
+
+pub fn save_game_drill_stats_json(stats: &GameDrillStats) -> String {
+    serde_json::to_string(stats).unwrap_or_else(|_| "{}".to_owned())
+}
+
+pub fn load_half_mate_progress_json(json: &str) -> HalfMateProgress {
+    serde_json::from_str::<HalfMateProgress>(json).unwrap_or_default()
+}
+
+pub fn save_half_mate_progress_json(progress: &HalfMateProgress) -> String {
+    serde_json::to_string(progress).unwrap_or_else(|_| "{}".to_owned())
+}
+
+// ----------------------------------------------------------- half-mate panel state
+
+pub const HALF_MATE_URLS: [&str; 4] = [
+    "/training/mate/mate1.lst",
+    "/training/mate/mate2.lst",
+    "/training/mate/mate3.lst",
+    "/training/mate/mate4.lst",
+];
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HalfMateSession {
+    pub index: usize,
+    pub entry: HalfMateEntry,
+    pub state: HalfMateState,
+    pub started_at: i64,
+}
+
+impl HalfMateSession {
+    pub fn new(index: usize, entry: &HalfMateEntry, started_at: i64) -> Option<Self> {
+        let state = create_half_mate(entry)?;
+        Some(Self {
+            index,
+            entry: entry.clone(),
+            state,
+            started_at,
+        })
+    }
+
+    pub fn play_move(
+        &self,
+        uci: &str,
+        now_ms: i64,
+        progress: &HalfMateProgress,
+    ) -> (Self, HalfMateProgress) {
+        let next = play_half_mate_move(&self.state, uci);
+        let mut session = Self {
+            index: self.index,
+            entry: self.entry.clone(),
+            state: next,
+            started_at: self.started_at,
+        };
+        let mut next_progress = progress.clone();
+        if session.state.status == HalfMateStatus::Solved {
+            let key = half_mate_key(&session.entry, session.index);
+            let elapsed_ms = (now_ms - session.started_at).max(0) as u64;
+            next_progress = record_half_mate_attempt(
+                &next_progress,
+                &key,
+                true,
+                session.state.tries,
+                elapsed_ms,
+            );
+        }
+        (session, next_progress)
+    }
+
+    pub fn show_hint(&self) -> Self {
+        Self {
+            index: self.index,
+            entry: self.entry.clone(),
+            state: half_mate_hint(&self.state),
+            started_at: self.started_at,
+        }
+    }
+
+    /// Saves an unfinished attempt with tries before switching to another
+    /// position, matching the panel's `persist(session, false, 0)` hook.
+    pub fn persist_before_switch(&self, progress: &HalfMateProgress) -> HalfMateProgress {
+        if self.state.status != HalfMateStatus::Solved && self.state.tries > 0 {
+            let key = half_mate_key(&self.entry, self.index);
+            record_half_mate_attempt(progress, &key, false, self.state.tries, 0)
+        } else {
+            progress.clone()
+        }
+    }
+}
+
+pub fn first_unsolved_half_mate(
+    entries: &[HalfMateEntry],
+    progress: &HalfMateProgress,
+) -> Option<usize> {
+    entries
+        .iter()
+        .enumerate()
+        .position(|(index, entry)| {
+            !progress
+                .get(&half_mate_key(entry, index))
+                .is_some_and(|record| record.solved)
+        })
+}
+
 // ------------------------------------------------------------------ drill records
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -512,8 +621,12 @@ pub fn new_capture_round(
         let roll = rng();
         let roll = if roll.is_finite() { roll.clamp(0.0, 1.0) } else { 0.0 };
         let index = min + ((roll * (steps.len() - min) as f64).floor() as usize);
-        let step = steps.get(index.min(steps.len() - 1))?;
-        let features = tactical_features(&step.fen_after)?;
+        let Some(step) = steps.get(index.min(steps.len() - 1)) else {
+            continue;
+        };
+        let Some(features) = tactical_features(&step.fen_after) else {
+            continue;
+        };
         if features.captures.is_empty() && features.threats.is_empty() {
             continue;
         }
@@ -543,8 +656,12 @@ pub fn new_count_round(
         let roll = rng();
         let roll = if roll.is_finite() { roll.clamp(0.0, 1.0) } else { 0.0 };
         let index = 8 + ((roll * (steps.len() - 8) as f64).floor() as usize);
-        let step = steps.get(index.min(steps.len() - 1))?;
-        let expected = count_legal_moves(&step.fen_after)?;
+        let Some(step) = steps.get(index.min(steps.len() - 1)) else {
+            continue;
+        };
+        let Some(expected) = count_legal_moves(&step.fen_after) else {
+            continue;
+        };
         if expected < 3 {
             continue;
         }
@@ -604,7 +721,8 @@ impl LearnGameState {
         if self.phase != LearnGamePhase::Memorize {
             return;
         }
-        if self.countdown == 0 {
+        if self.countdown <= 1 {
+            self.countdown = 0;
             self.phase = LearnGamePhase::Play;
         } else {
             self.countdown -= 1;
@@ -804,4 +922,48 @@ mod tests {
         assert!(state.play("e2e4"));
         assert_eq!(state.index, 1);
     }
+    #[test]
+    fn half_mate_session_switch_and_solve_progress() {
+        let entries = vec![
+            HalfMateEntry { fen: MATE_IN_1.to_owned(), moves: vec!["d1d8".to_owned()] },
+            HalfMateEntry {
+                fen: "2r3k1/1Q3p1p/p5P1/8/Pp4q1/3P1pP1/1PP1nP2/2R2K2 b - - 1 38".to_owned(),
+                moves: vec!["g4h3".into(), "f1e1".into(), "h3h1".into(), "e1d2".into(), "h1c1".into()],
+            },
+        ];
+        let mut progress = HalfMateProgress::new();
+        assert_eq!(first_unsolved_half_mate(&entries, &progress), Some(0));
+        let mut session = HalfMateSession::new(0, &entries[0], 0).unwrap();
+        let (next, next_progress) = session.play_move("d1d7", 100, &progress);
+        assert_eq!(next.state.status, HalfMateStatus::Wrong);
+        assert_eq!(first_unsolved_half_mate(&entries, &next_progress), Some(0));
+        progress = next.persist_before_switch(&next_progress);
+        assert_eq!(progress[&half_mate_key(&entries[0], 0)].tries, 1);
+        let (solved, solved_progress) = next.play_move("d1d8", 400, &progress);
+        assert_eq!(solved.state.status, HalfMateStatus::Solved);
+        assert_eq!(solved_progress[&half_mate_key(&entries[0], 0)].solved, true);
+        // Not clean (tries > 0), so no best time is recorded.
+        assert!(solved_progress[&half_mate_key(&entries[0], 0)].best_time_ms.is_none());
+        assert_eq!(first_unsolved_half_mate(&entries, &solved_progress), Some(1));
+        session = solved.show_hint();
+        assert_eq!(session.state.status, HalfMateStatus::Solved);
+        let fresh = HalfMateSession::new(0, &entries[0], 1000).unwrap();
+        let (clean, clean_progress) = fresh.play_move("d1d8", 2500, &HalfMateProgress::new());
+        assert_eq!(clean.state.status, HalfMateStatus::Solved);
+        assert_eq!(clean_progress[&half_mate_key(&entries[0], 0)].best_time_ms, Some(1500));
+
+        let mut remember = create_learn_game_state(
+            &[record(&[
+                "e2e4", "e7e5", "g1f3", "b8c6", "f1b5", "a7a6", "b5a4", "g8f6",
+            ])],
+            &mut || 0.0,
+        )
+        .unwrap();
+        for _ in 0..MEMORIZE_SECONDS {
+            remember.tick();
+        }
+        assert_eq!(remember.phase, LearnGamePhase::Play);
+        assert_eq!(remember.countdown, 0);
+    }
+
 }

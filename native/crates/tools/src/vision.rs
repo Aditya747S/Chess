@@ -1,10 +1,10 @@
 //! ChessQ Lite V4 board-image recognition.
 //!
-//! Pure preprocessing/placement decoding is always available. Image decoding
-//! is behind the `image` feature and Candle model loading/inference behind the
-//! `candle` feature (alias `vision`), matching `src-tauri/src/vision.rs` from
-//! v0.3.3. Model weights and the decoder stay on disk and are loaded lazily on
-//! the first `recognize` call.
+//! Pure preprocessing/placement decoding and image-file decoding are always
+//! available. Candle model loading/inference is behind the `candle` feature
+//! (alias `vision`), matching `src-tauri/src/vision.rs` from v0.3.3. Model
+//! weights and the decoder stay on disk and are loaded lazily on the first
+//! `recognize` call.
 
 use std::path::{Path, PathBuf};
 
@@ -188,7 +188,6 @@ pub fn fen_from_logits(logits: &[f32]) -> ToolsResult<String> {
 
 /// Decodes an image file with the v0.3.3 size/allocation limits and applies
 /// the same resize/normalization as the model input.
-#[cfg(feature = "image")]
 pub fn preprocess(path: &str) -> ToolsResult<Vec<f32>> {
     use image::{ImageReader, Limits};
 
@@ -641,5 +640,23 @@ mod tests {
             PathBuf::from("/res/vision/chessq-lite-v4.safetensors")
         );
         assert_eq!(imported_fen("8/8/8/8/8/8/8/8"), "8/8/8/8/8/8/8/8 w - - 0 1");
+    }
+
+    #[test]
+    fn preprocess_decodes_images_with_limits_and_reports_open_errors() {
+        let temp = tempfile::tempdir().unwrap();
+        let missing = temp.path().join("missing.png");
+        let err = preprocess(missing.to_str().unwrap()).unwrap_err();
+        assert!(err.to_string().starts_with("Could not open image:"));
+        let path = temp.path().join("board.png");
+        let image = image::RgbImage::from_pixel(3, 2, image::Rgb([10, 20, 30]));
+        image.save(&path).unwrap();
+        let input = preprocess(path.to_str().unwrap()).unwrap();
+        assert_eq!(input.len(), 3 * SIZE * SIZE);
+        assert!(input.iter().all(|value| value.is_finite()));
+        let not_image = temp.path().join("bad.png");
+        std::fs::write(&not_image, b"not an image").unwrap();
+        let err = preprocess(not_image.to_str().unwrap()).unwrap_err();
+        assert!(err.to_string().starts_with("Could not decode image:"));
     }
 }

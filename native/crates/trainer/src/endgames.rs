@@ -278,6 +278,14 @@ pub const ENDGAME_SOURCE_FILES: [EndgameSourceFile; 3] = [
     },
 ];
 
+pub fn endgame_entry_title(entry: &IniEndingEntry, index: usize) -> String {
+    if entry.label.is_empty() {
+        format!("Position {}", index + 1)
+    } else {
+        entry.label.clone()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EndgameSection {
     pub name: String,

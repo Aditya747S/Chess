@@ -11,6 +11,25 @@ pub const TACTICAL_REINFORCEMENT_THRESHOLD: usize = 10;
 pub const TACTICAL_REPETITION_VERSION: u32 = 1;
 pub const TACTICAL_REPETITION_STORAGE_KEY: &str = "tactical-repetition-v1";
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TacticalDrillMode {
+    Attack,
+    Defence,
+    Check,
+    Mate,
+}
+
+impl TacticalDrillMode {
+    pub const fn default_collection_id(self) -> &'static str {
+        match self {
+            TacticalDrillMode::Attack => "pin",
+            TacticalDrillMode::Defence => "removal-of-defence",
+            TacticalDrillMode::Check | TacticalDrillMode::Mate => "mate-1",
+        }
+    }
+}
+
 fn next_seed(seed: u32) -> u32 {
     seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223)
 }
@@ -232,6 +251,31 @@ impl TacticalRepetitionState {
             self.reinforced_at = self.errored.len() as u32;
         }
     }
+}
+
+pub fn create_tactical_repetition(order: &[String], seed: u32) -> TacticalRepetitionState {
+    TacticalRepetitionState::new(order, seed)
+}
+
+pub fn current_tactical_id(state: &TacticalRepetitionState) -> Option<&str> {
+    state.current_id()
+}
+
+pub fn error_total(state: &TacticalRepetitionState) -> u32 {
+    state.error_total()
+}
+
+pub fn rewind_for_error(total_errors: u32, position_count: usize) -> usize {
+    TacticalRepetitionState::rewind_for_error(total_errors, position_count)
+}
+
+pub fn advance_tactical(
+    state: &TacticalRepetitionState,
+    correct: bool,
+) -> TacticalRepetitionState {
+    let mut next = state.clone();
+    next.advance(correct);
+    next
 }
 
 fn clamp_index(value: Option<&Value>, length: usize) -> usize {
@@ -549,6 +593,22 @@ mod tests {
         let mismatch = normalize_tactical_repetition(&ids, &serde_json::json!({"order": ["p1"]}));
         assert_eq!(mismatch, TacticalRepetitionState::new(&ids, 1));
         assert_eq!(load_tactical_repetition("{broken", &ids), TacticalRepetitionState::new(&ids, 1));
+    }
+
+    #[test]
+    fn free_wrappers_and_drill_modes_match_reference_api() {
+        let ids = order(4);
+        let mut state = create_tactical_repetition(&ids, 1);
+        assert_eq!(current_tactical_id(&state), Some("p0"));
+        assert_eq!(error_total(&state), 0);
+        state = advance_tactical(&state, true);
+        assert_eq!(state.cursor, 3);
+        state = advance_tactical(&state, false);
+        assert_eq!(error_total(&state), 1);
+        assert_eq!(rewind_for_error(4, 4), 4);
+        assert_eq!(TacticalDrillMode::Attack.default_collection_id(), "pin");
+        assert_eq!(TacticalDrillMode::Defence.default_collection_id(), "removal-of-defence");
+        assert_eq!(TacticalDrillMode::Mate.default_collection_id(), "mate-1");
     }
 
 }

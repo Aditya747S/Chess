@@ -295,12 +295,48 @@ impl BoardView {
     }
 
     /// Resolves a queued premove after `set_position` once it is legal again.
+    ///
+    /// Returns the legal move to play, if any. Always clears the queued premove
+    /// when it is no longer pending for the opponent's turn, and emits
+    /// `BoardEvent::PremoveChanged(None)` so controllers stay in sync.
     pub fn take_ready_premove(&mut self, cx: &mut Context<Self>) -> Option<Move> {
+        let before = self.model.premove();
         let mv = self.model.take_ready_premove();
-        if mv.is_some() {
+        if self.model.premove() != before {
+            cx.emit(BoardEvent::PremoveChanged(self.model.premove()));
+            cx.notify();
+        } else if mv.is_some() {
             cx.notify();
         }
         mv
+    }
+
+    /// Clears any queued premove and emits `PremoveChanged(None)` when it changed.
+    pub fn clear_premove(&mut self, cx: &mut Context<Self>) -> bool {
+        let before = self.model.premove();
+        if before.is_none() {
+            return false;
+        }
+        self.model.clear_premove();
+        cx.emit(BoardEvent::PremoveChanged(None));
+        cx.notify();
+        true
+    }
+
+    /// Current queued premove, if any.
+    pub fn premove(&self) -> Option<Premove> {
+        self.model.premove()
+    }
+
+    /// Applies a legal move to the displayed position and notifies the view.
+    /// Returns false when the move is illegal for the current position.
+    pub fn apply_move(&mut self, mv: Move, cx: &mut Context<Self>) -> bool {
+        let ok = self.model.apply_move(mv);
+        if ok {
+            self.drag_point = None;
+            cx.notify();
+        }
+        ok
     }
 
     /// `<ShowMaterial>` display row for one side: captured/signed pieces in

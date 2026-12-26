@@ -98,6 +98,25 @@ pub struct TablebaseState {
     pub moves: Vec<TablebaseMoveEntry>,
 }
 
+impl TablebaseState {
+    /// Returns `true` when at least one local Gaviota tablebase file exists in
+    /// `gaviota_dir`.
+    pub fn is_local_available(gaviota_dir: &std::path::Path) -> bool {
+        crate::gpui_app::tools_bridge::tablebase_status(gaviota_dir).0
+    }
+
+    /// Returns `(available, file_count)` for local Gaviota files in
+    /// `gaviota_dir`.
+    pub fn local_tablebase_status(gaviota_dir: &std::path::Path) -> (bool, usize) {
+        crate::gpui_app::tools_bridge::tablebase_status(gaviota_dir)
+    }
+
+    /// Returns `true` when `fen` is eligible for local Gaviota probing.
+    pub fn can_probe_fen(fen: &str) -> bool {
+        crate::gpui_app::tools_bridge::is_tablebase_candidate(fen)
+    }
+}
+
 /// State for a single engine instance shown in the analysis panel.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EngineInstanceState {
@@ -239,6 +258,34 @@ impl Default for MonteCarloState {
             first_moves: Vec::new(),
             piece_paths: Vec::new(),
         }
+    }
+}
+
+impl MonteCarloState {
+    /// Builds a `tools::SimulationConfig` using `self` and
+    /// `self.active_variant`.
+    pub fn to_simulation_config(&self) -> tools::SimulationConfig {
+        crate::gpui_app::tools_bridge::build_simulation_config(self, self.active_variant)
+    }
+
+    /// Applies a completed `tools::SimulationResult` to this state.
+    pub fn apply_simulation_result(&mut self, result: tools::SimulationResult) {
+        crate::gpui_app::tools_bridge::apply_simulation_result(self, result);
+    }
+
+    /// Applies an incremental `tools::SimulationUpdateEvent` to this state.
+    pub fn apply_simulation_update(&mut self, event: &tools::SimulationUpdateEvent) {
+        crate::gpui_app::tools_bridge::apply_simulation_update(self, event);
+    }
+
+    /// Returns the leading simulated first moves, truncated to `limit`.
+    pub fn top_first_moves(&self, limit: usize) -> &[SimulationFirstMove] {
+        &self.first_moves[..self.first_moves.len().min(limit)]
+    }
+
+    /// Returns the most frequent simulated piece paths, truncated to `limit`.
+    pub fn top_piece_paths(&self, limit: usize) -> &[PiecePath] {
+        &self.piece_paths[..self.piece_paths.len().min(limit)]
     }
 }
 

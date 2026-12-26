@@ -14,6 +14,52 @@ pub enum TrainingLevelMode {
     Handicap,
 }
 
+impl TrainingLevelMode {
+    pub const fn title(self) -> &'static str {
+        match self {
+            TrainingLevelMode::Sparring => "Sparring",
+            TrainingLevelMode::Friend => "Friend Mode",
+            TrainingLevelMode::Fun => "Handicap & Fun",
+            TrainingLevelMode::Handicap => "Handicap Position",
+        }
+    }
+
+    pub const fn description(self) -> &'static str {
+        match self {
+            TrainingLevelMode::Sparring => {
+                "Fixed target strength opponent designed for practical, instructive training games."
+            }
+            TrainingLevelMode::Friend => {
+                "Adaptive opponent whose playing strength scales smoothly around your selected Elo target."
+            }
+            TrainingLevelMode::Fun => {
+                "Configure reduced engine strength and depth cap for a fun opponent."
+            }
+            TrainingLevelMode::Handicap => {
+                "Start from a material-odds position with the chosen pieces removed."
+            }
+        }
+    }
+
+    pub const fn title_key(self) -> &'static str {
+        match self {
+            TrainingLevelMode::Sparring => "Training.Sparring",
+            TrainingLevelMode::Friend => "Training.FriendMode",
+            TrainingLevelMode::Fun => "Training.HandicapFun",
+            TrainingLevelMode::Handicap => "Training.HandicapPosition",
+        }
+    }
+
+    pub const fn description_key(self) -> &'static str {
+        match self {
+            TrainingLevelMode::Sparring => "Training.SparringDesc",
+            TrainingLevelMode::Friend => "Training.FriendModeDesc",
+            TrainingLevelMode::Fun => "Training.HandicapFunDesc",
+            TrainingLevelMode::Handicap => "Training.HandicapPositionDesc",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TrainingSide {
@@ -76,6 +122,17 @@ pub struct MaterialHandicapOption {
     pub black_squares: &'static [&'static str],
 }
 
+
+impl MaterialHandicapOption {
+    pub const fn group_key(self) -> &'static str {
+        match self.group {
+            "Standard" => HANDICAP_GROUP_STANDARD,
+            "Pawn Odds" => HANDICAP_GROUP_PAWN,
+            "Minor Piece Odds" => HANDICAP_GROUP_MINOR,
+            _ => HANDICAP_GROUP_MAJOR,
+        }
+    }
+}
 pub const HANDICAP_GROUP_STANDARD: &str = "Training.HandicapGroupStandard";
 pub const HANDICAP_GROUP_PAWN: &str = "Training.HandicapGroupPawn";
 pub const HANDICAP_GROUP_MINOR: &str = "Training.HandicapGroupMinor";

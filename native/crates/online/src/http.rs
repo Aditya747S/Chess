@@ -407,10 +407,11 @@ impl HttpTransport for ReqwestTransport {
             let encoded = encode_header_pairs(&request.headers)?;
             let mut builder = self.client.get(&url);
             if let Some(token) = &request.token {
-                builder = builder.header(
-                    "Authorization",
-                    format!("Bearer {}", token.expose_secret()),
-                );
+                let value = HeaderValue::from_str(&format!("Bearer {}", token.expose_secret()))
+                    .map_err(|error| OnlineError::InvalidResponse {
+                        detail: format!("invalid Authorization header: {error}"),
+                    })?;
+                builder = builder.header(reqwest::header::AUTHORIZATION, value);
             }
             for (name, value) in encoded {
                 builder = builder.header(name, value);
@@ -614,5 +615,15 @@ mod tests {
     #[test]
     fn callback_query_parse_helper_is_available() {
         assert_eq!(parse_query_pairs("a=1&b=2").len(), 2);
+    }
+
+    #[test]
+    fn cancel_token_marks_requests_cancelled() {
+        let cancel = CancelToken::new();
+        assert!(cancel.check("https://example.com").is_ok());
+        cancel.cancel();
+        assert!(cancel.is_cancelled());
+        let error = cancel.check("https://example.com").unwrap_err();
+        assert!(matches!(error, OnlineError::DownloadCancelled { .. }));
     }
 }

@@ -420,6 +420,39 @@ impl DatasetAnalysisState {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AuxWindowKind {
+    Main,
+    DetachedTab,
+    Report,
+    AnalysisBoard,
+    EngineLogs,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuxWindowRecord {
+    pub id: String,
+    pub kind: AuxWindowKind,
+    /// For detached tab windows, the tab id being hosted.
+    pub tab_id: Option<String>,
+    pub title: String,
+    pub open: bool,
+}
+
+impl AuxWindowRecord {
+    pub fn detached_tab(tab_id: impl Into<String>, title: impl Into<String>) -> Self {
+        let tab_id = tab_id.into();
+        Self {
+            id: format!("tab-window-{tab_id}"),
+            kind: AuxWindowKind::DetachedTab,
+            tab_id: Some(tab_id),
+            title: title.into(),
+            open: true,
+        }
+    }
+}
+
 /// All multi-window state. Only the fields with observed localStorage keys are
 /// restored/persisted; open flags and running state are session-only.
 #[derive(Clone, Debug, PartialEq)]
@@ -438,6 +471,9 @@ pub struct MultiWindowState {
     pub path_to_2000: PathTo2000WindowState,
     pub dataset_analysis: DatasetAnalysisState,
     pub analysis_board_open: bool,
+    /// Detached/open aux windows (session-only). Used for tab detach and
+    /// open-in-new-window wiring.
+    pub aux_windows: Vec<AuxWindowRecord>,
 }
 
 impl Default for MultiWindowState {
@@ -481,6 +517,7 @@ impl MultiWindowState {
             path_to_2000: PathTo2000WindowState::new(),
             dataset_analysis: DatasetAnalysisState::default(),
             analysis_board_open,
+            aux_windows: Vec::new(),
         }
     }
 
@@ -562,10 +599,58 @@ impl MultiWindowState {
             self.path_to_2000.open = false;
             self.path_to_2000.tab_id = None;
         }
+        self.close_detached_tab_window(tab);
     }
 
     pub fn recalc_report_geometry(&mut self, viewport_width: f32, viewport_height: f32) {
         self.report_geometry = self.report_geometry.clamp(viewport_width, viewport_height);
+    }
+
+    // --- Aux window / tab detach helpers ---
+
+    pub fn aux_windows(&self) -> &[AuxWindowRecord] {
+        &self.aux_windows
+    }
+
+    pub fn open_aux_window(&mut self, record: AuxWindowRecord) {
+        if let Some(existing) = self.aux_windows.iter_mut().find(|w| w.id == record.id) {
+            *existing = record;
+            existing.open = true;
+        } else {
+            self.aux_windows.push(record);
+        }
+    }
+
+    pub fn close_aux_window(&mut self, id: &str) -> bool {
+        let before = self.aux_windows.len();
+        self.aux_windows.retain(|w| w.id != id);
+        before != self.aux_windows.len()
+    }
+
+    pub fn detach_tab_to_window(&mut self, tab_id: &str, title: &str) -> AuxWindowRecord {
+        let record = AuxWindowRecord::detached_tab(tab_id, title);
+        self.open_aux_window(record.clone());
+        record
+    }
+
+    pub fn is_tab_detached(&self, tab_id: &str) -> bool {
+        self.aux_windows.iter().any(|w| {
+            w.open && w.kind == AuxWindowKind::DetachedTab && w.tab_id.as_deref() == Some(tab_id)
+        })
+    }
+
+    pub fn close_detached_tab_window(&mut self, tab_id: &str) -> bool {
+        let before = self.aux_windows.len();
+        self.aux_windows.retain(|w| !(w.kind == AuxWindowKind::DetachedTab && w.tab_id.as_deref() == Some(tab_id)));
+        before != self.aux_windows.len()
+    }
+
+    pub fn detached_tab_ids(&self) -> Vec<String> {
+        self.aux_windows
+            .iter()
+            .filter(|w| w.open && w.kind == AuxWindowKind::DetachedTab)
+            .filter_map(|w| w.tab_id.clone())
+            .collect()
     }
 }
 

@@ -18,6 +18,7 @@ env:
   FAIRY_BASE: https://github.com/fairy-stockfish/Fairy-Stockfish/releases/download/fairy_sf_14_0_1_xq
   FAIRY_SHA: 4779441312a5ddfbee5e340ce46a6b95d23cd421
   RECKLESS_REF: v0.9.0
+  CHESS_ENGINES_BASE: https://github.com/Aditya747S/Chess-Engines/releases/download/v0.1.0
   RELEASE_BODY: "Desktop builds for Chess 0.4.0 (native GPUI): Linux (.deb/.rpm/.AppImage/.flatpak + portable), Windows (portable .zip, NSIS -setup.exe, .msi, .msix, .msixbundle), macOS (.dmg, .app.tar.gz, .zip), and source archives (.zip & .tar.gz)."
 
 jobs:
@@ -140,91 +141,83 @@ jobs:
           ENGINE_DEST_DIR: ${{ github.workspace }}/dist/engines/linux
         run: node scripts/stage-engines.mjs
 
-      - name: Build and stage lc0 CPU (Linux)
+      - name: Download and stage lc0 CPU/GPU (Linux)
         run: |
           set -euxo pipefail
-          git clone --depth 1 --branch "$LC0_REF" https://github.com/LeelaChessZero/lc0.git /tmp/lc0
-          cd /tmp/lc0
-          # Eigen backend: no libopenblas needed on the user's machine
-          CC=gcc CXX=g++ meson setup build-cpu --buildtype=release \
-            -Dgtest=false -Dopenblas=false -Dplain_cuda=false -Dnative_arch=false
-          ninja -C build-cpu
-          DEST="$GITHUB_WORKSPACE/dist/engines/linux/lc0-cpu"
-          install -Dm755 build-cpu/lc0 "$DEST/lc0"
+          if [ "${{ matrix.arch }}" = "arm64" ]; then
+            CPU_ASSET="lc0-v0.32.1-linux-arm64-cpu.tar.gz"
+            GPU_ASSET="lc0-v0.32.1-linux-arm64-cuda12.tar.gz"
+          else
+            CPU_ASSET="lc0-v0.32.1-linux-x86_64-cpu.tar.gz"
+            GPU_ASSET="lc0-v0.32.1-linux-x86_64-cuda12.tar.gz"
+          fi
           curl -fL "$LC0_NETWORK_URL" -o "$RUNNER_TEMP/$LC0_NETWORK_NAME"
           echo "$LC0_NETWORK_SHA256  $RUNNER_TEMP/$LC0_NETWORK_NAME" | sha256sum -c -
-          install -Dm644 "$RUNNER_TEMP/$LC0_NETWORK_NAME" "$DEST/$LC0_NETWORK_NAME"
-
-      - name: Install CUDA toolkit (Linux)
-        run: |
-          set -euxo pipefail
-          if [ "${{ matrix.arch }}" = "arm64" ]; then ARCH_PATH=sbsa; else ARCH_PATH=x86_64; fi
-          wget -q "https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/${ARCH_PATH}/cuda-keyring_1.1-1_all.deb" -O /tmp/cuda-keyring.deb
-          sudo dpkg -i /tmp/cuda-keyring.deb
-          sudo apt-get update
-          sudo apt-get install -y cuda-nvcc-12-6 cuda-cudart-dev-12-6 libcublas-dev-12-6
-          echo "/usr/local/cuda-12.6/bin" >> "$GITHUB_PATH"
-          echo "LD_LIBRARY_PATH=/usr/local/cuda-12.6/lib64" >> "$GITHUB_ENV"
-
-      - name: Build and stage lc0 GPU/CUDA (Linux)
-        run: |
-          set -euxo pipefail
-          cd /tmp/lc0
-          nvcc --version
-          # native_cuda=false: the runner has no GPU to detect
-          CC=gcc CXX=g++ meson setup build-cuda --buildtype=release \
-            -Dgtest=false -Dopenblas=false -Dnative_arch=false -Dnative_cuda=false \
-            -Dcudnn_libdirs=/usr/local/cuda-12.6/lib64 \
-            -Dcudnn_include=/usr/local/cuda-12.6/include
-          ninja -C build-cuda
-          # fail if CUDA was silently left out
-          ldd build-cuda/lc0 | grep -q libcublas
-          DEST="$GITHUB_WORKSPACE/dist/engines/linux/lc0-gpu"
-          install -Dm755 build-cuda/lc0 "$DEST/lc0"
-          install -Dm644 "$GITHUB_WORKSPACE/dist/engines/linux/lc0-cpu/$LC0_NETWORK_NAME" "$DEST/$LC0_NETWORK_NAME"
+          for entry in "lc0-cpu:$CPU_ASSET" "lc0-gpu:$GPU_ASSET"; do
+            SLOT="${entry%%:*}"
+            ASSET="${entry#*:}"
+            TMP="$RUNNER_TEMP/$SLOT"
+            DEST="$GITHUB_WORKSPACE/dist/engines/linux/$SLOT"
+            rm -rf "$TMP" && mkdir -p "$TMP" "$DEST"
+            curl -fL "$CHESS_ENGINES_BASE/$ASSET" -o "$TMP/$ASSET"
+            tar -xf "$TMP/$ASSET" -C "$TMP"
+            cp -a "$TMP/." "$DEST/"
+            rm -f "$DEST/$ASSET"
+            LC0_BIN=$(find "$DEST" -type f -name 'lc0' | head -n 1)
+            if [ -z "$LC0_BIN" ]; then echo "::error::lc0 binary missing for $SLOT"; exit 1; fi
+            if [ "$LC0_BIN" != "$DEST/lc0" ]; then mv "$LC0_BIN" "$DEST/lc0"; fi
+            chmod +x "$DEST/lc0"
+            if [ ! -f "$DEST/$LC0_NETWORK_NAME" ]; then
+              install -Dm644 "$RUNNER_TEMP/$LC0_NETWORK_NAME" "$DEST/$LC0_NETWORK_NAME"
+            fi
+          done
 
       - name: Download and stage Stockfish (Linux arm64)
         if: matrix.arch == 'arm64'
         run: |
           set -euxo pipefail
-          mkdir -p "$RUNNER_TEMP/stockfish"
-          curl -fL "$STOCKFISH_BASE/stockfish-linux-arm64-universal.tar.gz" -o "$RUNNER_TEMP/stockfish/sf.tar.gz"
-          tar -xf "$RUNNER_TEMP/stockfish/sf.tar.gz" -C "$RUNNER_TEMP/stockfish"
+          TMP="$RUNNER_TEMP/stockfish"
+          rm -rf "$TMP" && mkdir -p "$TMP"
+          curl -fL "$CHESS_ENGINES_BASE/stockfish-sf_19-linux-arm64.tar.gz" -o "$TMP/sf.tar.gz"
+          tar -xf "$TMP/sf.tar.gz" -C "$TMP"
+          SF_BIN=$(find "$TMP" -type f ! -name '*.tar.gz' -name 'stockfish*' | head -n 1)
+          if [ -z "$SF_BIN" ]; then echo "::error::stockfish binary missing"; exit 1; fi
           # the x86-64 file name is kept on purpose for the engine catalog
-          install -Dm755 "$RUNNER_TEMP/stockfish/stockfish/stockfish-linux-arm64-universal" \
-            "$GITHUB_WORKSPACE/dist/engines/linux/stockfish/stockfish-linux-x86-64-universal"
+          install -Dm755 "$SF_BIN" "$GITHUB_WORKSPACE/dist/engines/linux/stockfish/stockfish-linux-x86-64-universal"
 
       - name: Stage Fairy-Stockfish (Linux)
         run: |
           set -euxo pipefail
+          TMP="$RUNNER_TEMP/fairy-stockfish"
           DEST="$GITHUB_WORKSPACE/dist/engines/linux/fairy-stockfish"
-          mkdir -p "$DEST"
+          rm -rf "$TMP" && mkdir -p "$TMP" "$DEST"
           if [ "${{ matrix.arch }}" = "arm64" ]; then
-            git init -q /tmp/fairy-stockfish
-            cd /tmp/fairy-stockfish
-            git fetch --depth 1 https://github.com/fairy-stockfish/Fairy-Stockfish.git "$FAIRY_SHA"
-            git checkout -q FETCH_HEAD
-            make -C src -j"$(nproc)" build ARCH=armv8 largeboard=yes
-            install -Dm755 src/stockfish "$DEST/fairy-stockfish"
+            ASSET="fairy-stockfish-4779441-linux-arm64.tar.gz"
           else
-            curl -fL "$FAIRY_BASE/fairy-stockfish-largeboard_x86-64" -o "$DEST/fairy-stockfish"
-            chmod +x "$DEST/fairy-stockfish"
+            ASSET="fairy-stockfish-14.0.1-linux-x86_64.tar.gz"
           fi
+          curl -fL "$CHESS_ENGINES_BASE/$ASSET" -o "$TMP/$ASSET"
+          tar -xf "$TMP/$ASSET" -C "$TMP"
+          FSF_BIN=$(find "$TMP" -type f ! -name '*.tar.gz' \( -name 'fairy-stockfish*' -o -name 'stockfish*' \) | head -n 1)
+          if [ -z "$FSF_BIN" ]; then echo "::error::fairy-stockfish binary missing"; exit 1; fi
+          install -Dm755 "$FSF_BIN" "$DEST/fairy-stockfish"
 
       - name: Stage Reckless (Linux)
         run: |
           set -euxo pipefail
+          TMP="$RUNNER_TEMP/reckless"
           DEST="$GITHUB_WORKSPACE/dist/engines/linux/reckless"
-          mkdir -p "$DEST"
+          rm -rf "$TMP" && mkdir -p "$TMP" "$DEST"
           if [ "${{ matrix.arch }}" = "arm64" ]; then
-            git clone --depth 1 --branch "$RECKLESS_REF" https://github.com/codedeliveryservice/Reckless.git /tmp/reckless
-            cd /tmp/reckless
-            cargo build --release
-            cp target/release/reckless "$DEST/reckless"
+            ASSET="reckless-v0.9.0-linux-arm64.tar.gz"
           else
-            curl -fL "https://github.com/codedeliveryservice/Reckless/releases/download/$RECKLESS_REF/reckless-linux-generic" -o "$DEST/reckless"
+            ASSET="reckless-v0.9.0-linux-x86_64-generic.tar.gz"
           fi
-          chmod +x "$DEST/reckless"
+          curl -fL "$CHESS_ENGINES_BASE/$ASSET" -o "$TMP/$ASSET"
+          tar -xf "$TMP/$ASSET" -C "$TMP"
+          REC_BIN=$(find "$TMP" -type f ! -name '*.tar.gz' -name 'reckless*' | head -n 1)
+          if [ -z "$REC_BIN" ]; then echo "::error::reckless binary missing"; exit 1; fi
+          install -Dm755 "$REC_BIN" "$DEST/reckless"
 
       - name: Build Chess (native)
         run: cargo build --release --keep-going --manifest-path native/Cargo.toml -p app --features gpui-app
@@ -526,15 +519,14 @@ jobs:
           ENGINE_DEST_DIR: ${{ github.workspace }}/dist/engines/windows
         run: node scripts/stage-engines.mjs
 
-      # lc0 publishes no Windows ARM64 binary. ARM64 packages ship the official x64
-      # CPU build in both slots, which Windows 11 on Arm runs under emulation.
+      # Prebuilt from Aditya747S/Chess-Engines v0.1.0. ARM64 Windows ships x64 CPU
+      # lc0 in both slots (emulated on Windows 11 on Arm).
       - name: Download and stage lc0 CPU/GPU (Windows)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $base = "https://github.com/LeelaChessZero/lc0/releases/download/$env:LC0_REF"
-          $cpu = "lc0-$env:LC0_REF-windows-cpu-dnnl.zip"
-          $gpu = if ("${{ matrix.arch }}" -eq "x64") { "lc0-$env:LC0_REF-windows-gpu-nvidia-cuda12-nodll.zip" } else { $cpu }
+          $cpu = "lc0-v0.32.1-windows-x86_64-cpu.zip"
+          $gpu = if ("${{ matrix.arch }}" -eq "x64") { "lc0-v0.32.1-windows-x86_64-cuda12-nodll.zip" } else { $cpu }
           $network = Join-Path $env:RUNNER_TEMP $env:LC0_NETWORK_NAME
           Invoke-WebRequest -Uri $env:LC0_NETWORK_URL -OutFile $network
           $hash = (Get-FileHash -Algorithm SHA256 -Path $network).Hash.ToLower()
@@ -543,23 +535,34 @@ jobs:
           foreach ($slot in $packages.Keys) {
             $zip = Join-Path $env:RUNNER_TEMP "$slot.zip"
             $out = Join-Path $env:RUNNER_TEMP $slot
-            Invoke-WebRequest -Uri "$base/$($packages[$slot])" -OutFile $zip
+            if (Test-Path $out) { Remove-Item $out -Recurse -Force }
+            Invoke-WebRequest -Uri "$env:CHESS_ENGINES_BASE/$($packages[$slot])" -OutFile $zip
             Expand-Archive -Path $zip -DestinationPath $out -Force
-            if (-not (Test-Path "$out/lc0.exe")) { throw "lc0.exe missing for $slot" }
+            $lc0Exe = Get-ChildItem -Path $out -Recurse -Filter "lc0.exe" | Select-Object -First 1
+            if (-not $lc0Exe) { throw "lc0.exe missing for $slot" }
             $dest = Join-Path $env:GITHUB_WORKSPACE "dist/engines/windows/$slot"
             New-Item -ItemType Directory -Force -Path $dest | Out-Null
-            Copy-Item "$out/lc0.exe", "$out/*.dll" $dest -Force
-            Copy-Item $network (Join-Path $dest $env:LC0_NETWORK_NAME) -Force
+            Copy-Item (Join-Path $lc0Exe.DirectoryName "*") $dest -Recurse -Force
+            if (-not (Test-Path (Join-Path $dest $env:LC0_NETWORK_NAME))) {
+              Copy-Item $network (Join-Path $dest $env:LC0_NETWORK_NAME) -Force
+            }
           }
 
       - name: Download and stage Fairy-Stockfish (Windows)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          $asset = if ("${{ matrix.arch }}" -eq "arm64") { "fairy-stockfish-4779441-windows-arm64.zip" } else { "fairy-stockfish-14.0.1-windows-x86_64.zip" }
+          $tmp = Join-Path $env:RUNNER_TEMP "fairy-stockfish"
+          if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
+          New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+          Invoke-WebRequest -Uri "$env:CHESS_ENGINES_BASE/$asset" -OutFile "$tmp/$asset"
+          Expand-Archive -Path "$tmp/$asset" -DestinationPath $tmp -Force
+          $exe = Get-ChildItem -Path $tmp -Recurse -Filter "*.exe" | Select-Object -First 1
+          if (-not $exe) { throw "fairy-stockfish exe missing" }
           $dest = Join-Path $env:GITHUB_WORKSPACE "dist/engines/windows/fairy-stockfish"
           New-Item -ItemType Directory -Force -Path $dest | Out-Null
-          # No native Windows ARM64 release exists; Windows 11 on Arm runs the x64 build.
-          Invoke-WebRequest -Uri "$env:FAIRY_BASE/fairy-stockfish-largeboard_x86-64.exe" -OutFile (Join-Path $dest "fairy-stockfish.exe")
+          Copy-Item $exe.FullName (Join-Path $dest "fairy-stockfish.exe") -Force
 
       - name: Download and stage Stockfish (Windows arm64)
         if: matrix.arch == 'arm64'
@@ -567,30 +570,32 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $tmp = Join-Path $env:RUNNER_TEMP "stockfish"
+          if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
           New-Item -ItemType Directory -Force -Path $tmp | Out-Null
-          Invoke-WebRequest -Uri "$env:STOCKFISH_BASE/stockfish-windows-arm64-universal.zip" -OutFile "$tmp/sf.zip"
+          Invoke-WebRequest -Uri "$env:CHESS_ENGINES_BASE/stockfish-sf_19-windows-arm64.zip" -OutFile "$tmp/sf.zip"
           Expand-Archive -Path "$tmp/sf.zip" -DestinationPath "$tmp/extract" -Force
+          $exe = Get-ChildItem -Path "$tmp/extract" -Recurse -Filter "*.exe" | Select-Object -First 1
+          if (-not $exe) { throw "stockfish exe missing" }
           $dest = Join-Path $env:GITHUB_WORKSPACE "dist/engines/windows/stockfish"
           New-Item -ItemType Directory -Force -Path $dest | Out-Null
           # Keep catalog filename for compatibility; binary is ARM64 native.
-          Copy-Item "$tmp/extract/stockfish/stockfish-windows-arm64-universal.exe" (Join-Path $dest "stockfish-windows-x86-64-universal.exe") -Force
+          Copy-Item $exe.FullName (Join-Path $dest "stockfish-windows-x86-64-universal.exe") -Force
 
       - name: Stage Reckless (Windows)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $PSNativeCommandUseErrorActionPreference = $true
+          $asset = if ("${{ matrix.arch }}" -eq "arm64") { "reckless-v0.9.0-windows-arm64.zip" } else { "reckless-v0.9.0-windows-x86_64-generic.zip" }
+          $tmp = Join-Path $env:RUNNER_TEMP "reckless"
+          if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
+          New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+          Invoke-WebRequest -Uri "$env:CHESS_ENGINES_BASE/$asset" -OutFile "$tmp/$asset"
+          Expand-Archive -Path "$tmp/$asset" -DestinationPath $tmp -Force
+          $exe = Get-ChildItem -Path $tmp -Recurse -Filter "*.exe" | Select-Object -First 1
+          if (-not $exe) { throw "reckless exe missing" }
           $dest = Join-Path $env:GITHUB_WORKSPACE "dist/engines/windows/reckless"
           New-Item -ItemType Directory -Force -Path $dest | Out-Null
-          if ("${{ matrix.arch }}" -eq "arm64") {
-            $src = Join-Path $env:RUNNER_TEMP "reckless"
-            git clone --depth 1 --branch $env:RECKLESS_REF https://github.com/codedeliveryservice/Reckless.git $src
-            Set-Location $src
-            cargo build --release --target aarch64-pc-windows-msvc
-            Copy-Item "target/aarch64-pc-windows-msvc/release/reckless.exe" (Join-Path $dest "reckless.exe") -Force
-          } else {
-            Invoke-WebRequest -Uri "https://github.com/codedeliveryservice/Reckless/releases/download/$env:RECKLESS_REF/reckless-windows-generic.exe" -OutFile (Join-Path $dest "reckless.exe")
-          }
+          Copy-Item $exe.FullName (Join-Path $dest "reckless.exe") -Force
 
       - name: Build Chess (native)
         shell: pwsh
@@ -704,26 +709,26 @@ jobs:
           }
           $version = node -p "require('./package.json').version"
           $wixArch = if ("${{ matrix.arch }}" -eq "arm64") { "arm64" } else { "x64" }
+          $distDir = (Resolve-Path "dist").Path
           $wxs = @"
           <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
             <Package Name="Chess" Manufacturer="Chess" Version="$version.0" UpgradeCode="6E3A6C8B-5D41-4A10-9F70-6C2B3D9E4A11" Scope="perUser">
               <MediaTemplate EmbedCab="yes" />
               <StandardDirectory Id="LocalAppDataFolder">
-                <Directory Id="INSTALLFOLDER" Name="Chess">
-                  <Files Include="dist\**" />
-                </Directory>
+                <Directory Id="INSTALLFOLDER" Name="Chess" />
               </StandardDirectory>
+              <ComponentGroup Id="AppFiles" Directory="INSTALLFOLDER">
+                <Files Include="$distDir\**" />
+              </ComponentGroup>
               <Feature Id="Main">
-                <ComponentGroupRef Id="INSTALLFOLDER" />
+                <ComponentGroupRef Id="AppFiles" />
               </Feature>
             </Package>
           </Wix>
           "@
           Set-Content -Path "installer.wxs" -Value $wxs -Encoding UTF8
           wix.exe build -arch $wixArch installer.wxs -o "Chess_${version}_${{ matrix.arch }}_en-US.msi"
-          if ($LASTEXITCODE -ne 0) {
-            Write-Warning "wix build exited with $LASTEXITCODE; continuing without failing other artifacts."
-          }
+          if ($LASTEXITCODE -ne 0) { throw "wix build failed with exit code $LASTEXITCODE" }
 
       - name: Upload MSI installer artifact
         if: hashFiles('Chess_*.msi') != ''
@@ -910,52 +915,100 @@ jobs:
           ENGINE_DEST_DIR: ${{ github.workspace }}/dist/engines/darwin
         run: node scripts/stage-engines.mjs
 
-      # v0.32.0 is the newest release with a macOS binary (universal x86_64 + arm64).
+      # Prebuilt from Aditya747S/Chess-Engines v0.1.0 for arm64 (CPU + Metal lc0,
+      # Fairy-Stockfish, Reckless, universal Stockfish). x64 falls back to upstream
+      # because v0.1.0 ships macOS arm64 builds only (except universal Stockfish).
       - name: Download and stage lc0 CPU/GPU (macOS)
         run: |
           set -euxo pipefail
-          curl -fL "https://github.com/LeelaChessZero/lc0/releases/download/v0.32.0/lc0-v0.32.0-macos_12.6.1" -o "$RUNNER_TEMP/lc0"
           curl -fL "$LC0_NETWORK_URL" -o "$RUNNER_TEMP/$LC0_NETWORK_NAME"
           echo "$LC0_NETWORK_SHA256  $RUNNER_TEMP/$LC0_NETWORK_NAME" | shasum -a 256 -c -
-          for slot in lc0-cpu lc0-gpu; do
-            mkdir -p "dist/engines/darwin/$slot"
-            cp "$RUNNER_TEMP/lc0" "dist/engines/darwin/$slot/lc0"
-            chmod +x "dist/engines/darwin/$slot/lc0"
-            cp "$RUNNER_TEMP/$LC0_NETWORK_NAME" "dist/engines/darwin/$slot/$LC0_NETWORK_NAME"
-          done
+          if [ "${{ matrix.arch }}" = "arm64" ]; then
+            for entry in "lc0-cpu:lc0-v0.32.1-macos-arm64-cpu.tar.gz" "lc0-gpu:lc0-v0.32.1-macos-arm64-metal.tar.gz"; do
+              SLOT="${entry%%:*}"
+              ASSET="${entry#*:}"
+              TMP="$RUNNER_TEMP/$SLOT"
+              DEST="dist/engines/darwin/$SLOT"
+              rm -rf "$TMP" && mkdir -p "$TMP" "$DEST"
+              curl -fL "$CHESS_ENGINES_BASE/$ASSET" -o "$TMP/$ASSET"
+              tar -xf "$TMP/$ASSET" -C "$TMP"
+              cp -a "$TMP/." "$DEST/"
+              rm -f "$DEST/$ASSET"
+              LC0_BIN=$(find "$DEST" -type f -name 'lc0' | head -n 1)
+              if [ -z "$LC0_BIN" ]; then echo "::error::lc0 binary missing for $SLOT"; exit 1; fi
+              if [ "$LC0_BIN" != "$DEST/lc0" ]; then mv "$LC0_BIN" "$DEST/lc0"; fi
+              chmod +x "$DEST/lc0"
+              if [ ! -f "$DEST/$LC0_NETWORK_NAME" ]; then
+                cp "$RUNNER_TEMP/$LC0_NETWORK_NAME" "$DEST/$LC0_NETWORK_NAME"
+              fi
+            done
+          else
+            curl -fL "https://github.com/LeelaChessZero/lc0/releases/download/v0.32.0/lc0-v0.32.0-macos_12.6.1" -o "$RUNNER_TEMP/lc0"
+            for slot in lc0-cpu lc0-gpu; do
+              mkdir -p "dist/engines/darwin/$slot"
+              cp "$RUNNER_TEMP/lc0" "dist/engines/darwin/$slot/lc0"
+              chmod +x "dist/engines/darwin/$slot/lc0"
+              cp "$RUNNER_TEMP/$LC0_NETWORK_NAME" "dist/engines/darwin/$slot/$LC0_NETWORK_NAME"
+            done
+          fi
 
       - name: Download and stage Stockfish (macOS)
         run: |
           set -euxo pipefail
-          mkdir -p "$RUNNER_TEMP/sf" dist/engines/darwin/stockfish
-          curl -fL "$STOCKFISH_BASE/stockfish-macos-universal.tar.gz" -o "$RUNNER_TEMP/sf/sf.tar.gz"
-          tar -xf "$RUNNER_TEMP/sf/sf.tar.gz" -C "$RUNNER_TEMP/sf"
-          cp "$RUNNER_TEMP/sf/stockfish/stockfish-macos-universal" dist/engines/darwin/stockfish/stockfish
+          TMP="$RUNNER_TEMP/sf"
+          rm -rf "$TMP" && mkdir -p "$TMP" dist/engines/darwin/stockfish
+          curl -fL "$CHESS_ENGINES_BASE/stockfish-sf_19-macos-universal.tar.gz" -o "$TMP/sf.tar.gz"
+          tar -xf "$TMP/sf.tar.gz" -C "$TMP"
+          SF_BIN=$(find "$TMP" -type f ! -name '*.tar.gz' -name 'stockfish*' | head -n 1)
+          if [ -z "$SF_BIN" ]; then echo "::error::stockfish binary missing"; exit 1; fi
+          cp "$SF_BIN" dist/engines/darwin/stockfish/stockfish
           chmod +x dist/engines/darwin/stockfish/stockfish
 
-      - name: Build and stage Fairy-Stockfish (macOS)
+      - name: Stage Fairy-Stockfish (macOS)
         run: |
           set -euxo pipefail
-          git init -q /tmp/fairy-stockfish
-          cd /tmp/fairy-stockfish
-          git fetch --depth 1 https://github.com/fairy-stockfish/Fairy-Stockfish.git "$FAIRY_SHA"
-          git checkout -q FETCH_HEAD
-          make -C src -j"$(sysctl -n hw.ncpu)" build ARCH=${{ matrix.fairy_arch }} largeboard=yes
           DEST="$GITHUB_WORKSPACE/dist/engines/darwin/fairy-stockfish"
           mkdir -p "$DEST"
-          cp src/stockfish "$DEST/fairy-stockfish"
-          chmod +x "$DEST/fairy-stockfish"
+          if [ "${{ matrix.arch }}" = "arm64" ]; then
+            TMP="$RUNNER_TEMP/fairy-stockfish"
+            rm -rf "$TMP" && mkdir -p "$TMP"
+            curl -fL "$CHESS_ENGINES_BASE/fairy-stockfish-4779441-macos-arm64.tar.gz" -o "$TMP/fsf.tar.gz"
+            tar -xf "$TMP/fsf.tar.gz" -C "$TMP"
+            FSF_BIN=$(find "$TMP" -type f ! -name '*.tar.gz' \( -name 'fairy-stockfish*' -o -name 'stockfish*' \) | head -n 1)
+            if [ -z "$FSF_BIN" ]; then echo "::error::fairy-stockfish binary missing"; exit 1; fi
+            cp "$FSF_BIN" "$DEST/fairy-stockfish"
+            chmod +x "$DEST/fairy-stockfish"
+          else
+            git init -q /tmp/fairy-stockfish
+            cd /tmp/fairy-stockfish
+            git fetch --depth 1 https://github.com/fairy-stockfish/Fairy-Stockfish.git "$FAIRY_SHA"
+            git checkout -q FETCH_HEAD
+            make -C src -j"$(sysctl -n hw.ncpu)" build ARCH=${{ matrix.fairy_arch }} largeboard=yes
+            cp src/stockfish "$DEST/fairy-stockfish"
+            chmod +x "$DEST/fairy-stockfish"
+          fi
 
-      - name: Build and stage Reckless (macOS)
+      - name: Stage Reckless (macOS)
         run: |
           set -euxo pipefail
-          git clone --depth 1 --branch "$RECKLESS_REF" https://github.com/codedeliveryservice/Reckless.git /tmp/reckless
-          cd /tmp/reckless
-          cargo build --release --target ${{ matrix.rust_targets }}
           DEST="$GITHUB_WORKSPACE/dist/engines/darwin/reckless"
           mkdir -p "$DEST"
-          cp "target/${{ matrix.rust_targets }}/release/reckless" "$DEST/reckless"
-          chmod +x "$DEST/reckless"
+          if [ "${{ matrix.arch }}" = "arm64" ]; then
+            TMP="$RUNNER_TEMP/reckless"
+            rm -rf "$TMP" && mkdir -p "$TMP"
+            curl -fL "$CHESS_ENGINES_BASE/reckless-v0.9.0-macos-arm64.tar.gz" -o "$TMP/reckless.tar.gz"
+            tar -xf "$TMP/reckless.tar.gz" -C "$TMP"
+            REC_BIN=$(find "$TMP" -type f ! -name '*.tar.gz' -name 'reckless*' | head -n 1)
+            if [ -z "$REC_BIN" ]; then echo "::error::reckless binary missing"; exit 1; fi
+            cp "$REC_BIN" "$DEST/reckless"
+            chmod +x "$DEST/reckless"
+          else
+            git clone --depth 1 --branch "$RECKLESS_REF" https://github.com/codedeliveryservice/Reckless.git /tmp/reckless
+            cd /tmp/reckless
+            cargo build --release --target ${{ matrix.rust_targets }}
+            cp "target/${{ matrix.rust_targets }}/release/reckless" "$DEST/reckless"
+            chmod +x "$DEST/reckless"
+          fi
 
       - name: Build Chess (native)
         run: cargo build --release --keep-going --manifest-path native/Cargo.toml -p app --features gpui-app --target ${{ matrix.rust_targets }}

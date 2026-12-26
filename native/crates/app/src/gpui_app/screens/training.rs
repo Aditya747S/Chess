@@ -283,15 +283,48 @@ impl TrainingModeId {
             Self::DailyTest => "daily-test",
             Self::Challenge101 => "challenge-101",
             Self::StrengthTest => "strength-test",
-            Self::MiniatureOfTheDay => "miniature-of-the-day",
+            Self::MiniatureOfTheDay => "miniature",
             Self::Vision => "vision",
             Self::Resistance => "resistance",
             Self::PlayElo => "play-elo",
-            Self::RatedGame => "rated-game",
+            Self::RatedGame => "rated",
             Self::TrainingLevels => "training-levels",
             Self::RepertoirePractice => "repertoire-practice",
             Self::GameDerived => "game-derived",
             Self::TestSuite => "test-suite",
+        }
+    }
+
+    /// Maps route/tab ids (including v0.3.3 aliases) to a training mode.
+    pub fn from_route_id(id: &str) -> Option<Self> {
+        match id {
+            "puzzles" | "tactics" => Some(Self::Puzzles),
+            "opening-training" => Some(Self::OpeningTraining),
+            "endgame-training" => Some(Self::EndgameTraining),
+            "endgame-library" => Some(Self::EndgameLibrary),
+            "play-like-a-gm" | "play-like-gm" => Some(Self::PlayLikeAGm),
+            "path-to-2000" | "path-2000" => Some(Self::PathTo2000),
+            "calculation" => Some(Self::Calculation),
+            "assisted-calculation" => Some(Self::AssistedCalculation),
+            "sts" | "strategic-test" => Some(Self::Sts),
+            "mate-15" | "mate15" => Some(Self::Mate15),
+            "mate-course" | "mateCourse" => Some(Self::MateCourse),
+            "tactical" | "tactical-training" => Some(Self::Tactical),
+            "theme-blitz" => Some(Self::ThemeBlitz),
+            "campaign" => Some(Self::Campaign),
+            "daily-test" => Some(Self::DailyTest),
+            "challenge-101" => Some(Self::Challenge101),
+            "strength-test" => Some(Self::StrengthTest),
+            "miniature" | "miniature-of-the-day" => Some(Self::MiniatureOfTheDay),
+            "vision" | "board-vision" => Some(Self::Vision),
+            "resistance" => Some(Self::Resistance),
+            "play-elo" => Some(Self::PlayElo),
+            "rated" | "rated-game" => Some(Self::RatedGame),
+            "training-levels" => Some(Self::TrainingLevels),
+            "repertoire-practice" => Some(Self::RepertoirePractice),
+            "game-derived" => Some(Self::GameDerived),
+            "test-suite" | "epd-suite" => Some(Self::TestSuite),
+            _ => None,
         }
     }
 }
@@ -749,8 +782,144 @@ pub fn render_training_hub_interactive(
         .child(list)
 }
 
+/// Full training workspace state owned by the view: hub + active mode screen.
+#[derive(Clone, Debug)]
+pub struct TrainingWorkspaceState {
+    pub hub: TrainingHubState,
+    pub active_mode: Option<TrainingModeId>,
+    pub mode_state: Option<super::training_modes::TrainingModeState>,
+    /// Persisted tutor/graded progression (native tutorProgress equivalent).
+    pub tutor_progress: trainer::progress::TutorProgress,
+    /// Path to 2000 task progress map.
+    pub path_progress: trainer::progress::TaskProgressMap,
+    /// Daily/challenge history persistence payload.
+    pub daily_history: trainer::progress::HistoryMap,
+    pub strength_attempts: Vec<trainer::progress::StrengthAttempt>,
+    /// STS best scores.
+    pub sts_best: trainer::sts::StsBestScores,
+    /// Vision best scores.
+    pub vision_best: trainer::vision::VisionBestScores,
+}
+
+impl Default for TrainingWorkspaceState {
+    fn default() -> Self {
+        Self {
+            hub: TrainingHubState::default(),
+            active_mode: None,
+            mode_state: None,
+            tutor_progress: trainer::progress::TutorProgress::default(),
+            path_progress: trainer::progress::TaskProgressMap::default(),
+            daily_history: trainer::progress::HistoryMap::default(),
+            strength_attempts: Vec::new(),
+            sts_best: trainer::sts::StsBestScores::default(),
+            vision_best: trainer::vision::VisionBestScores::default(),
+        }
+    }
+}
+
+impl TrainingWorkspaceState {
+    pub fn open_mode(&mut self, mode: TrainingModeId) {
+        self.active_mode = Some(mode);
+        self.hub.active_mode = Some(mode);
+        self.mode_state = Some(super::training_modes::TrainingModeState::default_for(mode));
+        // hydrate mode-specific persisted state
+        super::training_modes::hydrate_mode_state(self);
+    }
+
+    pub fn back_to_hub(&mut self) {
+        self.active_mode = None;
+        self.hub.active_mode = None;
+        self.mode_state = None;
+    }
+
+    /// Apply a hub action. Returns true if state changed.
+    pub fn apply_hub_action(&mut self, action: TrainingHubAction) -> bool {
+        match action {
+            TrainingHubAction::OpenMode(mode) => {
+                self.open_mode(mode);
+                true
+            }
+            TrainingHubAction::SelectCategory(category) => {
+                self.hub.selected_category = category;
+                true
+            }
+            TrainingHubAction::StartQuickDrill(mode) => {
+                self.open_mode(mode);
+                if let Some(state) = self.mode_state.as_mut() {
+                    super::training_modes::apply_training_mode_action(state, self, TrainingModeAction::Start);
+                }
+                true
+            }
+            TrainingHubAction::ResetProgress(mode) => {
+                self.hub.progress.retain(|(id, _)| *id != mode);
+                if self.active_mode == Some(mode) {
+                    self.mode_state = Some(super::training_modes::TrainingModeState::default_for(mode));
+                    super::training_modes::hydrate_mode_state(self);
+                }
+                true
+            }
+        }
+    }
+
+    /// Apply a mode action. Returns true if state changed.
+    pub fn apply_mode_action(&mut self, action: TrainingModeAction) -> bool {
+        if matches!(action, TrainingModeAction::BackToHub) {
+            self.back_to_hub();
+            return true;
+        }
+        let Some(state) = self.mode_state.as_mut() else {
+            return false;
+        };
+        super::training_modes::apply_training_mode_action(state, self, action)
+    }
+
+    /// Persisted snapshot for saving (JSON-serializable).
+    pub fn persistence_snapshot(&self) -> TrainingPersistenceSnapshot {
+        TrainingPersistenceSnapshot {
+            tutor_progress: self.tutor_progress.clone(),
+            path_progress: self.path_progress.clone(),
+            daily_history: self.daily_history.clone(),
+            strength_attempts: self.strength_attempts.clone(),
+            sts_best: self.sts_best.clone(),
+            vision_best: self.vision_best.clone(),
+            daily_streak: self.hub.daily_streak,
+        }
+    }
+
+    pub fn load_persistence_snapshot(&mut self, snap: TrainingPersistenceSnapshot) {
+        self.tutor_progress = snap.tutor_progress;
+        self.path_progress = snap.path_progress;
+        self.daily_history = snap.daily_history;
+        self.strength_attempts = snap.strength_attempts;
+        self.sts_best = snap.sts_best;
+        self.vision_best = snap.vision_best;
+        self.hub.daily_streak = snap.daily_streak;
+    }
+}
+
+/// Serializable persistence payload for training histories/progress.
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrainingPersistenceSnapshot {
+    #[serde(default)]
+    pub tutor_progress: trainer::progress::TutorProgress,
+    #[serde(default)]
+    pub path_progress: trainer::progress::TaskProgressMap,
+    #[serde(default)]
+    pub daily_history: trainer::progress::HistoryMap,
+    #[serde(default)]
+    pub strength_attempts: Vec<trainer::progress::StrengthAttempt>,
+    #[serde(default)]
+    pub sts_best: trainer::sts::StsBestScores,
+    #[serde(default)]
+    pub vision_best: trainer::vision::VisionBestScores,
+    #[serde(default)]
+    pub daily_streak: u32,
+}
+
 /// Renders the training suite overview for non-dock training/puzzle tabs.
 /// Preserves the legacy signature while delegating to the categorized v0.3.3 hub.
+/// Prefer `render_training_workspace` for fully wired interactive state.
 pub fn render_training_hub(
     tab_name: &str,
     tab_kind: TabType,
@@ -758,7 +927,48 @@ pub fn render_training_hub(
     metrics: &LayoutMetrics,
     scale: FontScale,
 ) -> Div {
+    let workspace = std::cell::RefCell::new(TrainingWorkspaceState::default());
+    let ws1 = std::rc::Rc::new(workspace);
+    let ws2 = ws1.clone();
+    let on_hub: Rc<dyn Fn(TrainingHubAction) + 'static> = Rc::new(move |action| {
+        ws1.borrow_mut().apply_hub_action(action);
+    });
+    let _on_mode: Rc<dyn Fn(super::training_modes::TrainingModeAction) + 'static> = Rc::new(move |action| {
+        ws2.borrow_mut().apply_mode_action(action);
+    });
     let state = TrainingHubState::default();
-    let noop: Rc<dyn Fn(TrainingHubAction) + 'static> = Rc::new(|_| {});
-    render_training_hub_interactive(tab_name, tab_kind, &state, noop, tokens, metrics, scale)
+    render_training_hub_interactive(tab_name, tab_kind, &state, on_hub, tokens, metrics, scale)
+}
+
+/// Render hub backed by workspace state. Callbacks dispatch into the provided
+/// closure (view wires this to `workspace.apply_hub_action`).
+pub fn render_training_hub_stateful(
+    tab_name: &str,
+    tab_kind: TabType,
+    workspace: &TrainingWorkspaceState,
+    on_action: Rc<dyn Fn(TrainingHubAction) + 'static>,
+    tokens: &ThemeTokens,
+    metrics: &LayoutMetrics,
+    scale: FontScale,
+) -> Div {
+    render_training_hub_interactive(tab_name, tab_kind, &workspace.hub, on_action, tokens, metrics, scale)
+}
+
+/// Render active training mode backed by workspace state. Falls back to hub.
+pub fn render_training_workspace(
+    tab_name: &str,
+    tab_kind: TabType,
+    workspace: &TrainingWorkspaceState,
+    on_hub_action: Rc<dyn Fn(TrainingHubAction) + 'static>,
+    on_mode_action: Rc<dyn Fn(TrainingModeAction) + 'static>,
+    tokens: &ThemeTokens,
+    metrics: &LayoutMetrics,
+    scale: FontScale,
+) -> Div {
+    match (&workspace.active_mode, &workspace.mode_state) {
+        (Some(_), Some(mode_state)) => {
+            super::training_modes::render_training_mode(mode_state, on_mode_action, tokens, metrics, scale)
+        }
+        _ => render_training_hub_stateful(tab_name, tab_kind, workspace, on_hub_action, tokens, metrics, scale),
+    }
 }

@@ -319,7 +319,12 @@ fn piece_value(role: Role) -> i32 {
 pub fn pick_defender_move(fen: &str) -> Option<String> {
     let pos = GamePosition::from_fen(fen).ok()?;
     let mut best: Option<(i32, String)> = None;
-    for mv in pos.legal_moves().iter().copied() {
+    for mv in pos
+        .legal_moves()
+        .iter()
+        .copied()
+        .filter(|mv| matches!(mv.promotion(), None | Some(Role::Queen) | Some(Role::Knight)))
+    {
         let captured = pos.piece_at(mv.to());
         let mut child = pos.clone();
         child.play_unchecked(mv);

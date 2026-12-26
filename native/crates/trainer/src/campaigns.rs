@@ -8,13 +8,15 @@ use crate::formats::{
     parse_mate_list as parse_mate_seeds, parse_opening_lines,
 };
 use crate::lines::{legal_line, play_uci, resolve_alternatives, solution_to_uci};
-use crate::progress::{TaskProgressMap, record_task_attempt, task_done};
+use crate::progress::{TaskProgressMap, WashItem, WashQueue, record_task_attempt, task_done};
 
 pub const FEN_START: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 pub const TRAINING_DATA_ROOT: &str = "/training";
 pub const WASH_CYCLES_REQUIRED: u32 = 2;
 pub const ENGINE_FOLLOW_TOLERANCE_CP: i32 = 25;
 pub const ENGINE_FOLLOW_TRIES: u32 = 3;
+pub const CAMPAIGN_PROGRESS_STORAGE_KEY: &str = "campaign-progress-v1";
+pub const CAMPAIGN_WASH_QUEUE_STORAGE_KEY: &str = "campaign-wash-queue-v1";
 
 pub type TaskSeed = MateSeed;
 pub type CampaignProgress = TaskProgressMap;
@@ -650,6 +652,7 @@ pub struct CampaignRunState {
     pub failed: bool,
     pub busy: bool,
     pub hint: Option<String>,
+    pub message: Option<String>,
     pub tries_left: u32,
 }
 
@@ -672,6 +675,7 @@ pub fn create_campaign_run(task: &CampaignTask) -> CampaignRunState {
         failed: false,
         busy: false,
         hint: None,
+        message: None,
         tries_left: task.max_tries.unwrap_or(0),
     }
 }
@@ -714,6 +718,7 @@ pub fn campaign_play_move(
     let expected = task.solution.get(run.index);
     if expected.is_some_and(|expected| expected != uci) {
         run.errors = run.errors.saturating_add(1);
+        run.message = Some("Campaign.WrongMove".to_owned());
         if run.errors >= 2 {
             run.hint = expected.cloned();
         }
@@ -728,6 +733,7 @@ pub fn campaign_play_move(
     run.index += 1;
     if run.index >= task.solution.len() {
         run.solved = true;
+        run.message = Some("Campaign.Solved".to_owned());
         return CampaignMoveOutcome::Solved;
     }
     CampaignMoveOutcome::Accepted
@@ -743,6 +749,7 @@ pub fn advance_campaign_reply(
     }
     let Some(reply) = task.solution.get(run.index).cloned() else {
         run.solved = true;
+        run.message = Some("Campaign.Solved".to_owned());
         return CampaignMoveOutcome::Solved;
     };
     let Some(next) = play_uci(&run.fen, &reply) else {
@@ -753,6 +760,7 @@ pub fn advance_campaign_reply(
     run.last_move = Some(reply);
     if run.index >= task.solution.len() {
         run.solved = true;
+        run.message = Some("Campaign.Solved".to_owned());
         return CampaignMoveOutcome::Solved;
     }
     CampaignMoveOutcome::Accepted
@@ -782,8 +790,10 @@ pub fn campaign_engine_follow_move(
         run.fen = task.fen.clone();
         run.index = 0;
         run.last_move = None;
+        run.message = Some("Campaign.WrongTry".to_owned());
         if run.tries_left == 0 {
             run.failed = true;
+            run.message = Some("Campaign.OutOfTries".to_owned());
             return CampaignMoveOutcome::Failed;
         }
         return CampaignMoveOutcome::Wrong;
@@ -792,11 +802,13 @@ pub fn campaign_engine_follow_move(
         return CampaignMoveOutcome::Ignored;
     };
     run.hint = None;
+    run.message = None;
     run.fen = next;
     run.last_move = Some(uci.to_owned());
     run.index += 1;
     if run.index >= task.solution.len() {
         run.solved = true;
+        run.message = Some("Campaign.Solved".to_owned());
         return CampaignMoveOutcome::Solved;
     }
     CampaignMoveOutcome::Accepted
@@ -805,7 +817,73 @@ pub fn campaign_engine_follow_move(
 impl CampaignRunState {
     fn message_reset(&mut self) {
         self.hint = None;
+        self.message = None;
+        self.busy = false;
     }
+}
+
+pub fn next_campaign_after_node(
+    campaign: &Campaign,
+    progress: &CampaignProgress,
+    current_node_id: &str,
+) -> Option<String> {
+    next_campaign_node(campaign, progress)
+        .filter(|node| node.id != current_node_id)
+        .map(|node| node.id.clone())
+}
+
+pub fn load_campaign_progress(json: &str) -> CampaignProgress {
+    serde_json::from_str::<CampaignProgress>(json).unwrap_or_default()
+}
+
+pub fn save_campaign_progress(progress: &CampaignProgress) -> String {
+    serde_json::to_string(progress).unwrap_or_else(|_| "{}".to_owned())
+}
+
+pub fn load_wash_queue(json: &str) -> WashQueue {
+    serde_json::from_str::<WashQueue>(json).unwrap_or_default()
+}
+
+pub fn save_wash_queue(queue: &WashQueue) -> String {
+    serde_json::to_string(queue).unwrap_or_else(|_| "[]".to_owned())
+}
+
+/// Resolves the node a campaign tab should open: an explicit id, otherwise
+/// the first wash-queue item for the washer, otherwise the Continue node.
+pub fn resolve_campaign_start_node(
+    campaign: &Campaign,
+    progress: &CampaignProgress,
+    wash: &WashQueue,
+    requested_node_id: Option<&str>,
+) -> Option<String> {
+    if let Some(node_id) = requested_node_id {
+        return Some(node_id.to_owned());
+    }
+    if campaign.id == CampaignId::Washer
+        && let Some(first) = wash.items.first()
+    {
+        return Some(first.node_id.clone());
+    }
+    next_campaign_node(campaign, progress).map(|node| node.id.clone())
+}
+
+// ---------------------------------------------------------------- wash queue
+
+/// Pure persistent form of `enqueueWash` (duplicate keeps existing cycles).
+pub fn enqueue_wash(queue: &WashQueue, item: WashItem) -> WashQueue {
+    let mut next = queue.clone();
+    next.enqueue(item);
+    next
+}
+
+pub fn record_wash_cycle(queue: &WashQueue, node_id: &str, clean: bool) -> WashQueue {
+    let mut next = queue.clone();
+    next.record_cycle(node_id, clean);
+    next
+}
+
+pub fn wash_remaining(queue: &WashQueue) -> u32 {
+    queue.remaining()
 }
 
 /// True when a node id exists in one of the campaigns.
@@ -1003,4 +1081,83 @@ mod tests {
         assert_eq!(mates.len(), 1);
         assert!(node_done(&all, "map-0"));
     }
+    #[test]
+    fn campaign_run_state_and_wash_queue_match_window_flows() {
+        let task = CampaignTask {
+            id: "map-0".into(),
+            kind: CampaignTaskKind::Puzzle,
+            fen: MATE_FEN.into(),
+            solution: vec!["a1a8".into()],
+            label: "Back rank".into(),
+            hint: Some("a1a8".into()),
+            tolerance_cp: None,
+            max_tries: None,
+        };
+        let mut run = create_campaign_run(&task);
+        assert!(campaign_can_user_move(&task, &run));
+        assert_eq!(campaign_show_hint(&task, &mut run).as_deref(), Some("a1a8"));
+        run.hint = None;
+        assert_eq!(
+            campaign_play_move(&task, &mut run, "a1a7"),
+            CampaignMoveOutcome::Wrong
+        );
+        assert_eq!(run.message.as_deref(), Some("Campaign.WrongMove"));
+        assert_eq!(
+            campaign_play_move(&task, &mut run, "a1a8"),
+            CampaignMoveOutcome::Solved
+        );
+        assert!(run.solved);
+        assert_eq!(run.message.as_deref(), Some("Campaign.Solved"));
+        campaign_retry(&task, &mut run);
+        assert!(!run.solved);
+        assert_eq!(run.errors, 0);
+
+        let engine_task = CampaignTask {
+            id: "everest-0".into(),
+            kind: CampaignTaskKind::EngineFollow,
+            fen: MATE_FEN.into(),
+            solution: vec!["a1a8".into()],
+            label: "Base Camp".into(),
+            hint: None,
+            tolerance_cp: Some(25),
+            max_tries: Some(2),
+        };
+        let mut engine_run = create_campaign_run(&engine_task);
+        assert_eq!(
+            campaign_engine_follow_move(&engine_task, &mut engine_run, "a1a7", Some(false)),
+            CampaignMoveOutcome::Wrong
+        );
+        assert_eq!(engine_run.tries_left, 1);
+        assert_eq!(engine_run.message.as_deref(), Some("Campaign.WrongTry"));
+        assert_eq!(
+            campaign_engine_follow_move(&engine_task, &mut engine_run, "a1a7", Some(false)),
+            CampaignMoveOutcome::Failed
+        );
+        assert!(engine_run.failed);
+        assert_eq!(engine_run.message.as_deref(), Some("Campaign.OutOfTries"));
+        campaign_retry(&engine_task, &mut engine_run);
+        assert_eq!(
+            campaign_engine_follow_move(&engine_task, &mut engine_run, "a1a8", Some(true)),
+            CampaignMoveOutcome::Solved
+        );
+
+        let item = WashItem {
+            node_id: "map-0".into(),
+            campaign: "map".into(),
+            label: "Norway".into(),
+            cycles: 99,
+        };
+        let mut queue = enqueue_wash(&WashQueue::default(), item.clone());
+        queue = enqueue_wash(&queue, item);
+        assert_eq!(queue.items.len(), 1);
+        assert_eq!(queue.items[0].cycles, 0);
+        queue = record_wash_cycle(&queue, "map-0", true);
+        assert_eq!(wash_remaining(&queue), 1);
+        queue = record_wash_cycle(&queue, "map-0", false);
+        assert_eq!(wash_remaining(&queue), 2);
+        queue = record_wash_cycle(&queue, "map-0", true);
+        queue = record_wash_cycle(&queue, "map-0", true);
+        assert!(queue.items.is_empty());
+    }
+
 }

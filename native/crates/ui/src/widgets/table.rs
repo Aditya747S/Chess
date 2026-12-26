@@ -144,6 +144,83 @@ pub fn resolve_columns(
     resolve_table_layout(&policies, available_width, column_gap)
 }
 
+/// Pagination math matching mantine-datatable page controls.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PaginationState {
+    pub page: usize,
+    pub page_size: usize,
+    pub total_records: usize,
+}
+
+impl PaginationState {
+    pub fn new(page: usize, page_size: usize, total_records: usize) -> Self {
+        let page_size = page_size.max(1);
+        let pages = Self::page_count_for(total_records, page_size).max(1);
+        Self {
+            page: page.clamp(1, pages),
+            page_size,
+            total_records,
+        }
+    }
+
+    pub fn page_count_for(total_records: usize, page_size: usize) -> usize {
+        let page_size = page_size.max(1);
+        total_records.div_ceil(page_size)
+    }
+
+    pub fn page_count(self) -> usize {
+        Self::page_count_for(self.total_records, self.page_size).max(1)
+    }
+
+    pub fn first_record(self) -> usize {
+        if self.total_records == 0 {
+            0
+        } else {
+            (self.page - 1) * self.page_size + 1
+        }
+    }
+
+    pub fn last_record(self) -> usize {
+        if self.total_records == 0 {
+            0
+        } else {
+            (self.page * self.page_size).min(self.total_records)
+        }
+    }
+
+    pub fn records_range(self) -> std::ops::Range<usize> {
+        let start = ((self.page - 1) * self.page_size).min(self.total_records);
+        let end = (start + self.page_size).min(self.total_records);
+        start..end
+    }
+
+    pub fn with_page(self, page: usize) -> Self {
+        Self::new(page, self.page_size, self.total_records)
+    }
+
+    pub fn with_page_size(self, page_size: usize) -> Self {
+        // Changing page size resets to page 1 in the current database view.
+        Self::new(1, page_size, self.total_records)
+    }
+
+    pub fn page_indices(self, max_buttons: usize) -> Vec<usize> {
+        let count = self.page_count();
+        let max_buttons = max_buttons.max(1).min(count);
+        if count <= max_buttons {
+            return (1..=count).collect();
+        }
+        let half = max_buttons / 2;
+        let start = if self.page <= half + 1 {
+            1
+        } else if self.page + (max_buttons - half - 1) >= count {
+            count - max_buttons + 1
+        } else {
+            self.page - half
+        };
+        (start..start + max_buttons).collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -224,6 +301,34 @@ mod tests {
         assert!(floored_policies[1].preferred_width < 400.0);
         let layout = resolve_table_layout(&floored_policies, 500.0, metrics.spacing.sm);
         assert!(layout.widths[0] >= 140.0 - 1e-3);
+    }
+
+    #[test]
+    fn pagination_clamps_pages_and_ranges() {
+        let state = PaginationState::new(0, 25, 101);
+        assert_eq!(state.page, 1);
+        assert_eq!(state.page_count(), 5);
+        assert_eq!(state.first_record(), 1);
+        assert_eq!(state.last_record(), 25);
+        assert_eq!(state.records_range(), 0..25);
+        let last = state.with_page(99);
+        assert_eq!(last.page, 5);
+        assert_eq!(last.first_record(), 101);
+        assert_eq!(last.last_record(), 101);
+        assert_eq!(last.records_range(), 100..101);
+        let resized = last.with_page_size(10);
+        assert_eq!(resized.page, 1);
+        assert_eq!(resized.page_count(), 11);
+        let empty = PaginationState::new(3, 25, 0);
+        assert_eq!(empty.page, 1);
+        assert_eq!(empty.first_record(), 0);
+        assert_eq!(empty.last_record(), 0);
+        assert_eq!(empty.records_range(), 0..0);
+        assert_eq!(state.page_indices(3), vec![1, 2, 3]);
+        assert_eq!(PaginationState::new(5, 25, 101).page_indices(3), vec![3, 4, 5]);
+        assert_eq!(PaginationState::new(1, 10, 100).page_indices(3), vec![1, 2, 3]);
+        assert_eq!(PaginationState::new(5, 10, 100).page_indices(3), vec![4, 5, 6]);
+        assert_eq!(PaginationState::new(1, 10, 20).page_indices(5), vec![1, 2]);
     }
 
     #[test]

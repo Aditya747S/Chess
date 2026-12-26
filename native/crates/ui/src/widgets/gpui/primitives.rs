@@ -1409,6 +1409,317 @@ impl RenderOnce for NumberInput {
     }
 }
 
+/// Date input wrapper with strict `YYYY-MM-DD` / `YYYY.MM.DD` parsing, min/max
+/// bounds and Mantine `clearable` action.
+#[derive(IntoElement)]
+pub struct DateInputField {
+    id: Option<ElementId>,
+    state: Entity<InputState>,
+    label: Option<SharedString>,
+    error: Option<SharedString>,
+    tooltip: Option<SharedString>,
+    clear_label: Option<SharedString>,
+    flags: ControlState,
+    format: crate::widgets::date::DateFormat,
+    min: Option<crate::widgets::date::Date>,
+    max: Option<crate::widgets::date::Date>,
+    clearable: bool,
+    tokens: ThemeTokens,
+    metrics: LayoutMetrics,
+    on_clear: Option<ActionHandler>,
+}
+
+pub fn date_input(
+    state: &Entity<InputState>,
+    format: crate::widgets::date::DateFormat,
+    tokens: &ThemeTokens,
+    metrics: &LayoutMetrics,
+) -> DateInputField {
+    DateInputField {
+        id: None,
+        state: state.clone(),
+        label: None,
+        error: None,
+        tooltip: None,
+        clear_label: None,
+        flags: ControlState::new(),
+        format,
+        min: None,
+        max: None,
+        clearable: false,
+        tokens: *tokens,
+        metrics: *metrics,
+        on_clear: None,
+    }
+}
+
+impl DateInputField {
+    pub fn id(mut self, id: impl Into<ElementId>) -> Self {
+        self.id = Some(id.into());
+        self
+    }
+
+    pub fn label(mut self, label: impl Into<SharedString>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+
+    pub fn error(mut self, error: impl Into<SharedString>) -> Self {
+        self.error = Some(error.into());
+        self
+    }
+
+    pub fn tooltip(mut self, tooltip: impl Into<SharedString>) -> Self {
+        self.tooltip = Some(tooltip.into());
+        self
+    }
+
+    pub fn min(mut self, date: crate::widgets::date::Date) -> Self {
+        self.min = Some(date);
+        self
+    }
+
+    pub fn max(mut self, date: crate::widgets::date::Date) -> Self {
+        self.max = Some(date);
+        self
+    }
+
+    pub fn clearable(mut self, clearable: bool, label: impl Into<SharedString>) -> Self {
+        self.clearable = clearable;
+        self.clear_label = Some(label.into());
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.flags = self.flags.disabled(disabled);
+        self
+    }
+
+    pub fn read_only(mut self, read_only: bool) -> Self {
+        self.flags = self.flags.read_only(read_only);
+        self
+    }
+
+    pub fn on_clear(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_clear = Some(Rc::new(handler));
+        self
+    }
+
+    pub fn value(&self, cx: &App) -> Result<Option<crate::widgets::date::Date>, crate::widgets::date::DateInputError> {
+        let text = self.state.read(cx).value().to_string();
+        crate::widgets::date::parse_date_input(
+            &text,
+            self.format,
+            self.min,
+            self.max,
+            self.clearable,
+        )
+    }
+}
+
+impl RenderOnce for DateInputField {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let token = self.tokens;
+        let metrics = self.metrics;
+        let value = self.state.read(cx).value().to_string();
+        let parsed = crate::widgets::date::parse_date_input(
+            &value,
+            self.format,
+            self.min,
+            self.max,
+            self.clearable,
+        );
+        let invalid = parsed.is_err() && !value.trim().is_empty();
+        let id = fallback_id(self.id.clone(), "aero-date-input");
+        let mut field = text_field(&self.state, &token, &metrics)
+            .id(child_id(&id, "text"))
+            .monospace()
+            .disabled(self.flags.disabled)
+            .read_only(self.flags.read_only)
+            .invalid(invalid);
+        if let Some(label) = self.label {
+            field = field.label(label);
+        }
+        if let Some(error) = self.error {
+            field = field.error(error);
+        }
+        if let Some(tooltip) = self.tooltip {
+            field = field.tooltip(tooltip);
+        }
+        let clear = if self.clearable && !value.trim().is_empty() && !self.flags.disabled {
+            let label = self.clear_label.unwrap_or_else(|| "×".into());
+            let state = self.state.clone();
+            let on_clear = self.on_clear;
+            Some(
+                icon_button(
+                    child_id(&id, "clear"),
+                    "×",
+                    label,
+                    ButtonVariant::Subtle,
+                    &token,
+                    &metrics,
+                )
+                .size(ControlSize::Compact)
+                .disabled(self.flags.read_only)
+                .on_click(move |window, cx| {
+                    state.update(cx, |state, cx| {
+                        state.set_value(SharedString::from(""), window, cx)
+                    });
+                    if let Some(handler) = &on_clear {
+                        handler(window, cx);
+                    }
+                }),
+            )
+        } else {
+            None
+        };
+        let _ = (window, invalid);
+        h_flex()
+            .w_full()
+            .min_w_0()
+            .items_start()
+            .gap(px(metrics.spacing.xs))
+            .child(div().flex_1().min_w_0().child(field))
+            .children(clear)
+    }
+}
+
+/// Month calendar panel matching Mantine DatePicker six-week grid. Weekday and
+/// month labels are caller-localized; day cells respect min/max bounds.
+pub fn calendar_panel(
+    weekday_labels: [SharedString; 7],
+    month: crate::widgets::date::CalendarMonth,
+    selected: Option<crate::widgets::date::Date>,
+    min: Option<crate::widgets::date::Date>,
+    max: Option<crate::widgets::date::Date>,
+    week_starts_monday: bool,
+    id: ElementId,
+    tokens: &ThemeTokens,
+    metrics: &LayoutMetrics,
+    on_select: Option<ValueHandler<crate::widgets::date::Date>>,
+) -> Div {
+    let token = *tokens;
+    let metrics = *metrics;
+    let labels = weekday_labels;
+    let handle = on_select.clone();
+    let cells = month.cells(week_starts_monday);
+    let mut grid = v_flex()
+        .w_full()
+        .min_w(px(metrics.typography.rem_px(16.0)))
+        .gap(px(metrics.spacing.xxs))
+        .p(px(metrics.spacing.xs))
+        .rounded(px(token.radii.md))
+        .border_1()
+        .border_color(color_rgba(token.border))
+        .bg(color_rgba(token.surface))
+        .shadow(super::aero_box_shadows(token.shadow_popover));
+    let mut header = h_flex().w_full().gap(px(metrics.spacing.xxs));
+    for label in labels {
+        header = header.child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .justify_center()
+                .font_family(SANS_FAMILY)
+                .font_weight(FontWeight::MEDIUM)
+                .text_size(px(metrics.typography.px(TextRole::Caption)))
+                .text_color(color_rgba(token.ink_subtle))
+                .child(label),
+        );
+    }
+    grid = grid.child(header);
+    for row in 0..6 {
+        let mut row_el = h_flex().w_full().gap(px(metrics.spacing.xxs));
+        for col in 0..7 {
+            let cell = cells[row * 7 + col];
+            let day_el = if let Some(day) = cell {
+                let date = month.date(day);
+                let allowed = date
+                    .map(|date| crate::widgets::date::date_allowed(date, min, max))
+                    .unwrap_or(false);
+                let is_selected = date.is_some() && date == selected;
+                let day_id = child_id(&id, format!("d-{row}-{col}"));
+                let day_text = if is_selected {
+                    token.on_accent
+                } else if !allowed {
+                    token.disabled_color
+                } else if day == 1 && date.is_some_and(|d| d.month == month.month) {
+                    token.accent_ink
+                } else {
+                    token.ink
+                };
+                let mut day_btn = h_flex()
+                    .id(day_id)
+                    .flex_1()
+                    .min_w_0()
+                    .justify_center()
+                    .h(px(metrics.controls.compact_button_height()))
+                    .rounded(px(token.radii.xs))
+                    .font_family(SANS_FAMILY)
+                    .text_size(px(metrics.typography.px(TextRole::Body)))
+                    .text_color(color_rgba(day_text))
+                    .child(SharedString::from(day.to_string()));
+                if is_selected {
+                    day_btn = day_btn.bg(color_rgba(token.accent));
+                }
+                if allowed && let Some(date) = date {
+                    let click = handle.clone();
+                    let keys = handle.clone();
+                    let hover_bg = color_rgba(token.hover);
+                    day_btn = day_btn
+                        .cursor_pointer()
+                        .hover(move |style| style.bg(hover_bg))
+                        .on_mouse_down(MouseButton::Left, |_, window, _| {
+                            window.prevent_default()
+                        })
+                        .on_click(move |_, window, cx| {
+                            if let Some(handler) = &click {
+                                handler(date, window, cx);
+                            }
+                        })
+                        .on_key_down(move |event, window, cx| {
+                            let key = event.keystroke.key.as_str();
+                            if (key == "enter" || key == "space")
+                                && !event.keystroke.modifiers.modified()
+                            {
+                                if let Some(handler) = &keys {
+                                    handler(date, window, cx);
+                                }
+                                cx.stop_propagation();
+                            }
+                        });
+                }
+                day_btn
+            } else {
+                div().flex_1().min_w_0().h(px(metrics.controls.compact_button_height()))
+            };
+            row_el = row_el.child(day_el);
+        }
+        grid = grid.child(row_el);
+    }
+    grid
+}
+
+/// Compact two-thumb range slider wrapper (Mantine RangeSlider equivalent
+/// semantics; caller owns a SliderState per thumb and keeps them normalized
+/// with [`crate::widgets::overlay::normalize_range`]).
+pub fn range_slider_field(
+    low: &Entity<SliderState>,
+    high: &Entity<SliderState>,
+    low_label: impl Into<SharedString>,
+    high_label: impl Into<SharedString>,
+    tokens: &ThemeTokens,
+    metrics: &LayoutMetrics,
+) -> Div {
+    v_flex()
+        .w_full()
+        .min_w_0()
+        .gap(px(metrics.spacing.xs))
+        .child(slider_field(low, low_label, tokens, metrics))
+        .child(slider_field(high, high_label, tokens, metrics))
+}
+
 /// Adaptive slider wrapper around `gpui-component`'s [`SliderState`].
 #[derive(IntoElement)]
 pub struct SliderField {
@@ -1949,7 +2260,7 @@ impl<V: Copy + PartialEq + 'static> RenderOnce for RadioGroup<V> {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let token = self.tokens;
         let metrics = self.metrics;
-        let label: Option<Div> = None;
+        let label = field_label(Some(&self.id), self.label, None, false, &token, &metrics);
         let mark = checkbox_size(&metrics);
         let dot = mark * 0.45;
         let option_count = self.options.len();
@@ -2137,7 +2448,7 @@ impl<V: Copy + PartialEq + 'static> RenderOnce for SegmentedControl<V> {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let token = self.tokens;
         let metrics = self.metrics;
-        let label: Option<Div> = None;
+        let label = field_label(Some(&self.id), self.label, None, false, &token, &metrics);
         let sizing = button_sizing(ControlSize::Compact, &metrics);
         let option_count = self.options.len();
         let values: Rc<[V]> = self
@@ -2359,7 +2670,7 @@ impl<V: Copy + 'static> RenderOnce for ToggleButtonGroup<V> {
     fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
         let token = self.tokens;
         let metrics = self.metrics;
-        let label: Option<Div> = None;
+        let label = field_label(Some(&self.id), self.label, None, false, &token, &metrics);
         let mut buttons = h_flex()
             .w_full()
             .min_w_0()
@@ -2998,7 +3309,7 @@ pub fn progress_bar_animated(
                             .rounded(px(metrics.radii.xs))
                             .bg(color_rgba(tokens.on_accent.with_alpha(0.18)))
                             .with_animation(
-                                "aero-progress-stripe",
+                                ElementId::from("aero-progress-stripe"),
                                 Animation::new(Duration::from_millis(PROGRESS_ANIMATION_MS as u64))
                                     .repeat(),
                                 |el, delta| el.left(relative(delta * 1.1 - 0.1)),
@@ -3033,7 +3344,7 @@ pub fn busy_bar(
                 .w(relative(0.3))
                 .bg(color_rgba(tone_solid(tokens, tone)))
                 .with_animation(
-                    id,
+                    id.into(),
                     Animation::new(Duration::from_millis(1200)).repeat(),
                     |bar, delta| bar.left(relative(busy_segment_left(delta))),
                 ),

@@ -51,10 +51,32 @@ pub enum KeyAction {
     GenerateReport,
     PreviousGame,
     NextGame,
+    // Shell/menu/navigation parity actions
+    CloseTab,
+    CycleTabNext,
+    CycleTabPrev,
+    SelectTab1,
+    SelectTab2,
+    SelectTab3,
+    SelectTab4,
+    SelectTab5,
+    SelectTab6,
+    SelectTab7,
+    SelectTab8,
+    SelectTab9,
+    NewWindow,
+    OpenSettings,
+    ReloadWindow,
+    ToggleFullscreen,
+    ToggleRibbon,
+    ToggleStatusBar,
+    ShowLogs,
+    CommandPalette,
+    NewAnalysisTab,
 }
 
 impl KeyAction {
-    pub const ALL: [Self; 33] = [
+    pub const ALL: [Self; 52] = [
         Self::OpenFile,
         Self::SaveFile,
         Self::CopyPgn,
@@ -88,6 +110,27 @@ impl KeyAction {
         Self::GenerateReport,
         Self::PreviousGame,
         Self::NextGame,
+        Self::CloseTab,
+        Self::CycleTabNext,
+        Self::CycleTabPrev,
+        Self::SelectTab1,
+        Self::SelectTab2,
+        Self::SelectTab3,
+        Self::SelectTab4,
+        Self::SelectTab5,
+        Self::SelectTab6,
+        Self::SelectTab7,
+        Self::SelectTab8,
+        Self::SelectTab9,
+        Self::NewWindow,
+        Self::OpenSettings,
+        Self::ReloadWindow,
+        Self::ToggleFullscreen,
+        Self::ToggleRibbon,
+        Self::ToggleStatusBar,
+        Self::ShowLogs,
+        Self::CommandPalette,
+        Self::NewAnalysisTab,
     ];
 
     pub fn id(self) -> &'static str {
@@ -125,6 +168,27 @@ impl KeyAction {
             Self::GenerateReport => "GENERATE_REPORT",
             Self::PreviousGame => "PREVIOUS_GAME",
             Self::NextGame => "NEXT_GAME",
+            Self::CloseTab => "CLOSE_TAB",
+            Self::CycleTabNext => "CYCLE_TAB_NEXT",
+            Self::CycleTabPrev => "CYCLE_TAB_PREV",
+            Self::SelectTab1 => "SELECT_TAB_1",
+            Self::SelectTab2 => "SELECT_TAB_2",
+            Self::SelectTab3 => "SELECT_TAB_3",
+            Self::SelectTab4 => "SELECT_TAB_4",
+            Self::SelectTab5 => "SELECT_TAB_5",
+            Self::SelectTab6 => "SELECT_TAB_6",
+            Self::SelectTab7 => "SELECT_TAB_7",
+            Self::SelectTab8 => "SELECT_TAB_8",
+            Self::SelectTab9 => "SELECT_TAB_9",
+            Self::NewWindow => "NEW_WINDOW",
+            Self::OpenSettings => "OPEN_SETTINGS",
+            Self::ReloadWindow => "RELOAD_WINDOW",
+            Self::ToggleFullscreen => "TOGGLE_FULLSCREEN",
+            Self::ToggleRibbon => "TOGGLE_RIBBON",
+            Self::ToggleStatusBar => "TOGGLE_STATUS_BAR",
+            Self::ShowLogs => "SHOW_LOGS",
+            Self::CommandPalette => "COMMAND_PALETTE",
+            Self::NewAnalysisTab => "NEW_ANALYSIS_TAB",
         }
     }
 
@@ -163,6 +227,27 @@ impl KeyAction {
             Self::GenerateReport => "Generate game report",
             Self::PreviousGame => "Previous game",
             Self::NextGame => "Next game",
+            Self::CloseTab => "Close tab",
+            Self::CycleTabNext => "Next tab",
+            Self::CycleTabPrev => "Previous tab",
+            Self::SelectTab1 => "Select tab 1",
+            Self::SelectTab2 => "Select tab 2",
+            Self::SelectTab3 => "Select tab 3",
+            Self::SelectTab4 => "Select tab 4",
+            Self::SelectTab5 => "Select tab 5",
+            Self::SelectTab6 => "Select tab 6",
+            Self::SelectTab7 => "Select tab 7",
+            Self::SelectTab8 => "Select tab 8",
+            Self::SelectTab9 => "Select tab 9",
+            Self::NewWindow => "New window",
+            Self::OpenSettings => "Open settings",
+            Self::ReloadWindow => "Reload window",
+            Self::ToggleFullscreen => "Toggle fullscreen",
+            Self::ToggleRibbon => "Toggle ribbon",
+            Self::ToggleStatusBar => "Toggle status bar",
+            Self::ShowLogs => "Show logs",
+            Self::CommandPalette => "Command palette",
+            Self::NewAnalysisTab => "New analysis tab",
         }
     }
 
@@ -201,6 +286,27 @@ impl KeyAction {
             Self::GenerateReport => "f12",
             Self::PreviousGame => "pageup",
             Self::NextGame => "pagedown",
+            Self::CloseTab => "meta+w",
+            Self::CycleTabNext => "ctrl+tab",
+            Self::CycleTabPrev => "ctrl+shift+tab",
+            Self::SelectTab1 => "alt+1",
+            Self::SelectTab2 => "alt+2",
+            Self::SelectTab3 => "alt+3",
+            Self::SelectTab4 => "alt+4",
+            Self::SelectTab5 => "alt+5",
+            Self::SelectTab6 => "alt+6",
+            Self::SelectTab7 => "alt+7",
+            Self::SelectTab8 => "alt+8",
+            Self::SelectTab9 => "alt+9",
+            Self::NewWindow => "meta+shift+n",
+            Self::OpenSettings => "meta+,",
+            Self::ReloadWindow => "meta+r",
+            Self::ToggleFullscreen => "f11",
+            Self::ToggleRibbon => "meta+alt+r",
+            Self::ToggleStatusBar => "meta+alt+s",
+            Self::ShowLogs => "meta+shift+l",
+            Self::CommandPalette => "meta+shift+p",
+            Self::NewAnalysisTab => "meta+t",
         }
     }
 
@@ -241,6 +347,27 @@ impl KeyAction {
             | Self::AnnotationBlunder
             | Self::ToggleAllEngines
             | Self::GenerateReport => ActionScope::Analysis,
+            Self::CloseTab
+            | Self::CycleTabNext
+            | Self::CycleTabPrev
+            | Self::SelectTab1
+            | Self::SelectTab2
+            | Self::SelectTab3
+            | Self::SelectTab4
+            | Self::SelectTab5
+            | Self::SelectTab6
+            | Self::SelectTab7
+            | Self::SelectTab8
+            | Self::SelectTab9
+            | Self::NewWindow
+            | Self::OpenSettings
+            | Self::ReloadWindow
+            | Self::ToggleFullscreen
+            | Self::ToggleRibbon
+            | Self::ToggleStatusBar
+            | Self::ShowLogs
+            | Self::CommandPalette
+            | Self::NewAnalysisTab => ActionScope::Global,
         }
     }
 }
@@ -305,6 +432,49 @@ impl KeyMap {
 
     pub fn reset(&mut self, platform: PlatformKind) {
         *self = Self::default_for(platform);
+    }
+
+    pub fn reset_action(&mut self, action: KeyAction, platform: PlatformKind) {
+        self.bindings.insert(
+            action,
+            KeyBinding {
+                name: action.display_name().to_owned(),
+                keys: action.default_keys(platform),
+            },
+        );
+    }
+
+    /// Export as the v0.3.3-compatible JSON string (same shape as storage).
+    pub fn export_json(&self, platform: PlatformKind) -> String {
+        self.to_storage_json(platform)
+    }
+
+    /// Import from a v0.3.3-compatible JSON string; unknown keys ignored,
+    /// missing keys filled with defaults.
+    pub fn import_json(&mut self, json_text: &str, platform: PlatformKind) -> Result<(), serde_json::Error> {
+        *self = Self::from_storage_json(json_text, platform)?;
+        Ok(())
+    }
+
+    /// Search bindings by action id, display name, or key text.
+    pub fn search(&self, query: &str) -> Vec<KeyAction> {
+        let q = query.trim().to_ascii_lowercase();
+        if q.is_empty() {
+            return KeyAction::ALL.to_vec();
+        }
+        KeyAction::ALL
+            .into_iter()
+            .filter(|action| {
+                let name = action.display_name().to_ascii_lowercase();
+                let id = action.id().to_ascii_lowercase();
+                let keys = self.keys(*action).to_ascii_lowercase();
+                name.contains(&q) || id.contains(&q) || keys.contains(&q)
+            })
+            .collect()
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (KeyAction, &KeyBinding)> {
+        self.bindings.iter().map(|(a, b)| (*a, b))
     }
 
     /// Applies the `meta` -> platform primary replacement to every binding.
@@ -616,7 +786,7 @@ mod tests {
     fn defaults_match_current_action_ids_names_and_platform_keys() {
         let linux = KeyMap::default_for(PlatformKind::Linux);
         let mac = KeyMap::default_for(PlatformKind::MacOs);
-        assert_eq!(KeyAction::ALL.len(), 33);
+        assert_eq!(KeyAction::ALL.len(), 52);
         assert_eq!(linux.get(KeyAction::OpenFile).unwrap().name, "Open File");
         assert_eq!(linux.keys(KeyAction::OpenFile), "ctrl+o");
         assert_eq!(mac.keys(KeyAction::OpenFile), "cmd+o");
@@ -631,6 +801,13 @@ mod tests {
             "1"
         );
         assert_eq!(linux.keys(KeyAction::NextGame), "pagedown");
+        assert_eq!(linux.keys(KeyAction::CloseTab), "ctrl+w");
+        assert_eq!(mac.keys(KeyAction::CloseTab), "cmd+w");
+        assert_eq!(linux.keys(KeyAction::SelectTab1), "alt+1");
+        assert_eq!(linux.keys(KeyAction::SelectTab9), "alt+9");
+        assert_eq!(linux.keys(KeyAction::ReloadWindow), "ctrl+r");
+        assert_eq!(mac.keys(KeyAction::ReloadWindow), "cmd+r");
+        assert_eq!(linux.keys(KeyAction::ToggleFullscreen), "f11");
 
         let mut ids = BTreeSet::new();
         for action in KeyAction::ALL {

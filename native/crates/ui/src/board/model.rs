@@ -96,6 +96,8 @@ pub struct BoardOptions {
     pub input: InputMode,
     pub premoves: bool,
     pub auto_promote: bool,
+    /// Preferred auto-promotion role (queen/rook/bishop/knight; king allowed in antichess).
+    pub promotion_preference: Role,
     pub show_legal: bool,
     pub highlight_last: bool,
     pub show_check: bool,
@@ -125,6 +127,7 @@ impl Default for BoardOptions {
             input: InputMode::Both,
             premoves: false,
             auto_promote: true,
+            promotion_preference: Role::Queen,
             show_legal: true,
             highlight_last: true,
             show_check: true,
@@ -1280,8 +1283,9 @@ impl BoardModel {
         let legal = &self.cache.legal;
         let mut count = 0usize;
         let mut first = None;
-        let mut queen = None;
+        let mut preferred = None;
         let mut any_promotion = false;
+        let pref = self.options.promotion_preference;
         for mv in legal.iter().copied() {
             if mv.from() != Some(from) || !unambiguous_target(mv, to, legal) {
                 continue;
@@ -1292,8 +1296,8 @@ impl BoardModel {
             }
             if mv.promotion().is_some() {
                 any_promotion = true;
-                if mv.promotion() == Some(Role::Queen) {
-                    queen = Some(mv);
+                if mv.promotion() == Some(pref) {
+                    preferred = Some(mv);
                 }
             }
         }
@@ -1301,16 +1305,32 @@ impl BoardModel {
             return None;
         }
         if any_promotion {
-            if self.options.auto_promote
-                && !ctrl
-                && self.pos.variant() != Variant::Antichess
-                && let Some(queen) = queen
-            {
-                self.selected = None;
-                self.drag = None;
-                self.drag_ctrl = false;
-                self.refresh_active_dests();
-                return Some(queen);
+            // Antichess allows king promotion; keep antichess manual unless the
+            // preferred role is explicitly legal (including king) and auto-promote
+            // is enabled. Non-antichess falls back to queen when preference is unset/illegal.
+            if self.options.auto_promote && !ctrl {
+                let pick = if self.pos.variant() == Variant::Antichess {
+                    if self.options.promotion_preference == Role::King {
+                        preferred
+                    } else {
+                        None
+                    }
+                } else {
+                    preferred.or_else(|| {
+                        legal.iter().copied().find(|mv| {
+                            mv.from() == Some(from)
+                                && mv.promotion() == Some(Role::Queen)
+                                && unambiguous_target(*mv, to, legal)
+                        })
+                    })
+                };
+                if let Some(mv) = pick {
+                    self.selected = None;
+                    self.drag = None;
+                    self.drag_ctrl = false;
+                    self.refresh_active_dests();
+                    return Some(mv);
+                }
             }
             let color = self.cache.pieces[from.to_u32() as usize]
                 .map(|piece| piece.color)

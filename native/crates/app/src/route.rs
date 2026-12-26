@@ -79,6 +79,14 @@ impl Route {
         matches!(self, Self::Workbench)
     }
 
+    pub fn is_settings(&self) -> bool {
+        matches!(self, Self::Settings)
+    }
+
+    pub fn label_key(&self) -> &'static str {
+        crate::shell_model::page_title_key(self)
+    }
+
     /// The target of `/databases` when the router checks the active database
     /// view store: detail redirect takes precedence over the list.
     pub fn databases_destination(active_database: Option<&str>) -> Self {

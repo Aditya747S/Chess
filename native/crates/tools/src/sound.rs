@@ -18,6 +18,38 @@ pub const SOUND_VOLUME_KEY: &str = "sound-volume";
 pub const DEFAULT_SOUND_COLLECTION: &str = "standard";
 pub const DEFAULT_SOUND_VOLUME: f32 = 0.8;
 
+/// Defaults seeded into the settings map for `sound-collection` and
+/// `sound-volume` (`src/state/atoms.ts`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SoundSettings {
+    pub collection: String,
+    pub volume: f32,
+}
+
+impl Default for SoundSettings {
+    fn default() -> Self {
+        Self {
+            collection: DEFAULT_SOUND_COLLECTION.to_owned(),
+            volume: DEFAULT_SOUND_VOLUME,
+        }
+    }
+}
+
+/// `snapToFive` from `VolumeSlider.tsx`: a percentage snaps to the nearest
+/// multiple of five when within `threshold` (default 1).
+pub fn snap_volume_percent(value: f64, threshold: f64) -> f64 {
+    let nearest = (value / 5.0).round() * 5.0;
+    if (value - nearest).abs() <= threshold {
+        nearest
+    } else {
+        value
+    }
+}
+
+pub fn clamp_volume(volume: f32) -> f32 {
+    volume.clamp(0.0, 1.0)
+}
+
 /// `playSound` plays at most one sound every 75 ms.
 pub const MIN_PLAY_INTERVAL_MS: u64 = 75;
 
@@ -330,6 +362,82 @@ pub enum SoundFileError {
     Internal,
 }
 
+impl std::fmt::Display for SoundFileError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            SoundFileError::NotFound => "sound file not found",
+            SoundFileError::Forbidden => "sound path is outside the sound directory",
+            SoundFileError::Internal => "sound directory is unavailable",
+        })
+    }
+}
+
+/// Concrete URL integration backend matching v0.3.3 `src/utils/sound.ts`:
+/// Linux resolves `http://127.0.0.1:<port>/<collection>/<type>.mp3`, other
+/// platforms use the asset-protocol URL for the bundled `sound/` file. Files
+/// are read once into the controller cache; `on_play` hands the bytes/URL to
+/// the platform audio output (Web Audio in v0.3.3).
+pub struct UrlSoundBackend {
+    sound_dir: PathBuf,
+    linux_port: Option<u16>,
+    asset_url: Box<dyn FnMut(&Path) -> String + Send>,
+    on_play: Box<dyn FnMut(&LoadedSound, f32) + Send>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoadedSound {
+    pub asset: SoundAsset,
+    pub url: String,
+    pub bytes: Vec<u8>,
+}
+
+impl UrlSoundBackend {
+    pub fn new(
+        sound_dir: impl Into<PathBuf>,
+        linux_port: Option<u16>,
+        asset_url: impl FnMut(&Path) -> String + Send + 'static,
+        on_play: impl FnMut(&LoadedSound, f32) + Send + 'static,
+    ) -> Self {
+        Self {
+            sound_dir: sound_dir.into(),
+            linux_port,
+            asset_url: Box::new(asset_url),
+            on_play: Box::new(on_play),
+        }
+    }
+
+    pub fn url_for(&mut self, asset: &SoundAsset) -> String {
+        if let Some(port) = self.linux_port {
+            linux_sound_url(port, &asset.collection, asset.kind)
+        } else {
+            let path = sound_file_path(&self.sound_dir, &asset.collection, asset.kind);
+            (self.asset_url)(&path)
+        }
+    }
+}
+
+impl SoundBackend for UrlSoundBackend {
+    type Sound = LoadedSound;
+    type Error = String;
+
+    fn load(&mut self, asset: &SoundAsset) -> Result<Self::Sound, Self::Error> {
+        let path = resolve_sound_file(&self.sound_dir, &asset.relative_path())
+            .map_err(|error| error.to_string())?;
+        let bytes = std::fs::read(&path).map_err(|error| error.to_string())?;
+        let url = self.url_for(asset);
+        Ok(LoadedSound {
+            asset: asset.clone(),
+            url,
+            bytes,
+        })
+    }
+
+    fn play(&mut self, sound: &Self::Sound, volume: f32) -> Result<(), Self::Error> {
+        (self.on_play)(sound, volume);
+        Ok(())
+    }
+}
+
 /// Canonical containment check from the Linux sound server.
 pub fn resolve_sound_file(sound_dir: &Path, requested: &str) -> Result<PathBuf, SoundFileError> {
     let file_path = sound_dir.join(requested);
@@ -406,7 +514,7 @@ mod tests {
         fn load(&mut self, asset: &SoundAsset) -> Result<Self::Sound, Self::Error> {
             self.loads.push(asset.clone());
             if self.fail_loads {
-                return Err("load failed".into());
+                return Err("load failed".to_owned());
             }
             Ok(asset.clone())
         }
@@ -427,6 +535,10 @@ mod tests {
         assert!(sound_collection("standard").is_some());
         assert_eq!(DEFAULT_SOUND_COLLECTION, "standard");
         assert_eq!(DEFAULT_SOUND_VOLUME, 0.8);
+        assert_eq!(snap_volume_percent(49.0, 1.0), 50.0);
+        assert_eq!(snap_volume_percent(47.0, 1.0), 47.0);
+        assert_eq!(clamp_volume(1.5), 1.0);
+        assert_eq!(SoundSettings::default().volume, 0.8);
         assert_eq!(SOUND_COLLECTION_KEY, "sound-collection");
         assert_eq!(SOUND_VOLUME_KEY, "sound-volume");
         for collection in SOUND_COLLECTIONS {
@@ -523,10 +635,41 @@ mod tests {
         assert_eq!(partial.status, 206);
         assert_eq!(partial.content_length, 4);
         assert_eq!(partial.content_range.as_deref(), Some("bytes 2-5/10"));
-        assert_eq!(partial.body, b"2345");
+        assert_eq!(partial.body, b"2345".to_vec());
         let full = sound_http_response(Path::new("x.mp3"), data, None);
         assert_eq!(full.status, 200);
-        assert_eq!(full.body, data);
+        assert_eq!(full.body, data.to_vec());
+    }
+
+    #[test]
+    fn url_backend_loads_once_and_plays_via_callback() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("sound");
+        std::fs::create_dir_all(dir.join("standard")).unwrap();
+        std::fs::write(dir.join("standard/Move.mp3"), b"id3").unwrap();
+        std::fs::write(dir.join("standard/Capture.mp3"), b"id3").unwrap();
+        let played = std::sync::Arc::new(std::sync::Mutex::new(Vec::<(String, f32)>::new()));
+        let played_clone = std::sync::Arc::clone(&played);
+        let backend = UrlSoundBackend::new(
+            dir.clone(),
+            Some(1234),
+            |path| format!("asset://{}", path.display()),
+            move |sound, volume| {
+                played_clone
+                    .lock()
+                    .unwrap()
+                    .push((sound.url.clone(), volume));
+            },
+        );
+        let mut controller = SoundController::new(backend);
+        controller.preload();
+        controller.preload();
+        assert_eq!(controller.loaded_count(), 2);
+        assert!(controller.play(false, false, 100).unwrap().is_ok());
+        let calls = played.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0, "http://127.0.0.1:1234/standard/Move.mp3");
+        assert_eq!(calls[0].1, 0.8);
     }
 
     #[test]

@@ -5,7 +5,7 @@ const CP_CEILING: f64 = 1000.0;
 /// TS `INITIAL_SCORE` centipawns, used as the evaluation before the first move.
 const INITIAL_CP: i32 = 15;
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InsightGameInput {
     pub id: i64,
@@ -437,7 +437,7 @@ fn phase_for_ply(ply: u32) -> &'static str {
     }
 }
 
-pub(crate) fn resolve_mate_zero(score: InsightScore, color: Color) -> InsightScore {
+pub fn resolve_mate_zero(score: InsightScore, color: Color) -> InsightScore {
     if score.score_type == "mate" && score.value == 0 {
         return InsightScore {
             score_type: "mate".to_string(),
@@ -448,7 +448,7 @@ pub(crate) fn resolve_mate_zero(score: InsightScore, color: Color) -> InsightSco
 }
 
 /// Side-to-move POV centipawns: mate scores become a signed ceiling.
-pub(crate) fn normalized_cp(score: &InsightScore, color: Color) -> f64 {
+pub fn normalized_cp(score: &InsightScore, color: Color) -> f64 {
     let mut cp = score.value as f64;
     if color == Color::Black {
         cp = -cp;
@@ -459,22 +459,22 @@ pub(crate) fn normalized_cp(score: &InsightScore, color: Color) -> f64 {
     cp.clamp(-CP_CEILING, CP_CEILING)
 }
 
-pub(crate) fn win_chance(centipawns: f64) -> f64 {
+pub fn win_chance(centipawns: f64) -> f64 {
     50.0 + 50.0 * (2.0 / (1.0 + (-0.00368208 * centipawns).exp()) - 1.0)
 }
 
-pub(crate) fn accuracy(prev: &InsightScore, next: &InsightScore, color: Color) -> f64 {
+pub fn accuracy(prev: &InsightScore, next: &InsightScore, color: Color) -> f64 {
     let prev_cp = normalized_cp(prev, color);
     let next_cp = normalized_cp(next, color);
     (103.1668 * (-0.04354 * (win_chance(prev_cp) - win_chance(next_cp))).exp() - 3.1669 + 1.0)
         .clamp(0.0, 100.0)
 }
 
-pub(crate) fn cp_loss(prev: &InsightScore, next: &InsightScore, color: Color) -> f64 {
+pub fn cp_loss(prev: &InsightScore, next: &InsightScore, color: Color) -> f64 {
     (normalized_cp(prev, color) - normalized_cp(next, color)).max(0.0)
 }
 
-pub(crate) fn classify_by_win_chance_drop(
+pub fn classify_by_win_chance_drop(
     prev: &InsightScore,
     next: &InsightScore,
     color: Color,

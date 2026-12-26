@@ -125,6 +125,25 @@ pub fn mate15_remaining(session: &Mate15Session, now_ms: i64) -> i64 {
     (MATE15_TIME_BUDGET_MS as i64 - mate15_elapsed(session, now_ms)).max(0)
 }
 
+pub fn format_mate15_seconds(ms: i64) -> String {
+    format!("{:.1}", ms as f64 / 1000.0)
+}
+
+/// Splits the shipped `event,year,player` info string.
+pub fn mate15_info_parts(info: &str) -> (String, String, String) {
+    let mut parts = info.splitn(3, ',');
+    let event = parts.next().unwrap_or("").trim().to_owned();
+    let year = parts.next().unwrap_or("").trim().to_owned();
+    let player = parts.collect::<Vec<_>>().join(",").trim().to_owned();
+    (event, year, player)
+}
+
+pub fn mate15_show_hint(session: &Mate15Session) -> Option<String> {
+    (session.tries >= 2)
+        .then(|| mate15_hint_san(session))
+        .flatten()
+}
+
 pub fn mate15_average_ms(stats: &Mate15Stats) -> f64 {
     if stats.solved == 0 {
         0.0

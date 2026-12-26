@@ -416,7 +416,10 @@ mod tests {
             speeds: vec![],
             ..options()
         };
-        assert_eq!(lichess_perf_types(&options), vec!["crazyhouse"]);
+        assert_eq!(
+            lichess_perf_types(&options),
+            vec!["crazyhouse".to_owned()]
+        );
     }
 
     #[test]
@@ -426,7 +429,10 @@ mod tests {
             speeds: vec![DownloadSpeed::Blitz, DownloadSpeed::Bullet],
             ..options()
         };
-        assert_eq!(lichess_perf_types(&options), vec!["blitz", "bullet"]);
+        assert_eq!(
+            lichess_perf_types(&options),
+            vec!["blitz".to_owned(), "bullet".to_owned()]
+        );
     }
 
     #[test]

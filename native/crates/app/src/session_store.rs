@@ -51,7 +51,13 @@ impl SessionStore {
     /// touching the existing file).
     pub fn load(path: impl Into<PathBuf>) -> Self {
         let path = path.into();
-        let entries = read_session_entries(&path).unwrap_or_default();
+        let entries = match read_session_entries(&path) {
+            Ok(entries) => entries,
+            Err(err) => {
+                eprintln!("session_store: failed to load {}: {err}; starting empty", path.display());
+                BTreeMap::new()
+            }
+        };
         Self {
             path: Some(path),
             entries,
@@ -160,7 +166,10 @@ impl SessionStore {
     pub fn set_expanded_directories(&mut self, directories: &[String]) -> bool {
         match serde_json::to_string(directories) {
             Ok(raw) => self.set(EXPANDED_DIRECTORIES_SESSION_KEY, raw),
-            Err(_) => false,
+            Err(err) => {
+                eprintln!("session_store: failed to serialize expanded-directories: {err}");
+                false
+            }
         }
     }
 

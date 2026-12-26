@@ -26,24 +26,50 @@ text and button captions.
   `ellipsize_text`, `fit_label`, `FittedLabel`, `progress_fraction`, `Tone`,
   derived geometry helpers (`checkbox_size`, `switch_geometry`,
   `menu_min_width`, `dialog_max_width`).
+- `color`: strict `#RRGGBB` normalization, relative luminance, board coordinate
+  contrast, `is_light_color`, HSV/hex conversions, swatch check colour.
+- `date`: `Date`, `DateFormat` (`YYYY-MM-DD` / `YYYY.MM.DD`), leap-year month
+  lengths, strict parsing/formatting, min/max bounds, clearable parse errors,
+  `Month`/`parse_year` pickers, 42-cell `CalendarMonth` grid, keyboard actions.
+- `animation`: Mantine/CSS durations (`BUTTON/SWITCH/SEGMENTED/PROGRESS/MODAL/
+  POPOVER/MENU/TOOLTIP/CONTEXT/TIMING`), toast auto-close 4000ms/transition
+  250ms/limit 5, easing/fade-down/pop/switch-thumb/busy-segment helpers,
+  reduced-motion helper.
+- `icon`: canonical asset path hooks for all 145 v0.3.3 Tabler icon names and
+  19 custom `Fi*` ribbon icons (`icons/tabler/*.svg`, `icons/ribbon/*.svg`),
+  `IconSpec::{asset,glyph,named}`.
+- `overlay`: Mantine z-index levels (app 100/modal 200/popover 300/overlay 400/
+  context-menu 9999), deferred priorities, overlay shadows, tooltip defaults and
+  theme (`ribbon` 350ms bottom, `board_action` 250ms right, multiline), logical
+  direction padding helpers, context-menu/popover viewport placement, menu
+  keyboard navigation skipping disabled items, range-slider normalisation,
+  slider mark fractions, NumberInput parse/clamp/snap, modal size tokens.
 - `state`: `ControlState` (`disabled`/`read_only`/`loading`/`invalid`/`focused`,
   `interactive`, `editable`, `focusable`, `show_focus_ring`,
-  `aria_disabled`), `dialog_key_action` (Escape/Enter modal rules),
-  `move_selection` / `navigate_selection`, `AccordionState`, bounded
-  `ToastQueue<T>` (default cap `MAX_TOASTS = 4`, drops oldest), `TextRules`,
+  `aria_disabled`), `edit_key_allowed`/`select_key_allowed`/`pointer_allowed`
+  event-enforcement policy, `dialog_key_action` (Escape/Enter modal rules),
+  `focus_cycle_next`, `move_selection` / `navigate_selection`, `AccordionState`,
+  bounded `ToastQueue<T>` (`MAX_TOASTS = 5`) and timed `NotificationHost<T>`
+  (limit 5, 4s auto-close, per-toast overrides, priority ordering, hover/focus
+  pause/resume, `tick(dt)` expiry, display order, progress fraction), `TextRules`,
   `ValidationIssue`, `validate_text`, `enforce_max_chars` (Unicode scalar
   safe), `parse_number`, `clamp_number`, `step_number`, `parse_hex_color`,
   `filter_labels_into` (bounded autocomplete matches), slider fraction/value/
   `snap_to_step` helpers.
+- `drag`: `DRAG_START_THRESHOLD_PX = 8.0` (DirectoryTree), distance check,
+  reorder insertion slots and `reorder_move`, list drop-slot calculation.
 - `duration`: `DurationUnit::{Milliseconds,Seconds,Minutes,Hours}`,
   `parse_duration_ms` (exact fractional millisecond parsing, no lossy floats),
   `DurationUnit::to_ms/from_ms`, `time_seconds`, `format_duration`.
 - `table`: `SortState`, `SortDirection`, `TableColumnSpec` (text/numeric),
-  `column_policy`, `resolve_columns` wrapping `metrics::resolve_table_layout`.
-  Numeric columns stay fixed/no-wrap; text columns flex with min-width 0.
+  `column_policy`, `resolve_columns` wrapping `metrics::resolve_table_layout`,
+  `PaginationState` (mantine-datatable page/range/ellipsis controls). Numeric
+  columns stay fixed/no-wrap; text columns flex with min-width 0.
 - `virtual_list`: `VirtualListWindow`, `virtual_list_window` (clamped,
   overscan capped at `MAX_OVERSCAN = 32`, safe for invalid geometry/negative
-  scroll), `visible_slice`, `virtual_content_height`, `virtual_row_offset`.
+  scroll), `virtual_list_window_variable` (prefix-offset rows for the current
+  app's variable-height logs/game selector), `visible_slice`,
+  `virtual_content_height`, `virtual_row_offset`.
 
 ## GPUI API (`gpui-ui`)
 
@@ -143,7 +169,66 @@ labels supplied by the caller.
 - Labels/errors/tooltips/counters are caller-localized; only non-word symbols
   (`×`, `−`, `+`, `✓`, `▲/▼`, `↕`, `›`, `▸/▾`, `…`) are embedded.
 
+### New/closed behaviours in the follow-up
+
+- **Event enforcement**: `TextField`, `TextAreaField`, `SelectField`,
+  `NumberInput`, `ColorInput`, `DurationInput`, `SliderField` attach capture
+  key guards and pointer-blocking `.occlude()` overlays using
+  `edit_key_allowed`/`select_key_allowed`/`pointer_allowed`; disabled blocks
+  all events, read-only text allows selection/copy but blocks edits/paste/cut,
+  read-only select/slider blocks value changes. Custom controls already gate
+  click/key handlers by disabled state.
+- **Bounded length**: `clamp_input_chars`/`clamp_textarea_chars` plus
+  `subscribe_input_max_chars`/`subscribe_textarea_max_chars` wire live
+  `InputEvent::Change` clamping into `InputState`/`TextareaState`.
+- **Shadows/z/layers**: `aero_box_shadows` converts `ThemeTokens::shadow_*`
+  into GPUI `BoxShadow` layers; dialog/toast/popover/menu/context-menu apply
+  shadows; `floating_layer`/`popover_at` use `anchored`+`deferred` priorities
+  from `OverlayLayer`; modal/dialog uses `OverlayLayer::Modal`, context menu
+  9999/priority 9; modal sizes/tokens (`xs..xl`) and shadow/fade-down animation.
+- **Tooltip internals**: `TooltipConfig` defaults/overrides, `tooltip_theme`
+  (aero tooltip bg/fg/border/radius/padding + popover shadow) and
+  `tooltip_bubble` themed surface. Hover positioning still uses
+  `gpui-component::tooltip::Tooltip` because `.tooltip` expects its `AnyView`;
+  custom overlays can render `tooltip_bubble` through `floating_layer`.
+- **Icons**: `IconSpec` supports SVG asset paths via GPUI `svg().path(...)` with
+  glyph fallback; `render_icon`, `asset_icon_button`, `Button::icon_asset`,
+  `MenuItem::icon_spec`. Current Tabler/ribbon names map to canonical asset
+  paths; app supplies the SVG assets.
+- **RTL**: current v0.3.3 app never sets `dir=rtl` (MantineProvider defaults
+  LTR), so widgets default LTR; `WidgetDirection`, `inline_pair`, `padding`
+  and logical placement helpers implement Mantine's logical CSS behaviour when
+  the host sets RTL. Context menu flips under RTL.
+- **Animations/timers**: loading button pulsing spinner, animated/striped
+  progress highlight, `busy_bar` indeterminate segment, switch thumb
+  `with_animation` slide using 160ms cubic easing, dialog fade-down; toast
+  progress + timed `NotificationHost` (pause/resume, auto-close/priority/limit).
+- **Focus/keys/context menu**: dialog captures Tab/Shift+Tab with
+  `focus_order`, restores `return_focus` on close/confirm, Escape/Enter,
+  backdrop/close button; context menu implements placement, click-outside,
+  Escape, ArrowUp/Down/Home/End skipping disabled, loop, item icons/danger/
+  shortcuts and shadow; radio/segmented groups support arrow/home/end focus +
+  selection.
+- **Date/colour/slider/number/table/drag**: `DateInputField` strict parse/min/max/
+  clearable + `calendar_panel`; `ColorInput` strict hex + swatch grid +
+  `ColorSwatch` selection + HSV/luminance helpers; `progress_bar_animated`/
+  `busy_bar`; `SliderField` marks/range/guards + `range_slider_field`;
+  `NumberInput` parse/clamp/snap/read-only; `pagination_bar` with
+  `PaginationState`; `virtual_list_window_variable` for variable rows; pure
+  drag threshold/reorder/drop-slot helpers matching DirectoryTree/tab DnD.
+
 ## Tests written (by inspection – not compiled/run)
+
+43 pure `#[test]` functions (previously 20) add coverage for drag start
+threshold/reorder slots, strict hex/colour
+normalisation, luminance/contrast, HSV round-trips, date parsing/leap years/
+bounds/clearable/months/years/42-cell grid, animation durations/easing/fade/
+switch thumb/busy segment, icon path mapping for all 19 ribbon icons/Tabler,
+z levels, RTL logical padding/placement, tooltip defaults/theme/shadows, menu
+navigation skipping disabled, range slider clamping/min-range, NumberInput
+parse/empty/min/step, key/pointer enforcement for read-only/disabled/loading,
+focus cycling, timed notification host pause/resume/expiry/priority/limit,
+pagination ranges/ellipsis, and variable-height virtual windows.
 
 - `policy.rs`: button tier ordering and scale linearity; input/textarea role
   and scale growth; label ellipsis/wrap/tooltip behavior incl. pseudo-long
@@ -160,26 +245,36 @@ labels supplied by the caller.
   geometry/NaN/negative scroll, visible slice slicing, huge list window size,
   content height/row offsets.
 
-## Current gaps / unverified risks
+## Genuine remaining blockers / unverified compile risks
 
-- Nothing here was compiled or run (`gpui-ui` requires network/fetch); GPUI
-  calls mirror Fast/native shell patterns but API mismatches are possible.
-- `gpui_component::input::InputState`/`SelectState`/`SliderState` are owned by
-  `gpui-component`; live read-only/disabled enforcement on those stateful
-  controls is visual only in this layer (callers should ignore events or not
-  render editing affordances), and live max-length clamping needs a caller
-  `InputEvent` subscription using `enforce_max_chars`.
-- `Input`/`Textarea`/`Select` render through `gpui-component` theming
-  (`gpui_ui::apply_component_theme`); exact focus ring/disabled internals may
-  still need tuning once compiled.
-- Popover/modal shadows use the existing border tokens; GPUI shadow painting
-  from `ThemeTokens::shadow_*` is not wired yet. Tooltip colors are exposed as
-  tokens but `Tooltip` styling remains `gpui-component`-owned.
-- Icons are caller-supplied glyph `SharedString`s; bundled SVG/file icon
-  assets and sizing for SVG paths are app wiring (no assets embedded here).
-- Right-to-left mirroring (Arabic) inherits GPUI layout direction when the app
-  sets it; widget paddings currently use symmetric metrics.
-- Animation transitions (switch thumb slide, busy/indeterminate progress,
-  toast timers) are left to the screen/app layer; loading state is a static
-  spinner ring. Accordion uses controlled `Collapsible` + `AccordionState`;
-  there is no internal focus-trap restore stack beyond initial dialog focus.
+- Nothing here was compiled or run (`gpui-ui` requires network/fetch and the
+  task forbids compiling); GPUI calls mirror Fast/native shell patterns but API
+  mismatches remain possible until a build pass is allowed.
+- `gpui-component`'s `Tooltip::new(...).build(window, cx)` is still the hover
+  positioning mechanism because GPUI's `.tooltip` closure expects its view
+  type; tooltip tokens/config are provided via `tooltip_theme`/`tooltip_bubble`
+  for custom overlays. The component's internal tooltip chrome cannot be
+  restyled through the existing `gpui_ui::apply_component_theme` bridge without
+  editing `gpui_ui.rs` (outside the permitted scope).
+- GPUI's `uniform_list` only virtualizes fixed-height rows; `virtual_list`
+  wraps it for fixed rows and `virtual_list_window_variable` provides the
+  bounded math for variable-height logs/selectors, whose GPUI scroller is not
+  built because no variable-height GPUI list primitive is available in the
+  pinned API.
+- `gpui_component` `InputState`/`SelectState`/`SliderState` remain the editing
+  engines; disabled/read-only enforcement is done by capture key guards +
+  occluding overlays around the component, so IME/caret/selection visuals are
+  still component-owned. Live max-length is wired through the subscription
+  helper; callers must keep the returned `Subscription` alive.
+- OS reduced-motion detection, pointer/touch event mapping for hover tooltips
+  and custom embedded SVG bytes are app-level wiring; pure helpers use the
+  supplied `reduce_motion` flag and asset paths.
+- Icon binaries are not embedded; app must ship the 145 Tabler SVG assets and
+  19 custom ribbon SVGs (or provide glyph fallbacks) at the canonical paths.
+- Animated width transitions/hover color fades rely on GPUI animation hooks or
+  static states where the pinned GPUI lacks CSS transitions; state changes are
+  functional and keyed mount animations are supplied for spinner/progress/
+  switch/dialog/toast progress.
+- Date picker month navigation and month/year picker GPUI panels are pure
+  models plus day-grid panel; there is no separate Mantine MonthPicker/
+  YearPicker popup component beyond `Month`/`parse_year` pure parsing.

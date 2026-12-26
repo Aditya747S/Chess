@@ -62,7 +62,7 @@ pub const BOARD_IMAGES_3D: [&str; 20] = [
     "Woodi.png",
 ];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PieceSetOption {
     pub label: &'static str,
     pub value: &'static str,
@@ -123,12 +123,16 @@ pub const CUSTOM_PIECE_SETS_STORAGE_KEY: &str = "custom-piece-sets";
 pub const IS_3D_STORAGE_KEY: &str = "is-3d";
 pub const DEFAULT_PIECE_SET: &str = "merida";
 pub const DEFAULT_BOARD_IMAGE: &str = "aero-blue.svg";
+pub const BOARD_2D_DIR: &str = "/board";
+pub const BOARD_3D_DIR: &str = "/board-3d";
+pub const PIECES_2D_DIR: &str = "/pieces";
+pub const PIECES_3D_DIR: &str = "/pieces-3d";
 
 pub fn normalize_board_image(board: Option<&str>, is_3d: bool) -> String {
     let images: &[&str] = if is_3d {
-        &BOARD_IMAGES_3D
+        BOARD_IMAGES_3D.as_slice()
     } else {
-        &BOARD_IMAGES_2D
+        BOARD_IMAGES_2D.as_slice()
     };
     if let Some(board) = board
         && images.contains(&board)
@@ -140,6 +144,20 @@ pub fn normalize_board_image(board: Option<&str>, is_3d: bool) -> String {
     } else {
         DEFAULT_BOARD_IMAGE.to_owned()
     }
+}
+
+/// Web asset path for the selected board image (`/board/...` or
+/// `/board-3d/...`), matching `Chessground.tsx`/`BoardSelect.tsx`.
+pub fn board_image_path(board: Option<&str>, is_3d: bool) -> String {
+    let dir = if is_3d { BOARD_3D_DIR } else { BOARD_2D_DIR };
+    format!("{dir}/{}", normalize_board_image(board, is_3d))
+}
+
+/// Web stylesheet path for the selected piece set, matching `App.tsx` and
+/// `BoardGalleries.tsx`.
+pub fn piece_stylesheet_path(piece_set: Option<&str>, is_3d: bool) -> String {
+    let dir = if is_3d { PIECES_3D_DIR } else { PIECES_2D_DIR };
+    format!("{dir}/{}.css", normalize_piece_set(piece_set, is_3d))
 }
 
 pub fn normalize_piece_set(piece_set: Option<&str>, is_3d: bool) -> String {
@@ -253,11 +271,13 @@ pub fn custom_piece_preview(images: &CustomPieceImages) -> BTreeMap<String, Stri
     for role in CUSTOM_PIECE_ROLES {
         let white = format!("white-{role}");
         let black = format!("black-{role}");
-        let url = images
-            .get(&white)
-            .filter(|value| !value.is_empty())
-            .or_else(|| images.get(&black).filter(|value| !value.is_empty()));
-        if let Some(url) = url {
+        let url = match images.get(&white) {
+            Some(value) => Some(value),
+            None => images.get(&black),
+        };
+        if let Some(url) = url
+            && !url.is_empty()
+        {
             preview.insert(role.to_owned(), url.clone());
         }
     }
@@ -320,11 +340,10 @@ pub fn match_custom_piece_file(file_name: &str) -> Option<String> {
         .collect();
 
     if tokens.len() == 1 && tokens[0].len() == 2 {
-        let bytes = tokens[0].as_bytes();
-        let color = color_word(&tokens[0][..1]);
-        let role = role_word(&tokens[0][1..2]);
+        let chars: Vec<char> = tokens[0].chars().collect();
+        let color = color_word(&chars[0].to_string());
+        let role = role_word(&chars[1].to_string());
         if let (Some(color), Some(role)) = (color, role) {
-            let _ = bytes;
             return Some(format!("{color}-{role}"));
         }
     }
@@ -365,14 +384,14 @@ pub fn match_custom_piece_file(file_name: &str) -> Option<String> {
     if role.is_none() {
         role = ROLE_WORDS
             .iter()
-            .find(|(word, _)| word.len() > 1 && base.contains(word))
-            .map(|(_, value)| *value);
+            .find(|entry| entry.0.len() > 1 && base.contains(entry.0))
+            .map(|entry| entry.1);
     }
     if color.is_none() {
         color = COLOR_WORDS
             .iter()
-            .find(|(word, _)| word.len() > 1 && base.contains(word))
-            .map(|(_, value)| *value);
+            .find(|entry| entry.0.len() > 1 && base.contains(entry.0))
+            .map(|entry| entry.1);
     }
 
     match (color, role) {
@@ -450,6 +469,10 @@ mod tests {
         assert_eq!(normalize_piece_set(Some("custom-abc"), false), "custom-abc");
         assert_eq!(normalize_piece_set(Some("custom-abc"), true), "Staunton");
         assert_eq!(normalize_board_image(None, false), "aero-blue.svg");
+        assert_eq!(board_image_path(Some("Jade.png"), true), "/board-3d/Jade.png");
+        assert_eq!(board_image_path(Some("aero-blue.svg"), true), "/board-3d/Classic-Blue.png");
+        assert_eq!(piece_stylesheet_path(Some("merida"), false), "/pieces/merida.css");
+        assert_eq!(piece_stylesheet_path(Some("Basic"), true), "/pieces-3d/Staunton.css");
     }
 
     #[test]
@@ -463,11 +486,11 @@ mod tests {
         assert_eq!(match_custom_piece_file("logo.png"), None);
 
         let mut images = CustomPieceImages::new();
-        images.insert("white-king".into(), "data:image/svg+xml,a".into());
+        images.insert("white-king".to_owned(), "data:image/svg+xml,a".to_owned());
         assert_eq!(missing_custom_pieces(&images).len(), 11);
         let set = CustomPieceSet {
-            id: "custom-1".into(),
-            name: "Test".into(),
+            id: "custom-1".to_owned(),
+            name: "Test".to_owned(),
             images,
             created_at: 0,
         };
@@ -478,5 +501,35 @@ mod tests {
         assert_eq!(custom_piece_preview(&set.images).get("king").map(String::as_str), Some("data:image/svg+xml,a"));
         assert!(is_custom_piece_set_id(Some("custom-x")));
         assert!(new_custom_piece_set_id().starts_with("custom-"));
+        let json = serde_json::to_string(&set).unwrap();
+        assert!(json.contains("\"createdAt\""));
+        assert!(json.contains("\"white-king\""));
+        assert_eq!(serde_json::from_str::<CustomPieceSet>(&json).unwrap(), set);
+        let mut full = CustomPieceImages::new();
+        for key in ALL_CUSTOM_PIECE_KEYS {
+            full.insert(key.to_owned(), "data:image/png;base64,x".to_owned());
+        }
+        assert!(validate_custom_piece_set(
+            "custom-1".to_owned(),
+            "My set",
+            full.clone(),
+            5,
+            &[],
+        )
+        .is_ok());
+        assert!(matches!(
+            validate_custom_piece_set("custom-2".to_owned(), "  ", full.clone(), 5, &[]),
+            Err(CustomPieceSetError::EmptyName)
+        ));
+        assert!(matches!(
+            validate_custom_piece_set(
+                "custom-3".to_owned(),
+                "set",
+                CustomPieceImages::new(),
+                5,
+                &[]
+            ),
+            Err(CustomPieceSetError::MissingPieces(_))
+        ));
     }
 }

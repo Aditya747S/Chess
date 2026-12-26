@@ -19,8 +19,14 @@ use ui::typography::{FontScale, TextRole};
 
 use crate::engine_state::EngineStateModel;
 use crate::gpui_app::assets;
+use crate::gpui_app::db_bridge;
 use crate::gpui_app::hosts;
 use crate::gpui_app::screens;
+use crate::gpui_app::screens::board_panels::{BoardContextMenuKind, BoardContextMenuState, BoardControlsState, BoardPanelAction, EvalChartMode, NotationDockTab, OpeningsBookSource, OpeningsBookSubTab};
+use crate::gpui_app::screens::training::{TrainingHubAction, TrainingWorkspaceState};
+use crate::gpui_app::screens::training_modes::{TrainingModeAction, TrainingModeState};
+use crate::gpui_app::sound_player::SoundPlayer;
+use crate::gpui_app::tools_bridge::{SimulationUiState, TablebaseUiState, UpdaterUiState, VisionUiState};
 use crate::gpui_app::{
     AuxWindowKind, ShellAbout, ShellCheckUpdates, ShellFlipBoard, ShellNewAnalysis, ShellNewGame,
     ShellOpenFile, ShellOpenSettings, ShellPreviousMove, ShellQuit, ShellSaveGame,
@@ -41,7 +47,7 @@ use crate::shell_model::{
     ribbon_groups, shortcut_display, shortcut_display_tokens, shortcut_from_key, PAGE_TABS,
     PRODUCT_NAME, WINDOW_STATE_LABEL,
 };
-use crate::tabs::{CloseResult, TabType, WorkspaceState};
+use crate::tabs::{CloseMode, CloseResult, TabType, WorkspaceState};
 use crate::windows::MultiWindowState;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,6 +56,14 @@ enum OpenMenu {
     OpenTabs,
     Customize,
     Style,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum BoardDockAction {
+    SelectTab(NotationDockTab),
+    Panel(BoardPanelAction),
+    TrainingHub(TrainingHubAction),
+    TrainingMode(TrainingModeAction),
 }
 
 #[derive(Clone)]
@@ -86,8 +100,11 @@ enum ShellCommand {
     SelectTab(String),
     CloseTab(String),
     ForceCloseTab(String),
+    SaveAndCloseTab(String),
     CloseOtherTabs,
     ReopenTab,
+    DuplicateTab(String),
+    RenameTab(String, String),
     DismissNotification(u64),
     ModalClose,
     PageMinimize,
@@ -96,6 +113,10 @@ enum ShellCommand {
     PageClose,
     SelectRibbon(RibbonTab),
     ToggleMenu(OpenMenu),
+    OpenRecentFile(String),
+    SetBoardDock(NotationDockTab),
+    BoardDock(BoardDockAction),
+    CommandPaletteSubmit,
 }
 
 pub struct ShellView {
@@ -113,6 +134,7 @@ pub struct ShellView {
     engine_bridge: EngineEventBridge,
     engine_receiver: Option<engine::EventReceiver>,
     settings_search: Entity<InputState>,
+    command_palette_input: Entity<InputState>,
     focus: FocusHandle,
     open_menu: Option<OpenMenu>,
     session: SessionStore,
@@ -133,6 +155,19 @@ pub struct ShellView {
     game_index: usize,
     board_model: screens::board::BoardWorkspaceModel,
     board_view: Entity<ui::board::BoardView>,
+    board_controls: BoardControlsState,
+    board_context_menu: BoardContextMenuState,
+    notation_dock_tab: NotationDockTab,
+    training: TrainingWorkspaceState,
+    sound: SoundPlayer,
+    tablebase: TablebaseUiState,
+    vision_ui: VisionUiState,
+    simulation_ui: SimulationUiState,
+    updater_ui: UpdaterUiState,
+    recent_files: Vec<screens::modals::RecentFileEntry>,
+    renaming_tab_id: Option<String>,
+    tab_rename_draft: String,
+    command_palette_open: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -151,6 +186,18 @@ impl ShellView {
         });
         let search_subscription = cx.subscribe_in(
             &settings_search,
+            window,
+            |_this, _, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            },
+        );
+        let command_palette_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(ui::i18n::t("CommandPalette.Search"))
+        });
+        let command_palette_subscription = cx.subscribe_in(
+            &command_palette_input,
             window,
             |_this, _, event: &InputEvent, _, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -209,20 +256,7 @@ impl ShellView {
             &board_view,
             |this, _, event: &ui::board::BoardEvent, cx| match event {
                 ui::board::BoardEvent::Moved(mv) => {
-                    if this.board_model.play_move(mv.clone()) {
-                        this.move_cursor =
-                            this.board_model.tree.node(this.board_model.current_node_id()).ply
-                                as usize;
-                        this.sync_board_view(cx);
-                        this.chrome.last_action = Some(
-                            this.board_model
-                                .tree
-                                .node(this.board_model.current_node_id())
-                                .san
-                                .to_string(),
-                        );
-                        cx.notify();
-                    }
+                    this.handle_board_moved(mv.clone(), cx);
                 }
                 ui::board::BoardEvent::ScrollStep(forward) => {
                     let changed = if *forward {
@@ -231,16 +265,38 @@ impl ShellView {
                         this.board_model.goto_prev()
                     };
                     if changed {
-                        this.move_cursor =
-                            this.board_model.tree.node(this.board_model.current_node_id()).ply
-                                as usize;
-                        this.sync_board_view(cx);
-                        cx.notify();
+                        this.sync_board_after_position_change(cx);
                     }
                 }
-                _ => {}
+                ui::board::BoardEvent::PremoveChanged(premove) => {
+                    this.chrome.last_action = Some(if premove.is_some() {
+                        ui::i18n::t("Board.PremoveSet").to_owned()
+                    } else {
+                        ui::i18n::t("Board.PremoveCleared").to_owned()
+                    });
+                    cx.notify();
+                }
+                ui::board::BoardEvent::AnnotationsChanged => {
+                    this.mark_active_analysis_dirty(cx);
+                    this.chrome.last_action = Some(ui::i18n::t("Board.AnnotationsUpdated").to_owned());
+                    cx.notify();
+                }
+                ui::board::BoardEvent::PositionEdited(fen) => {
+                    this.handle_position_edited(fen.clone(), cx);
+                }
             },
         );
+        let mut sound = SoundPlayer::new(sound_player::SoundPreferences {
+            enabled: settings.settings().get_bool("sound-enabled").unwrap_or(true),
+            collection: settings
+                .settings()
+                .get_string("sound-collection")
+                .unwrap_or_else(|| "standard".to_owned()),
+            volume: settings
+                .settings()
+                .get_f64("sound-volume")
+                .unwrap_or(0.8) as f32,
+        });
         let mut view = Self {
             settings,
             platform,
@@ -256,6 +312,7 @@ impl ShellView {
             engine_bridge: EngineEventBridge::new(EngineStateModel::new()),
             engine_receiver: None,
             settings_search,
+            command_palette_input,
             focus,
             open_menu: None,
             session,
@@ -276,12 +333,35 @@ impl ShellView {
             game_index: 0,
             board_model,
             board_view,
-            _subscriptions: vec![search_subscription, board_subscription],
+            board_controls: BoardControlsState::default(),
+            board_context_menu: BoardContextMenuState::default(),
+            notation_dock_tab: NotationDockTab::Notation,
+            training: TrainingWorkspaceState::default(),
+            sound,
+            tablebase: TablebaseUiState::default(),
+            vision_ui: VisionUiState::default(),
+            simulation_ui: SimulationUiState::default(),
+            updater_ui: UpdaterUiState::default(),
+            recent_files: Vec::new(),
+            renaming_tab_id: None,
+            tab_rename_draft: String::new(),
+            command_palette_open: false,
+            _subscriptions: vec![
+                search_subscription,
+                command_palette_subscription,
+                board_subscription,
+            ],
         };
         let bounds_subscription = cx.observe_window_bounds(window, |view, window, cx| {
             view.remember_window_bounds(window, cx)
         });
         view._subscriptions.push(bounds_subscription);
+        view.refresh_recent_files();
+        view.apply_board_view_options(cx);
+        view.refresh_tool_states();
+        if let Some(sound_dir) = super::bridge::resources(cx).and_then(|r| r.sound_dir) {
+            view.sound.preload(&sound_dir);
+        }
         view
     }
 
@@ -298,10 +378,53 @@ impl ShellView {
         self.engine_receiver = Some(receiver);
     }
 
+    /// Builds live auxiliary-window data from the current board and engine state.
+    pub fn build_aux_window_data(&self) -> screens::aux_windows::AuxWindowData {
+        let primary = self.board_model.pv_lines.first();
+        let score = primary
+            .and_then(|line| line.score)
+            .or_else(|| self.board_model.eval_mate.map(engine::Score::Mate))
+            .or_else(|| self.board_model.eval_cp.map(engine::Score::Cp));
+        let wdl = primary
+            .and_then(|line| line.wdl)
+            .map(|w| [w.win as i32, w.draw as i32, w.loss as i32]);
+        let detached_eval = screens::aux_windows::DetachedEvalSnapshot {
+            engine_name: self.board_model.engine_name.clone(),
+            running: self.board_model.engine_running,
+            depth: primary.map(|line| line.depth).unwrap_or(0),
+            nodes: primary.and_then(|line| line.nodes).unwrap_or(0),
+            nps: primary.and_then(|line| line.nps).unwrap_or(0),
+            score,
+            wdl,
+            pv_lines: self.board_model.pv_lines.clone(),
+        };
+        screens::aux_windows::AuxWindowData {
+            detached_eval,
+            ..Default::default()
+        }
+    }
+
     /// Opens one of the detached/auxiliary windows from the pure
     /// `MultiWindowState` models (detached eval, game report, Explain Moves,
     /// training windows). Report windows reuse the clamped `ReportGeometry`.
     pub fn open_auxiliary(&mut self, kind: AuxWindowKind, cx: &mut Context<Self>) {
+        let aux_data = self.build_aux_window_data();
+        if matches!(kind, AuxWindowKind::DetachedEval) && aux_data.detached_eval.running {
+            let name = aux_data
+                .detached_eval
+                .engine_name
+                .as_deref()
+                .unwrap_or("engine");
+            let score_text = aux_data
+                .detached_eval
+                .score
+                .map(engine::Score::display)
+                .unwrap_or_else(|| "—".to_owned());
+            self.chrome.last_action = Some(format!(
+                "{name} · d{} · {score_text}",
+                aux_data.detached_eval.depth
+            ));
+        }
         let geometry = if matches!(kind, AuxWindowKind::Report { .. }) {
             Some(self.windows.report_geometry)
         } else {
@@ -309,6 +432,293 @@ impl ShellView {
         };
         open_aux_window(kind, geometry, self.theme, self.font_scale, cx);
         cx.notify();
+    }
+
+    fn refresh_recent_files(&mut self) {
+        let dir = self.settings.resolved_paths().document_dir;
+        let mut files = screens::files::scan_files_tree(&dir);
+        let mut flat: Vec<screens::modals::RecentFileEntry> = Vec::new();
+        fn collect(nodes: &[screens::files::FileTreeNode], out: &mut Vec<screens::modals::RecentFileEntry>) {
+            for node in nodes {
+                if node.is_dir {
+                    collect(&node.children, out);
+                } else if node.path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("pgn")) {
+                    let file_type = node
+                        .meta
+                        .as_ref()
+                        .map(|m| match m.kind.as_str() {
+                            "repertoire" => screens::modals::ImportCollectionType::Repertoire,
+                            "tournament" => screens::modals::ImportCollectionType::Tournament,
+                            "puzzle" => screens::modals::ImportCollectionType::Puzzle,
+                            "other" => screens::modals::ImportCollectionType::Other,
+                            _ => screens::modals::ImportCollectionType::Game,
+                        })
+                        .unwrap_or(screens::modals::ImportCollectionType::Game);
+                    let last_opened = std::fs::metadata(&node.path)
+                        .and_then(|m| m.modified())
+                        .ok()
+                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map(|d| d.as_secs().to_string())
+                        .unwrap_or_default();
+                    out.push(screens::modals::RecentFileEntry {
+                        path: node.path.display().to_string(),
+                        name: node.name.clone(),
+                        file_type,
+                        last_opened,
+                        due_positions: node.due_positions as u32,
+                    });
+                }
+            }
+        }
+        collect(&files, &mut flat);
+        flat.retain(|f| std::path::Path::new(&f.path).exists());
+        flat.sort_by(|a, b| b.last_opened.cmp(&a.last_opened));
+        flat.truncate(20);
+        self.recent_files = flat;
+    }
+
+    fn refresh_tool_states(&mut self) {
+        let gaviota_dir = self
+            .settings
+            .settings()
+            .get_string("tablebase-gaviota-dir")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| self.settings.resolved_paths().document_dir.join("gaviota"));
+        self.tablebase.refresh(&gaviota_dir);
+        let vision_dir = self.settings.resolved_paths().document_dir.join("vision");
+        self.vision_ui.refresh(&vision_dir);
+        self.updater_ui.refresh_channel();
+    }
+
+    fn board_options_from_settings(&self) -> ui::board::BoardOptions {
+        let s = self.settings.settings();
+        let coords = match s.get_string("coordinates").as_deref() {
+            Some("none" | "off") => ui::board::CoordinateStyle::Off,
+            Some("outside") => ui::board::CoordinateStyle::Outside,
+            Some("all") => ui::board::CoordinateStyle::InsideAll,
+            _ => ui::board::CoordinateStyle::Inside,
+        };
+        let promo = match s.get_string("promotion-piece").as_deref() {
+            Some("r" | "rook") => chess_core::Role::Rook,
+            Some("b" | "bishop") => chess_core::Role::Bishop,
+            Some("n" | "knight") => chess_core::Role::Knight,
+            Some("k" | "king") => chess_core::Role::King,
+            _ => chess_core::Role::Queen,
+        };
+        let movable = if s.get_bool("allow-moves").unwrap_or(true) {
+            ui::board::Movable::Turn
+        } else {
+            ui::board::Movable::None
+        };
+        ui::board::BoardOptions {
+            movable,
+            premoves: s.get_bool("premoves").unwrap_or(true),
+            show_legal: s.get_bool("piece-dest").unwrap_or(true),
+            coordinates: coords,
+            erase_annotations_on_click: s.get_bool("erase-drawables").unwrap_or(false),
+            auto_promote: s.get_bool("auto-promote").unwrap_or(false),
+            promotion_preference: promo,
+            allow_moves: s.get_bool("allow-moves").unwrap_or(true),
+            scroll_through_moves: true,
+            show_check: true,
+            highlight_last: true,
+            ..ui::board::BoardOptions::default()
+        }
+    }
+
+    fn apply_board_view_options(&mut self, cx: &mut Context<Self>) {
+        let options = self.board_options_from_settings();
+        let flipped = self.board_flipped;
+        let board_view = self.board_view.clone();
+        let is_3d = self.settings.settings().get_bool("is-3d").unwrap_or(false);
+        let piece_set = self
+            .settings
+            .settings()
+            .get_string("piece-set-v3")
+            .unwrap_or_else(|| "merida".to_owned());
+        let piece_set = ui::board::normalize_piece_set(Some(&piece_set), is_3d);
+        let board_image = self
+            .settings
+            .settings()
+            .get_string("board-image-v3")
+            .unwrap_or_else(|| "aero-blue.svg".to_owned());
+        let board_image = ui::board::normalize_board_image(Some(&board_image), is_3d);
+        let piece_provider = assets::piece_provider_for_set(piece_set, is_3d);
+        let board_asset = assets::board_asset_path(board_image, is_3d);
+        board_view.update(cx, |board, cx| {
+            board.set_options(options, cx);
+            if flipped != board.model().orientation().is_flipped() {
+                board.set_orientation(ui::board::Orientation::Black, cx);
+            } else {
+                board.set_orientation(ui::board::Orientation::White, cx);
+            }
+            board.set_piece_provider(Box::new(piece_provider), cx);
+            board.set_board_image(Some(board_asset), cx);
+        });
+        self.sync_board_view(cx);
+    }
+
+    fn mark_active_analysis_dirty(&mut self, cx: &mut Context<Self>) {
+        if let Some(tab) = self.workspace.active_tab().cloned() {
+            if tab.kind == TabType::Analysis {
+                let _ = self.workspace.mark_dirty(&tab.value, true);
+                self.sync_workspace_session(cx);
+            }
+        }
+    }
+
+    fn sync_board_after_position_change(&mut self, cx: &mut Context<Self>) {
+        self.move_cursor = self.board_model.tree.node(self.board_model.current_node_id()).ply as usize;
+        self.sync_board_view(cx);
+        self.mark_active_analysis_dirty(cx);
+        if self.board_model.engine_running {
+            self.handle_engine_action("analyze", cx);
+        }
+        self.try_take_ready_premove(cx);
+        cx.notify();
+    }
+
+    fn play_board_sound_for_san(&mut self, san: &str, cx: &mut Context<Self>) {
+        let prefs = self.sound.preferences();
+        if !prefs.enabled || prefs.clamped_volume() <= 0.0 {
+            return;
+        }
+        let Some(sound_dir) = super::bridge::resources(cx).and_then(|r| r.sound_dir) else {
+            return;
+        };
+        let is_capture = san.contains('x');
+        let is_check = san.contains('+') || san.contains('#');
+        let is_castle = san == "O-O" || san == "O-O-O" || san == "O-O+" || san == "O-O-O+" || san == "O-O#" || san == "O-O-O#";
+        let is_promotion = san.contains('=');
+        if is_castle {
+            let _ = self.sound.play_named(&sound_dir, "Castle");
+        } else if is_promotion {
+            let _ = self.sound.play_named(&sound_dir, "Promote");
+        } else {
+            self.sound.play_move(&sound_dir, is_capture, is_check);
+        }
+    }
+
+    fn maybe_trigger_engine_analysis(&mut self, cx: &mut Context<Self>) {
+        if self.board_model.engine_running {
+            self.handle_engine_action("analyze", cx);
+        }
+    }
+
+    fn try_take_ready_premove(&mut self, cx: &mut Context<Self>) {
+        let board_view = self.board_view.clone();
+        let mv = board_view.update(cx, |board, cx| board.take_ready_premove(cx));
+        if let Some(mv) = mv {
+            self.handle_board_moved(mv, cx);
+        }
+    }
+
+    fn handle_board_moved(&mut self, mv: chess_core::Move, cx: &mut Context<Self>) {
+        if self.board_model.play_move(mv.clone()) {
+            let node = self.board_model.tree.node(self.board_model.current_node_id());
+            self.move_cursor = node.ply as usize;
+            let san = node.san.to_string();
+            self.sync_board_view(cx);
+            self.chrome.last_action = Some(san.clone());
+            self.play_board_sound_for_san(&san, cx);
+            self.mark_active_analysis_dirty(cx);
+            // If an engine is running, keep analysis in sync by restarting search on new position.
+            if self.board_model.engine_running {
+                self.handle_engine_action("analyze", cx);
+            }
+            self.try_take_ready_premove(cx);
+            cx.notify();
+        }
+    }
+
+    fn handle_position_edited(&mut self, fen: String, cx: &mut Context<Self>) {
+        match self.board_model.commit_position_edit(&fen) {
+            Ok(()) => {
+                self.sync_board_view(cx);
+                self.mark_active_analysis_dirty(cx);
+                self.chrome.last_action = Some(ui::i18n::t("Board.PositionEdited").to_owned());
+                self.notify_action(
+                    "Board.Tabs.Info",
+                    ui::i18n::t("Board.PositionEdited").to_owned(),
+                    NotificationKind::Info,
+                    cx,
+                );
+            }
+            Err(err) => {
+                self.notify_action("Common.Error", err, NotificationKind::Error, cx);
+            }
+        }
+    }
+
+    fn pick_open_pgn_path(&self) -> Option<PathBuf> {
+        let mut dialog = rfd::FileDialog::new()
+            .add_filter("PGN", &["pgn"])
+            .set_title(ui::i18n::t("Menu.File.OpenFile"));
+        let dir = self.settings.resolved_paths().document_dir;
+        dialog = dialog.set_directory(&dir);
+        dialog.pick_file()
+    }
+
+    fn pick_save_pgn_path(&self, suggested_name: &str) -> Option<PathBuf> {
+        let mut dialog = rfd::FileDialog::new()
+            .add_filter("PGN", &["pgn"])
+            .set_title(ui::i18n::t("Common.Save"))
+            .set_file_name(suggested_name);
+        let dir = self.settings.resolved_paths().document_dir;
+        dialog = dialog.set_directory(&dir);
+        dialog.save_file()
+    }
+
+    fn load_pgn_into_new_analysis_tab(&mut self, path: &Path, cx: &mut Context<Self>) {
+        let Ok(content) = std::fs::read_to_string(path) else {
+            self.notify_action(
+                "Common.Error",
+                format!("{}: {}", ui::i18n::t("Tab.OpenFailed"), path.display()),
+                NotificationKind::Error,
+                cx,
+            );
+            return;
+        };
+        let tree = match chess_core::pgn::parse_pgn(&content) {
+            Ok(tree) => tree,
+            Err(err) => {
+                self.notify_action("Common.Error", err.to_string(), NotificationKind::Error, cx);
+                return;
+            }
+        };
+        let name = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("PGN")
+            .to_owned();
+        let id = self.workspace.create_tab(TabType::Analysis, name.clone());
+        let _ = self.workspace.rename_tab(&id, name);
+        self.workspace.select_tab(&id);
+        self.board_model = screens::board::BoardWorkspaceModel {
+            tree,
+            cursor: chess_core::Cursor::default(),
+            flipped: self.board_flipped,
+            white_clock_ms: 5 * 60 * 1000,
+            black_clock_ms: 5 * 60 * 1000,
+            eval_cp: Some(0),
+            eval_mate: None,
+            eval_history: vec![0.0],
+            pv_lines: Vec::new(),
+            engine_running: false,
+            engine_name: self.board_model.engine_name.clone(),
+        };
+        self.board_model.cursor = self.board_model.tree.cursor();
+        self.move_cursor = 0;
+        self.sync_board_view(cx);
+        self.sync_workspace_session(cx);
+        self.refresh_recent_files();
+        self.navigate(Route::Workbench, cx);
+        self.notify_action(
+            "Board.Tabs.Info",
+            format!("{}: {}", ui::i18n::t("Menu.File.OpenFile"), path.display()),
+            NotificationKind::Info,
+            cx,
+        );
     }
 
     fn sync_board_view(&mut self, cx: &mut Context<Self>) {
@@ -538,6 +948,8 @@ impl ShellView {
             self.workspace.dismiss_pending_close(&tab_id);
         }
         self.chrome.close_modal();
+        self.command_palette_open = false;
+        self.renaming_tab_id = None;
         cx.notify();
     }
 
@@ -576,22 +988,42 @@ impl ShellView {
     }
 
     fn open_training_tab(&mut self, kind: &str, cx: &mut Context<Self>) {
-        let tab_type = match kind {
-            "puzzles" => TabType::Puzzles,
-            "gm" => TabType::Gm,
-            "vision" => TabType::Vision,
-            "path" => TabType::Path,
-            "campaign" => TabType::Campaign,
-            "sts" => TabType::Sts,
-            "mate15" => TabType::Mate15,
-            "tactics" => TabType::Tactics,
-            "mateCourse" => TabType::MateCourse,
-            "mateHalf" => TabType::MateHalf,
-            "analysis" => TabType::Analysis,
-            "play" => TabType::Play,
-            _ => TabType::Analysis,
+        let (tab_type, mode) = match kind {
+            "puzzles" => (TabType::Puzzles, Some(screens::training::TrainingModeId::Puzzles)),
+            "gm" => (TabType::Gm, Some(screens::training::TrainingModeId::PlayLikeAGm)),
+            "vision" => (TabType::Vision, Some(screens::training::TrainingModeId::Vision)),
+            "path" => (TabType::Path, Some(screens::training::TrainingModeId::PathTo2000)),
+            "campaign" => (TabType::Campaign, Some(screens::training::TrainingModeId::Campaign)),
+            "sts" => (TabType::Sts, Some(screens::training::TrainingModeId::Sts)),
+            "mate15" => (TabType::Mate15, Some(screens::training::TrainingModeId::Mate15)),
+            "tactics" => (TabType::Tactics, Some(screens::training::TrainingModeId::Tactical)),
+            "mateCourse" => (TabType::MateCourse, Some(screens::training::TrainingModeId::MateCourse)),
+            "mateHalf" => (TabType::MateHalf, Some(screens::training::TrainingModeId::Mate15)),
+            "analysis" => (TabType::Analysis, None),
+            "play" => (TabType::Play, None),
+            "opening" => (TabType::Analysis, Some(screens::training::TrainingModeId::OpeningTraining)),
+            "endgame" => (TabType::Analysis, Some(screens::training::TrainingModeId::EndgameTraining)),
+            "endgameLibrary" => (TabType::Analysis, Some(screens::training::TrainingModeId::EndgameLibrary)),
+            "calculation" => (TabType::Analysis, Some(screens::training::TrainingModeId::Calculation)),
+            "assisted" => (TabType::Analysis, Some(screens::training::TrainingModeId::AssistedCalculation)),
+            "themeBlitz" => (TabType::Analysis, Some(screens::training::TrainingModeId::ThemeBlitz)),
+            "daily" => (TabType::Analysis, Some(screens::training::TrainingModeId::DailyTest)),
+            "challenge101" => (TabType::Analysis, Some(screens::training::TrainingModeId::Challenge101)),
+            "strength" => (TabType::Analysis, Some(screens::training::TrainingModeId::StrengthTest)),
+            "miniature" => (TabType::Analysis, Some(screens::training::TrainingModeId::MiniatureOfTheDay)),
+            "resistance" => (TabType::Analysis, Some(screens::training::TrainingModeId::Resistance)),
+            "playElo" => (TabType::Play, Some(screens::training::TrainingModeId::PlayElo)),
+            "rated" => (TabType::Play, Some(screens::training::TrainingModeId::RatedGame)),
+            "levels" => (TabType::Analysis, Some(screens::training::TrainingModeId::TrainingLevels)),
+            "repertoire" => (TabType::Analysis, Some(screens::training::TrainingModeId::RepertoirePractice)),
+            "gameDerived" => (TabType::Analysis, Some(screens::training::TrainingModeId::GameDerived)),
+            "testSuite" => (TabType::Analysis, Some(screens::training::TrainingModeId::TestSuite)),
+            _ => (TabType::Analysis, None),
         };
-        let name = match tab_type {
+        if let Some(mode) = mode {
+            self.training.open_mode(mode);
+        }
+        let name = mode.map(|m| ui::i18n::t(m.meta().title_key).to_owned()).unwrap_or_else(|| match tab_type {
             TabType::Puzzles => ui::i18n::t("Home.Card.Puzzle.Title").to_owned(),
             TabType::Gm => ui::i18n::t("Gm.Title").to_owned(),
             TabType::Vision => ui::i18n::t("Training.BoardVision").to_owned(),
@@ -605,7 +1037,7 @@ impl ShellView {
             TabType::Play => ui::i18n::t("Workbench.NewGame").to_owned(),
             TabType::Analysis => ui::i18n::t("Menu.File.NewAnalysis").to_owned(),
             TabType::New => ui::i18n::t("Workbench.BoardWorkspace").to_owned(),
-        };
+        });
         self.workspace.create_tab(tab_type, name);
         self.sync_workspace_session(cx);
         self.navigate(Route::Workbench, cx);
@@ -668,6 +1100,7 @@ impl ShellView {
                 "material" => ui::i18n::t("Workbench.MaterialBalance").to_owned(),
                 "eval-chart" => ui::i18n::t("Workbench.EvaluationChart").to_owned(),
                 "analysis-board" => ui::i18n::t("Workbench.AnalysisBoard").to_owned(),
+                "eval-bar" => ui::i18n::t("Workbench.ShowEvalBar").to_owned(),
                 _ => name.to_owned(),
             };
             let state = if visible {
@@ -704,40 +1137,95 @@ impl ShellView {
     fn handle_file_action(&mut self, action: &str, cx: &mut Context<Self>) {
         match action {
             "open" => {
-                let name = ui::i18n::t("Menu.File.OpenFile").to_owned();
-                let id = self.workspace.create_tab(TabType::Analysis, name.clone());
-                let _ = self.workspace.rename_tab(&id, name.clone());
-                self.sync_workspace_session(cx);
-                self.navigate(Route::Files, cx);
-                self.notify_action(
-                    "Board.Tabs.Info",
-                    ui::i18n::t("Workbench.OpenPGN").to_owned(),
-                    NotificationKind::Info,
-                    cx,
-                );
-            }
-            "save" => {
-                if let Some(tab) = self.workspace.active_tab() {
-                    let tab_id = tab.value.clone();
-                    let tab_name = tab.name.clone();
-                    let _ = self.workspace.mark_dirty(&tab_id, false);
-                    let msg = format!("{}: {}", tab_name, ui::i18n::t("Common.Save"));
-                    self.chrome.last_action = Some(msg.clone());
-                    self.chrome.push_notification("Board.Tabs.Info", msg, NotificationKind::Info);
-                    self.sync_workspace_session(cx);
-                    cx.notify();
+                if let Some(path) = self.pick_open_pgn_path() {
+                    self.load_pgn_into_new_analysis_tab(&path, cx);
+                } else {
+                    self.notify_action(
+                        "Board.Tabs.Info",
+                        ui::i18n::t("Common.Cancel").to_owned(),
+                        NotificationKind::Info,
+                        cx,
+                    );
                 }
             }
-            "export-pgn" => {
-                if let Some(tab) = self.workspace.active_tab() {
-                    let msg = format!("{}: {}", tab.name, ui::i18n::t("Databases.Settings.ExportPGN"));
-                    self.chrome.last_action = Some(msg.clone());
-                    self.chrome.push_notification("Board.Tabs.Info", msg, NotificationKind::Info);
-                    cx.notify();
+            "open-folder" => {
+                let dir = self.settings.resolved_paths().document_dir;
+                let _ = std::fs::create_dir_all(&dir);
+                if let Some(opener) = super::bridge::opener(cx) {
+                    match opener.open_path(&dir) {
+                        Ok(()) => {
+                            let msg = dir.display().to_string();
+                            self.notify_action("Board.Tabs.Info", msg, NotificationKind::Info, cx);
+                        }
+                        Err(err) => {
+                            self.notify_action(
+                                "Common.Error",
+                                err.to_string(),
+                                NotificationKind::Error,
+                                cx,
+                            );
+                        }
+                    }
+                } else {
+                    self.notify_action(
+                        "Board.Tabs.Info",
+                        dir.display().to_string(),
+                        NotificationKind::Info,
+                        cx,
+                    );
+                }
+            }
+            "save" | "export-pgn" | "save-as" => {
+                if let Some(tab) = self.workspace.active_tab().cloned() {
+                    let tab_id = tab.value.clone();
+                    let tab_name = tab.name.clone();
+                    let sanitized: String = tab_name
+                        .chars()
+                        .map(|c| {
+                            if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == ' ' {
+                                c
+                            } else {
+                                '_'
+                            }
+                        })
+                        .collect();
+                    let stem = sanitized.trim();
+                    let file_stem = if stem.is_empty() { "game" } else { stem };
+                    let suggested = format!("{file_stem}.pgn");
+                    let Some(target_path) = self.pick_save_pgn_path(&suggested) else {
+                        self.notify_action("Board.Tabs.Info", ui::i18n::t("Common.Cancel").to_owned(), NotificationKind::Info, cx);
+                        return;
+                    };
+                    if target_path.exists() {
+                        // OS save dialog already confirmed overwrite in most cases; we still make it explicit.
+                        self.chrome.last_action = Some(format!("{}: {}", ui::i18n::t("Common.Overwrite"), target_path.display()));
+                    }
+                    let pgn = chess_core::pgn::write_pgn(&self.board_model.tree);
+                    let write_result = std::fs::create_dir_all(target_path.parent().unwrap_or_else(|| std::path::Path::new(".")))
+                        .and_then(|()| std::fs::write(&target_path, pgn));
+                    match write_result {
+                        Ok(()) => {
+                            let _ = self.workspace.mark_dirty(&tab_id, false);
+                            self.sync_workspace_session(cx);
+                            self.refresh_recent_files();
+                            let label_key = if action == "export-pgn" {
+                                "Databases.Settings.ExportPGN"
+                            } else {
+                                "Common.Save"
+                            };
+                            let msg = format!("{}: {}", ui::i18n::t(label_key), target_path.display());
+                            self.notify_action("Board.Tabs.Info", msg, NotificationKind::Info, cx);
+                        }
+                        Err(err) => {
+                            let msg = format!("{}: {err}", target_path.display());
+                            self.notify_action("Common.Error", msg, NotificationKind::Error, cx);
+                        }
+                    }
                 }
             }
             "copy-game" => {
-                // shortcut: clipboard integration is platform-hosted; we record the action and mark last_action.
+                let pgn = chess_core::pgn::write_pgn(&self.board_model.tree);
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(pgn));
                 let msg = ui::i18n::t("Workbench.CopyGame").to_owned();
                 self.chrome.last_action = Some(msg.clone());
                 self.chrome.push_notification("Board.Tabs.Info", msg, NotificationKind::Info);
@@ -787,9 +1275,22 @@ impl ShellView {
             }
         };
 
+        let supervisor = super::bridge::engine_handle(cx);
         match action {
             "deep-analysis" => {
                 self.chrome.open_named_modal("deep-analysis");
+                if let Some(handle) = &supervisor {
+                    let request = engine::SearchRequest::new(
+                        next_search_id,
+                        tab_id.as_str(),
+                        self.board_model.current_fen(),
+                        engine::Limits {
+                            infinite: true,
+                            ..Default::default()
+                        },
+                    );
+                    let _ = handle.analyze(engine_id, request);
+                }
                 let _ = self.engine_bridge.model_mut().begin_search(&tab_id, &instance, next_search_id);
                 let _ = self.engine_bridge.apply(&EngineEvent {
                     engine_id,
@@ -803,6 +1304,18 @@ impl ShellView {
                 cx.notify();
             }
             "start" | "analyze" | "threat-check" => {
+                if let Some(handle) = &supervisor {
+                    let request = engine::SearchRequest::new(
+                        next_search_id,
+                        tab_id.as_str(),
+                        self.board_model.current_fen(),
+                        engine::Limits {
+                            infinite: true,
+                            ..Default::default()
+                        },
+                    );
+                    let _ = handle.analyze(engine_id, request);
+                }
                 let _ = self.engine_bridge.model_mut().begin_search(&tab_id, &instance, next_search_id);
                 let _ = self.engine_bridge.apply(&EngineEvent {
                     engine_id,
@@ -820,6 +1333,10 @@ impl ShellView {
                 cx.notify();
             }
             "stop" => {
+                if let Some(handle) = &supervisor {
+                    let _ = handle.stop_search(engine_id);
+                }
+                self.board_model.engine_running = false;
                 let _ = self.engine_bridge.model_mut().cancel_search(&tab_id, &instance);
                 let _ = self.engine_bridge.apply(&EngineEvent {
                     engine_id,
@@ -833,6 +1350,10 @@ impl ShellView {
                 cx.notify();
             }
             "kill" => {
+                if let Some(handle) = &supervisor {
+                    let _ = handle.kill(engine_id);
+                }
+                self.board_model.engine_running = false;
                 let _ = self.engine_bridge.model_mut().cancel_search(&tab_id, &instance);
                 let _ = self.engine_bridge.apply(&EngineEvent {
                     engine_id,
@@ -856,11 +1377,202 @@ impl ShellView {
         }
     }
 
-    fn run_key_action(&mut self, action: KeyAction, _window: &mut Window, cx: &mut Context<Self>) {
+    fn handle_board_dock_action(&mut self, action: BoardDockAction, cx: &mut Context<Self>) {
+        match action {
+            BoardDockAction::SelectTab(tab) => {
+                self.notation_dock_tab = tab;
+                cx.notify();
+            }
+            BoardDockAction::Panel(panel_action) => {
+                self.apply_board_panel_action(panel_action, cx);
+            }
+            BoardDockAction::TrainingHub(action) => {
+                if self.training.apply_hub_action(action) {
+                    cx.notify();
+                }
+            }
+            BoardDockAction::TrainingMode(action) => {
+                if self.training.apply_mode_action(action) {
+                    cx.notify();
+                }
+            }
+        }
+    }
+
+    fn apply_board_panel_action(&mut self, action: BoardPanelAction, cx: &mut Context<Self>) {
+        match action {
+            BoardPanelAction::ToggleEvalDisplay => {
+                self.board_model.eval_cp = self.board_model.eval_cp.or(Some(0));
+                self.chrome.last_action = Some(ui::i18n::t("Board.Analysis.Eval").to_owned());
+            }
+            BoardPanelAction::JumpToPly(ply) => {
+                self.board_model.goto_first();
+                for _ in 0..ply {
+                    if !self.board_model.goto_next() { break; }
+                }
+                self.sync_board_after_position_change(cx);
+                return;
+            }
+            BoardPanelAction::JumpToNode(node) => {
+                let _ = self.board_model.cursor.goto(&self.board_model.tree, node);
+                self.sync_board_after_position_change(cx);
+                return;
+            }
+            BoardPanelAction::SetEvalChartMode(_mode) => { self.chrome.last_action = Some(ui::i18n::t("Board.Analysis.EvalChart").to_owned()); }
+            BoardPanelAction::SelectDockTab(tab) => { self.notation_dock_tab = tab; }
+            BoardPanelAction::ToggleAutoAnalysis => { self.board_model.engine_running = !self.board_model.engine_running; if self.board_model.engine_running { self.handle_engine_action("analyze", cx); } else { self.handle_engine_action("stop", cx); } }
+            BoardPanelAction::ToggleBlurMoves => { self.board_blur = !self.board_blur; }
+            BoardPanelAction::ToggleTableView => { self.chrome.last_action = Some(ui::i18n::t("Board.Tabs.Notation").to_owned()); }
+            BoardPanelAction::ToggleShowComments | BoardPanelAction::ToggleShowVariations | BoardPanelAction::ToggleExpandVariations(_) => { self.chrome.last_action = Some(ui::i18n::t("Board.Tabs.Notation").to_owned()); }
+            BoardPanelAction::MoveFirst => { let _ = self.board_model.goto_first(); self.sync_board_after_position_change(cx); return; }
+            BoardPanelAction::MovePrev => { let _ = self.board_model.goto_prev(); self.sync_board_after_position_change(cx); return; }
+            BoardPanelAction::MoveNext => { let _ = self.board_model.goto_next(); self.sync_board_after_position_change(cx); return; }
+            BoardPanelAction::MoveLast => { let _ = self.board_model.goto_last(); self.sync_board_after_position_change(cx); return; }
+            BoardPanelAction::EngineGo => { self.handle_engine_action("toggle", cx); return; }
+            BoardPanelAction::SetBookSource(_) | BoardPanelAction::SetBookSubTab(_) => { self.notation_dock_tab = NotationDockTab::Database; }
+            BoardPanelAction::PlayBookMove(uci) => { let _ = self.board_model.play_uci(&uci); self.sync_board_after_position_change(cx); return; }
+            BoardPanelAction::OpenBookGame(id) => { self.notify_action("Board.Tabs.Database", format!("Open game {id}"), NotificationKind::Info, cx); return; }
+            BoardPanelAction::BookPrevPage | BoardPanelAction::BookNextPage => { self.notation_dock_tab = NotationDockTab::Database; }
+            BoardPanelAction::ToggleNagGlyph(glyph) => {
+                let nag = match glyph.as_str() {
+                    "!" => 1, "?" => 2, "!!" => 3, "??" => 4, "!?" => 5, "?!" => 6, _ => 0,
+                };
+                if nag > 0 {
+                    let node = self.board_model.current_node_id();
+                    if node != chess_core::GameTree::ROOT { self.board_model.tree.toggle_nag(node, nag); self.mark_active_analysis_dirty(cx); }
+                }
+            }
+            BoardPanelAction::ToggleMoreGlyphs | BoardPanelAction::ToggleAnnotationEditorMode => { self.notation_dock_tab = NotationDockTab::Annotate; }
+            BoardPanelAction::ClearComment => { let node = self.board_model.current_node_id(); self.board_model.tree.set_comment(node, ""); self.mark_active_analysis_dirty(cx); }
+            BoardPanelAction::SaveComment => { self.mark_active_analysis_dirty(cx); }
+            BoardPanelAction::SetCommentText(text) => { let node = self.board_model.current_node_id(); self.board_model.tree.set_comment(node, &text); self.mark_active_analysis_dirty(cx); }
+            BoardPanelAction::SetHeaderField { key, value } => { self.board_model.tree.headers_mut().extra.push((key, value)); self.mark_active_analysis_dirty(cx); }
+            BoardPanelAction::SetResult(result) => { self.board_model.tree.headers_mut().result = result; self.mark_active_analysis_dirty(cx); }
+            BoardPanelAction::SetVariant(variant) => { self.board_model.set_variant(variant); self.sync_board_after_position_change(cx); return; }
+            BoardPanelAction::CopyFen => {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(self.board_model.current_fen()));
+                self.notify_action("Board.Tabs.Info", ui::i18n::t("Board.CopyFen").to_owned(), NotificationKind::Info, cx);
+                return;
+            }
+            BoardPanelAction::SetFen(fen) => { let _ = self.board_model.commit_position_edit(&fen); self.sync_board_after_position_change(cx); return; }
+            BoardPanelAction::FenStart => { self.board_model.new_game(chess_core::Variant::Standard); self.sync_board_after_position_change(cx); return; }
+            BoardPanelAction::FenEmpty => { let _ = self.board_model.commit_position_edit("8/8/8/8/8/8/8/8 w - - 0 1"); self.sync_board_after_position_change(cx); return; }
+            BoardPanelAction::ToggleSideToMove => {
+                let fen = self.board_model.current_fen();
+                let mut parts: Vec<String> = fen.split_whitespace().map(|s| s.to_owned()).collect();
+                if parts.len() > 1 { parts[1] = if parts[1] == "w" { "b".into() } else { "w".into() }; let _ = self.board_model.commit_position_edit(&parts.join(" ")); self.sync_board_after_position_change(cx); return; }
+            }
+            BoardPanelAction::ToggleCastling { .. } => { self.mark_active_analysis_dirty(cx); }
+            BoardPanelAction::TogglePgnOption(_) => { self.mark_active_analysis_dirty(cx); }
+            BoardPanelAction::CopyPgn => { self.handle_file_action("copy-game", cx); return; }
+            BoardPanelAction::UpdatePgn => { self.mark_active_analysis_dirty(cx); }
+            BoardPanelAction::PasteFen => {
+                if let Some(item) = cx.read_from_clipboard() {
+                    if let Some(text) = item.text() { let _ = self.board_model.commit_position_edit(text.trim()); self.sync_board_after_position_change(cx); return; }
+                }
+                self.notify_action("Board.Tabs.Info", ui::i18n::t("Common.NotAvailable").to_owned(), NotificationKind::Warning, cx); return;
+            }
+            BoardPanelAction::PastePgn => {
+                if let Some(item) = cx.read_from_clipboard() {
+                    if let Some(text) = item.text() { self.load_pgn_into_current_board(text, cx); return; }
+                }
+                self.notify_action("Board.Tabs.Info", ui::i18n::t("Common.NotAvailable").to_owned(), NotificationKind::Warning, cx); return;
+            }
+            BoardPanelAction::SelectEditPiece(_) | BoardPanelAction::CloseEditingCard | BoardPanelAction::ToggleEditingMode => { self.notation_dock_tab = NotationDockTab::Info; }
+            BoardPanelAction::SnapshotPosition => { self.notify_action("Board.Tabs.Info", self.board_model.current_fen(), NotificationKind::Info, cx); return; }
+            BoardPanelAction::TakeBack => { let _ = self.board_model.take_back(); self.sync_board_after_position_change(cx); return; }
+            BoardPanelAction::Resign(color) => { let r = self.board_model.resign(color); self.notify_action("Board.Tabs.Info", r, NotificationKind::Info, cx); return; }
+            BoardPanelAction::NewGame => { self.board_model.new_game(self.board_model.variant()); self.sync_board_after_position_change(cx); return; }
+            BoardPanelAction::PlayFromHere | BoardPanelAction::AnalyzePosition => { self.navigate(Route::Workbench, cx); }
+            BoardPanelAction::ClearDrawings => { self.board_view.update(cx, |b, cx| b.set_overlay_shapes(&[], cx)); }
+            BoardPanelAction::SavePgn => { self.handle_file_action("save", cx); return; }
+            BoardPanelAction::FlipBoard => {
+                self.board_model.flip();
+                self.board_flipped = self.board_model.flipped;
+                self.board_view.update(cx, |board, cx| board.flip(cx));
+                self.chrome.last_action = Some(ui::i18n::t("Workbench.FlipBoard").to_owned());
+                cx.notify();
+                return;
+            }
+            BoardPanelAction::OpenContextMenu(kind) => { self.board_context_menu = BoardContextMenuState { open: true, kind: Some(kind) }; }
+            BoardPanelAction::CloseContextMenu => { self.board_context_menu = BoardContextMenuState::closed(); }
+            BoardPanelAction::ContextMenuAction(a) => { self.apply_board_context_action(a, cx); return; }
+            BoardPanelAction::PromoteVariation(node) => { self.board_model.tree.promote_to_mainline(node); self.mark_active_analysis_dirty(cx); }
+            BoardPanelAction::DeleteVariation(node) => { let next = self.board_model.tree.delete_from(node); let _ = self.board_model.cursor.goto(&self.board_model.tree, next); self.sync_board_after_position_change(cx); return; }
+            BoardPanelAction::ForceVariation(node) => { let _ = self.board_model.cursor.goto(&self.board_model.tree, node); self.sync_board_after_position_change(cx); return; }
+            BoardPanelAction::AddCommentToNode(node) => { let _ = self.board_model.cursor.goto(&self.board_model.tree, node); self.notation_dock_tab = NotationDockTab::Annotate; self.sync_board_after_position_change(cx); return; }
+            BoardPanelAction::SetNodeComment { node_id, text } => { self.board_model.tree.set_comment(node_id, &text); self.mark_active_analysis_dirty(cx); }
+        }
+        cx.notify();
+    }
+
+    fn apply_board_context_action(&mut self, action: screens::board_panels::BoardContextAction, cx: &mut Context<Self>) {
+        use screens::board_panels::BoardContextAction as A;
+        match action {
+            A::CopyFen => self.apply_board_panel_action(BoardPanelAction::CopyFen, cx),
+            A::CopyPgn => self.handle_file_action("copy-game", cx),
+            A::PasteFen | A::PastePgn => self.notify_action("Board.Tabs.Info", ui::i18n::t("Common.NotAvailable").to_owned(), NotificationKind::Info, cx),
+            A::PlayFromHere | A::AnalyzePosition => { self.navigate(Route::Workbench, cx); cx.notify(); }
+            A::ClearDrawings => self.apply_board_panel_action(BoardPanelAction::ClearDrawings, cx),
+            A::ToggleEditingMode => self.apply_board_panel_action(BoardPanelAction::ToggleEditingMode, cx),
+            A::SnapshotPosition => self.apply_board_panel_action(BoardPanelAction::SnapshotPosition, cx),
+            A::PromoteVariation(node) => self.apply_board_panel_action(BoardPanelAction::PromoteVariation(node), cx),
+            A::DeleteVariation(node) => self.apply_board_panel_action(BoardPanelAction::DeleteVariation(node), cx),
+            A::ForceVariation(node) => self.apply_board_panel_action(BoardPanelAction::ForceVariation(node), cx),
+            A::AddComment(node) => self.apply_board_panel_action(BoardPanelAction::AddCommentToNode(node), cx),
+        }
+        self.board_context_menu = BoardContextMenuState::closed();
+    }
+
+    fn execute_command_palette(&mut self, cx: &mut Context<Self>) {
+        let raw = self.command_palette_input.read(cx).value().trim().to_owned();
+        let q = raw.to_ascii_lowercase();
+        self.command_palette_open = false;
+        if let Some(tab_id) = self.renaming_tab_id.take() {
+            if !raw.is_empty() {
+                let _ = self.workspace.rename_tab(&tab_id, raw.clone());
+                self.sync_workspace_session(cx);
+                self.notify_action("Tabs.Rename", raw, NotificationKind::Info, cx);
+            }
+            cx.notify();
+            return;
+        }
+        if q.is_empty() { cx.notify(); return; }
+        let action = if q.contains("open") { "open" }
+            else if q.contains("save") { "save" }
+            else if q.contains("setting") { "settings" }
+            else if q.contains("new analysis") || q == "analysis" { "new-analysis" }
+            else if q.contains("new game") { "new-game" }
+            else if q.contains("flip") { "flip" }
+            else { "search" };
+        match action {
+            "open" => self.handle_file_action("open", cx),
+            "save" => self.handle_file_action("save", cx),
+            "settings" => self.navigate(Route::from_path("/settings"), cx),
+            "new-analysis" => self.new_analysis_tab(cx),
+            "new-game" => {
+                let name = ui::i18n::t("Workbench.NewGame").to_owned();
+                self.workspace.create_tab(TabType::Play, name);
+                self.sync_workspace_session(cx);
+                self.navigate(Route::Workbench, cx);
+            }
+            "flip" => {
+                self.board_model.flip();
+                self.board_flipped = self.board_model.flipped;
+                self.board_view.update(cx, |board, cx| board.flip(cx));
+                cx.notify();
+            }
+            _ => self.notify_action("CommandPalette.Search", q, NotificationKind::Info, cx),
+        }
+    }
+
+    fn run_key_action(&mut self, action: KeyAction, window: &mut Window, cx: &mut Context<Self>) {
         match action {
             KeyAction::OpenFile => self.handle_file_action("open", cx),
             KeyAction::SaveFile => self.handle_file_action("save", cx),
             KeyAction::CopyPgn => {
+                let pgn = chess_core::pgn::write_pgn(&self.board_model.tree);
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(pgn));
                 let msg = ui::i18n::t("Workbench.CopyPGN").to_owned();
                 self.chrome.last_action = Some(msg.clone());
                 self.chrome.push_notification("Board.Tabs.Info", msg, NotificationKind::Info);
@@ -917,42 +1629,181 @@ impl ShellView {
                 cx.notify();
             }
             KeyAction::NextBranch | KeyAction::NextBranching => {
+                let current = self.board_model.current_node_id();
+                if let Some(parent) = self.board_model.tree.node(current).parent {
+                    let children = &self.board_model.tree.node(parent).children;
+                    if children.len() > 1 {
+                        if let Some(pos) = children.iter().position(|&c| c == current) {
+                            let next = (pos + 1) % children.len();
+                            if self.board_model.cursor.sibling(&self.board_model.tree, next) {
+                                self.move_cursor =
+                                    self.board_model.tree.node(self.board_model.current_node_id()).ply as usize;
+                                self.sync_board_view(cx);
+                            }
+                        }
+                    }
+                }
                 self.chrome.last_action = Some(ui::i18n::t("Settings.Keybinds.Actions.NEXT_BRANCH").to_owned());
                 cx.notify();
             }
             KeyAction::PreviousBranch | KeyAction::PreviousBranching => {
+                let current = self.board_model.current_node_id();
+                if let Some(parent) = self.board_model.tree.node(current).parent {
+                    let children = &self.board_model.tree.node(parent).children;
+                    if children.len() > 1 {
+                        if let Some(pos) = children.iter().position(|&c| c == current) {
+                            let prev = (pos + children.len() - 1) % children.len();
+                            if self.board_model.cursor.sibling(&self.board_model.tree, prev) {
+                                self.move_cursor =
+                                    self.board_model.tree.node(self.board_model.current_node_id()).ply as usize;
+                                self.sync_board_view(cx);
+                            }
+                        }
+                    }
+                }
                 self.chrome.last_action = Some(ui::i18n::t("Settings.Keybinds.Actions.PREVIOUS_BRANCH").to_owned());
                 cx.notify();
             }
             KeyAction::DeleteMove => {
-                if let Some(tab) = self.workspace.active_tab().cloned() {
-                    if tab.kind == TabType::Analysis {
-                        let _ = self.workspace.mark_dirty(&tab.value, true);
-                        self.sync_workspace_session(cx);
+                let current = self.board_model.current_node_id();
+                if current != chess_core::GameTree::ROOT {
+                    let next = self.board_model.tree.delete_from(current);
+                    self.board_model.cursor.goto(&self.board_model.tree, next);
+                    self.move_cursor =
+                        self.board_model.tree.node(self.board_model.current_node_id()).ply as usize;
+                    self.sync_board_view(cx);
+                    if let Some(tab) = self.workspace.active_tab().cloned() {
+                        if tab.kind == TabType::Analysis {
+                            let _ = self.workspace.mark_dirty(&tab.value, true);
+                            self.sync_workspace_session(cx);
+                        }
                     }
                 }
                 self.chrome.last_action = Some(ui::i18n::t("Menu.DeleteMove").to_owned());
                 cx.notify();
             }
             KeyAction::ToggleEvalBar => {
-                self.toggle_shell_setting("engine-arrows", cx);
+                self.toggle_pane_visibility("eval-bar", cx);
             }
             KeyAction::PracticeTab => {
-                self.navigate(Route::from_path("/files"), cx);
+                self.notation_dock_tab = NotationDockTab::Practice;
+                self.chrome.last_action = Some(ui::i18n::t("Board.Tabs.Practice").to_owned());
+                self.navigate(Route::Workbench, cx);
             }
             KeyAction::AnalysisTab => {
-                self.new_analysis_tab(cx);
+                self.notation_dock_tab = NotationDockTab::Notation;
+                self.chrome.last_action = Some(ui::i18n::t("Board.Tabs.Analysis").to_owned());
+                self.navigate(Route::Workbench, cx);
             }
             KeyAction::DatabaseTab => {
-                self.navigate(Route::from_path("/databases"), cx);
+                self.notation_dock_tab = NotationDockTab::Database;
+                self.chrome.last_action = Some(ui::i18n::t("Board.Tabs.Database").to_owned());
+                self.navigate(Route::Workbench, cx);
             }
             KeyAction::AnnotateTab => {
-                self.chrome.open_named_modal("game-info");
-                cx.notify();
+                self.notation_dock_tab = NotationDockTab::Annotate;
+                self.chrome.last_action = Some(ui::i18n::t("Board.Tabs.Annotate").to_owned());
+                self.navigate(Route::Workbench, cx);
             }
             KeyAction::InfoTab => {
-                self.chrome.open_named_modal("game-info");
+                self.notation_dock_tab = NotationDockTab::Info;
+                self.chrome.last_action = Some(ui::i18n::t("Board.Tabs.Info").to_owned());
+                self.navigate(Route::Workbench, cx);
+            }
+            KeyAction::CloseTab => {
+                if let Some(id) = self.workspace.active_tab_id().map(str::to_owned) {
+                    self.close_tab(&id, cx);
+                }
+            }
+            KeyAction::CycleTabNext => {
+                let tabs = self.workspace.tabs();
+                if let Some(active) = self.workspace.active_tab_id() {
+                    if let Some(pos) = tabs.iter().position(|t| t.value == active) {
+                        let next = (pos + 1) % tabs.len().max(1);
+                        let id = tabs[next].value.clone();
+                        self.workspace.select_tab(&id);
+                        self.sync_workspace_session(cx);
+                        cx.notify();
+                    }
+                }
+            }
+            KeyAction::CycleTabPrev => {
+                let tabs = self.workspace.tabs();
+                if let Some(active) = self.workspace.active_tab_id() {
+                    if let Some(pos) = tabs.iter().position(|t| t.value == active) {
+                        let prev = (pos + tabs.len().saturating_sub(1)) % tabs.len().max(1);
+                        let id = tabs[prev].value.clone();
+                        self.workspace.select_tab(&id);
+                        self.sync_workspace_session(cx);
+                        cx.notify();
+                    }
+                }
+            }
+            KeyAction::SelectTab1 | KeyAction::SelectTab2 | KeyAction::SelectTab3
+            | KeyAction::SelectTab4 | KeyAction::SelectTab5 | KeyAction::SelectTab6
+            | KeyAction::SelectTab7 | KeyAction::SelectTab8 | KeyAction::SelectTab9 => {
+                let idx = match action {
+                    KeyAction::SelectTab1 => 0,
+                    KeyAction::SelectTab2 => 1,
+                    KeyAction::SelectTab3 => 2,
+                    KeyAction::SelectTab4 => 3,
+                    KeyAction::SelectTab5 => 4,
+                    KeyAction::SelectTab6 => 5,
+                    KeyAction::SelectTab7 => 6,
+                    KeyAction::SelectTab8 => 7,
+                    KeyAction::SelectTab9 => 8,
+                    _ => 0,
+                };
+                if let Some(tab) = self.workspace.tabs().get(idx).cloned() {
+                    self.workspace.select_tab(&tab.value);
+                    self.sync_workspace_session(cx);
+                    cx.notify();
+                }
+            }
+            KeyAction::NewWindow => {
+                self.notify_action(
+                    "Menu.File.NewWindow",
+                    ui::i18n::t("Menu.File.NewWindow").to_owned(),
+                    NotificationKind::Info,
+                    cx,
+                );
+            }
+            KeyAction::OpenSettings => {
+                self.navigate(Route::from_path("/settings"), cx);
+            }
+            KeyAction::ReloadWindow => {
+                self.refresh_recent_files();
+                self.apply_board_view_options(cx);
+                self.refresh_tool_states();
+                self.notify_action("Menu.View.Reload", ui::i18n::t("Menu.View.Reload").to_owned(), NotificationKind::Info, cx);
+            }
+            KeyAction::ToggleFullscreen => {
+                let _ = window.toggle_fullscreen();
                 cx.notify();
+            }
+            KeyAction::ToggleRibbon => {
+                self.chrome.toggle_ribbon();
+                self.persist_settings(cx);
+                cx.notify();
+            }
+            KeyAction::ToggleStatusBar => {
+                self.chrome.toggle_status_bar();
+                self.persist_settings(cx);
+                cx.notify();
+            }
+            KeyAction::ShowLogs => {
+                self.chrome.open_named_modal("engine-logs");
+                cx.notify();
+            }
+            KeyAction::CommandPalette => {
+                self.command_palette_open = !self.command_palette_open;
+                if self.command_palette_open {
+                    self.open_menu = None;
+                }
+                cx.notify();
+            }
+            KeyAction::NewAnalysisTab => {
+                self.new_analysis_tab(cx);
             }
             KeyAction::AnnotationBrilliant
             | KeyAction::AnnotationGood
@@ -960,10 +1811,23 @@ impl ShellView {
             | KeyAction::AnnotationDubious
             | KeyAction::AnnotationMistake
             | KeyAction::AnnotationBlunder => {
-                if let Some(tab) = self.workspace.active_tab().cloned() {
-                    if tab.kind == TabType::Analysis {
-                        let _ = self.workspace.mark_dirty(&tab.value, true);
-                        self.sync_workspace_session(cx);
+                let current = self.board_model.current_node_id();
+                if current != chess_core::GameTree::ROOT {
+                    let nag = match action {
+                        KeyAction::AnnotationGood => 1,
+                        KeyAction::AnnotationMistake => 2,
+                        KeyAction::AnnotationBrilliant => 3,
+                        KeyAction::AnnotationBlunder => 4,
+                        KeyAction::AnnotationInteresting => 5,
+                        KeyAction::AnnotationDubious => 6,
+                        _ => unreachable!(),
+                    };
+                    self.board_model.tree.toggle_nag(current, nag);
+                    if let Some(tab) = self.workspace.active_tab().cloned() {
+                        if tab.kind == TabType::Analysis {
+                            let _ = self.workspace.mark_dirty(&tab.value, true);
+                            self.sync_workspace_session(cx);
+                        }
                     }
                 }
                 let label = format!("Settings.Keybinds.Actions.{}", action.id());
@@ -983,8 +1847,16 @@ impl ShellView {
                 cx.notify();
             }
             KeyAction::GenerateReport => {
-                self.chrome.open_named_modal("analyze-dataset");
-                self.handle_engine_action("analyze", cx);
+                let tab_id = self
+                    .workspace
+                    .active_tab_id()
+                    .unwrap_or("tab-0")
+                    .to_owned();
+                let msg = ui::i18n::t("Settings.Keybinds.Actions.GENERATE_REPORT").to_owned();
+                self.chrome.last_action = Some(msg.clone());
+                self.chrome
+                    .push_notification("Board.Tabs.Info", msg, NotificationKind::Info);
+                self.open_auxiliary(AuxWindowKind::Report { tab_id }, cx);
             }
             KeyAction::PreviousGame => {
                 self.game_index = self.game_index.saturating_sub(1);
@@ -1092,6 +1964,12 @@ impl ShellView {
                 self.settings
                     .settings_mut()
                     .set(key, serde_json::Value::Bool(!current));
+                let mut prefs = self.sound.preferences();
+                prefs.enabled = self.settings.settings().get_bool("sound-enabled").unwrap_or(true);
+                prefs.collection = self.settings.settings().get_string("sound-collection").unwrap_or_else(|| "standard".to_owned());
+                prefs.volume = self.settings.settings().get_f64("sound-volume").unwrap_or(0.8) as f32;
+                self.sound.set_preferences(prefs);
+                self.apply_board_view_options(cx);
                 self.persist_settings(cx);
                 cx.notify();
             }
@@ -1127,6 +2005,25 @@ impl ShellView {
             }
             ShellCommand::OpenNamedModal(id) => {
                 self.open_menu = None;
+                match id {
+                    "check-update" => {
+                        self.updater_ui.check();
+                    }
+                    "tablebase" => {
+                        let gaviota_dir = self
+                            .settings
+                            .settings()
+                            .get_string("tablebase-gaviota-dir")
+                            .map(PathBuf::from)
+                            .unwrap_or_else(|| self.settings.resolved_paths().document_dir.join("gaviota"));
+                        self.tablebase.refresh(&gaviota_dir);
+                    }
+                    "vision-model" => {
+                        let vision_dir = self.settings.resolved_paths().document_dir.join("vision");
+                        self.vision_ui.refresh(&vision_dir);
+                    }
+                    _ => {}
+                }
                 self.chrome.open_named_modal(id);
                 cx.notify();
             }
@@ -1140,8 +2037,25 @@ impl ShellView {
             }
             ShellCommand::CloseTab(id) => self.close_tab(&id, cx),
             ShellCommand::ForceCloseTab(id) => self.force_close_tab(&id, cx),
+            ShellCommand::SaveAndCloseTab(id) => {
+                self.handle_file_action("save", cx);
+                self.force_close_tab(&id, cx);
+            }
             ShellCommand::CloseOtherTabs => self.close_other_tabs(cx),
             ShellCommand::ReopenTab => self.reopen_tab(cx),
+            ShellCommand::DuplicateTab(id) => {
+                if let Some(new_id) = self.workspace.duplicate_tab(&id) {
+                    self.sync_workspace_session(cx);
+                    let _ = self.workspace.select_tab(&new_id);
+                    self.navigate(Route::Workbench, cx);
+                }
+            }
+            ShellCommand::RenameTab(id, name) => {
+                if self.workspace.rename_tab(&id, name) {
+                    self.sync_workspace_session(cx);
+                    cx.notify();
+                }
+            }
             ShellCommand::DismissNotification(id) => {
                 self.chrome.dismiss_notification(id);
                 cx.notify();
@@ -1176,6 +2090,25 @@ impl ShellView {
                     Some(menu)
                 };
                 cx.notify();
+            }
+            ShellCommand::OpenRecentFile(path) => {
+                let p = PathBuf::from(path);
+                if p.exists() {
+                    self.load_pgn_into_new_analysis_tab(&p, cx);
+                } else {
+                    self.notify_action("Common.Error", format!("{}: {}", ui::i18n::t("Tab.OpenFailed"), p.display()), NotificationKind::Error, cx);
+                    self.refresh_recent_files();
+                }
+            }
+            ShellCommand::SetBoardDock(tab) => {
+                self.notation_dock_tab = tab;
+                self.navigate(Route::Workbench, cx);
+            }
+            ShellCommand::BoardDock(action) => {
+                self.handle_board_dock_action(action, cx);
+            }
+            ShellCommand::CommandPaletteSubmit => {
+                self.execute_command_palette(cx);
             }
         }
     }
@@ -1277,7 +2210,12 @@ impl ShellView {
             .tab(id)
             .map(|tab| tab.name.clone())
             .unwrap_or_default();
-        match self.workspace.close_tab(id, false) {
+        // Mark report-in-progress from running report windows for this tab.
+        let report_running = self.windows.reports.values().any(|r| r.running && r.tab_id == id);
+        if report_running {
+            self.workspace.set_report_in_progress(id, true);
+        }
+        match self.workspace.close_tab_with_mode(id, false, CloseMode::SaveAndClose) {
             CloseResult::Closed => self.after_tab_closed(id, cx),
             CloseResult::ConfirmationRequired => {
                 self.chrome.modal = Some(ShellModal::CloseTabConfirm {
@@ -1291,7 +2229,7 @@ impl ShellView {
     }
 
     fn force_close_tab(&mut self, id: &str, cx: &mut Context<Self>) {
-        if self.workspace.close_tab(id, true) == CloseResult::Closed {
+        if self.workspace.close_tab_with_mode(id, true, CloseMode::Discard) == CloseResult::Closed {
             self.after_tab_closed(id, cx);
         }
     }
@@ -1344,6 +2282,33 @@ impl ShellView {
             return;
         }
         let key = event.keystroke.key.as_str();
+        if self.command_palette_open {
+            if key == "escape" {
+                self.command_palette_open = false;
+                self.renaming_tab_id = None;
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+            if key == "enter" {
+                self.execute_command_palette(cx);
+                cx.stop_propagation();
+                return;
+            }
+            // let input handle other keys
+            return;
+        }
+        if key == "f2" {
+            if let Some(tab) = self.workspace.active_tab().cloned() {
+                self.renaming_tab_id = Some(tab.value);
+                self.tab_rename_draft = tab.name.clone();
+                self.command_palette_open = true;
+                self.command_palette_input.update(cx, |input, cx| input.set_value(tab.name, window, cx));
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+        }
         if key == "escape" {
             if let Some(modal) = self.chrome.modal.clone() {
                 if let ShellModal::CloseTabConfirm { tab_id, .. } = modal {
@@ -2286,6 +3251,11 @@ impl ShellView {
                 tooltip_text = format!("{} - {}", name, ui::i18n::t("Tab.UnsavedChanges"));
             }
             let close_tip = ui::i18n::t_with("Common.CloseTab", &[("name", name.as_str())]).into_owned();
+            let middle_id = id.clone();
+            let middle_entity = shared.clone();
+            let rename_id = id.clone();
+            let rename_name = name.clone();
+            let dbl_entity = shared.clone();
             let tab_el = gpui_ui::h_flex()
                 .id(("workspace-tab", index))
                 .flex_none()
@@ -2308,9 +3278,28 @@ impl ShellView {
                 })
                 .cursor_pointer()
                 .hover(move |style| style.bg(hover_bg))
-                .on_click(move |_, window, cx| {
-                    select_entity.update(cx, |this, cx| {
-                        this.run_command(ShellCommand::SelectTab(select_id.clone()), window, cx)
+                .on_click(move |event, window, cx| {
+                    let select_id = select_id.clone();
+                    let rename_id = rename_id.clone();
+                    let rename_name = rename_name.clone();
+                    if event.click_count() >= 2 {
+                        dbl_entity.update(cx, |this, cx| {
+                            this.renaming_tab_id = Some(rename_id);
+                            this.tab_rename_draft = rename_name;
+                            this.command_palette_open = true;
+                            this.command_palette_input.update(cx, |input, cx| input.set_value(this.tab_rename_draft.clone(), window, cx));
+                            cx.notify();
+                        });
+                    } else {
+                        select_entity.update(cx, |this, cx| {
+                            this.run_command(ShellCommand::SelectTab(select_id), window, cx)
+                        });
+                    }
+                })
+                .on_mouse_down(MouseButton::Middle, move |_, window, cx| {
+                    let middle_id = middle_id.clone();
+                    middle_entity.update(cx, |this, cx| {
+                        this.run_command(ShellCommand::CloseTab(middle_id), window, cx);
                     });
                 })
                 .child(
@@ -2682,6 +3671,8 @@ impl ShellView {
 
         let body = if matches!(&route, Route::Settings) {
             self.render_settings_body(tokens, metrics, scale, cx)
+        } else if matches!(&route, Route::Home) {
+            self.render_home_body(tokens, metrics, scale, cx)
         } else {
             let resolved = self.settings.resolved_paths();
             let settings_file = resolved.settings_file();
@@ -2785,6 +3776,62 @@ impl ShellView {
                     .on_click(command_click(shared.clone(), ShellCommand::PageClose)),
             )
             .child(pane_container)
+    }
+
+    fn render_home_body(
+        &mut self,
+        tokens: &ThemeTokens,
+        metrics: &LayoutMetrics,
+        scale: FontScale,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let shared = self.entity(cx);
+        let mut panel = gpui_ui::adaptive_panel(tokens, metrics)
+            .flex()
+            .flex_col()
+            .w_full()
+            .h_full()
+            .min_h_0()
+            .p(px(metrics.spacing.xl))
+            .gap(px(metrics.spacing.md))
+            .child(text_el(ui::i18n::t("Home.Title"), TextRole::Headline, scale, tokens.ink).font_weight(FontWeight::BOLD))
+            .child(text_el(ui::i18n::t("Home.Subtitle"), TextRole::Body, scale, tokens.ink_muted));
+
+        let actions = gpui_ui::h_flex()
+            .gap(px(metrics.spacing.sm))
+            .child(styled_button("home-new-analysis", ui::i18n::t("Menu.File.NewAnalysis").into(), true, tokens, metrics).on_click(command_click(shared.clone(), ShellCommand::NewAnalysis)))
+            .child(styled_button("home-open-file", ui::i18n::t("Menu.File.OpenFile").into(), false, tokens, metrics).on_click(command_click(shared.clone(), ShellCommand::FileAction("open"))))
+            .child(styled_button("home-new-game", ui::i18n::t("Workbench.NewGame").into(), false, tokens, metrics).on_click(command_click(shared.clone(), ShellCommand::NewGame)));
+        panel = panel.child(actions);
+
+        let due_total: u32 = self.recent_files.iter().map(|f| f.due_positions).sum();
+        panel = panel.child(value_row(tokens, metrics, ui::i18n::t("Home.DuePositions"), due_total.to_string(), scale));
+        panel = panel.child(text_el(ui::i18n::t("Home.RecentFiles"), TextRole::Subhead, scale, tokens.ink).font_weight(FontWeight::SEMIBOLD));
+        if self.recent_files.is_empty() {
+            panel = panel.child(text_el(ui::i18n::t("Common.NoResults"), TextRole::Body, scale, tokens.ink_muted));
+        } else {
+            for (idx, file) in self.recent_files.clone().iter().take(12).enumerate() {
+                let path = file.path.clone();
+                let name = file.name.clone();
+                let due = file.due_positions;
+                let due_label = if due > 0 { format!("{}: {due}", ui::i18n::t("Home.DuePositions")) } else { ui::i18n::t("Common.None").to_owned() };
+                let row = gpui_ui::h_flex()
+                    .id(("recent-file", idx))
+                    .w_full()
+                    .justify_between()
+                    .gap(px(metrics.spacing.sm))
+                    .px(px(metrics.spacing.sm))
+                    .py(px(metrics.spacing.xs))
+                    .rounded(px(tokens.radii.sm))
+                    .hover(move |s| s.bg(rgba(tokens.hover)))
+                    .cursor_pointer()
+                    .on_click(command_click(shared.clone(), ShellCommand::OpenRecentFile(path.clone())))
+                    .child(gpui_ui::v_flex().min_w_0().flex_1().child(text_el(name, TextRole::Body, scale, tokens.ink).truncate()).child(text_el(path.clone(), TextRole::Caption, scale, tokens.ink_subtle).truncate()))
+                    .child(text_el(due_label, TextRole::Caption, scale, if due > 0 { tokens.warning } else { tokens.ink_muted }));
+                panel = panel.child(row);
+            }
+        }
+        panel
     }
 
     fn render_settings_body(
@@ -3760,6 +4807,9 @@ impl ShellView {
             }
         }
 
+        if self.command_palette_open {
+            overlays = overlays.child(self.render_command_palette(tokens, metrics, scale, &shared));
+        }
         overlays = overlays.child(self.render_notifications(tokens, metrics, scale, &shared));
 
         if let Some(modal) = self.chrome.modal.clone() {
@@ -3792,9 +4842,10 @@ impl ShellView {
             let display = shortcut_display(self.keymap.keys(action), self.platform);
             (!display.is_empty()).then(|| display.into())
         };
-        let items: [(&'static str, ShellCommand, Option<SharedString>); 11] = [
+        let items: [(&'static str, ShellCommand, Option<SharedString>); 18] = [
             ("Menu.File.NewAnalysis", ShellCommand::NewAnalysis, None),
             ("Menu.File.NewGame", ShellCommand::NewGame, None),
+            ("Menu.File.NewWindow", ShellCommand::Ribbon(RibbonCommand::Key(KeyAction::NewWindow)), None),
             (
                 "Workbench.OpenPGN",
                 ShellCommand::FileAction("open"),
@@ -3805,32 +4856,22 @@ impl ShellView {
                 ShellCommand::FileAction("save"),
                 hint(KeyAction::SaveFile),
             ),
-            (
-                "Menu.File.PrintGame",
-                ShellCommand::OpenNamedModal("print-game"),
-                None,
-            ),
-            (
-                "Menu.File.PrintDiagram",
-                ShellCommand::OpenNamedModal("print-diagram"),
-                None,
-            ),
-            (
-                "Menu.File.PrintEvaluation",
-                ShellCommand::OpenNamedModal("print-evaluation"),
-                None,
-            ),
-            (
-                "Menu.File.PrintScoresheet",
-                ShellCommand::OpenNamedModal("print-scoresheet"),
-                None,
-            ),
+            ("Menu.View.Reload", ShellCommand::Ribbon(RibbonCommand::Key(KeyAction::ReloadWindow)), None),
+            ("Workbench.ToggleRibbon", ShellCommand::ToggleRibbon, None),
+            ("Workbench.StatusBar", ShellCommand::ToggleStatusBar, None),
+            ("Workbench.FullScreen", ShellCommand::ToggleFullscreen, None),
+            ("Workbench.FlipBoard", ShellCommand::Ribbon(RibbonCommand::Key(KeyAction::SwapOrientation)), hint(KeyAction::SwapOrientation)),
+            ("Workbench.CancelMove", ShellCommand::Ribbon(RibbonCommand::Key(KeyAction::PreviousMove)), hint(KeyAction::PreviousMove)),
+            ("Workbench.EngineLogs", ShellCommand::OpenNamedModal("engine-logs"), None),
+            ("Menu.File.PrintGame", ShellCommand::OpenNamedModal("print-game"), None),
+            ("Menu.File.PrintDiagram", ShellCommand::OpenNamedModal("print-diagram"), None),
             ("Workbench.OptionsSettings", ShellCommand::Navigate("/settings"), None),
+            ("Menu.Help.CheckUpdate", ShellCommand::OpenNamedModal("check-update"), None),
             ("Menu.Application.About", ShellCommand::About, None),
             ("Menu.File.Exit", ShellCommand::RequestQuit, None),
         ];
         for (index, (key, command, shortcut)) in items.into_iter().enumerate() {
-            if index == 4 || index == 9 {
+            if index == 5 || index == 12 || index == 14 || index == 16 {
                 panel = panel.child(menu_separator(tokens, metrics));
             }
             panel = panel.child(menu_item(
@@ -3955,10 +4996,9 @@ impl ShellView {
             .border_aero(tokens.border)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(menu_label("Workbench.CustomizeToolbar", tokens, metrics));
-        let items: [(&'static str, ShellCommand); 3] = [
+        let items: [(&'static str, ShellCommand); 2] = [
             ("Workbench.MinimizeRibbon", ShellCommand::ToggleRibbon),
             ("Workbench.ShowStatusBar", ShellCommand::ToggleStatusBar),
-            ("Workbench.ShowRibbon", ShellCommand::ToggleRibbon),
         ];
         for (index, (key, command)) in items.into_iter().enumerate() {
             let checked = match &command {
@@ -4038,6 +5078,48 @@ impl ShellView {
             ));
         }
         panel
+    }
+
+    fn render_command_palette(
+        &self,
+        tokens: &ThemeTokens,
+        metrics: &LayoutMetrics,
+        scale: FontScale,
+        entity: &Entity<ShellView>,
+    ) -> Div {
+        let title = if self.renaming_tab_id.is_some() {
+            ui::i18n::t("Tabs.Rename")
+        } else {
+            ui::i18n::t("CommandPalette.Search")
+        };
+        let panel = gpui_ui::v_flex()
+            .id("command-palette")
+            .occlude()
+            .w(px(metrics.typography.rem_px(28.0)))
+            .max_w_full()
+            .p(px(metrics.spacing.md))
+            .gap(px(metrics.spacing.sm))
+            .rounded(px(tokens.radii.lg))
+            .bg_aero(tokens.surface)
+            .border_aero(tokens.border)
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(text_el(title, TextRole::Subhead, scale, tokens.ink).font_weight(FontWeight::SEMIBOLD))
+            .child(
+                gpui_ui::adaptive_input_frame(tokens, metrics)
+                    .h(px(metrics.controls.input_height()))
+                    .child(Input::new(&self.command_palette_input).appearance(false).text_size(px(metrics.typography.px(TextRole::Body)))),
+            )
+            .child(text_el(ui::i18n::t("CommandPalette.EnterToRun"), TextRole::Caption, scale, tokens.ink_muted));
+        div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_start()
+            .justify_center()
+            .pt(px(metrics.spacing.page))
+            .bg_aero(tokens.ink.with_alpha(0.20))
+            .on_mouse_down(MouseButton::Left, command_click_mouse(entity.clone(), ShellCommand::ModalClose))
+            .child(panel)
     }
 
     fn render_notifications(
@@ -4207,15 +5289,19 @@ impl ShellView {
                 )
             }
             ShellModal::QuitConfirm {
-                dirty_tabs: _,
-                running_reports: _,
+                dirty_tabs,
+                running_reports,
             } => {
-                let body = gpui_ui::v_flex().gap(px(metrics.spacing.sm)).child(text_el(
-                    ui::i18n::t("Quit.ConfirmMessage"),
-                    TextRole::Body,
+                let noop_modal_cb: super::screens::modals::CoreModalActionCallback =
+                    std::sync::Arc::new(|_| {});
+                let body = super::screens::modals::render_quit_confirm_body(
+                    dirty_tabs,
+                    running_reports,
+                    tokens,
+                    metrics,
                     scale,
-                    tokens.ink,
-                ));
+                    noop_modal_cb,
+                );
                 (
                     "Menu.Application.Quit",
                     body,
@@ -4225,31 +5311,50 @@ impl ShellView {
                     ],
                 )
             }
-            ShellModal::CloseTabConfirm { tab_id, .. } => {
-                let body = gpui_ui::v_flex().gap(px(metrics.spacing.sm)).child(text_el(
-                    ui::i18n::t("Tab.UnsavedChangesMessage"),
-                    TextRole::Body,
-                    scale,
-                    tokens.ink,
-                ));
+            ShellModal::CloseTabConfirm { tab_id, tab_name } => {
+                let report_in_progress = self.workspace.report_in_progress(&tab_id);
+                let msg_key = if report_in_progress {
+                    "Reports.InProgress"
+                } else {
+                    "Tab.UnsavedChangesMessage"
+                };
+                let body = gpui_ui::v_flex()
+                    .gap(px(metrics.spacing.sm))
+                    .child(text_el(tab_name, TextRole::Body, scale, tokens.ink))
+                    .child(text_el(ui::i18n::t(msg_key), TextRole::Body, scale, tokens.ink_muted));
+                let mut buttons = vec![
+                    ("Common.Cancel", ShellCommand::ModalClose),
+                    ("Tab.CloseWithoutSaving", ShellCommand::ForceCloseTab(tab_id.clone())),
+                ];
+                if !report_in_progress {
+                    buttons.insert(1, ("Tabs.SaveAndClose", ShellCommand::SaveAndCloseTab(tab_id.clone())));
+                }
                 (
                     "Tab.UnsavedChanges",
                     body,
-                    vec![
-                        ("Common.Cancel", ShellCommand::ModalClose),
-                        ("Tab.CloseWithoutSaving", ShellCommand::ForceCloseTab(tab_id)),
-                    ],
+                    buttons,
                 )
             }
             ShellModal::Named { id, title_key } => {
-                let noop_modal_cb: std::sync::Arc<
-                    dyn Fn(super::screens::modals::CoreModalAction) + 'static,
-                > = std::sync::Arc::new(|_| {});
-                let body = match id {
+                let modal_id = id.clone();
+                let modal_cb: std::sync::Arc<dyn Fn(super::screens::modals::CoreModalAction) + 'static> =
+                    std::sync::Arc::new(move |action| {
+                        match action {
+                            super::screens::modals::CoreModalAction::Close => push_training_action(BoardDockAction::Panel(BoardPanelAction::CloseContextMenu)),
+                            super::screens::modals::CoreModalAction::NewTabOpenPuzzles => push_training_action(BoardDockAction::TrainingHub(TrainingHubAction::OpenMode(super::screens::training::TrainingModeId::Puzzles))),
+                            super::screens::modals::CoreModalAction::NewTabOpenPathTo2000 => push_training_action(BoardDockAction::TrainingHub(TrainingHubAction::OpenMode(super::screens::training::TrainingModeId::PathTo2000))),
+                            super::screens::modals::CoreModalAction::NewTabOpenAnalysis => push_training_action(BoardDockAction::Panel(BoardPanelAction::AnalyzePosition)),
+                            super::screens::modals::CoreModalAction::NewTabOpenPlay => push_training_action(BoardDockAction::TrainingHub(TrainingHubAction::OpenMode(super::screens::training::TrainingModeId::PlayElo))),
+                            super::screens::modals::CoreModalAction::NewTabOpenImport => push_training_action(BoardDockAction::Panel(BoardPanelAction::PastePgn)),
+                            super::screens::modals::CoreModalAction::ImportSubmit => push_training_action(BoardDockAction::Panel(BoardPanelAction::PastePgn)),
+                            _ => {}
+                        }
+                    });
+                let body = match modal_id.as_str() {
                     "explain-moves" => {
                         let engines = vec![super::screens::analysis_panel::EngineInstanceState::new(
                             "default-engine",
-                            ui::i18n::t("Board.Analysis.Title").to_owned(),
+                            ui::i18n::t("Workbench.Analysis").to_owned(),
                         )];
                         let explain = super::screens::analysis_panel::ExplainMovesState::default();
                         super::screens::analysis_panel::render_explain_moves_panel(
@@ -4263,16 +5368,10 @@ impl ShellView {
                     }
                     "deep-analysis" => {
                         let state = super::screens::modals::DeepAnalysisModalState::default();
-                        super::screens::modals::render_deep_analysis_modal(
-                            &state,
-                            tokens,
-                            metrics,
-                            scale,
-                            noop_modal_cb,
-                        )
+                        super::screens::modals::render_deep_analysis_modal(&state, tokens, metrics, scale, modal_cb.clone())
                     }
                     "analyze-dataset" => {
-                        let data = super::screens::aux_windows::AuxWindowData::default();
+                        let data = self.build_aux_window_data();
                         super::screens::aux_windows::render_aux_window_with_data(
                             &super::AuxWindowKind::DatasetAnalysis,
                             ui::i18n::t("DatasetAnalysis.Title"),
@@ -4283,79 +5382,100 @@ impl ShellView {
                         )
                     }
                     "game-info" => {
-                        let draft = super::screens::modals::GameInfoDraft::default();
-                        super::screens::modals::render_game_info_modal(
-                            &draft,
-                            tokens,
-                            metrics,
-                            scale,
-                            noop_modal_cb,
-                        )
+                        let mut draft = super::screens::modals::GameInfoDraft::default();
+                        draft.result = self.board_model.result_from_outcome().unwrap_or_else(|| "*".to_owned());
+                        super::screens::modals::render_game_info_modal(&draft, tokens, metrics, scale, modal_cb.clone())
                     }
-                    "opening-training" => {
-                        let state = super::screens::training_modes::TrainingModeState::default_for(
-                            super::screens::training::TrainingModeId::OpeningTraining,
-                        );
+                    "opening-training" | "endgame-library" | "assisted-calculation" | "training-hub" => {
+                        let mode = match modal_id.as_str() {
+                            "endgame-library" => super::screens::training::TrainingModeId::EndgameLibrary,
+                            "assisted-calculation" => super::screens::training::TrainingModeId::AssistedCalculation,
+                            _ => super::screens::training::TrainingModeId::OpeningTraining,
+                        };
+                        if self.training.active_mode != Some(mode) {
+                            // render using a temporary mode view; actual open happens via hub actions
+                        }
+                        let state = self.training.mode_state.clone().unwrap_or_else(|| TrainingModeState::default_for(mode));
                         super::screens::training_modes::render_training_mode(
                             &state,
-                            std::rc::Rc::new(|_| {}),
-                            tokens,
-                            metrics,
-                            scale,
-                        )
-                    }
-                    "endgame-library" => {
-                        let state = super::screens::training_modes::TrainingModeState::default_for(
-                            super::screens::training::TrainingModeId::EndgameLibrary,
-                        );
-                        super::screens::training_modes::render_training_mode(
-                            &state,
-                            std::rc::Rc::new(|_| {}),
+                            std::rc::Rc::new(|action| push_training_action(BoardDockAction::TrainingMode(action))),
                             tokens,
                             metrics,
                             scale,
                         )
                     }
-                    "assisted-calculation" => {
-                        let state = super::screens::training_modes::TrainingModeState::default_for(
-                            super::screens::training::TrainingModeId::AssistedCalculation,
-                        );
-                        super::screens::training_modes::render_training_mode(
-                            &state,
-                            std::rc::Rc::new(|_| {}),
-                            tokens,
-                            metrics,
-                            scale,
+                    "check-update" => {
+                        let status = if self.updater_ui.last_error.is_some() { "Update.Failed" } else if self.updater_ui.update_available { "Update.Available" } else { "Update.UpToDate" };
+                        gpui_ui::v_flex()
+                            .gap(px(metrics.spacing.sm))
+                            .child(text_el(ui::i18n::t(status), TextRole::Body, scale, tokens.ink))
+                            .child(text_el(format!("{}: {}", ui::i18n::t("Common.Version"), self.updater_ui.current_version), TextRole::Caption, scale, tokens.ink_muted))
+                            .child(text_el(format!("{}: {}", ui::i18n::t("Update.Channel"), self.updater_ui.channel), TextRole::Caption, scale, tokens.ink_muted))
+                            .child(text_el(format!("{}: {}", ui::i18n::t("Update.Latest"), self.updater_ui.latest_version.clone().unwrap_or_else(|| "-".to_owned())), TextRole::Caption, scale, tokens.ink_muted))
+                    }
+                    "tablebase" => {
+                        gpui_ui::v_flex()
+                            .gap(px(metrics.spacing.sm))
+                            .child(text_el(ui::i18n::t("Workbench.Tablebase"), TextRole::Body, scale, tokens.ink))
+                            .child(text_el(if self.tablebase.available { ui::i18n::t("Common.Ready") } else { ui::i18n::t("Common.NotAvailable") }, TextRole::Caption, scale, tokens.ink_muted))
+                            .child(text_el(format!("{}: {}", ui::i18n::t("Common.Status"), self.tablebase.status), TextRole::Caption, scale, tokens.ink_muted))
+                    }
+                    "vision-model" => {
+                        gpui_ui::v_flex()
+                            .gap(px(metrics.spacing.sm))
+                            .child(text_el(ui::i18n::t("Workbench.Vision"), TextRole::Body, scale, tokens.ink))
+                            .child(text_el(if self.vision_ui.model_available { ui::i18n::t("Common.Ready") } else { ui::i18n::t("Common.NotAvailable") }, TextRole::Caption, scale, tokens.ink_muted))
+                            .child(text_el(format!("{}: {}", ui::i18n::t("Common.Status"), self.vision_ui.status), TextRole::Caption, scale, tokens.ink_muted))
+                    }
+                    "simulation" => {
+                        gpui_ui::v_flex()
+                            .gap(px(metrics.spacing.sm))
+                            .child(text_el(ui::i18n::t("Workbench.Simulation"), TextRole::Body, scale, tokens.ink))
+                            .child(text_el(self.simulation_ui.status.clone(), TextRole::Caption, scale, tokens.ink_muted))
+                    }
+                    "engine-match" => {
+                        super::screens::modals::render_simple_modal_frame(
+                            "Workbench.EngineMatch",
+                            "Workbench.EngineMatch",
+                            tokens, metrics, scale,
                         )
+                    }
+                    "tournament" => super::screens::modals::render_simple_modal_frame("Workbench.Tournament", "Workbench.Tournament", tokens, metrics, scale),
+                    "epd-suite" => super::screens::modals::render_simple_modal_frame("Workbench.EPDTestSuite", "Workbench.EPDTestSuite", tokens, metrics, scale),
+                    "openings-book" => super::screens::modals::render_simple_modal_frame("Workbench.OpeningsBook", "Workbench.OpeningsBook", tokens, metrics, scale),
+                    "coach-hint" | "coach-suggestion" => super::screens::modals::render_simple_modal_frame(if modal_id == "coach-hint" { "Workbench.Hint" } else { "Workbench.Suggestion" }, "Workbench.Coach", tokens, metrics, scale),
+                    "piece-sets" | "board-presets" | "surface-presets" => {
+                        let key = if modal_id == "piece-sets" { "Workbench.PieceSets2D" } else if modal_id == "board-presets" { "Workbench.BoardColorPresets" } else { "Workbench.SurfacePresets3D" };
+                        super::screens::modals::render_simple_modal_frame(key, key, tokens, metrics, scale)
+                    }
+                    "kibitzers" => {
+                        // Real screen state via accounts/engines not fully owned here; show real panel shell.
+                        gpui_ui::v_flex().gap(px(metrics.spacing.sm))
+                            .child(text_el(ui::i18n::t("Kibitzers.Title"), TextRole::Body, scale, tokens.ink))
+                            .child(text_el(ui::i18n::t("Settings.Kibitzers.Desc"), TextRole::Caption, scale, tokens.ink_muted))
+                    }
+                    "print-game" | "print-diagram" | "print-evaluation" | "print-scoresheet" => {
+                        let key = match modal_id.as_str() {
+                            "print-diagram" => "Menu.File.PrintDiagram",
+                            "print-evaluation" => "Menu.File.PrintEvaluation",
+                            "print-scoresheet" => "Menu.File.PrintScoresheet",
+                            _ => "Menu.File.PrintGame",
+                        };
+                        gpui_ui::v_flex().gap(px(metrics.spacing.sm))
+                            .child(text_el(ui::i18n::t(key), TextRole::Body, scale, tokens.ink))
+                            .child(text_el(self.board_model.current_fen(), TextRole::Caption, scale, tokens.ink_muted))
+                    }
+                    "engine-logs" => {
+                        gpui_ui::v_flex().gap(px(metrics.spacing.sm))
+                            .child(text_el(ui::i18n::t("Workbench.EngineLogs"), TextRole::Body, scale, tokens.ink))
+                            .child(text_el(self.chrome.last_action.clone().unwrap_or_else(|| ui::i18n::t("Common.None").to_owned()), TextRole::Caption, scale, tokens.ink_muted))
                     }
                     _ => {
-                        let detail = match id {
-                            "kibitzers" => ui::i18n::t("Kibitzers.Title").to_owned(),
-                            "engine-match" => ui::i18n::t("Workbench.EngineMatch").to_owned(),
-                            "tournament" => ui::i18n::t("Workbench.Tournament").to_owned(),
-                            "epd-suite" => ui::i18n::t("Workbench.EPDTestSuite").to_owned(),
-                            "openings-book" => ui::i18n::t("Workbench.OpeningsBook").to_owned(),
-                            "coach-hint" => ui::i18n::t("Workbench.Hint").to_owned(),
-                            "coach-suggestion" => ui::i18n::t("Workbench.Suggestion").to_owned(),
-                            "piece-sets" => ui::i18n::t("Workbench.PieceSets2D").to_owned(),
-                            "board-presets" => ui::i18n::t("Workbench.BoardColorPresets").to_owned(),
-                            "surface-presets" => ui::i18n::t("Workbench.SurfacePresets3D").to_owned(),
-                            "print-game" => ui::i18n::t("Menu.File.PrintGame").to_owned(),
-                            "print-diagram" => ui::i18n::t("Menu.File.PrintDiagram").to_owned(),
-                            "print-evaluation" => ui::i18n::t("Menu.File.PrintEvaluation").to_owned(),
-                            "print-scoresheet" => ui::i18n::t("Menu.File.PrintScoresheet").to_owned(),
-                            "check-update" => ui::i18n::t("Menu.Help.CheckUpdate").to_owned(),
-                            _ => ui::i18n::t(title_key).to_owned(),
-                        };
+                        let detail = ui::i18n::t(title_key).to_owned();
                         gpui_ui::v_flex()
                             .gap(px(metrics.spacing.sm))
                             .child(text_el(detail, TextRole::Body, scale, tokens.ink))
-                            .child(text_el(
-                                ui::i18n::t("Workbench.Panel"),
-                                TextRole::Caption,
-                                scale,
-                                tokens.ink_muted,
-                            ))
+                            .child(text_el(ui::i18n::t("Common.Details"), TextRole::Caption, scale, tokens.ink_muted))
                     }
                 };
                 (
@@ -4458,10 +5578,25 @@ fn command_click_mouse(
     }
 }
 
+thread_local! {
+    static TRAINING_UI_ACTIONS: std::cell::RefCell<Vec<BoardDockAction>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn push_training_action(action: BoardDockAction) {
+    TRAINING_UI_ACTIONS.with(|q| q.borrow_mut().push(action));
+}
+
+fn drain_training_actions() -> Vec<BoardDockAction> {
+    TRAINING_UI_ACTIONS.with(|q| std::mem::take(&mut *q.borrow_mut()))
+}
+
 impl Render for ShellView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.poll_engine_events() > 0 {
             cx.notify();
+        }
+        for action in drain_training_actions() {
+            self.handle_board_dock_action(action, cx);
         }
         let tokens = self.theme;
         let scale = self.font_scale;
@@ -4538,6 +5673,14 @@ impl Render for ShellView {
             }))
             .on_action(cx.listener(|this, _: &ShellAbout, window, cx| {
                 this.run_command(ShellCommand::About, window, cx)
+            }))
+            .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _window, cx| {
+                for path in paths.paths() {
+                    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
+                    if ext == "pgn" {
+                        this.load_pgn_into_new_analysis_tab(path, cx);
+                    }
+                }
             }));
 
         if custom_title_bar {

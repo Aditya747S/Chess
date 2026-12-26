@@ -295,6 +295,22 @@ pub struct CloseOthersResult {
     pub confirmation_required: Vec<String>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CloseMode {
+    Discard,
+    SaveAndClose,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingCloseRequest {
+    pub tab_id: String,
+    pub mode: CloseMode,
+    /// True when a report/export is still running for this tab and must be
+    /// confirmed/cancelled before close can proceed.
+    pub report_in_progress: bool,
+}
+
 /// Open tabs, active selection, dirty marks, close confirmation queue and a
 /// bounded reopen stack.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -303,6 +319,7 @@ pub struct WorkspaceState {
     active_tab: Option<String>,
     dirty_tabs: BTreeSet<String>,
     pending_close: Vec<String>,
+    pending_close_requests: Vec<PendingCloseRequest>,
     closed_tabs: VecDeque<ClosedTab>,
     next_tab_number: u64,
 }
@@ -320,6 +337,7 @@ impl WorkspaceState {
             active_tab: None,
             dirty_tabs: BTreeSet::new(),
             pending_close: Vec::new(),
+            pending_close_requests: Vec::new(),
             closed_tabs: VecDeque::new(),
             next_tab_number: 0,
         };
@@ -353,6 +371,7 @@ impl WorkspaceState {
             active_tab: active,
             dirty_tabs: BTreeSet::new(),
             pending_close: Vec::new(),
+            pending_close_requests: Vec::new(),
             closed_tabs: VecDeque::new(),
             next_tab_number,
         }
@@ -483,16 +502,32 @@ impl WorkspaceState {
     /// confirmation unless `force`; the last tab is replaced by a fresh
     /// Analysis tab. Every closed tab is recorded on the bounded reopen stack.
     pub fn close_tab(&mut self, id: &str, force: bool) -> CloseResult {
+        self.close_tab_with_mode(id, force, CloseMode::SaveAndClose)
+    }
+
+    pub fn close_tab_with_mode(&mut self, id: &str, force: bool, mode: CloseMode) -> CloseResult {
         let Some(index) = self.tabs.iter().position(|tab| tab.value == id) else {
             return CloseResult::NotFound;
         };
-        if !force && self.is_dirty(id) {
+        let report_in_progress = self.report_in_progress(id);
+        if !force && (self.is_dirty(id) || report_in_progress) {
             if !self.pending_close.iter().any(|item| item == id) {
                 self.pending_close.push(id.to_owned());
+            }
+            if let Some(req) = self.pending_close_requests.iter_mut().find(|r| r.tab_id == id) {
+                req.mode = mode;
+                req.report_in_progress = report_in_progress;
+            } else {
+                self.pending_close_requests.push(PendingCloseRequest {
+                    tab_id: id.to_owned(),
+                    mode,
+                    report_in_progress,
+                });
             }
             return CloseResult::ConfirmationRequired;
         }
         self.pending_close.retain(|item| item != id);
+        self.pending_close_requests.retain(|item| item.tab_id != id);
         self.dirty_tabs.remove(id);
 
         let tab = self.tabs.remove(index);
@@ -516,10 +551,50 @@ impl WorkspaceState {
 
     pub fn dismiss_pending_close(&mut self, id: &str) {
         self.pending_close.retain(|item| item != id);
+        self.pending_close_requests.retain(|item| item.tab_id != id);
     }
 
     pub fn clear_pending_close(&mut self) {
         self.pending_close.clear();
+        self.pending_close_requests.clear();
+    }
+
+    pub fn pending_close_requests(&self) -> &[PendingCloseRequest] {
+        &self.pending_close_requests
+    }
+
+    pub fn set_pending_close_mode(&mut self, id: &str, mode: CloseMode) -> bool {
+        if let Some(req) = self.pending_close_requests.iter_mut().find(|r| r.tab_id == id) {
+            req.mode = mode;
+            return true;
+        }
+        false
+    }
+
+    pub fn set_report_in_progress(&mut self, id: &str, in_progress: bool) -> bool {
+        if let Some(req) = self.pending_close_requests.iter_mut().find(|r| r.tab_id == id) {
+            req.report_in_progress = in_progress;
+            return true;
+        }
+        // store as a standalone guard marker by creating a request only when needed
+        if in_progress && self.tab(id).is_some() {
+            self.pending_close_requests.push(PendingCloseRequest {
+                tab_id: id.to_owned(),
+                mode: CloseMode::SaveAndClose,
+                report_in_progress: true,
+            });
+            if !self.pending_close.iter().any(|item| item == id) {
+                self.pending_close.push(id.to_owned());
+            }
+            return true;
+        }
+        false
+    }
+
+    pub fn report_in_progress(&self, id: &str) -> bool {
+        self.pending_close_requests
+            .iter()
+            .any(|r| r.tab_id == id && r.report_in_progress)
     }
 
     /// Reopens the most recently closed tab at its old index and activates it.
@@ -559,6 +634,104 @@ impl WorkspaceState {
             self.active_tab = Some(keep_id.to_owned());
         }
         result
+    }
+
+    /// Duplicates a tab (same kind/name/origin, fresh id) and activates it.
+    pub fn duplicate_tab(&mut self, id: &str) -> Option<String> {
+        let (kind, name, origin) = {
+            let tab = self.tab(id)?;
+            (tab.kind, tab.name.clone(), tab.game_origin.clone())
+        };
+        let new_id = self.allocate_id();
+        let tab = Tab {
+            name,
+            value: new_id.clone(),
+            kind,
+            game_origin: origin,
+        };
+        let insert_at = self
+            .tabs
+            .iter()
+            .position(|t| t.value == id)
+            .map(|i| i + 1)
+            .unwrap_or(self.tabs.len());
+        self.tabs.insert(insert_at.min(self.tabs.len()), tab);
+        self.active_tab = Some(new_id.clone());
+        Some(new_id)
+    }
+
+    /// Moves a tab from one index to another (drag reorder). Returns false when
+    /// indices are out of range.
+    pub fn move_tab(&mut self, from: usize, to: usize) -> bool {
+        if from >= self.tabs.len() || to >= self.tabs.len() || from == to {
+            return false;
+        }
+        let tab = self.tabs.remove(from);
+        let insert_at = to.min(self.tabs.len());
+        self.tabs.insert(insert_at, tab);
+        true
+    }
+
+    pub fn move_tab_by_id(&mut self, id: &str, to: usize) -> bool {
+        let Some(from) = self.tabs.iter().position(|t| t.value == id) else {
+            return false;
+        };
+        self.move_tab(from, to)
+    }
+
+    pub fn index_of(&self, id: &str) -> Option<usize> {
+        self.tabs.iter().position(|t| t.value == id)
+    }
+
+    pub fn select_tab_by_index(&mut self, index: usize) -> bool {
+        let Some(tab) = self.tabs.get(index) else {
+            return false;
+        };
+        self.active_tab = Some(tab.value.clone());
+        true
+    }
+
+    /// Selects 1-based tab number; 9 selects the last tab (v0.3.3 Alt/Ctrl+9).
+    pub fn select_tab_number(&mut self, one_based: usize) -> bool {
+        if one_based == 0 || self.tabs.is_empty() {
+            return false;
+        }
+        let index = if one_based == 9 {
+            self.tabs.len() - 1
+        } else {
+            one_based.saturating_sub(1).min(self.tabs.len() - 1)
+        };
+        self.select_tab_by_index(index)
+    }
+
+    pub fn select_next_tab(&mut self) -> bool {
+        if self.tabs.is_empty() {
+            return false;
+        }
+        let current = self
+            .active_tab
+            .as_deref()
+            .and_then(|id| self.index_of(id))
+            .unwrap_or(0);
+        let next = (current + 1) % self.tabs.len();
+        self.select_tab_by_index(next)
+    }
+
+    pub fn select_previous_tab(&mut self) -> bool {
+        if self.tabs.is_empty() {
+            return false;
+        }
+        let current = self
+            .active_tab
+            .as_deref()
+            .and_then(|id| self.index_of(id))
+            .unwrap_or(0);
+        let prev = if current == 0 {
+            self.tabs.len() - 1
+        } else {
+            current - 1
+        };
+        self.select_tab_by_index(prev)
     }
 
     pub fn set_game_origin(&mut self, id: &str, origin: GameOrigin) -> bool {

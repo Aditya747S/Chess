@@ -6,9 +6,13 @@
 
 mod assets;
 pub mod bridge;
+pub mod db_bridge;
 mod hosts;
+pub mod online_bridge;
 pub mod ribbon_icons;
 pub mod screens;
+pub mod sound_player;
+pub mod tools_bridge;
 mod view;
 
 use std::borrow::Cow;
@@ -231,8 +235,7 @@ fn open_main_window(
         });
         cx.new(|cx| Root::new(view, window, cx))
     });
-    opened.detach();
-    Ok(())
+    opened.map(|_| ()).map_err(|error| error.to_string())
 }
 
 fn app_menus() -> Vec<Menu> {

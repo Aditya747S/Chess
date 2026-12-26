@@ -8,7 +8,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub use crate::formats::{
-    GmGame, GmEntry, decode_xgm_xpv, parse_xgm, parse_xgm_line,
+    GM_ARCHIVE_BASE_URL, GM_LIST_FILE, GM_LIST_URL, GM_MANIFEST_URL, GM_SUBDIR,
+    GmGame, GmEntry, RESOURCE_DOWNLOADS_URL, decode_xgm_xpv, gm_archive_url, gm_xgm_file_name,
+    is_gm_installed, parse_gm_list, parse_gm_manifest, parse_xgm, parse_xgm_line,
 };
 
 pub const GM_RECORD_STORAGE_KEY: &str = "gm-training-record-v1";
@@ -89,6 +91,61 @@ pub fn merge_gm_collections(
     let mut out: Vec<GmCollection> = merged.into_values().collect();
     out.sort_by(|a, b| a.name.cmp(&b.name));
     out
+}
+
+/// Merges GM catalog entries case-insensitively; downloaded entries win and
+/// the result is sorted by display name.
+pub fn merge_gm_entries(downloaded: Vec<GmEntry>, bundled: Vec<GmEntry>) -> Vec<GmEntry> {
+    let mut merged: BTreeMap<String, GmEntry> = BTreeMap::new();
+    for entry in bundled {
+        merged.insert(entry.gm.trim().to_lowercase(), entry);
+    }
+    for entry in downloaded {
+        merged.insert(entry.gm.trim().to_lowercase(), entry);
+    }
+    let mut out: Vec<GmEntry> = merged.into_values().collect();
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out
+}
+
+/// Pure form of `listInstalledGms`: filters the list by installed `.xgm`
+/// files, adds unlisted collection files, and merges them over the bundled
+/// manifest entries.
+pub fn installed_gm_entries(
+    bundled: Vec<GmEntry>,
+    listed: Vec<GmEntry>,
+    installed_files: &[String],
+) -> Vec<GmEntry> {
+    let files: std::collections::BTreeSet<String> = installed_files
+        .iter()
+        .map(|name| name.to_lowercase())
+        .collect();
+    let mut downloaded: Vec<GmEntry> = listed
+        .into_iter()
+        .filter(|entry| files.contains(&gm_xgm_file_name(&entry.gm).to_lowercase()))
+        .collect();
+    for file in installed_files {
+        let lower = file.to_lowercase();
+        if !lower.ends_with(".xgm") {
+            continue;
+        }
+        let gm = file[..file.len() - 4].to_owned();
+        if downloaded
+            .iter()
+            .any(|entry| entry.gm.to_lowercase() == gm.to_lowercase())
+        {
+            continue;
+        }
+        downloaded.push(GmEntry {
+            gm: gm.clone(),
+            name: gm,
+            file_size: 0,
+            games: 0,
+            sex: String::new(),
+            birth_year: None,
+        });
+    }
+    merge_gm_entries(downloaded, bundled)
 }
 
 /// Synchronous form of `loadGmGames`: the caller supplies the text for the
@@ -537,4 +594,28 @@ mod tests {
         assert_eq!(records["r"].games, 2);
         assert_eq!(load_gm_records(&save_gm_records(&records)), records);
     }
+    #[test]
+    fn installed_entries_merge_listed_and_unlisted_files() {
+        let bundled = vec![
+            GmEntry { gm: "Carlsen".into(), name: "Carlsen, Magnus".into(), file_size: 10, games: 2, sex: "M".into(), birth_year: Some(1990) },
+            GmEntry { gm: "Tal".into(), name: "Tal, Mikhail".into(), file_size: 10, games: 2, sex: "M".into(), birth_year: Some(1936) },
+        ];
+        let listed = vec![
+            GmEntry { gm: "carlsen".into(), name: "Carlsen, Magnus".into(), file_size: 10, games: 2, sex: "M".into(), birth_year: Some(1990) },
+            GmEntry { gm: "Tal".into(), name: "Tal, Mikhail".into(), file_size: 10, games: 2, sex: "M".into(), birth_year: Some(1936) },
+        ];
+        let merged = installed_gm_entries(
+            bundled,
+            listed,
+            &["Carlsen.xgm".to_owned(), "polgarj.XGM".to_owned(), "readme.txt".to_owned()],
+        );
+        assert_eq!(merged.len(), 3);
+        assert!(merged.iter().any(|entry| entry.gm == "polgarj" && entry.games == 0));
+        let direct = merge_gm_entries(
+            vec![GmCollection { gm: "Carlsen".into(), name: "Carlsen, Magnus".into() }],
+            vec![GmCollection { gm: "carlsen".into(), name: "Old".into() }],
+        );
+        assert_eq!(direct[0].name, "Carlsen, Magnus");
+    }
+
 }

@@ -2,7 +2,7 @@
 //! scoresheet/moves list, eval bar, clocks, material balance, position setup
 //! summary and engine MultiPV analysis panel.
 
-use chess_core::{Cursor, GamePosition, GameTree, Move, NodeId, Variant};
+use chess_core::{Cursor, GameOutcome, GamePosition, GameTree, Move, NodeId, Variant};
 use engine::{AnalysisInfo, Score};
 use gpui::{Div, Entity, FontWeight, div, prelude::*, px, relative};
 use ui::board::{BoardView, LastMove, MaterialDisplayMode};
@@ -190,6 +190,395 @@ impl BoardWorkspaceModel {
         let normalized = 0.5 + 0.5 * (cp / 600.0).tanh();
         (normalized as f32).clamp(0.03, 0.97)
     }
+}
+
+    /// Apply a FEN coming from board editing (`BoardEvent::PositionEdited`).
+    /// Preserves clocks/eval history; resets cursor to root of a new tree.
+    pub fn apply_edited_fen(&mut self, fen: &str) -> Result<(), String> {
+        let tree = GameTree::from_fen_variant(fen, self.variant())
+            .map_err(|e| e.to_string())?;
+        self.cursor = tree.cursor();
+        self.tree = tree;
+        self.pv_lines.clear();
+        Ok(())
+    }
+
+    /// Apply current board position FEN back into the model (commit edit).
+    pub fn commit_position_edit(&mut self, fen: &str) -> Result<(), String> {
+        self.apply_edited_fen(fen)
+    }
+
+    pub fn set_engine_name(&mut self, name: Option<String>) {
+        self.engine_name = name;
+    }
+    pub fn set_engine_running(&mut self, running: bool) {
+        self.engine_running = running;
+    }
+
+    /// Tick active clock by `delta_ms`. Returns true when flag fell.
+    pub fn tick_clock(&mut self, delta_ms: u64) -> bool {
+        let white_turn = self.current_position().turn() == chess_core::Color::White;
+        let clock = if white_turn { &mut self.white_clock_ms } else { &mut self.black_clock_ms };
+        if *clock <= delta_ms {
+            *clock = 0;
+            return true;
+        }
+        *clock -= delta_ms;
+        false
+    }
+
+    pub fn set_clocks_ms(&mut self, white_ms: u64, black_ms: u64) {
+        self.white_clock_ms = white_ms;
+        self.black_clock_ms = black_ms;
+    }
+
+    pub fn take_back(&mut self) -> bool {
+        self.goto_prev()
+    }
+
+    pub fn resign(&mut self, color: chess_core::Color) -> String {
+        match color {
+            chess_core::Color::White => "0-1".to_owned(),
+            chess_core::Color::Black => "1-0".to_owned(),
+        }
+    }
+
+    pub fn new_game(&mut self, variant: Variant) {
+        self.set_variant(variant);
+        self.white_clock_ms = 5 * 60 * 1000;
+        self.black_clock_ms = 5 * 60 * 1000;
+        self.engine_running = false;
+    }
+
+    pub fn result_from_outcome(&self) -> Option<String> {
+        self.current_position().outcome().map(|o| match o {
+            GameOutcome::Decisive { winner } => match winner {
+                chess_core::Color::White => "1-0".to_owned(),
+                chess_core::Color::Black => "0-1".to_owned(),
+            },
+            GameOutcome::Draw => "1/2-1/2".to_owned(),
+        })
+    }
+
+    pub fn is_game_over(&self) -> bool {
+        self.current_position().outcome().is_some()
+    }
+
+    pub fn turn(&self) -> chess_core::Color {
+        self.current_position().turn()
+    }
+
+    pub fn legal_moves(&self) -> chess_core::MoveList {
+        self.current_position().legal_moves()
+    }
+
+    /// Jump to a specific node id if present.
+    pub fn goto_node(&mut self, node: NodeId) -> bool {
+        if self.tree.contains(node) {
+            self.cursor.goto(&self.tree, node)
+        } else {
+            false
+        }
+    }
+
+    /// Jump to mainline ply (0 = root).
+    pub fn goto_ply(&mut self, ply: usize) -> bool {
+        let main = self.tree.mainline();
+        let Some(&node) = main.get(ply) else { return false; };
+        self.cursor.goto(&self.tree, node)
+    }
+
+    pub fn set_node_comment(&mut self, node: NodeId, comment: impl Into<String>) {
+        if self.tree.contains(node) {
+            self.tree.node_mut(node).comment = comment.into();
+        }
+    }
+    pub fn clear_node_comment(&mut self, node: NodeId) {
+        if self.tree.contains(node) {
+            self.tree.node_mut(node).comment.clear();
+        }
+    }
+    pub fn append_node_comment(&mut self, node: NodeId, comment: &str) {
+        if !self.tree.contains(node) || comment.trim().is_empty() { return; }
+        let node_ref = self.tree.node_mut(node);
+        if node_ref.comment.is_empty() {
+            node_ref.comment = comment.to_owned();
+        } else {
+            node_ref.comment.push('\n');
+            node_ref.comment.push_str(comment);
+        }
+    }
+
+    pub fn promote_variation(&mut self, node: NodeId) -> bool {
+        let Some(parent) = self.tree.node(node).parent else { return false; };
+        let Some(pos) = self.tree.node(parent).children.iter().position(|&c| c == node) else { return false; };
+        if pos == 0 { return false; }
+        self.tree.node_mut(parent).children.swap(0, pos);
+        true
+    }
+
+    pub fn delete_variation(&mut self, node: NodeId) -> bool {
+        let Some(parent) = self.tree.node(node).parent else { return false; };
+        let children = &mut self.tree.node_mut(parent).children;
+        let Some(pos) = children.iter().position(|&c| c == node) else { return false; };
+        if children.len() <= 1 { return false; }
+        children.remove(pos);
+        if !self.tree.contains(self.cursor.node()) {
+            self.cursor.goto(&self.tree, parent);
+        }
+        true
+    }
+
+    /// Force variation: make selected node the only mainline continuation from its parent.
+    pub fn force_variation(&mut self, node: NodeId) -> bool {
+        let Some(parent) = self.tree.node(node).parent else { return false; };
+        if !self.tree.node(parent).children.contains(&node) { return false; }
+        self.tree.node_mut(parent).children.clear();
+        self.tree.node_mut(parent).children.push(node);
+        true
+    }
+
+    pub fn current_comment(&self) -> String {
+        self.tree.node(self.cursor.node()).comment.to_string()
+    }
+
+    pub fn set_current_comment(&mut self, comment: impl Into<String>) {
+        let node = self.cursor.node();
+        self.set_node_comment(node, comment);
+    }
+
+    /// UCI of the legal move matching SAN-like/uci input is not parsed here;
+    /// callers can resolve via chess_core. This helper applies a UCI string.
+    pub fn play_uci(&mut self, uci: &str) -> bool {
+        let pos = self.current_position().clone();
+        let Some(mv) = pos.parse_uci(uci) else { return false; };
+        self.play_move(mv)
+    }
+
+    /// Apply a board-panel action that mutates navigation/tree state.
+    /// Returns true when handled. UI-only actions (clipboard/window wiring)
+    /// are intentionally left for the view layer.
+    pub fn apply_panel_action(&mut self, action: &super::board_panels::BoardPanelAction) -> bool {
+        use super::board_panels::BoardPanelAction;
+        match action {
+            BoardPanelAction::MoveFirst => self.goto_first(),
+            BoardPanelAction::MovePrev => self.goto_prev(),
+            BoardPanelAction::MoveNext => self.goto_next(),
+            BoardPanelAction::MoveLast => self.goto_last(),
+            BoardPanelAction::JumpToNode(node) => self.goto_node(*node),
+            BoardPanelAction::JumpToPly(ply) => self.goto_ply(*ply),
+            BoardPanelAction::PromoteVariation(node) => self.promote_variation(*node),
+            BoardPanelAction::DeleteVariation(node) => self.delete_variation(*node),
+            BoardPanelAction::ForceVariation(node) => self.force_variation(*node),
+            BoardPanelAction::ClearComment => { let n = self.current_node_id(); self.clear_node_comment(n); true }
+            BoardPanelAction::SaveComment | BoardPanelAction::SetCommentText(_) => false, // view supplies text
+            BoardPanelAction::AddCommentToNode(node) => { self.goto_node(*node) }
+            BoardPanelAction::SetNodeComment { node_id, text } => { self.set_node_comment(*node_id, text.clone()); true }
+            BoardPanelAction::SetFen(fen) => self.apply_edited_fen(fen).is_ok(),
+            BoardPanelAction::FenStart => { self.new_game(self.variant()); true }
+            BoardPanelAction::FenEmpty => self.apply_edited_fen("8/8/8/8/8/8/8/8 w - - 0 1").is_ok(),
+            _ => false,
+        }
+    }
+}
+
+/// Controller hooks/state for live play and analysis integration.
+#[derive(Clone, Debug)]
+pub struct BoardControllerState {
+    pub human_plays_white: bool,
+    pub human_plays_black: bool,
+    pub engine_plays_white: bool,
+    pub engine_plays_black: bool,
+    pub engine_move_pending: bool,
+    pub opening_book_enabled: bool,
+    pub opening_book_ply_limit: u16,
+    pub auto_play_opening_book: bool,
+    pub clocks_ticking: bool,
+    pub last_sound_event: Option<BoardSoundEvent>,
+    pub promotion_preference: chess_core::Role,
+    pub antichess_king_promotion: bool,
+    pub result: Option<String>,
+}
+
+impl Default for BoardControllerState {
+    fn default() -> Self {
+        Self {
+            human_plays_white: true,
+            human_plays_black: true,
+            engine_plays_white: false,
+            engine_plays_black: false,
+            engine_move_pending: false,
+            opening_book_enabled: false,
+            opening_book_ply_limit: 12,
+            auto_play_opening_book: false,
+            clocks_ticking: false,
+            last_sound_event: None,
+            promotion_preference: chess_core::Role::Queen,
+            antichess_king_promotion: false,
+            result: None,
+        }
+    }
+}
+
+impl BoardControllerState {
+    pub fn is_human_turn(&self, turn: chess_core::Color) -> bool {
+        match turn {
+            chess_core::Color::White => self.human_plays_white && !self.engine_move_pending,
+            chess_core::Color::Black => self.human_plays_black && !self.engine_move_pending,
+        }
+    }
+
+    pub fn is_engine_turn(&self, turn: chess_core::Color) -> bool {
+        match turn {
+            chess_core::Color::White => self.engine_plays_white,
+            chess_core::Color::Black => self.engine_plays_black,
+        }
+    }
+
+    pub fn should_request_engine_move(&self, model: &BoardWorkspaceModel) -> bool {
+        !self.engine_move_pending
+            && !model.is_game_over()
+            && self.is_engine_turn(model.turn())
+    }
+
+    pub fn note_engine_move_requested(&mut self) {
+        self.engine_move_pending = true;
+    }
+    pub fn note_engine_move_applied(&mut self) {
+        self.engine_move_pending = false;
+    }
+
+    pub fn on_move_played(&mut self, model: &BoardWorkspaceModel, mv: Move) {
+        self.engine_move_pending = false;
+        self.last_sound_event = Some(classify_move_sound(model, mv));
+        if let Some(result) = model.result_from_outcome() {
+            self.result = Some(result.clone());
+            self.last_sound_event = Some(BoardSoundEvent::GameEnd);
+            self.clocks_ticking = false;
+        }
+    }
+
+    pub fn on_game_start(&mut self) {
+        self.result = None;
+        self.clocks_ticking = true;
+        self.engine_move_pending = false;
+        self.last_sound_event = Some(BoardSoundEvent::GameStart);
+    }
+
+    pub fn on_take_back(&mut self) {
+        self.engine_move_pending = false;
+        self.last_sound_event = Some(BoardSoundEvent::TakeBack);
+    }
+    pub fn on_resign(&mut self, color: chess_core::Color) {
+        self.result = Some(match color {
+            chess_core::Color::White => "0-1".to_owned(),
+            chess_core::Color::Black => "1-0".to_owned(),
+        });
+        self.clocks_ticking = false;
+        self.last_sound_event = Some(BoardSoundEvent::GameEnd);
+    }
+    pub fn on_low_time(&mut self) {
+        self.last_sound_event = Some(BoardSoundEvent::LowTime);
+    }
+    pub fn on_error(&mut self) {
+        self.last_sound_event = Some(BoardSoundEvent::Error);
+    }
+    pub fn on_premove(&mut self) {
+        self.last_sound_event = Some(BoardSoundEvent::Premove);
+    }
+}
+
+/// Sound events the board/workbench should emit. Actual audio playback is wired
+/// by the app shell / view layer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BoardSoundEvent {
+    Move,
+    Capture,
+    Castle,
+    Promotion,
+    Check,
+    GameStart,
+    GameEnd,
+    LowTime,
+    Error,
+    Premove,
+    TakeBack,
+}
+
+fn classify_move_sound(model: &BoardWorkspaceModel, mv: Move) -> BoardSoundEvent {
+    let pos = model.current_position();
+    let is_capture = mv.is_capture() || matches!(mv, Move::EnPassant { .. });
+    let is_castle = matches!(mv, Move::Castle { .. });
+    let is_promotion = mv.promotion().is_some();
+    let gives_check = pos.is_check();
+    if is_castle {
+        BoardSoundEvent::Castle
+    } else if is_promotion {
+        BoardSoundEvent::Promotion
+    } else if gives_check {
+        BoardSoundEvent::Check
+    } else if is_capture {
+        BoardSoundEvent::Capture
+    } else {
+        BoardSoundEvent::Move
+    }
+}
+
+/// Snapshot for syncing board/engine/analysis UI.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AnalysisSyncState {
+    pub fen: String,
+    pub variant: Variant,
+    pub ply: u32,
+    pub node_id: NodeId,
+}
+
+impl BoardWorkspaceModel {
+    pub fn analysis_sync_state(&self) -> AnalysisSyncState {
+        AnalysisSyncState {
+            fen: self.current_fen(),
+            variant: self.variant(),
+            ply: self.tree.node(self.cursor.node()).ply,
+            node_id: self.cursor.node(),
+        }
+    }
+}
+
+/// Apply a context-menu action to the panel action stream. This keeps view.rs
+/// wiring explicit while allowing board/notation menus to share one action type.
+pub fn context_action_to_panel_action(action: super::board_panels::BoardContextAction) -> super::board_panels::BoardPanelAction {
+    use super::board_panels::{BoardContextAction, BoardPanelAction};
+    match action {
+        BoardContextAction::CopyFen => BoardPanelAction::CopyFen,
+        BoardContextAction::PasteFen => BoardPanelAction::PasteFen,
+        BoardContextAction::CopyPgn => BoardPanelAction::CopyPgn,
+        BoardContextAction::PastePgn => BoardPanelAction::PastePgn,
+        BoardContextAction::PlayFromHere => BoardPanelAction::PlayFromHere,
+        BoardContextAction::AnalyzePosition => BoardPanelAction::AnalyzePosition,
+        BoardContextAction::ClearDrawings => BoardPanelAction::ClearDrawings,
+        BoardContextAction::ToggleEditingMode => BoardPanelAction::ToggleEditingMode,
+        BoardContextAction::SnapshotPosition => BoardPanelAction::SnapshotPosition,
+        BoardContextAction::PromoteVariation(node) => BoardPanelAction::PromoteVariation(node),
+        BoardContextAction::DeleteVariation(node) => BoardPanelAction::DeleteVariation(node),
+        BoardContextAction::ForceVariation(node) => BoardPanelAction::ForceVariation(node),
+        BoardContextAction::AddComment(node) => BoardPanelAction::AddCommentToNode(node),
+    }
+}
+
+/// Sync a `BoardView` entity to the canonical workspace model state.
+pub fn sync_board_view(
+    board_view: &Entity<BoardView>,
+    model: &BoardWorkspaceModel,
+    cx: &mut gpui::App,
+) {
+    let pos = model.current_position().clone();
+    let last = model.last_move();
+    let flipped = model.flipped;
+    board_view.update(cx, |view, cx| {
+        view.set_position(pos, last, cx);
+        let orientation = if flipped { ui::board::Orientation::Black } else { ui::board::Orientation::White };
+        view.set_orientation(orientation, cx);
+    });
 }
 
 /// Renders the live interactive `BoardView` inside the workbench dock pane.
@@ -426,7 +815,7 @@ pub fn render_analysis_pane(
                 .rounded(px(tokens.radii.sm))
                 .border_aero(tokens.border)
                 .bg_aero(tokens.surface_subtle)
-                .child(label("S1.", TextRole::Caption, scale, tokens.accent).font_weight(FontWeight::SEMIBOLD))
+                .child(label(t("Board.Analysis.Multipv"), TextRole::Caption, scale, tokens.accent).font_weight(FontWeight::SEMIBOLD))
                 .child(label(model.eval_label(), TextRole::Caption, scale, tokens.ink).font_weight(FontWeight::SEMIBOLD)),
         );
     } else {

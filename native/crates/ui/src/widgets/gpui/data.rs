@@ -15,11 +15,13 @@ use crate::metrics::{LayoutMetrics, TableColumnPolicy};
 use crate::theme::ThemeTokens;
 use crate::typography::TextRole;
 use crate::widgets::policy::GapToken;
-use crate::widgets::table::{SortState, resolve_columns, TableColumnSpec};
+use crate::widgets::table::{PaginationState, SortState, TableColumnSpec, resolve_columns};
 
+use super::primitives::button;
 use super::{
     ValueHandler, child_id, color_rgba, h_flex, v_flex,
 };
+use crate::widgets::policy::{ButtonVariant, ControlSize};
 
 /// A table column with its resolved adaptive policy. Build once with
 /// [`TableColumn::text`] / [`TableColumn::numeric`] and share as `Rc<[TableColumn]>`.
@@ -363,6 +365,106 @@ pub fn virtual_list(
     })
     .track_scroll(scroll)
     .size_full()
+}
+
+/// Compact pagination bar matching mantine-datatable: localized prev/next
+/// labels, page number buttons and numeric range summary. `max_buttons` bounds
+/// visible page buttons.
+pub fn pagination_bar(
+    id: impl Into<ElementId>,
+    state: PaginationState,
+    max_buttons: usize,
+    prev_label: impl Into<SharedString>,
+    next_label: impl Into<SharedString>,
+    tokens: &ThemeTokens,
+    metrics: &LayoutMetrics,
+    on_page: Option<ValueHandler<usize>>,
+) -> Div {
+    let id: ElementId = id.into();
+    let state = state;
+    let page_count = state.page_count();
+    let mut row = h_flex()
+        .w_full()
+        .min_w_0()
+        .justify_between()
+        .gap(px(metrics.spacing.sm))
+        .flex_wrap()
+        .child(
+            div()
+                .font_family(SANS_FAMILY)
+                .text_size(px(metrics.typography.px(TextRole::Caption)))
+                .text_color(color_rgba(tokens.ink_muted))
+                .child(SharedString::from(format!(
+                    "{}–{} / {}",
+                    state.first_record(),
+                    state.last_record(),
+                    state.total_records
+                ))),
+        );
+    let mut pages = h_flex()
+        .min_w_0()
+        .gap(px(metrics.spacing.xxs))
+        .items_center();
+    let prev_handler = on_page.clone();
+    pages = pages.child(
+        button(
+            child_id(&id, "prev"),
+            prev_label,
+            ButtonVariant::Default,
+            tokens,
+            metrics,
+        )
+        .size(ControlSize::Compact)
+        .disabled(state.page <= 1)
+        .on_click(move |window, cx| {
+            if let Some(handler) = &prev_handler {
+                handler(state.page.saturating_sub(1).max(1), window, cx);
+            }
+        }),
+    );
+    for page in state.page_indices(max_buttons.max(1)) {
+        let active = page == state.page;
+        let handler = on_page.clone();
+        pages = pages.child(
+            button(
+                child_id(&id, format!("page-{page}")),
+                SharedString::from(page.to_string()),
+                if active {
+                    ButtonVariant::Light
+                } else {
+                    ButtonVariant::Subtle
+                },
+                tokens,
+                metrics,
+            )
+            .size(ControlSize::Compact)
+            .selected(active)
+            .on_click(move |window, cx| {
+                if let Some(handler) = &handler {
+                    handler(page, window, cx);
+                }
+            }),
+        );
+    }
+    let next_handler = on_page;
+    pages = pages.child(
+        button(
+            child_id(&id, "next"),
+            next_label,
+            ButtonVariant::Default,
+            tokens,
+            metrics,
+        )
+        .size(ControlSize::Compact)
+        .disabled(state.page >= page_count)
+        .on_click(move |window, cx| {
+            if let Some(handler) = &next_handler {
+                handler((state.page + 1).min(page_count), window, cx);
+            }
+        }),
+    );
+    row = row.child(pages);
+    row
 }
 
 /// Compact helper to derive table specs for tests/callers using the pure

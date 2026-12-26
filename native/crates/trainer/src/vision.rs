@@ -11,8 +11,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub use crate::formats::{
-    GameRecord, GlancePositionEntry, parse_board_at_a_glance_vis, parse_find_all_moves_dkv,
-    parse_games_mfn,
+    GameRecord, GlancePositionEntry, is_fen_like, parse_board_at_a_glance_vis,
+    parse_find_all_moves_dkv, parse_games_mfn,
 };
 
 pub const FILES: [&str; 8] = ["a", "b", "c", "d", "e", "f", "g", "h"];
@@ -44,7 +44,9 @@ pub const BETWEEN_START_FEN: &str =
 
 pub const MEMORY_FALLBACK_FEN: &str =
     "r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4";
+pub const VISION_BEST_SCORES_STORAGE_KEY: &str = "wb-vision-best-scores";
 pub const RECALL_PLIES: usize = 12;
+pub const TRAINING_INVALID_MOVE: &str = "Training.InvalidMove";
 pub const RECALL_START_FEN: &str =
     "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 pub const RECALL_FALLBACK_MOVES: [&str; 12] = [
@@ -889,7 +891,8 @@ impl CoordinateDrillState {
         if !self.running {
             return;
         }
-        if self.seconds_left <= 0 {
+        if self.seconds_left <= 1 {
+            self.seconds_left = 0;
             self.running = false;
         } else {
             self.seconds_left -= 1;
@@ -963,6 +966,10 @@ pub fn create_find_moves_drill(
 }
 
 impl FindMovesDrillState {
+    pub fn restart(&mut self, levels: &[Vec<String>], rng: &mut impl FnMut() -> f64) {
+        *self = create_find_moves_drill(levels, rng);
+    }
+
     pub fn remaining(&self) -> Vec<MoveTarget> {
         remaining_targets(&self.targets, &self.found)
     }
@@ -1012,6 +1019,10 @@ pub fn create_knight_drill(rng: &mut impl FnMut() -> f64) -> KnightDrillState {
 }
 
 impl KnightDrillState {
+    pub fn restart(&mut self, rng: &mut impl FnMut() -> f64) {
+        *self = create_knight_drill(rng);
+    }
+
     pub fn target(&self) -> Option<&str> {
         self.round.targets.get(self.target_index).map(String::as_str)
     }
@@ -1102,11 +1113,20 @@ pub fn create_glance_drill(
 }
 
 impl GlanceDrillState {
+    pub fn restart(
+        &mut self,
+        entries: &[GlancePositionEntry],
+        rng: &mut impl FnMut() -> f64,
+    ) {
+        *self = create_glance_drill(entries, rng);
+    }
+
     pub fn tick(&mut self, rng: &mut impl FnMut() -> f64) {
         if self.phase != GlancePhase::Show {
             return;
         }
-        if self.show_seconds <= 0 {
+        if self.show_seconds <= 1 {
+            self.show_seconds = 0;
             self.questions = build_glance_questions(&self.position, rng, 4);
             self.phase = GlancePhase::Quiz;
         } else {
@@ -1183,13 +1203,17 @@ pub fn create_between_drill(
 }
 
 impl BetweenDrillState {
+    pub fn restart(&mut self, games: &[GameRecord], rng: &mut impl FnMut() -> f64) {
+        *self = create_between_drill(games, rng);
+    }
+
     pub fn submit(&mut self, input: &str) {
         if self.solved || self.puzzle.is_none() {
             return;
         }
         let Some(applied) = apply_move_input(&self.fen, input) else {
             self.errors = self.errors.saturating_add(1);
-            self.message = Some("invalid move".to_owned());
+            self.message = Some(TRAINING_INVALID_MOVE.to_owned());
             return;
         };
         let solved = self
@@ -1243,11 +1267,20 @@ pub fn create_memory_drill(
 }
 
 impl MemoryDrillState {
+    pub fn restart(
+        &mut self,
+        entries: &[crate::formats::FnsEntry],
+        rng: &mut impl FnMut() -> f64,
+    ) {
+        *self = create_memory_drill(entries, rng);
+    }
+
     pub fn tick(&mut self) {
         if self.phase != MemoryPhase::Show {
             return;
         }
-        if self.show_seconds <= 0 {
+        if self.show_seconds <= 1 {
+            self.show_seconds = 0;
             self.phase = MemoryPhase::Rebuild;
         } else {
             self.show_seconds -= 1;
@@ -1335,6 +1368,10 @@ pub fn create_recall_drill(
 }
 
 impl RecallDrillState {
+    pub fn restart(&mut self, games: &[GameRecord], rng: &mut impl FnMut() -> f64) {
+        *self = create_recall_drill(games, rng);
+    }
+
     pub fn current_step(&self) -> Option<&RecallStep> {
         self.line.get(self.index)
     }
@@ -1441,6 +1478,16 @@ pub fn normalize_vision_best_scores(raw: &Value) -> VisionBestScores {
         }
     }
     scores
+}
+
+pub fn load_vision_best_scores(json: &str) -> VisionBestScores {
+    serde_json::from_str::<Value>(json)
+        .map(|value| normalize_vision_best_scores(&value))
+        .unwrap_or_default()
+}
+
+pub fn save_vision_best_scores(scores: &VisionBestScores) -> String {
+    serde_json::to_string(scores).unwrap_or_else(|_| "{}".to_owned())
 }
 
 #[cfg(test)]
@@ -1676,4 +1723,94 @@ mod tests {
             1
         );
     }
+    #[test]
+    fn drill_states_follow_countdown_and_submit_rules() {
+        let mut rng = seeded(5);
+        let mut coordinate = create_coordinate_drill(&mut rng);
+        let prompt = coordinate.prompt.clone();
+        let wrong = if prompt == "a1" { "h8" } else { "a1" };
+        coordinate.answer(wrong, &mut rng);
+        assert_eq!(coordinate.errors, 1);
+        assert!(!coordinate.running);
+        coordinate.restart(&mut rng);
+        assert_eq!(coordinate.seconds_left, COORDINATE_ROUND_SECONDS);
+        for _ in 0..COORDINATE_ROUND_SECONDS {
+            coordinate.tick();
+        }
+        assert_eq!(coordinate.seconds_left, 0);
+        assert!(!coordinate.running);
+
+        let mut find = create_find_moves_drill(&[], &mut || 0.0);
+        let target = find.targets[0].clone();
+        find.play(&target.from, &target.to);
+        assert_eq!(find.found, vec![target.key.clone()]);
+        find.play(&target.from, &target.to);
+        assert_eq!(find.errors, 1);
+        find.restart(&[], &mut || 0.0);
+        assert!(find.found.is_empty());
+
+        let mut knight = create_knight_drill(&mut rng);
+        assert_eq!(knight.square, knight.round.start);
+        knight.show_hint();
+        assert!(knight.hints == 1 || knight.hint.is_none());
+        knight.restart(&mut rng);
+        assert_eq!(knight.moves, 0);
+
+        let mut glance = create_glance_drill_begin(GLANCE_POSITIONS[0]);
+        let show = glance.show_seconds;
+        for _ in 0..show {
+            glance.tick(&mut rng);
+        }
+        assert_eq!(glance.phase, GlancePhase::Quiz);
+        assert_eq!(glance.questions.len(), 4);
+        let first_answer = match &glance.questions[0] {
+            GlanceQuestion::Color { answer, .. } => GlanceAnswer::Text(*answer),
+            GlanceQuestion::Attacked { answer, .. } | GlanceQuestion::Defended { answer, .. } => {
+                GlanceAnswer::Bool(*answer)
+            }
+        };
+        assert_eq!(glance.answer(first_answer), Some(true));
+        assert_eq!(glance.correct, 1);
+        glance.restart(&[], &mut rng);
+        assert_eq!(glance.phase, GlancePhase::Show);
+
+        let mut between = BetweenDrillState {
+            puzzle: make_move_sequence(BETWEEN_START_FEN, &mut rng, 3),
+            fen: BETWEEN_START_FEN.to_owned(),
+            sans: Vec::new(),
+            errors: 0,
+            solved: false,
+            message: None,
+        };
+        between.submit("not a move");
+        assert_eq!(between.errors, 1);
+        assert_eq!(between.message.as_deref(), Some(TRAINING_INVALID_MOVE));
+        between.restart(&[], &mut rng);
+        assert_eq!(between.errors, 0);
+
+        let mut memory = create_memory_drill(&[], &mut rng);
+        assert_eq!(memory.target, MEMORY_FALLBACK_FEN);
+        let show = memory.show_seconds;
+        for _ in 0..show {
+            memory.tick();
+        }
+        assert_eq!(memory.phase, MemoryPhase::Rebuild);
+        memory.place("e4", "N");
+        assert!(memory.run_check().wrong.contains(&"e4".to_owned()));
+        memory.restart(&[], &mut rng);
+        assert!(memory.placed.is_empty());
+
+        let mut recall = create_recall_drill(&[], &mut rng);
+        assert_eq!(recall.line.len(), RECALL_PLIES);
+        recall.show_hint();
+        assert_eq!(recall.hints, 1);
+        assert!(recall.hint.is_some());
+        recall.submit("not a move");
+        assert_eq!(recall.errors, 1);
+        assert_eq!(recall.message, Some(false));
+        recall.restart(&[], &mut rng);
+        assert_eq!(recall.errors, 0);
+        assert_eq!(recall.index, 0);
+    }
+
 }

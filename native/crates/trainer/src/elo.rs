@@ -522,7 +522,11 @@ pub fn parse_elo_flavours(raw: &Value) -> EloFlavoursState {
     let Some(object) = raw.as_object() else {
         return empty_elo_flavours();
     };
-    if object.get("version").and_then(Value::as_u64) != Some(u64::from(ELO_FLAVOURS_VERSION)) {
+    if object
+        .get("version")
+        .and_then(Value::as_f64)
+        .is_none_or(|version| version != f64::from(ELO_FLAVOURS_VERSION))
+    {
         return empty_elo_flavours();
     }
     let Some(profiles_raw) = object.get("profiles").and_then(Value::as_object) else {
@@ -573,6 +577,124 @@ pub fn elo_opponent_engines<'a, T: EloEngine>(
     out
 }
 
+/// Time-control presets shown by the rated-game setup dialog.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RatedTimePreset {
+    pub label: &'static str,
+    pub minutes: f64,
+    pub inc: f64,
+}
+
+pub const TIME_PRESETS: [RatedTimePreset; 4] = [
+    RatedTimePreset { label: "3 + 0", minutes: 3.0, inc: 0.0 },
+    RatedTimePreset { label: "5 + 0", minutes: 5.0, inc: 0.0 },
+    RatedTimePreset { label: "10 + 0", minutes: 10.0, inc: 0.0 },
+    RatedTimePreset { label: "15 + 10", minutes: 15.0, inc: 10.0 },
+];
+
+pub const WEAKENING_OPTIONS: [&str; 3] = ["uci_limitstrength", "uci_elo", "skill level"];
+pub const RESISTANCE_BAR_RANGE_CP: f64 = 400.0;
+
+/// Sanitizes the rated setup time control exactly like `confirmSetup`.
+pub fn sanitize_rated_time(minutes: f64, increment_sec: f64) -> (f64, f64) {
+    let minutes = if minutes == 0.0 || !minutes.is_finite() {
+        5.0
+    } else {
+        minutes.clamp(0.5, 180.0)
+    };
+    let inc = if increment_sec == 0.0 || !increment_sec.is_finite() {
+        0.0
+    } else {
+        increment_sec.floor().clamp(0.0, 120.0)
+    };
+    (minutes, inc)
+}
+
+pub fn rated_time_preset(minutes: f64, inc: f64) -> RatedTimePreset {
+    let minutes = if minutes == 0.0 { 5.0 } else { minutes };
+    let label = if minutes.fract() == 0.0 && inc.fract() == 0.0 {
+        format!("{} + {}", minutes as i64, inc as i64)
+    } else {
+        format!("{} + {}", minutes, inc)
+    };
+    RatedTimePreset {
+        label: Box::leak(label.into_boxed_str()),
+        minutes,
+        inc,
+    }
+}
+
+pub fn format_rated_clock(ms: i64) -> String {
+    let safe = (ms.max(0) as f64 / 1000.0).floor() as i64;
+    format!("{}:{:02}", safe / 60, safe % 60)
+}
+
+pub fn resistance_bar_percent(cp: f64) -> f64 {
+    let clamped = cp.clamp(-RESISTANCE_BAR_RANGE_CP, RESISTANCE_BAR_RANGE_CP);
+    ((clamped + RESISTANCE_BAR_RANGE_CP) / (2.0 * RESISTANCE_BAR_RANGE_CP)) * 100.0
+}
+
+pub fn build_max_strength_options(
+    settings: &[crate::training_levels::EngineSetting],
+) -> Vec<crate::training_levels::EngineSetting> {
+    let mut base: Vec<crate::training_levels::EngineSetting> = settings
+        .iter()
+        .filter(|option| {
+            let name = option.name.trim().to_lowercase();
+            !WEAKENING_OPTIONS.contains(&name.as_str())
+        })
+        .cloned()
+        .collect();
+    base.push(crate::training_levels::EngineSetting {
+        name: "UCI_LimitStrength".to_owned(),
+        value: "false".to_owned(),
+    });
+    base
+}
+
+/// Updates one bound of a range, ordering it before clamping like the UI.
+pub fn set_range_bound(
+    range: EloRange,
+    bound_min: bool,
+    value: f64,
+    flavour: EloFlavour,
+) -> EloRange {
+    let pool = flavour_pool(flavour);
+    let raw = if value.is_finite() { value } else { pool.seed as f64 };
+    let next = if bound_min {
+        EloRange {
+            min: raw.min(f64::from(range.max)).round() as i32,
+            max: range.max,
+        }
+    } else {
+        EloRange {
+            min: range.min,
+            max: raw.max(f64::from(range.min)).round() as i32,
+        }
+    };
+    clamp_range(next, flavour).unwrap_or_else(|_| default_range(flavour))
+}
+
+/// Opponent bands, optionally limited to bands that have a recorded game file.
+pub fn available_opponent_bands(
+    flavour: EloFlavour,
+    rating: i32,
+    game_index: Option<&[EloGameIndexEntry]>,
+    source_is_game: bool,
+) -> Vec<EloRange> {
+    opponent_bands(flavour, rating)
+        .into_iter()
+        .filter(|band| {
+            !source_is_game
+                || game_index.is_none_or(|entries| {
+                    entries
+                        .iter()
+                        .any(|entry| i64::from(entry.level) == i64::from(elo_band_level(band.min)))
+                })
+        })
+        .collect()
+}
+
 // ------------------------------------------------------------------ eloGames.ts
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -602,8 +724,8 @@ pub fn elo_game_flavour(flavour: &str) -> Option<EloGameFlavour> {
     }
 }
 
-pub fn elo_band_level(min_elo: i32) -> u32 {
-    if min_elo < 0 { 0 } else { (min_elo / 100) as u32 }
+pub fn elo_band_level(min_elo: i32) -> i32 {
+    (f64::from(min_elo) / 100.0).floor() as i32
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -684,6 +806,12 @@ fn parse_elo_game_record(raw: &Value) -> Option<EloGameRecord> {
     })
 }
 
+pub fn load_elo_game_records_from_json(text: &str) -> Vec<EloGameRecord> {
+    serde_json::from_str::<Value>(text)
+        .map(|raw| parse_elo_game_records(&raw))
+        .unwrap_or_default()
+}
+
 pub fn parse_elo_game_records(raw: &Value) -> Vec<EloGameRecord> {
     let Some(items) = raw.as_array() else {
         return Vec::new();
@@ -692,6 +820,12 @@ pub fn parse_elo_game_records(raw: &Value) -> Vec<EloGameRecord> {
         .iter()
         .filter_map(parse_elo_game_record)
         .collect()
+}
+
+pub fn load_elo_game_index_from_json(text: &str) -> Vec<EloGameIndexEntry> {
+    serde_json::from_str::<Value>(text)
+        .map(|raw| parse_elo_game_index(&raw))
+        .unwrap_or_default()
 }
 
 pub fn parse_elo_game_index(raw: &Value) -> Vec<EloGameIndexEntry> {
@@ -767,6 +901,57 @@ pub fn elo_game_fen(record: &EloGameRecord) -> String {
     record.fen.clone().unwrap_or_else(|| {
         "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1".to_owned()
     })
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RatedReplay {
+    pub moves: Vec<String>,
+    pub side: EloGameSide,
+    pub result: String,
+    pub index: usize,
+}
+
+impl RatedReplay {
+    pub fn new(record: &EloGameRecord, player_side: EloGameSide) -> Self {
+        Self {
+            moves: opponent_moves_for(record, player_side),
+            side: player_side,
+            result: record.result.clone(),
+            index: 0,
+        }
+    }
+
+    /// Next recorded opponent move, advancing the cursor.
+    pub fn next_move(&mut self) -> Option<String> {
+        let mv = self.moves.get(self.index).cloned()?;
+        self.index += 1;
+        Some(mv)
+    }
+
+    pub fn winner(&self) -> Option<EloGameSide> {
+        match self.result.as_str() {
+            "1-0" => Some(EloGameSide::White),
+            "0-1" => Some(EloGameSide::Black),
+            _ => None,
+        }
+    }
+}
+
+/// Rating game score (1 / 0.5 / 0) for the player from the winner side.
+pub fn rated_score(winner: Option<EloGameSide>, player_side: EloGameSide) -> f64 {
+    match winner {
+        Some(winner) if winner == player_side => 1.0,
+        Some(_) => 0.0,
+        None => 0.5,
+    }
+}
+
+/// Side that wins when the player to move flags.
+pub fn timeout_winner(side_to_move: EloGameSide) -> EloGameSide {
+    match side_to_move {
+        EloGameSide::White => EloGameSide::Black,
+        EloGameSide::Black => EloGameSide::White,
+    }
 }
 
 pub fn pick_elo_game<'a>(
@@ -958,4 +1143,52 @@ mod tests {
             Some("White")
         );
     }
+    #[test]
+    fn rated_setup_helpers_and_game_json_loaders() {
+        assert_eq!(elo_band_level(1500), 15);
+        assert_eq!(elo_band_level(-1), -1);
+        let (minutes, inc) = sanitize_rated_time(0.0, 0.0);
+        assert_eq!((minutes, inc), (5.0, 0.0));
+        assert_eq!(sanitize_rated_time(0.1, 200.9), (0.5, 120.0));
+        assert_eq!(sanitize_rated_time(300.0, -2.0), (180.0, 0.0));
+        let preset = rated_time_preset(3.0, 2.0);
+        assert_eq!(preset.label, "3 + 2");
+        assert_eq!(format_rated_clock(65_400), "1:05");
+        assert_eq!(format_rated_clock(-5), "0:00");
+        assert_eq!(resistance_bar_percent(0.0), 50.0);
+        assert_eq!(resistance_bar_percent(900.0), 100.0);
+        assert_eq!(resistance_bar_percent(-900.0), 0.0);
+        let options = build_max_strength_options(&[
+            crate::training_levels::EngineSetting { name: "Threads".into(), value: "1".into() },
+            crate::training_levels::EngineSetting { name: "UCI_Elo".into(), value: "900".into() },
+            crate::training_levels::EngineSetting { name: "Skill Level".into(), value: "1".into() },
+        ]);
+        assert_eq!(options.len(), 2);
+        assert!(options.iter().any(|o| o.name == "Threads"));
+        assert!(options.iter().any(|o| o.name == "UCI_LimitStrength" && o.value == "false"));
+        let changed = set_range_bound(EloRange { min: 1500, max: 1800 }, true, 1900.0, EloFlavour::Lichess);
+        assert_eq!(changed.max, 1800);
+        assert!(changed.min <= changed.max);
+        assert_eq!(
+            available_opponent_bands(
+                EloFlavour::Fide,
+                1600,
+                Some(&[EloGameIndexEntry { level: 13, count: 2 }]),
+                true
+            ),
+            vec![EloRange { min: 1300, max: 1399 }]
+        );
+        assert_eq!(
+            load_elo_game_records_from_json(
+                r#"[{"m":"e2e4","w":"A","b":"B","we":1500,"be":1600,"r":"*","o":"","s":"white"}]"#
+            )
+            .len(),
+            1
+        );
+        assert_eq!(
+            load_elo_game_index_from_json(r#"{"levels":[{"level":15,"count":3}]}"#),
+            vec![EloGameIndexEntry { level: 15, count: 3 }]
+        );
+    }
+
 }

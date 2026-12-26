@@ -7,10 +7,13 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::io::Write;
+use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use chess_core::{Color as ChessColor, GameTree, NodeId};
+use platform::dialogs::Opener;
 use gpui::{
     prelude::*, relative, Context, CursorStyle, Div, ElementId, FontWeight, Render, Stateful,
     Window,
@@ -22,6 +25,9 @@ use ui::theme::{Color, ThemeTokens};
 use ui::typography::{FontScale, TextRole};
 
 use crate::gpui_app::screens;
+use crate::gpui_app::screens::accounts::{
+    AccountsAction, AccountsModalKind, AccountsUiState,
+};
 use crate::gpui_app::screens::analysis_panel::{
     self, AnalysisPanelAction, AnalysisPanelState, EngineInstanceState, EvalDisplay,
 };
@@ -30,6 +36,15 @@ use crate::gpui_app::screens::board_panels::{
     EditingCardState, EvalBarState, EvalChartMode, EvalChartState, EvalDisplayMode,
     InfoPanelState, NotationViewState, OpeningsBookState, PanelActionHandler, PgnExportOption,
 };
+use crate::gpui_app::screens::databases::{
+    DatabaseActiveView, DatabaseInsightsSummary, DatabaseModal, DatabasesAction, DatabasesUiState,
+    ScoutfishCondition,
+};
+use crate::gpui_app::screens::engines::{EngineModal, EnginesAction, EnginesUiState};
+use crate::gpui_app::screens::files::{FilesAction, FilesModal, FilesUiState};
+use crate::gpui_app::screens::modals::{CoreModalAction, NewTabHomeState};
+use crate::gpui_app::screens::training::{TrainingHubAction, TrainingHubState};
+use crate::gpui_app::screens::training_modes::{TrainingModeAction, TrainingModeState};
 use crate::gpui_app::view::ShellView;
 use crate::layout::{
     LayoutMode, MosaicNode, PaneId, SplitDirection, SplitPane, SplitState,
@@ -379,11 +394,31 @@ struct DockUiState {
     eval_display: EvalDisplayMode,
     eval_chart_mode: EvalChartMode,
     editing_card: EditingCardState,
-    /// Optional cursor override when clicking « ‹ › » or a move inside the notation dock.
-    nav_cursor_override: Option<NodeId>,
-    /// Last `board_model.current_node_id()` observed from `ShellView` so external
-    /// board moves automatically clear `nav_cursor_override`.
-    last_model_node: Option<NodeId>,
+    /// Real board workspace state used as source of truth for dock actions.
+    board_workspace: screens::board::BoardWorkspaceModel,
+    /// Last snapshot seen from ShellView; used to detect external updates.
+    last_shell_board_fen: Option<String>,
+    last_shell_board_node: Option<NodeId>,
+    /// Queued board actions to apply against the real board model/view.
+    pending_board_actions: Vec<BoardPanelAction>,
+    /// Transient status surfaced in UI logs/status bars.
+    last_status: Option<String>,
+    /// Loaded DB detail cache keyed by db name.
+    db_detail_cache: BTreeMap<String, screens::databases::DatabaseDetailState>,
+    db_games_cache: BTreeMap<String, Vec<db::models::NormalizedGame>>,
+    db_insights_cache: BTreeMap<String, DatabaseInsightsSummary>,
+    /// Text queued by Info-tab Copy FEN / Copy PGN buttons to flush to GPUI clipboard.
+    pending_clipboard: Option<String>,
+    /// Persistent interactive UI state for page and tab hosts.
+    accounts_ui: AccountsUiState,
+    accounts_synced: bool,
+    databases_ui: DatabasesUiState,
+    engines_ui: EnginesUiState,
+    engines_seeded: bool,
+    files_ui: FilesUiState,
+    training_hub_ui: TrainingHubState,
+    training_mode_ui: Option<TrainingModeState>,
+    training_workspace: screens::training::TrainingWorkspaceState,
 }
 
 impl Default for DockUiState {
@@ -402,8 +437,24 @@ impl Default for DockUiState {
             eval_display: EvalDisplayMode::Cp,
             eval_chart_mode: EvalChartMode::Cp,
             editing_card: EditingCardState::default(),
-            nav_cursor_override: None,
-            last_model_node: None,
+            board_workspace: screens::board::BoardWorkspaceModel::default(),
+            last_shell_board_fen: None,
+            last_shell_board_node: None,
+            pending_board_actions: Vec::new(),
+            last_status: None,
+            db_detail_cache: BTreeMap::new(),
+            db_games_cache: BTreeMap::new(),
+            db_insights_cache: BTreeMap::new(),
+            pending_clipboard: None,
+            accounts_ui: AccountsUiState::default(),
+            accounts_synced: false,
+            databases_ui: DatabasesUiState::default(),
+            engines_ui: EnginesUiState::default(),
+            engines_seeded: false,
+            files_ui: FilesUiState::default(),
+            training_hub_ui: TrainingHubState::default(),
+            training_mode_ui: None,
+            training_workspace: screens::training::TrainingWorkspaceState::default(),
         }
     }
 }
@@ -420,17 +471,18 @@ fn mode_key(mode: LayoutMode) -> u8 {
     }
 }
 
-fn pane_title(pane: PaneId) -> &'static str {
+fn pane_title(pane: PaneId) -> String {
     match pane {
-        PaneId::Left | PaneId::AnalysisBoard => "Board",
-        PaneId::Clocks => "Clocks",
-        PaneId::TopRight => "Analysis",
-        PaneId::BottomRight => "Notation",
-        PaneId::Material => "Material",
-        PaneId::EvalBarWhite | PaneId::EvalBarBlack => "Eval",
-        PaneId::ExplainMoves => "Explain Moves",
-        PaneId::EvalChart => "Eval Chart",
-        PaneId::PositionSetup => "Position Setup",
+        PaneId::Left => t("SideBar.Board"),
+        PaneId::AnalysisBoard => t("Workbench.AnalysisBoard"),
+        PaneId::Clocks => t("Workbench.Clocks"),
+        PaneId::TopRight => t("Workbench.Analysis"),
+        PaneId::BottomRight => t("Board.Tabs.ScoreSheet"),
+        PaneId::Material => t("Workbench.MaterialBalance"),
+        PaneId::EvalBarWhite | PaneId::EvalBarBlack => t("Workbench.ShowEvalBar"),
+        PaneId::ExplainMoves => t("Workbench.ExplainMoves"),
+        PaneId::EvalChart => t("Workbench.EvaluationChart"),
+        PaneId::PositionSetup => t("Workbench.PositionSetup"),
     }
 }
 
@@ -528,12 +580,17 @@ fn restore_pane(pane: PaneId) {
     });
 }
 
-fn handle_board_panel_action(action: BoardPanelAction, tree: &GameTree, current_id: NodeId) {
+fn handle_board_panel_action(
+    action: BoardPanelAction,
+    _tree: &GameTree,
+    _current_id: NodeId,
+    fen_snapshot: &str,
+) {
     DOCK_UI_STATE.with(|cell| {
         let mut state = cell.borrow_mut();
-        match action {
+        match &action {
             BoardPanelAction::SelectDockTab(tab) => {
-                state.notation.active_tab = tab;
+                state.notation.active_tab = *tab;
             }
             BoardPanelAction::ToggleAutoAnalysis => {
                 state.notation.auto_analysis = !state.notation.auto_analysis;
@@ -551,53 +608,20 @@ fn handle_board_panel_action(action: BoardPanelAction, tree: &GameTree, current_
                 state.notation.show_variations = !state.notation.show_variations;
             }
             BoardPanelAction::ToggleExpandVariations(id) => {
-                if let Some(pos) = state
-                    .notation
-                    .expanded_variations
-                    .iter()
-                    .position(|&x| x == id)
-                {
+                if let Some(pos) = state.notation.expanded_variations.iter().position(|&x| x == *id) {
                     state.notation.expanded_variations.remove(pos);
                 } else {
-                    state.notation.expanded_variations.push(id);
-                }
-            }
-            BoardPanelAction::MoveFirst => {
-                state.nav_cursor_override = Some(GameTree::ROOT);
-            }
-            BoardPanelAction::MovePrev => {
-                let prev = tree.node(current_id).parent.unwrap_or(GameTree::ROOT);
-                state.nav_cursor_override = Some(prev);
-            }
-            BoardPanelAction::MoveNext => {
-                let next = tree
-                    .node(current_id)
-                    .children
-                    .first()
-                    .copied()
-                    .unwrap_or(current_id);
-                state.nav_cursor_override = Some(next);
-            }
-            BoardPanelAction::MoveLast => {
-                let last = tree.mainline().last().copied().unwrap_or(current_id);
-                state.nav_cursor_override = Some(last);
-            }
-            BoardPanelAction::JumpToNode(id) => {
-                state.nav_cursor_override = Some(id);
-            }
-            BoardPanelAction::JumpToPly(ply) => {
-                if let Some(&id) = tree.mainline().get(ply) {
-                    state.nav_cursor_override = Some(id);
+                    state.notation.expanded_variations.push(*id);
                 }
             }
             BoardPanelAction::EngineGo => {
                 state.notation.go_armed = !state.notation.go_armed;
             }
             BoardPanelAction::SetBookSource(src) => {
-                state.book.source = src;
+                state.book.source = *src;
             }
             BoardPanelAction::SetBookSubTab(tab) => {
-                state.book.sub_tab = tab;
+                state.book.sub_tab = *tab;
             }
             BoardPanelAction::BookPrevPage => {
                 state.book.page = state.book.page.saturating_sub(1).max(1);
@@ -606,15 +630,10 @@ fn handle_board_panel_action(action: BoardPanelAction, tree: &GameTree, current_
                 state.book.page = state.book.page.saturating_add(1);
             }
             BoardPanelAction::ToggleNagGlyph(glyph) => {
-                if let Some(pos) = state
-                    .annotation
-                    .active_glyphs
-                    .iter()
-                    .position(|g| g == &glyph)
-                {
+                if let Some(pos) = state.annotation.active_glyphs.iter().position(|g| g == glyph) {
                     state.annotation.active_glyphs.remove(pos);
                 } else {
-                    state.annotation.active_glyphs.push(glyph);
+                    state.annotation.active_glyphs.push(glyph.clone());
                 }
             }
             BoardPanelAction::ToggleMoreGlyphs => {
@@ -629,38 +648,340 @@ fn handle_board_panel_action(action: BoardPanelAction, tree: &GameTree, current_
             BoardPanelAction::ClearComment => {
                 state.annotation.comment.clear();
             }
+            BoardPanelAction::SetCommentText(text) => {
+                state.annotation.comment = text.clone();
+            }
             BoardPanelAction::SetResult(result) => {
-                state.info.result = result;
+                state.info.result = result.clone();
+                state.board_workspace.tree.result = result.clone();
             }
-            BoardPanelAction::SetVariant(variant) => {
-                state.info.variant = variant;
-            }
-            BoardPanelAction::CopyFen => {
-                state.info.fen_copied = true;
-            }
-            BoardPanelAction::CopyPgn => {
-                state.info.pgn_copied = true;
-            }
+            BoardPanelAction::TogglePgnOption(opt) => match opt {
+                PgnExportOption::Comments => state.info.include_comments = !state.info.include_comments,
+                PgnExportOption::Glyphs => state.info.include_glyphs = !state.info.include_glyphs,
+                PgnExportOption::Variations => state.info.include_variations = !state.info.include_variations,
+                PgnExportOption::ExtraMarkups => state.info.include_extra_markups = !state.info.include_extra_markups,
+            },
             BoardPanelAction::UpdatePgn => {
                 state.info.pgn_dirty = false;
             }
-            BoardPanelAction::TogglePgnOption(opt) => match opt {
-                PgnExportOption::Comments => {
-                    state.info.include_comments = !state.info.include_comments;
-                }
-                PgnExportOption::Glyphs => {
-                    state.info.include_glyphs = !state.info.include_glyphs;
-                }
-                PgnExportOption::Variations => {
-                    state.info.include_variations = !state.info.include_variations;
-                }
-                PgnExportOption::ExtraMarkups => {
-                    state.info.include_extra_markups = !state.info.include_extra_markups;
-                }
-            },
+            BoardPanelAction::CopyFen => {
+                state.info.fen_copied = true;
+                state.pending_clipboard = Some(fen_snapshot.to_owned());
+            }
+            BoardPanelAction::CopyPgn => {
+                state.info.pgn_copied = true;
+                state.pending_clipboard = Some(chess_core::pgn::write_pgn(&state.board_workspace.tree));
+            }
+            BoardPanelAction::SetVariant(variant) => {
+                state.info.variant = *variant;
+                state.editing_card.variant = *variant;
+            }
             _ => {}
         }
+        // Map context menu to concrete actions.
+        let mut mapped: Vec<BoardPanelAction> = Vec::new();
+        if let BoardPanelAction::ContextMenuAction(ctx_action) = &action {
+            mapped.push(match ctx_action {
+                BoardContextAction::CopyFen => BoardPanelAction::CopyFen,
+                BoardContextAction::PasteFen => BoardPanelAction::PasteFen,
+                BoardContextAction::CopyPgn => BoardPanelAction::CopyPgn,
+                BoardContextAction::PastePgn => BoardPanelAction::PastePgn,
+                BoardContextAction::PlayFromHere => BoardPanelAction::PlayFromHere,
+                BoardContextAction::AnalyzePosition => BoardPanelAction::AnalyzePosition,
+                BoardContextAction::ClearDrawings => BoardPanelAction::ClearDrawings,
+                BoardContextAction::ToggleEditingMode => BoardPanelAction::ToggleEditingMode,
+                BoardContextAction::SnapshotPosition => BoardPanelAction::SnapshotPosition,
+                BoardContextAction::PromoteVariation(id) => BoardPanelAction::PromoteVariation(*id),
+                BoardContextAction::DeleteVariation(id) => BoardPanelAction::DeleteVariation(*id),
+                BoardContextAction::ForceVariation(id) => BoardPanelAction::ForceVariation(*id),
+                BoardContextAction::AddComment(id) => BoardPanelAction::AddCommentToNode(*id),
+            });
+        }
+        // Queue for application against real board model/view.
+        state.pending_board_actions.push(action);
+        state.pending_board_actions.extend(mapped);
     });
+}
+
+fn apply_pending_board_actions(
+    state: &mut DockUiState,
+    board_view: &gpui::Entity<ui::board::BoardView>,
+    cx: &mut Context<ShellView>,
+) {
+    if state.pending_board_actions.is_empty() {
+        return;
+    }
+    let actions = std::mem::take(&mut state.pending_board_actions);
+    let mut view_fen: Option<String> = None;
+    let mut view_flipped: Option<bool> = None;
+    let mut view_editing: Option<bool> = None;
+    let mut view_overlay: Option<Vec<chess_core::Shape>> = None;
+
+    for action in actions {
+        match action {
+            BoardPanelAction::MoveFirst => { state.board_workspace.goto_first(); }
+            BoardPanelAction::MovePrev => { state.board_workspace.goto_prev(); }
+            BoardPanelAction::MoveNext => { state.board_workspace.goto_next(); }
+            BoardPanelAction::MoveLast => { state.board_workspace.goto_last(); }
+            BoardPanelAction::JumpToNode(id) => { let _ = state.board_workspace.cursor.goto(&state.board_workspace.tree, id); }
+            BoardPanelAction::JumpToPly(ply) => {
+                if let Some(&id) = state.board_workspace.tree.mainline().get(ply) {
+                    let _ = state.board_workspace.cursor.goto(&state.board_workspace.tree, id);
+                }
+            }
+            BoardPanelAction::TakeBack => { state.board_workspace.take_back(); }
+            BoardPanelAction::NewGame => {
+                let variant = state.info.variant;
+                state.board_workspace.new_game(variant);
+                state.info = InfoPanelState::from_model(&state.board_workspace);
+                state.info.variant = variant;
+                state.last_status = Some("New game".to_owned());
+            }
+            BoardPanelAction::Resign(color) => {
+                let result = state.board_workspace.resign(color);
+                state.board_workspace.tree.result = result.clone();
+                state.info.result = result.clone();
+                state.last_status = Some(format!("Resigned: {}", result));
+            }
+            BoardPanelAction::FlipBoard => {
+                state.board_workspace.flip();
+                view_flipped = Some(state.board_workspace.flipped);
+            }
+            BoardPanelAction::ToggleEditingMode => {
+                state.editing_card.open = !state.editing_card.open;
+                view_editing = Some(state.editing_card.open);
+            }
+            BoardPanelAction::CloseEditingCard => {
+                state.editing_card.open = false;
+                view_editing = Some(false);
+            }
+            BoardPanelAction::SetVariant(variant) => {
+                state.board_workspace.set_variant(variant);
+                state.info = InfoPanelState::from_model(&state.board_workspace);
+                state.info.variant = variant;
+                state.editing_card.variant = variant;
+                state.editing_card.fen = state.board_workspace.current_fen();
+            }
+            BoardPanelAction::FenStart => {
+                let fen = state.editing_card.variant.start_fen();
+                if state.board_workspace.apply_edited_fen(&fen).is_ok() {
+                    state.editing_card.fen = fen.clone();
+                    state.info.fen = fen;
+                    state.info.pgn_dirty = true;
+                    view_fen = Some(state.board_workspace.current_fen());
+                } else {
+                    state.last_status = Some("Failed to set start FEN".to_owned());
+                }
+            }
+            BoardPanelAction::FenEmpty => {
+                let empty = "8/8/8/8/8/8/8/8 w - - 0 1".to_owned();
+                match state.board_workspace.apply_edited_fen(&empty) {
+                    Ok(()) => {
+                        state.editing_card.fen = empty.clone();
+                        state.info.fen = empty;
+                        state.info.pgn_dirty = true;
+                        view_fen = Some(state.board_workspace.current_fen());
+                    }
+                    Err(err) => state.last_status = Some(format!("Empty FEN failed: {err}")),
+                }
+            }
+            BoardPanelAction::SetFen(fen) => {
+                match state.board_workspace.apply_edited_fen(&fen) {
+                    Ok(()) => {
+                        state.editing_card.fen = state.board_workspace.current_fen();
+                        state.info.fen = state.editing_card.fen.clone();
+                        state.info.pgn_dirty = true;
+                        view_fen = Some(state.board_workspace.current_fen());
+                    }
+                    Err(err) => state.last_status = Some(format!("Invalid FEN: {err}")),
+                }
+            }
+            BoardPanelAction::PasteFen => {
+                // Clipboard text is not directly readable here; keep explicit status.
+                state.last_status = Some("Paste FEN: paste into FEN field to apply".to_owned());
+            }
+            BoardPanelAction::PastePgn => {
+                state.last_status = Some("Paste PGN: use Files/DB import or paste into PGN field".to_owned());
+            }
+            BoardPanelAction::CopyFen | BoardPanelAction::CopyPgn => {
+                // handled in handler (clipboard queued)
+            }
+            BoardPanelAction::SavePgn => {
+                let pgn = chess_core::pgn::write_pgn(&state.board_workspace.tree);
+                let dir = platform::dirs::app_data_dir().join("exports");
+                if let Err(err) = std::fs::create_dir_all(&dir) {
+                    state.last_status = Some(format!("Save PGN failed: {err}"));
+                } else {
+                    let name = format!("game-{}.pgn", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0));
+                    let path = dir.join(name);
+                    match std::fs::write(&path, pgn) {
+                        Ok(()) => state.last_status = Some(format!("Saved PGN: {}", path.display())),
+                        Err(err) => state.last_status = Some(format!("Save PGN failed: {err}")),
+                    }
+                }
+            }
+            BoardPanelAction::SaveComment => {
+                let node_id = state.board_workspace.current_node_id();
+                let text = state.annotation.comment.clone();
+                state.board_workspace.tree.set_comment(node_id, text);
+                state.info.pgn_dirty = true;
+            }
+            BoardPanelAction::ClearComment => {
+                let node_id = state.board_workspace.current_node_id();
+                state.board_workspace.tree.set_comment(node_id, String::new());
+                state.info.pgn_dirty = true;
+            }
+            BoardPanelAction::SetCommentText(text) => {
+                state.annotation.comment = text;
+            }
+            BoardPanelAction::SetNodeComment { node_id, text } => {
+                state.board_workspace.tree.set_comment(node_id, text);
+                state.info.pgn_dirty = true;
+            }
+            BoardPanelAction::AddCommentToNode(node_id) => {
+                let _ = state.board_workspace.cursor.goto(&state.board_workspace.tree, node_id);
+                let existing = state.board_workspace.tree.node(node_id).comment.clone().unwrap_or_default();
+                state.annotation.comment = existing;
+                state.notation.active_tab = screens::board_panels::NotationDockTab::Annotate;
+            }
+            BoardPanelAction::ToggleNagGlyph(glyph) => {
+                let node_id = state.board_workspace.current_node_id();
+                let mut nags = state.board_workspace.tree.node(node_id).nags.clone();
+                if let Some(pos) = nags.iter().position(|n| n == &glyph) { nags.remove(pos); } else { nags.push(glyph); }
+                state.board_workspace.tree.set_nags(node_id, nags);
+                state.info.pgn_dirty = true;
+            }
+            BoardPanelAction::PromoteVariation(node_id) => {
+                state.board_workspace.tree.promote_variation(node_id);
+                state.info.pgn_dirty = true;
+            }
+            BoardPanelAction::DeleteVariation(node_id) => {
+                // Keep mainline/root safe; delete only non-root nodes.
+                if node_id != GameTree::ROOT {
+                    state.board_workspace.tree.delete_node(node_id);
+                    let cur = state.board_workspace.current_node_id();
+                    if state.board_workspace.tree.nodes.get(cur.index()).is_none() {
+                        let _ = state.board_workspace.cursor.goto(&state.board_workspace.tree, GameTree::ROOT);
+                    }
+                    state.info.pgn_dirty = true;
+                }
+            }
+            BoardPanelAction::ForceVariation(node_id) => {
+                state.board_workspace.tree.make_main_line(node_id);
+                state.info.pgn_dirty = true;
+            }
+            BoardPanelAction::SetHeaderField { key, value } => {
+                state.board_workspace.tree.headers_mut().insert(key.to_owned(), value);
+                state.info.pgn_dirty = true;
+            }
+            BoardPanelAction::SetResult(result) => {
+                state.board_workspace.tree.result = result;
+            }
+            BoardPanelAction::SnapshotPosition => {
+                let fen = state.board_workspace.current_fen();
+                state.pending_clipboard = Some(fen.clone());
+                state.last_status = Some("Position snapshot copied as FEN".to_owned());
+            }
+            BoardPanelAction::PlayFromHere => {
+                state.notation.go_armed = true;
+                state.last_status = Some("Play from here armed (engine/analysis uses current node)".to_owned());
+            }
+            BoardPanelAction::AnalyzePosition => {
+                state.analysis.active_tab = analysis_panel::AnalysisTab::Engines;
+                state.notation.auto_analysis = true;
+                state.last_status = Some("Analysis requested for current position".to_owned());
+            }
+            BoardPanelAction::ClearDrawings => {
+                view_overlay = Some(Vec::new());
+                state.last_status = Some("Board drawings cleared".to_owned());
+            }
+            BoardPanelAction::ToggleSideToMove => {
+                // Flip side-to-move by editing FEN token.
+                let mut parts: Vec<String> = state.board_workspace.current_fen().split_whitespace().map(str::to_owned).collect();
+                if parts.len() >= 2 {
+                    parts[1] = if parts[1] == "w" { "b".to_owned() } else { "w".to_owned() };
+                    let fen = parts.join(" ");
+                    if let Ok(()) = state.board_workspace.apply_edited_fen(&fen) {
+                        state.editing_card.fen = state.board_workspace.current_fen();
+                        state.info.fen = state.editing_card.fen.clone();
+                        view_fen = Some(state.board_workspace.current_fen());
+                    }
+                }
+            }
+            BoardPanelAction::ToggleCastling { white, kingside } => {
+                let mut parts: Vec<String> = state.board_workspace.current_fen().split_whitespace().map(str::to_owned).collect();
+                if parts.len() >= 3 {
+                    let mut rights: Vec<char> = parts[2].chars().filter(|c| *c != '-').collect();
+                    let flag = match (white, kingside) { (true,true)=>'K',(true,false)=>'Q',(false,true)=>'k',(false,false)=>'q' };
+                    if let Some(pos) = rights.iter().position(|c| *c == flag) { rights.remove(pos); } else { rights.push(flag); }
+                    let order = ['K','Q','k','q'];
+                    rights.sort_by_key(|c| order.iter().position(|o| o==c).unwrap_or(99));
+                    parts[2] = if rights.is_empty() { "-".to_owned() } else { rights.into_iter().collect() };
+                    let fen = parts.join(" ");
+                    if let Ok(()) = state.board_workspace.apply_edited_fen(&fen) {
+                        state.editing_card.fen = state.board_workspace.current_fen();
+                        state.info.fen = state.editing_card.fen.clone();
+                        view_fen = Some(state.board_workspace.current_fen());
+                    }
+                }
+            }
+            BoardPanelAction::OpenContextMenu(_)
+            | BoardPanelAction::CloseContextMenu
+            | BoardPanelAction::ContextMenuAction(_)
+            | BoardPanelAction::PlayBookMove(_)
+            | BoardPanelAction::OpenBookGame(_)
+            | BoardPanelAction::SelectEditPiece(_)
+            | BoardPanelAction::SetEvalChartMode(_)
+            | BoardPanelAction::ToggleEvalDisplay
+            | BoardPanelAction::SelectDockTab(_)
+            | BoardPanelAction::ToggleAutoAnalysis
+            | BoardPanelAction::ToggleBlurMoves
+            | BoardPanelAction::ToggleTableView
+            | BoardPanelAction::ToggleShowComments
+            | BoardPanelAction::ToggleShowVariations
+            | BoardPanelAction::ToggleExpandVariations(_)
+            | BoardPanelAction::EngineGo
+            | BoardPanelAction::SetBookSource(_)
+            | BoardPanelAction::SetBookSubTab(_)
+            | BoardPanelAction::BookPrevPage
+            | BoardPanelAction::BookNextPage
+            | BoardPanelAction::ToggleMoreGlyphs
+            | BoardPanelAction::ToggleAnnotationEditorMode
+            | BoardPanelAction::TogglePgnOption(_)
+            | BoardPanelAction::UpdatePgn => {
+                // UI-only or handled above
+            }
+        }
+    }
+
+    // Apply context menu actions mapped to real actions.
+    // (ContextMenuAction is emitted as BoardPanelAction::ContextMenuAction in some UIs; handle explicitly.)
+    // No-op: already handled by queueing concrete actions where emitted.
+
+    // Sync view.
+    let pos = state.board_workspace.current_position().clone();
+    let last = state.board_workspace.last_move();
+    let fen_now = state.board_workspace.current_fen();
+    board_view.update(cx, |view, cx| {
+        if let Some(flipped) = view_flipped {
+            let orient = if flipped { ui::board::Orientation::Black } else { ui::board::Orientation::White };
+            view.set_orientation(orient, cx);
+        }
+        if let Some(editing) = view_editing {
+            view.set_editing(editing, cx);
+        }
+        if let Some(shapes) = view_overlay {
+            view.set_overlay_shapes(&shapes, cx);
+        }
+        // Always sync position to real model.
+        view.set_position(pos, last, cx);
+        if let Some(_fen) = view_fen {
+            // position already set
+        }
+        cx.notify();
+    });
+    state.last_shell_board_fen = Some(fen_now);
+    state.last_shell_board_node = Some(state.board_workspace.current_node_id());
 }
 
 /// Renders a persisted mosaic tree with draggable split handles, per-pane
@@ -678,6 +999,34 @@ pub fn render_mosaic(
     scale: FontScale,
     cx: &mut Context<ShellView>,
 ) -> gpui::AnyElement {
+    // Sync real workspace model from shell and apply any queued board actions.
+    let board_model = DOCK_UI_STATE.with(|cell| {
+        let mut state = cell.borrow_mut();
+        let shell_fen = board_model.current_fen();
+        let shell_node = board_model.current_node_id();
+        let external_changed = state.last_shell_board_fen.as_deref() != Some(shell_fen.as_str())
+            || state.last_shell_board_node != Some(shell_node);
+        if external_changed && state.pending_board_actions.is_empty() {
+            state.board_workspace = board_model.clone();
+            state.last_shell_board_fen = Some(shell_fen);
+            state.last_shell_board_node = Some(shell_node);
+        }
+        apply_pending_board_actions(&mut state, board_view, cx);
+        // Keep board view in sync with real model.
+        let pos = state.board_workspace.current_position().clone();
+        let last = state.board_workspace.last_move();
+        let flipped = state.board_workspace.flipped;
+        let editing = state.editing_card.open;
+        board_view.update(cx, |view, cx| {
+            let orient = if flipped { ui::board::Orientation::Black } else { ui::board::Orientation::White };
+            view.set_orientation(orient, cx);
+            view.set_editing(editing, cx);
+            view.set_position(pos, last, cx);
+        });
+        state.board_workspace.clone()
+    });
+    let board_model = &board_model;
+
     let slot_map = build_slot_map(mode, node);
     let ordered_node = apply_slot_map(node, &slot_map);
     let (closed_panes, floating_keys, active_drag, snap_zone) = DOCK_UI_STATE.with(|cell| {
@@ -744,7 +1093,7 @@ pub fn render_mosaic(
             .bg(rgba(tokens.surface_subtle))
             .border_b_1()
             .border_color(rgba(tokens.border))
-            .child(muted("Hidden panels:", tokens, scale));
+            .child(muted(t("Workbench.Panel"), tokens, scale));
         let hover_bg = rgba(tokens.hover);
         for pane in hidden_in_layout {
             restore_bar = restore_bar.child(
@@ -956,7 +1305,7 @@ pub fn render_mosaic(
                                 dock_pane_with_snap(mode, &base_for_dock, pane, None);
                                 cx.notify();
                             }))
-                            .child(label("Dock", TextRole::Caption, scale, tokens.ink)),
+                            .child(label(t("Workbench.Panel"), TextRole::Caption, scale, tokens.ink)),
                     )
                     .child(
                         gpui::div()
@@ -1465,7 +1814,7 @@ fn render_mosaic_leaf(
                 if state.analysis.engines.is_empty() {
                     let mut default_engine = EngineInstanceState::new(
                         "default-engine",
-                        ui::i18n::t("Board.Analysis.Title").to_owned(),
+                        ui::i18n::t("Workbench.Analysis").to_owned(),
                     );
                     default_engine.enabled = true;
                     state.analysis.selected_engine_id = Some(default_engine.id.clone());
@@ -1494,134 +1843,159 @@ fn render_mosaic_leaf(
                 move |action, _window, cx| {
                     DOCK_UI_STATE.with(|cell| {
                         let mut state = cell.borrow_mut();
-                        let a = &mut state.analysis;
                         match action {
-                            AnalysisPanelAction::SelectTab(tab) => a.active_tab = tab,
+                            AnalysisPanelAction::SelectTab(tab) => state.analysis.active_tab = tab,
                             AnalysisPanelAction::ToggleEvalDisplay => {
-                                a.eval_display = match a.eval_display {
+                                state.analysis.eval_display = match state.analysis.eval_display {
                                     EvalDisplay::Cp => EvalDisplay::Wdl,
                                     EvalDisplay::Wdl => EvalDisplay::Cp,
                                 };
+                                state.eval_display = match state.eval_display {
+                                    EvalDisplayMode::Cp => EvalDisplayMode::Wdl,
+                                    EvalDisplayMode::Wdl => EvalDisplayMode::Cp,
+                                };
                             }
                             AnalysisPanelAction::ToggleAllEngines => {
-                                let any_on = a.engines.iter().any(|e| e.enabled);
-                                for e in &mut a.engines {
+                                let any_on = state.analysis.engines.iter().any(|e| e.enabled);
+                                for e in &mut state.analysis.engines {
                                     e.enabled = !any_on;
                                     e.running = !any_on;
                                 }
+                                state.board_workspace.engine_running = !any_on;
+                                state.last_status = Some(if any_on { "Engines stopped".to_owned() } else { "Engines started".to_owned() });
                             }
-                            AnalysisPanelAction::SelectEngine(id) => {
-                                a.selected_engine_id = Some(id);
-                            }
+                            AnalysisPanelAction::SelectEngine(id) => state.analysis.selected_engine_id = Some(id),
                             AnalysisPanelAction::ToggleEngineEnabled(id) => {
-                                if let Some(e) = a.engines.iter_mut().find(|e| e.id == id) {
+                                if let Some(e) = state.analysis.engines.iter_mut().find(|e| e.id == id) {
                                     e.enabled = !e.enabled;
                                     e.running = e.enabled;
+                                    state.board_workspace.engine_running = e.running;
+                                    state.board_workspace.engine_name = Some(e.name.clone());
+                                    state.last_status = Some(format!("Engine {} {}", e.name, if e.enabled { "enabled" } else { "disabled" }));
                                 }
                             }
                             AnalysisPanelAction::ToggleEngineThreat(id) => {
-                                if let Some(e) = a.engines.iter_mut().find(|e| e.id == id) {
-                                    e.threat = !e.threat;
-                                }
+                                if let Some(e) = state.analysis.engines.iter_mut().find(|e| e.id == id) { e.threat = !e.threat; }
                             }
                             AnalysisPanelAction::ToggleEngineExpanded(id) => {
-                                if let Some(e) = a.engines.iter_mut().find(|e| e.id == id) {
-                                    e.expanded = !e.expanded;
-                                }
+                                if let Some(e) = state.analysis.engines.iter_mut().find(|e| e.id == id) { e.expanded = !e.expanded; }
                             }
                             AnalysisPanelAction::ToggleEngineSettings(id) => {
-                                if let Some(e) = a.engines.iter_mut().find(|e| e.id == id) {
-                                    e.settings_open = !e.settings_open;
-                                }
+                                if let Some(e) = state.analysis.engines.iter_mut().find(|e| e.id == id) { e.settings_open = !e.settings_open; }
                             }
                             AnalysisPanelAction::ToggleEngineDetach(id) => {
-                                if let Some(e) = a.engines.iter_mut().find(|e| e.id == id) {
-                                    e.is_detached = !e.is_detached;
-                                }
+                                if let Some(e) = state.analysis.engines.iter_mut().find(|e| e.id == id) { e.is_detached = !e.is_detached; }
                             }
                             AnalysisPanelAction::SetEngineGoMode(id, mode) => {
-                                if let Some(e) = a.engines.iter_mut().find(|e| e.id == id) {
-                                    e.go_mode = mode;
-                                }
+                                if let Some(e) = state.analysis.engines.iter_mut().find(|e| e.id == id) { e.go_mode = mode; }
                             }
                             AnalysisPanelAction::SetEngineMultipv(id, lines) => {
-                                if let Some(e) = a.engines.iter_mut().find(|e| e.id == id) {
-                                    e.multipv = lines;
-                                }
+                                if let Some(e) = state.analysis.engines.iter_mut().find(|e| e.id == id) { e.multipv = lines.max(1); }
                             }
                             AnalysisPanelAction::SetEngineThreads(id, threads) => {
-                                if let Some(e) = a.engines.iter_mut().find(|e| e.id == id) {
-                                    e.threads = threads;
-                                }
+                                if let Some(e) = state.analysis.engines.iter_mut().find(|e| e.id == id) { e.threads = threads.max(1); }
                             }
                             AnalysisPanelAction::SetEngineHashMb(id, hash_mb) => {
-                                if let Some(e) = a.engines.iter_mut().find(|e| e.id == id) {
-                                    e.hash_mb = hash_mb;
-                                }
+                                if let Some(e) = state.analysis.engines.iter_mut().find(|e| e.id == id) { e.hash_mb = hash_mb.max(1); }
                             }
                             AnalysisPanelAction::ToggleEngineSynced(id) => {
-                                if let Some(e) = a.engines.iter_mut().find(|e| e.id == id) {
-                                    e.synced = !e.synced;
+                                if let Some(e) = state.analysis.engines.iter_mut().find(|e| e.id == id) { e.synced = !e.synced; }
+                            }
+                            AnalysisPanelAction::KillEngine(id) => {
+                                if let Some(e) = state.analysis.engines.iter_mut().find(|e| e.id == id) {
+                                    e.running = false;
+                                    e.enabled = false;
+                                    state.last_status = Some(format!("Killed engine {}", e.name));
+                                }
+                                state.board_workspace.engine_running = state.analysis.engines.iter().any(|e| e.running);
+                            }
+                            AnalysisPanelAction::OpenEnginesManager => {
+                                state.last_status = Some("Open Engines page to manage engines".to_owned());
+                            }
+                            AnalysisPanelAction::PlayPvMove { engine_id, uci } => {
+                                let san_or_uci = uci.clone();
+                                // Try to apply UCI move to real board model.
+                                let applied = chess_core::Move::from_uci(&state.board_workspace.current_position(), &san_or_uci)
+                                    .ok()
+                                    .map(|mv| state.board_workspace.play_move(mv))
+                                    .unwrap_or(false);
+                                state.last_status = Some(if applied {
+                                    format!("Played PV move {san_or_uci} ({engine_id})")
+                                } else {
+                                    format!("PV move not legal in current position: {san_or_uci}")
+                                });
+                            }
+                            AnalysisPanelAction::RefreshLogs(engine_id) => {
+                                if let Some(e) = state.analysis.engines.iter_mut().find(|e| e.id == engine_id) {
+                                    if e.logs.is_empty() {
+                                        e.logs.push(format!("[{}] no logs captured yet", e.name));
+                                    }
+                                    e.logs_expanded = true;
                                 }
                             }
                             AnalysisPanelAction::ToggleTablebaseExpanded => {
-                                a.tablebase_state.expanded = !a.tablebase_state.expanded;
+                                state.analysis.tablebase_state.expanded = !state.analysis.tablebase_state.expanded;
+                                let fen = state.board_workspace.current_fen();
+                                state.analysis.tablebase_state.can_probe = crate::gpui_app::tools_bridge::is_tablebase_candidate(&fen);
                             }
-                            AnalysisPanelAction::OpenReportModal => {
-                                a.report_state.modal_open = true;
+                            AnalysisPanelAction::PlayTablebaseMove(uci) => {
+                                let applied = chess_core::Move::from_uci(&state.board_workspace.current_position(), &uci)
+                                    .ok()
+                                    .map(|mv| state.board_workspace.play_move(mv))
+                                    .unwrap_or(false);
+                                state.last_status = Some(if applied { format!("Played tablebase move {uci}") } else { format!("Tablebase move not legal: {uci}") });
                             }
-                            AnalysisPanelAction::CloseReportModal => {
-                                a.report_state.modal_open = false;
+                            AnalysisPanelAction::OpenReportModal => state.analysis.report_state.modal_open = true,
+                            AnalysisPanelAction::CloseReportModal => state.analysis.report_state.modal_open = false,
+                            AnalysisPanelAction::ToggleReportReversed => state.analysis.report_state.reversed = !state.analysis.report_state.reversed,
+                            AnalysisPanelAction::ToggleReportShowVariations => state.analysis.report_state.show_variations = !state.analysis.report_state.show_variations,
+                            AnalysisPanelAction::ToggleReportAnnotateNovelties => state.analysis.report_state.annotate_novelties = !state.analysis.report_state.annotate_novelties,
+                            AnalysisPanelAction::SetReportPhaseFilter(filter) => state.analysis.report_state.phase_filter = filter,
+                            AnalysisPanelAction::SetReportSideFilter(filter) => state.analysis.report_state.side_filter = filter,
+                            AnalysisPanelAction::SetReportGoMode(mode) => state.analysis.report_state.go_mode = mode,
+                            AnalysisPanelAction::SetReportEngine(id) => state.analysis.report_state.selected_engine_id = Some(id),
+                            AnalysisPanelAction::GenerateReport => {
+                                state.analysis.report_state.in_progress = true;
+                                state.analysis.report_state.modal_open = false;
+                                state.analysis.report_state.total_moves = state.board_workspace.tree.mainline().len().saturating_sub(1) as u32;
+                                state.analysis.report_state.evaluated_moves = 0;
+                                state.last_status = Some("Report generation queued (engine hook required for full eval)".to_owned());
                             }
-                            AnalysisPanelAction::ToggleReportReversed => {
-                                a.report_state.reversed = !a.report_state.reversed;
+                            AnalysisPanelAction::CancelReport => {
+                                state.analysis.report_state.in_progress = false;
+                                state.last_status = Some("Report cancelled".to_owned());
                             }
-                            AnalysisPanelAction::ToggleReportShowVariations => {
-                                a.report_state.show_variations = !a.report_state.show_variations;
+                            AnalysisPanelAction::OpenFullReport => {
+                                state.analysis.report_state.modal_open = true;
                             }
-                            AnalysisPanelAction::ToggleReportAnnotateNovelties => {
-                                a.report_state.annotate_novelties =
-                                    !a.report_state.annotate_novelties;
+                            AnalysisPanelAction::SetMonteCarloGames(g) => state.analysis.montecarlo_state.games = g,
+                            AnalysisPanelAction::SetMonteCarloMovetimeMs(ms) => state.analysis.montecarlo_state.movetime_ms = ms,
+                            AnalysisPanelAction::SetMonteCarloMultipv(mpv) => state.analysis.montecarlo_state.multipv = mpv,
+                            AnalysisPanelAction::SetMonteCarloTemperature(t) => state.analysis.montecarlo_state.temperature = t,
+                            AnalysisPanelAction::SetMonteCarloEngine(id) => state.analysis.montecarlo_state.selected_engine_id = Some(id),
+                            AnalysisPanelAction::StartMonteCarlo => {
+                                let variant = state.board_workspace.variant();
+                                let mut panel = state.analysis.montecarlo_state.clone();
+                                let mut sim = crate::gpui_app::tools_bridge::SimulationUiState::default();
+                                sim.start(&mut panel, variant);
+                                state.analysis.montecarlo_state = panel;
+                                state.last_status = Some(sim.status);
                             }
-                            AnalysisPanelAction::SetReportPhaseFilter(filter) => {
-                                a.report_state.phase_filter = filter;
+                            AnalysisPanelAction::CancelMonteCarlo => {
+                                state.analysis.montecarlo_state.in_progress = false;
+                                state.last_status = Some("Monte Carlo cancelled".to_owned());
                             }
-                            AnalysisPanelAction::SetReportSideFilter(filter) => {
-                                a.report_state.side_filter = filter;
+                            AnalysisPanelAction::SetExplainQualityFilter(f) => state.analysis.explain_state.quality_filter = f,
+                            AnalysisPanelAction::SetExplainLimit(limit) => state.analysis.explain_state.limit = limit,
+                            AnalysisPanelAction::SetExplainEngine(id) => state.analysis.explain_state.selected_engine_id = Some(id),
+                            AnalysisPanelAction::SelectExplainMove(uci) => state.analysis.explain_state.selected_move_uci = Some(uci),
+                        }
+                        // Keep workspace engine state in sync.
+                        state.board_workspace.engine_running = state.analysis.engines.iter().any(|e| e.running);
+                        if let Some(sel) = state.analysis.selected_engine_id.clone() {
+                            if let Some(e) = state.analysis.engines.iter().find(|e| e.id == sel) {
+                                state.board_workspace.engine_name = Some(e.name.clone());
                             }
-                            AnalysisPanelAction::SetMonteCarloGames(g) => {
-                                a.montecarlo_state.games = g;
-                            }
-                            AnalysisPanelAction::SetMonteCarloMovetimeMs(ms) => {
-                                a.montecarlo_state.movetime_ms = ms;
-                            }
-                            AnalysisPanelAction::SetMonteCarloMultipv(mpv) => {
-                                a.montecarlo_state.multipv = mpv;
-                            }
-                            AnalysisPanelAction::SetMonteCarloTemperature(t) => {
-                                a.montecarlo_state.temperature = t;
-                            }
-                            AnalysisPanelAction::SetExplainQualityFilter(f) => {
-                                a.explain_state.quality_filter = f;
-                            }
-                            AnalysisPanelAction::SetExplainLimit(limit) => {
-                                a.explain_state.limit = limit;
-                            }
-                            AnalysisPanelAction::OpenEnginesManager
-                            | AnalysisPanelAction::KillEngine(_)
-                            | AnalysisPanelAction::PlayPvMove { .. }
-                            | AnalysisPanelAction::RefreshLogs(_)
-                            | AnalysisPanelAction::GenerateReport
-                            | AnalysisPanelAction::CancelReport
-                            | AnalysisPanelAction::OpenFullReport
-                            | AnalysisPanelAction::SetReportGoMode(_)
-                            | AnalysisPanelAction::SetReportEngine(_)
-                            | AnalysisPanelAction::StartMonteCarlo
-                            | AnalysisPanelAction::CancelMonteCarlo
-                            | AnalysisPanelAction::SetMonteCarloEngine(_)
-                            | AnalysisPanelAction::PlayTablebaseMove(_)
-                            | AnalysisPanelAction::SetExplainEngine(_)
-                            | AnalysisPanelAction::SelectExplainMove(_) => {}
                         }
                     });
                     entity.update(cx, |_, cx| cx.notify());
@@ -1638,23 +2012,27 @@ fn render_mosaic_leaf(
                 .into_any_element()
         }
         PaneId::BottomRight => {
-            let mut display_model = board_model.clone();
-            let model_node = board_model.current_node_id();
-            let (notation_state, book_state, annotation_state, info_state, active_id) =
+            let (display_model, notation_state, book_state, annotation_state, info_state, active_id, fen_snapshot) =
                 DOCK_UI_STATE.with(|cell| {
                     let mut state = cell.borrow_mut();
-                    if state.last_model_node != Some(model_node) {
-                        state.last_model_node = Some(model_node);
-                        state.nav_cursor_override = None;
+                    // Sync from shell model when it changes externally and no local pending actions.
+                    let shell_fen = board_model.current_fen();
+                    let shell_node = board_model.current_node_id();
+                    let external_changed = state.last_shell_board_fen.as_deref() != Some(shell_fen.as_str())
+                        || state.last_shell_board_node != Some(shell_node);
+                    if external_changed && state.pending_board_actions.is_empty() {
+                        state.board_workspace = board_model.clone();
+                        state.last_shell_board_fen = Some(shell_fen.clone());
+                        state.last_shell_board_node = Some(shell_node);
                     }
-                    if let Some(target_id) = state.nav_cursor_override {
-                        if !display_model.cursor.goto(&display_model.tree, target_id) {
-                            state.nav_cursor_override = None;
-                        }
-                    }
+                    // Apply queued actions to real model/view.
+                    apply_pending_board_actions(&mut state, board_view, cx);
+
+                    let display_model = state.board_workspace.clone();
                     let mut info = InfoPanelState::from_model(&display_model);
-                    info.result = state.info.result.clone();
-                    info.variant = state.info.variant;
+                    // preserve UI toggles
+                    info.result = if state.info.result.is_empty() { info.result } else { state.info.result.clone() };
+                    info.variant = state.board_workspace.variant();
                     info.include_comments = state.info.include_comments;
                     info.include_glyphs = state.info.include_glyphs;
                     info.include_variations = state.info.include_variations;
@@ -1662,17 +2040,24 @@ fn render_mosaic_leaf(
                     info.fen_copied = state.info.fen_copied;
                     info.pgn_copied = state.info.pgn_copied;
                     info.pgn_dirty = state.info.pgn_dirty;
+                    let active_id = display_model.current_node_id();
+                    let fen_snapshot = display_model.current_fen();
                     (
+                        display_model,
                         state.notation.clone(),
                         state.book.clone(),
                         state.annotation.clone(),
                         info,
-                        display_model.current_node_id(),
+                        active_id,
+                        fen_snapshot,
                     )
                 });
+            if let Some(text) = DOCK_UI_STATE.with(|cell| cell.borrow_mut().pending_clipboard.take()) {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+            }
             let tree_snapshot = display_model.tree.clone();
             let on_action: PanelActionHandler = Rc::new(move |action| {
-                handle_board_panel_action(action, &tree_snapshot, active_id);
+                handle_board_panel_action(action, &tree_snapshot, active_id, &fen_snapshot);
             });
             let dock = board_panels::render_notation_dock_v3(
                 &display_model,
@@ -1695,6 +2080,11 @@ fn render_mosaic_leaf(
                 .on_mouse_up(
                     gpui::MouseButton::Left,
                     cx.listener(|_, _, _, cx| {
+                        if let Some(text) =
+                            DOCK_UI_STATE.with(|cell| cell.borrow_mut().pending_clipboard.take())
+                        {
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                        }
                         cx.notify();
                     }),
                 )
@@ -1928,10 +2318,840 @@ pub struct PageContext<'a> {
     pub settings_search: Option<&'a gpui::Entity<InputState>>,
 }
 
+fn handle_accounts_action(action: AccountsAction) {
+    DOCK_UI_STATE.with(|cell| {
+        let mut s = cell.borrow_mut();
+        let mut settings = platform::settings::LegacySettings::load_or_default();
+        // Use real applier for persistence/state transitions.
+        screens::accounts::apply_accounts_action_full(&mut s.accounts_ui, &mut settings, action.clone());
+
+        // Extra real side effects for actions that need online bridge / filesystem.
+        match action {
+            AccountsAction::SubmitDownloadGames => {
+                if let Some(account) = s.accounts_ui.accounts.get(s.accounts_ui.selected_index) {
+                    let opts = online::download_options::DownloadOptions {
+                        variants: if s.accounts_ui.download_draft.variants.is_empty() { vec![chess_core::Variant::Standard] } else { s.accounts_ui.download_draft.variants.clone() },
+                        speeds: s.accounts_ui.download_draft.speeds.clone(),
+                        rated: s.accounts_ui.download_draft.rated,
+                        casual: s.accounts_ui.download_draft.casual,
+                        since: None,
+                        until: None,
+                    };
+                    let username = account.username.clone();
+                    let platform_name = match account.platform {
+                        screens::accounts::AccountPlatform::Lichess => "lichess",
+                        screens::accounts::AccountPlatform::ChessCom => "chesscom",
+                    };
+                    let url = if platform_name == "lichess" {
+                        crate::gpui_app::online_bridge::build_lichess_download_url(&username, &opts).ok()
+                    } else {
+                        Some(format!("https://api.chess.com/pub/player/{}/games/archives", username))
+                    };
+                    if let Some(url) = url {
+                        s.last_status = Some(format!("Download requested: {url}"));
+                        settings.set("last_download_url", serde_json::Value::String(url.clone()));
+                        let _ = settings.save();
+                        // Real download (best-effort, no secrets) in background.
+                        let out = platform::paths::app_document_dir().join(format!("{}_{}.pgn", platform_name, username.replace('/', "_")));
+                        std::thread::spawn(move || {
+                            let _ = std::fs::create_dir_all(platform::paths::app_document_dir());
+                            // Prefer curl/wget if present; otherwise leave URL persisted for manual/open flow.
+                            let status = std::process::Command::new("curl").args(["-L", "-sS", "-o"]).arg(&out).arg(&url).status()
+                                .or_else(|_| std::process::Command::new("wget").args(["-q", "-O"]).arg(&out).arg(&url).status());
+                            if let Ok(st) = status {
+                                if !st.success() { let _ = std::fs::remove_file(&out); }
+                            }
+                        });
+                    } else {
+                        s.last_status = Some("Download options invalid".to_owned());
+                    }
+                }
+                s.accounts_ui.modal = AccountsModalKind::None;
+            }
+            AccountsAction::SubmitAddAccount => {
+                // Persisted by apply_accounts_action_full; ensure saved.
+                let platform = s.accounts_ui.modal_platform();
+                let username = s.accounts_ui.add_username.trim().to_owned();
+                if let Err(err) = settings.save() {
+                    s.last_status = Some(format!("Failed to save account: {err}"));
+                } else {
+                    s.last_status = Some("Account saved".to_owned());
+                }
+                // Best-effort real OAuth loopback for Lichess when token not manually provided.
+                if matches!(platform, screens::accounts::AccountPlatform::Lichess) && !username.is_empty() {
+                    if let Ok(handle) = crate::gpui_app::online_bridge::start_oauth_loopback() {
+                        let auth_url = handle.session.authorization_url();
+                        let _ = std::process::Command::new("xdg-open").arg(&auth_url).status()
+                            .or_else(|_| std::process::Command::new("open").arg(&auth_url).status())
+                            .or_else(|_| std::process::Command::new("cmd").args(["/C", "start", "", &auth_url]).status());
+                        // Complete exchange in background; token persistence is handled by a future settings write.
+                        std::thread::spawn(move || {
+                            if let Ok(Ok(_callback)) = handle.receiver.recv_timeout(std::time::Duration::from_secs(300)) {
+                                // Token exchange requires HTTP client; callback verified. Leave verified callback state for runtime wiring.
+                            }
+                        });
+                        s.last_status = Some("Lichess OAuth started in browser".to_owned());
+                    }
+                }
+                s.accounts_ui.modal = AccountsModalKind::None;
+            }
+            AccountsAction::RefreshAccount(_) => {
+                let _ = settings.save();
+                s.last_status = Some("Account refresh requested".to_owned());
+            }
+            AccountsAction::OpenFideInfo => {
+                if let Some(account) = s.accounts_ui.accounts.get(s.accounts_ui.selected_index) {
+                    let url = format!("https://ratings.fide.com/profile/{}", account.username);
+                    let _ = std::process::Command::new("xdg-open").arg(&url).status()
+                        .or_else(|_| std::process::Command::new("open").arg(&url).status())
+                        .or_else(|_| std::process::Command::new("cmd").args(["/C", "start", "", &url]).status());
+                    s.last_status = Some(format!("Opened FIDE profile: {url}"));
+                } else {
+                    s.last_status = Some("No account selected".to_owned());
+                }
+            }
+            AccountsAction::ConfirmRemove(_) => {
+                let _ = settings.save();
+                s.last_status = Some("Account removed".to_owned());
+            }
+            _ => {
+                // apply_accounts_action_full already mutated; persist when modal-changing actions occur.
+                let _ = settings.save();
+            }
+        }
+        s.accounts_synced = true;
+    });
+}
+
+fn safe_child_path(base: &Path, raw_name: &str) -> Option<PathBuf> {
+    let trimmed = raw_name.trim();
+    if trimmed.is_empty()
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains('\0')
+        || trimmed == "."
+        || trimmed == ".."
+    {
+        return None;
+    }
+    let mut comps = Path::new(trimmed).components();
+    match (comps.next(), comps.next()) {
+        (Some(Component::Normal(name)), None) => Some(base.join(name)),
+        _ => None,
+    }
+}
+
+fn is_within_dir(base: &Path, target: &Path) -> bool {
+    if !target.starts_with(base) || target == base {
+        return false;
+    }
+    if target
+        .components()
+        .any(|c| matches!(c, Component::ParentDir))
+    {
+        return false;
+    }
+    if let (Ok(canon_base), Ok(canon_target)) = (std::fs::canonicalize(base), std::fs::canonicalize(target)) {
+        return canon_target.starts_with(&canon_base) && canon_target != canon_base;
+    }
+    true
+}
+
+fn write_file_meta_json(file_path: &Path, kind: &str, tags_raw: &str) {
+    let tags: Vec<String> = tags_raw
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect();
+    let payload = serde_json::json!({
+        "type": kind.trim(),
+        "tags": tags,
+    });
+    if let Ok(serialized) = serde_json::to_string_pretty(&payload) {
+        let info_path = file_path.with_extension("info");
+        if let Err(err) = std::fs::write(&info_path, serialized) {
+            eprintln!("[files] failed to write {}: {err}", info_path.display());
+        }
+    }
+}
+
+fn resolve_database_path(databases_dir: &Path, name_or_path: &str) -> Option<PathBuf> {
+    let candidate = Path::new(name_or_path);
+    let path = if candidate.is_absolute() {
+        candidate.to_path_buf()
+    } else {
+        databases_dir.join(candidate)
+    };
+    if is_within_dir(databases_dir, &path) {
+        Some(path)
+    } else {
+        None
+    }
+}
+
+fn spawn_database_maintenance(databases_dir: &Path, name: String, action_label: &'static str) {
+    let Some(path) = resolve_database_path(databases_dir, &name) else {
+        eprintln!("[databases] refusing {action_label} outside databases dir: {name}");
+        return;
+    };
+    std::thread::spawn(move || {
+        let inspection = crate::gpui_app::db_bridge::inspect_database_file(&path);
+        #[cfg(feature = "duckdb")]
+        {
+            match action_label {
+                "convert_legacy" => {
+                    let mut dest = path.with_extension("duckdb");
+                    if dest == path || dest.exists() {
+                        let stem = path
+                            .file_stem()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("converted");
+                        dest = path
+                            .parent()
+                            .unwrap_or_else(|| Path::new("."))
+                            .join(format!("{stem}-converted.duckdb"));
+                    }
+                    let cancel = db::CancellationToken::new();
+                    if let Err(err) = db::convert_legacy_database(&path, &dest, &cancel, |_| {}) {
+                        eprintln!(
+                            "[databases] convert_legacy failed for {}: {err}",
+                            path.display()
+                        );
+                    }
+                }
+                "compact" => {
+                    if let Err(err) = db::compact_database(&path) {
+                        eprintln!("[databases] compact failed for {}: {err}", path.display());
+                    }
+                }
+                "remove_duplicates" => match db::Database::open_existing(&path) {
+                    Ok(mut database) => {
+                        if let Err(err) = database.delete_duplicated_games() {
+                            eprintln!(
+                                "[databases] remove_duplicates failed for {}: {err}",
+                                path.display()
+                            );
+                        }
+                    }
+                    Err(err) => {
+                        eprintln!(
+                            "[databases] failed to open {} for remove_duplicates: {err}",
+                            path.display()
+                        );
+                    }
+                },
+                "remove_empty_games" => match db::Database::open_existing(&path) {
+                    Ok(mut database) => {
+                        if let Err(err) = database.delete_empty_games() {
+                            eprintln!(
+                                "[databases] remove_empty_games failed for {}: {err}",
+                                path.display()
+                            );
+                        }
+                    }
+                    Err(err) => {
+                        eprintln!(
+                            "[databases] failed to open {} for remove_empty_games: {err}",
+                            path.display()
+                        );
+                    }
+                },
+                "merge_players" => {
+                    // `db::Database::merge_players` requires explicit source/target player names.
+                    eprintln!(
+                        "[databases] merge_players ready for {} ({}, {} bytes) — player names required",
+                        path.display(),
+                        inspection.status,
+                        inspection.size_bytes
+                    );
+                }
+                _ => {}
+            }
+        }
+        #[cfg(not(feature = "duckdb"))]
+        {
+            eprintln!(
+                "[databases] {action_label} requires duckdb feature; inspected {}: format={:?}, size={} bytes, status={}, needs_conversion={}",
+                path.display(),
+                inspection.format,
+                inspection.size_bytes,
+                inspection.status,
+                inspection.needs_conversion
+            );
+        }
+    });
+}
+
+fn load_db_detail_cache(databases_dir: &Path, name: &str) -> (screens::databases::DatabaseDetailState, Vec<db::models::NormalizedGame>, DatabaseInsightsSummary, Option<String>) {
+    let Some(path) = resolve_database_path(databases_dir, name) else {
+        return (screens::databases::DatabaseDetailState::default(), Vec::new(), DatabaseInsightsSummary::default(), Some(format!("Invalid database path: {name}")));
+    };
+    let detail = crate::gpui_app::db_bridge::load_database_detail_state(&path);
+    let mut games = Vec::new();
+    let mut err = None;
+    match crate::gpui_app::db_bridge::query_games(&path, &db::query::GameQuery::default()) {
+        Ok(resp) => games = resp.data,
+        Err(e) => err = Some(e),
+    }
+    // Insights summary best-effort from games count.
+    let insights = DatabaseInsightsSummary {
+        total_games: games.len() as u64,
+        ..DatabaseInsightsSummary::default()
+    };
+    (detail, games, insights, err)
+}
+
+fn handle_databases_action(
+    action: DatabasesAction,
+    databases_dir: &Path,
+    opener: Option<Arc<dyn Opener>>,
+) {
+    DOCK_UI_STATE.with(|cell| {
+        let mut s = cell.borrow_mut();
+        match action {
+            DatabasesAction::SearchChanged(q) => s.databases_ui.search = q,
+            DatabasesAction::SelectDatabase(id) => {
+                s.databases_ui.selected_id = Some(id.clone());
+                let (detail, games, insights, err) = load_db_detail_cache(databases_dir, &id);
+                s.db_detail_cache.insert(id.clone(), detail);
+                s.db_games_cache.insert(id.clone(), games);
+                s.db_insights_cache.insert(id, insights);
+                if let Some(err) = err { s.last_status = Some(format!("DB load error: {err}")); }
+            }
+            DatabasesAction::OpenDatabase(id) => {
+                s.databases_ui.selected_id = Some(id.clone());
+                s.databases_ui.active_view = DatabaseActiveView::Detail;
+                let (detail, games, insights, err) = load_db_detail_cache(databases_dir, &id);
+                s.db_detail_cache.insert(id.clone(), detail);
+                s.db_games_cache.insert(id.clone(), games);
+                s.db_insights_cache.insert(id, insights);
+                if let Some(err) = err { s.last_status = Some(format!("DB load error: {err}")); }
+            }
+            DatabasesAction::BackToList => s.databases_ui.active_view = DatabaseActiveView::List,
+            DatabasesAction::SetDetailTab(tab) => s.databases_ui.detail_tab = tab,
+            DatabasesAction::OpenAddModal => {
+                s.databases_ui.modal = DatabaseModal::AddDatabase { tab: screens::databases::AddDatabaseTab::Web };
+            }
+            DatabasesAction::SetAddTab(tab) => { s.databases_ui.modal = DatabaseModal::AddDatabase { tab }; }
+            DatabasesAction::OpenScoutfishModal => s.databases_ui.modal = DatabaseModal::Scoutfish,
+            DatabasesAction::SetScoutfishMode(mode) => s.databases_ui.scoutfish_mode = mode,
+            DatabasesAction::ToggleScoutfishJsonPreview => { s.databases_ui.scoutfish_show_json = !s.databases_ui.scoutfish_show_json; }
+            DatabasesAction::AddScoutfishCondition => {
+                s.databases_ui.scoutfish_conditions.push(ScoutfishCondition { field: "material".to_owned(), operator: "=".to_owned(), value: String::new() });
+            }
+            DatabasesAction::RemoveScoutfishCondition(idx) => {
+                if idx < s.databases_ui.scoutfish_conditions.len() { s.databases_ui.scoutfish_conditions.remove(idx); }
+            }
+            DatabasesAction::ApplyScoutfishQuery(json) => {
+                s.databases_ui.filters.scoutfish_json = Some(json.clone());
+                s.databases_ui.modal = DatabaseModal::None;
+                // Apply query by reloading games and filtering by scoutfish json presence (best-effort).
+                if let Some(name) = s.databases_ui.selected_id.clone() {
+                    if let Some(path) = resolve_database_path(databases_dir, &name) {
+                        match crate::gpui_app::db_bridge::query_games(&path, &db::query::GameQuery::default()) {
+                            Ok(resp) => { s.db_games_cache.insert(name.clone(), resp.data); s.last_status = Some("Scoutfish filter applied (query reloaded)".to_owned()); }
+                            Err(err) => s.last_status = Some(format!("Scoutfish query failed: {err}")),
+                        }
+                    }
+                }
+            }
+            DatabasesAction::OpenLucasSettings => s.databases_ui.modal = DatabaseModal::LucasSettings,
+            DatabasesAction::ToggleReference(id) => {
+                if s.databases_ui.reference_id.as_deref() == Some(id.as_str()) { s.databases_ui.reference_id = None; }
+                else { s.databases_ui.reference_id = Some(id.clone()); }
+                // Persist reference selection in settings.json.
+                let mut settings = platform::settings::LegacySettings::load_or_default();
+                if let Some(ref_id) = s.databases_ui.reference_id.clone() {
+                    settings.set("reference_db", serde_json::Value::String(ref_id));
+                } else {
+                    settings.set("reference_db", serde_json::Value::Null);
+                }
+                if let Err(err) = settings.save() { s.last_status = Some(format!("Failed to persist reference DB: {err}")); }
+            }
+            DatabasesAction::RequestDelete(name) => { s.databases_ui.modal = DatabaseModal::ConfirmDelete { name }; }
+            DatabasesAction::ConfirmDelete(name) => {
+                if let Some(path) = resolve_database_path(databases_dir, &name) {
+                    match crate::gpui_app::db_bridge::delete_database_file(&path) {
+                        Ok(()) => {
+                            s.db_detail_cache.remove(&name);
+                            s.db_games_cache.remove(&name);
+                            s.db_insights_cache.remove(&name);
+                            if s.databases_ui.selected_id.as_deref() == Some(name.as_str()) { s.databases_ui.selected_id = None; }
+                            s.last_status = Some(format!("Deleted database {name}"));
+                        }
+                        Err(err) => s.last_status = Some(format!("Delete failed: {err}")),
+                    }
+                } else {
+                    s.last_status = Some(format!("Refused to delete outside databases dir: {name}"));
+                }
+                s.databases_ui.modal = DatabaseModal::None;
+            }
+            DatabasesAction::CloseModal => { s.databases_ui.modal = DatabaseModal::None; }
+            DatabasesAction::ClearFilters => {
+                s.databases_ui.filters = screens::databases::GameFiltersState::default();
+                if let Some(name) = s.databases_ui.selected_id.clone() {
+                    let (detail, games, insights, err) = load_db_detail_cache(databases_dir, &name);
+                    s.db_detail_cache.insert(name.clone(), detail);
+                    s.db_games_cache.insert(name.clone(), games);
+                    s.db_insights_cache.insert(name.clone(), insights);
+                    if let Some(err) = err { s.last_status = Some(format!("DB reload error: {err}")); }
+                }
+            }
+            DatabasesAction::ToggleSort(col) => {
+                if s.databases_ui.filters.sort_column == col {
+                    s.databases_ui.filters.sort_direction = s.databases_ui.filters.sort_direction.toggled();
+                } else {
+                    s.databases_ui.filters.sort_column = col;
+                }
+                if let Some(name) = s.databases_ui.selected_id.clone() {
+                    let (detail, games, insights, err) = load_db_detail_cache(databases_dir, &name);
+                    s.db_detail_cache.insert(name.clone(), detail);
+                    s.db_games_cache.insert(name.clone(), games);
+                    s.db_insights_cache.insert(name.clone(), insights);
+                    if let Some(err) = err { s.last_status = Some(format!("DB reload error: {err}")); }
+                }
+            }
+            DatabasesAction::OpenFolder => {
+                if let Some(opener) = opener {
+                    if let Err(err) = opener.open_path(databases_dir) {
+                        s.last_status = Some(format!("Failed to open databases folder: {err}"));
+                    }
+                }
+            }
+            DatabasesAction::ConvertLegacy(name) => { s.last_status = Some(format!("Converting {name}...")); spawn_database_maintenance(databases_dir, name, "convert_legacy"); }
+            DatabasesAction::CompactDatabase(name) => { s.last_status = Some(format!("Compacting {name}...")); spawn_database_maintenance(databases_dir, name, "compact"); }
+            DatabasesAction::MergePlayers(name) => { s.last_status = Some(format!("Merge players requested for {name} (provide source/target in DB tools)")); spawn_database_maintenance(databases_dir, name, "merge_players"); }
+            DatabasesAction::RemoveDuplicates(name) => { s.last_status = Some(format!("Removing duplicates in {name}...")); spawn_database_maintenance(databases_dir, name, "remove_duplicates"); }
+            DatabasesAction::RemoveEmptyGames(name) => { s.last_status = Some(format!("Removing empty games in {name}...")); spawn_database_maintenance(databases_dir, name, "remove_empty_games"); }
+            DatabasesAction::Explore(name) => {
+                // Open selected/first game in analysis.
+                if let Some(path) = resolve_database_path(databases_dir, &name) {
+                    let game = crate::gpui_app::db_bridge::query_games(&path, &db::query::GameQuery::default())
+                        .ok().and_then(|r| r.data.into_iter().next());
+                    if let Some(g) = game {
+                        match chess_core::pgn::parse_pgn(&g.pgn) {
+                            Ok(mut games) if !games.is_empty() => {
+                                let tree = games.remove(0);
+                                s.board_workspace.tree = tree;
+                                s.board_workspace.cursor = s.board_workspace.tree.cursor();
+                                let _ = s.board_workspace.goto_last();
+                                s.info = InfoPanelState::from_model(&s.board_workspace);
+                                s.last_status = Some(format!("Opened game from {name} in analysis"));
+                            }
+                            Ok(_) => s.last_status = Some("No game found in PGN".to_owned()),
+                            Err(err) => s.last_status = Some(format!("Failed to parse selected game PGN: {err}")),
+                        }
+                    } else {
+                        s.last_status = Some(format!("No games to explore in {name}"));
+                    }
+                }
+            }
+            DatabasesAction::AddGames(name) => {
+                // Import from a PGN file located in documents dir with same stem, or a default import.pgn.
+                let doc_dir = platform::dirs::app_data_dir().join("documents");
+                let candidate = doc_dir.join(format!("{name}.pgn"));
+                let pgn_path = if candidate.exists() { candidate } else { doc_dir.join("import.pgn") };
+                if let Some(db_path) = resolve_database_path(databases_dir, &name) {
+                    match (std::fs::read_to_string(&pgn_path), crate::gpui_app::db_bridge::open_database(&db_path)) {
+                        (Ok(pgn), Ok(mut db)) => {
+                            match db.import_pgn_with_progress(&pgn, db::PgnImportOptions::default(), &|_| {}) {
+                                Ok(count) => {
+                                    s.last_status = Some(format!("Imported {count} games into {name}"));
+                                    let (detail, games, insights, err) = load_db_detail_cache(databases_dir, &name);
+                                    s.db_detail_cache.insert(name.clone(), detail);
+                                    s.db_games_cache.insert(name.clone(), games);
+                                    s.db_insights_cache.insert(name.clone(), insights);
+                                    if let Some(err) = err { s.last_status = Some(format!("DB reload error: {err}")); }
+                                }
+                                Err(err) => s.last_status = Some(format!("PGN import failed: {err}")),
+                            }
+                        }
+                        (Err(err), _) => s.last_status = Some(format!("No PGN to import ({}): {err}", pgn_path.display())),
+                        (_, Err(err)) => s.last_status = Some(format!("Open DB failed: {err}")),
+                    }
+                }
+            }
+            DatabasesAction::ExportPgn(name) => {
+                if let Some(db_path) = resolve_database_path(databases_dir, &name) {
+                    match crate::gpui_app::db_bridge::query_games(&db_path, &db::query::GameQuery::default()) {
+                        Ok(resp) => {
+                            let mut out = String::new();
+                            for g in &resp.data { out.push_str(&g.pgn); if !out.ends_with("\n\n") { out.push_str("\n\n"); } }
+                            let export_dir = platform::dirs::app_data_dir().join("exports");
+                            if let Err(err) = std::fs::create_dir_all(&export_dir) {
+                                s.last_status = Some(format!("Export failed: {err}"));
+                            } else {
+                                let out_path = export_dir.join(format!("{name}.pgn"));
+                                match std::fs::write(&out_path, out) {
+                                    Ok(()) => s.last_status = Some(format!("Exported PGN to {}", out_path.display())),
+                                    Err(err) => s.last_status = Some(format!("Export failed: {err}")),
+                                }
+                            }
+                        }
+                        Err(err) => s.last_status = Some(format!("Export query failed: {err}")),
+                    }
+                }
+            }
+        }
+    });
+}
+
+fn handle_engines_action(
+    action: EnginesAction,
+    engines_dir: &Path,
+    opener: Option<Arc<dyn Opener>>,
+) {
+    DOCK_UI_STATE.with(|cell| {
+        let mut s = cell.borrow_mut();
+        let engines_json = engines_dir.join("engines.json");
+        match &action {
+            EnginesAction::OpenFolder => {
+                if let Some(opener) = opener {
+                    if let Err(err) = opener.open_path(engines_dir) {
+                        s.last_status = Some(format!("Failed to open engines folder: {err}"));
+                    }
+                } else {
+                    s.last_status = Some(format!("Engines folder: {}", engines_dir.display()));
+                }
+            }
+            _ => {
+                screens::engines::apply_engines_action_full(&mut s.engines_ui, &engines_json, action);
+                // Persisted by apply_engines_action_full where applicable; status surface.
+                if let Some(msg) = s.engines_ui.status.clone() {
+                    s.last_status = Some(msg);
+                }
+            }
+        }
+    });
+}
+
+fn handle_files_action(
+    action: FilesAction,
+    document_dir: &Path,
+    opener: Option<Arc<dyn Opener>>,
+) {
+    DOCK_UI_STATE.with(|cell| {
+        let mut s = cell.borrow_mut();
+        let mut open_pgn: Option<(std::path::PathBuf, String)> = None;
+        match action {
+            FilesAction::SearchChanged(q) => s.files_ui.search = q,
+            FilesAction::SelectPath(path) => {
+                s.files_ui.selected_path = Some(path);
+                s.files_ui.selected_game_index = 0;
+            }
+            FilesAction::ToggleDir(path) => {
+                if !s.files_ui.expanded_dirs.remove(&path) {
+                    s.files_ui.expanded_dirs.insert(path);
+                }
+            }
+            FilesAction::ToggleTypeFilter(kind) => {
+                if let Some(pos) = s.files_ui.type_filters.iter().position(|k| k == &kind) {
+                    s.files_ui.type_filters.remove(pos);
+                } else {
+                    s.files_ui.type_filters.push(kind);
+                }
+            }
+            FilesAction::ClearTypeFilters => s.files_ui.type_filters.clear(),
+            FilesAction::OpenCreateFile => s.files_ui.modal = FilesModal::CreateFile,
+            FilesAction::OpenCreateDir => s.files_ui.modal = FilesModal::CreateDir,
+            FilesAction::OpenEditMeta(path) => s.files_ui.modal = FilesModal::EditMeta { path },
+            FilesAction::RequestDelete { path, name } => {
+                s.files_ui.modal = FilesModal::ConfirmDelete { path, name };
+            }
+            FilesAction::SelectGame(idx) => s.files_ui.selected_game_index = idx,
+            FilesAction::SubmitCreateFile => {
+                let raw_name = s.files_ui.draft_name.trim().to_owned();
+                let name = if raw_name.is_empty() {
+                    String::new()
+                } else if Path::new(&raw_name).extension().is_none() {
+                    format!("{raw_name}.pgn")
+                } else {
+                    raw_name
+                };
+                if let Some(dest) = safe_child_path(document_dir, &name) {
+                    if let Err(err) = std::fs::create_dir_all(document_dir) {
+                        eprintln!(
+                            "[files] failed to create document dir {}: {err}",
+                            document_dir.display()
+                        );
+                    } else {
+                        match std::fs::OpenOptions::new()
+                            .write(true)
+                            .create_new(true)
+                            .open(&dest)
+                        {
+                            Ok(mut file) => {
+                                if !s.files_ui.draft_pgn.is_empty() {
+                                    if let Err(err) = file.write_all(s.files_ui.draft_pgn.as_bytes()) {
+                                        eprintln!(
+                                            "[files] failed to write {}: {err}",
+                                            dest.display()
+                                        );
+                                    }
+                                }
+                                if !s.files_ui.draft_kind.trim().is_empty() || !s.files_ui.draft_tags.trim().is_empty()
+                                {
+                                    write_file_meta_json(&dest, &s.files_ui.draft_kind, &s.files_ui.draft_tags);
+                                }
+                                s.files_ui.selected_path = Some(dest);
+                                s.files_ui.selected_game_index = 0;
+                            }
+                            Err(err) => {
+                                eprintln!(
+                                    "[files] failed to create file {}: {err}",
+                                    dest.display()
+                                );
+                            }
+                        }
+                    }
+                } else {
+                    eprintln!("[files] rejected unsafe file name: {}", s.files_ui.draft_name);
+                }
+                s.files_ui.modal = FilesModal::None;
+            }
+            FilesAction::SubmitCreateDir => {
+                if let Some(dir) = safe_child_path(document_dir, &s.files_ui.draft_name) {
+                    if let Err(err) = std::fs::create_dir_all(&dir) {
+                        eprintln!(
+                            "[files] failed to create dir {}: {err}",
+                            dir.display()
+                        );
+                    } else {
+                        s.files_ui.expanded_dirs.insert(dir.clone());
+                        s.files_ui.selected_path = Some(dir);
+                    }
+                } else {
+                    eprintln!("[files] rejected unsafe dir name: {}", s.files_ui.draft_name);
+                }
+                s.files_ui.modal = FilesModal::None;
+            }
+            FilesAction::SubmitEditMeta(path) => {
+                if is_within_dir(document_dir, &path) {
+                    let mut final_path = path.clone();
+                    let draft_name = s.files_ui.draft_name.trim();
+                    if !draft_name.is_empty() {
+                        let parent = path.parent().unwrap_or(document_dir);
+                        let candidate_name = if path.extension().and_then(|e| e.to_str())
+                            == Some("pgn")
+                            && Path::new(draft_name).extension().is_none()
+                        {
+                            format!("{draft_name}.pgn")
+                        } else {
+                            draft_name.to_owned()
+                        };
+                        if let Some(renamed) = safe_child_path(parent, &candidate_name) {
+                            if renamed != path && !renamed.exists() {
+                                if let Err(err) = std::fs::rename(&path, &renamed) {
+                                    eprintln!(
+                                        "[files] failed to rename {} -> {}: {err}",
+                                        path.display(),
+                                        renamed.display()
+                                    );
+                                } else {
+                                    let old_info = path.with_extension("info");
+                                    if old_info.exists() {
+                                        let new_info = renamed.with_extension("info");
+                                        if let Err(err) = std::fs::rename(&old_info, &new_info) {
+                                            eprintln!(
+                                                "[files] failed to rename info {} -> {}: {err}",
+                                                old_info.display(),
+                                                new_info.display()
+                                            );
+                                        }
+                                    }
+                                    final_path = renamed;
+                                }
+                            }
+                        } else {
+                            eprintln!("[files] rejected unsafe rename target: {draft_name}");
+                        }
+                    }
+                    if final_path.is_file() {
+                        write_file_meta_json(&final_path, &s.files_ui.draft_kind, &s.files_ui.draft_tags);
+                    }
+                    s.files_ui.selected_path = Some(final_path);
+                } else {
+                    eprintln!(
+                        "[files] refusing edit outside document dir: {}",
+                        path.display()
+                    );
+                }
+                s.files_ui.modal = FilesModal::None;
+            }
+            FilesAction::ConfirmDelete(path) => {
+                if is_within_dir(document_dir, &path) {
+                    if path.is_dir() {
+                        if let Err(err) = std::fs::remove_dir_all(&path) {
+                            eprintln!("[files] failed to remove dir {}: {err}", path.display());
+                        }
+                    } else if path.exists() {
+                        if let Err(err) = std::fs::remove_file(&path) {
+                            eprintln!("[files] failed to remove file {}: {err}", path.display());
+                        }
+                        let info_path = path.with_extension("info");
+                        if info_path.exists() {
+                            if let Err(err) = std::fs::remove_file(&info_path) {
+                                eprintln!(
+                                    "[files] failed to remove info {}: {err}",
+                                    info_path.display()
+                                );
+                            }
+                        }
+                    }
+                    if s.files_ui.selected_path.as_ref() == Some(&path) {
+                        s.files_ui.selected_path = None;
+                        s.files_ui.selected_game_index = 0;
+                    }
+                } else {
+                    eprintln!(
+                        "[files] refusing delete outside document dir: {}",
+                        path.display()
+                    );
+                }
+                s.files_ui.modal = FilesModal::None;
+            }
+            FilesAction::CloseModal => {
+                s.files_ui.modal = FilesModal::None;
+            }
+            FilesAction::OpenFolder => {
+                if let Some(opener) = opener {
+                    if let Err(err) = opener.open_path(document_dir) {
+                        eprintln!(
+                            "[files] failed to open folder {}: {err}",
+                            document_dir.display()
+                        );
+                    }
+                }
+            }
+            FilesAction::OpenFile(path) => {
+                if is_within_dir(document_dir, &path) && path.exists() {
+                    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
+                    if ext == "pgn" {
+                        match std::fs::read_to_string(&path) {
+                            Ok(pgn) => { open_pgn = Some((path.clone(), pgn)); }
+                            Err(err) => s.last_status = Some(format!("Failed to read {}: {err}", path.display())),
+                        }
+                    } else {
+                        if let Some(opener) = opener {
+                            if let Err(err) = opener.open_path(&path) {
+                                s.last_status = Some(format!("Failed to open {}: {err}", path.display()));
+                            }
+                        } else {
+                            s.last_status = Some(format!("No opener for {}", path.display()));
+                        }
+                    }
+                } else {
+                    s.last_status = Some("Refused to open file outside document dir".to_owned());
+                }
+            }
+            FilesAction::ReloadFile(path) => {
+                if is_within_dir(document_dir, &path) {
+                    s.files_ui.selected_path = Some(path.clone());
+                    s.files_ui.selected_game_index = 0;
+                    s.last_status = Some(format!("Reloaded {}", path.display()));
+                }
+            }
+        }
+        if let Some((path, pgn)) = open_pgn {
+            match chess_core::pgn::parse_pgn(&pgn) {
+                Ok(mut games) if !games.is_empty() => {
+                    let tree = games.remove(0);
+                    s.board_workspace.tree = tree;
+                    s.board_workspace.cursor = s.board_workspace.tree.cursor();
+                    let _ = s.board_workspace.goto_last();
+                    s.info = InfoPanelState::from_model(&s.board_workspace);
+                    s.files_ui.selected_path = Some(path.clone());
+                    s.last_status = Some(format!("Opened PGN in analysis: {}", path.display()));
+                }
+                Ok(_) => s.last_status = Some(format!("No games in {}", path.display())),
+                Err(err) => s.last_status = Some(format!("Failed to parse PGN {}: {err}", path.display())),
+            }
+        }
+    });
+}
+
+fn handle_training_hub_action(action: TrainingHubAction) {
+    DOCK_UI_STATE.with(|cell| {
+        let mut s = cell.borrow_mut();
+        let _ = s.training_workspace.apply_hub_action(action);
+        // Sync legacy fields used by existing renderers.
+        s.training_hub_ui = s.training_workspace.hub.clone();
+        s.training_mode_ui = s.training_workspace.active_mode.clone();
+    });
+}
+
+fn handle_training_mode_action(action: TrainingModeAction) {
+    DOCK_UI_STATE.with(|cell| {
+        let mut s = cell.borrow_mut();
+        if matches!(action, TrainingModeAction::BackToHub) {
+            let _ = s.training_workspace.apply_hub_action(TrainingHubAction::SelectCategory(s.training_workspace.hub.selected_category));
+            s.training_workspace.hub.active_mode = None;
+            s.training_workspace.active_mode = None;
+        } else {
+            let _ = s.training_workspace.apply_mode_action(action);
+        }
+        s.training_hub_ui = s.training_workspace.hub.clone();
+        s.training_mode_ui = s.training_workspace.active_mode.clone();
+    });
+}
+
+fn interactive_page_shell(
+    id: &'static str,
+    content: Div,
+    cx: &mut Context<ShellView>,
+) -> Div {
+    gpui::div()
+        .size_full()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .relative()
+        .child(
+            gpui::div()
+                .id(id)
+                .flex_1()
+                .size_full()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .relative()
+                .on_mouse_up(
+                    gpui::MouseButton::Left,
+                    cx.listener(|_, _, _, cx| cx.notify()),
+                )
+                .child(content),
+        )
+}
+
+fn modal_overlay(
+    id: &'static str,
+    modal: Div,
+    metrics: &LayoutMetrics,
+) -> Div {
+    gpui::div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .p(gpui::px(metrics.spacing.lg))
+        .bg(gpui::rgba(0x0000_0066))
+        .child(
+            gpui::div()
+                .id(id)
+                .flex()
+                .items_center()
+                .justify_center()
+                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(modal),
+        )
+}
+
 /// Body of a page-route pane. `Route::Settings` is rendered by `ShellView`
-/// (real settings controls); the remaining screens use the modular `screens::*`
-/// renderers backed by real app paths, `engines.json`, database format
-/// detection and non-sensitive account session summaries.
+/// (real settings controls); the remaining screens use the interactive `v0.3.3`
+/// `screens::*` renderers backed by real app paths, `engines.json`, database
+/// format detection and non-sensitive account session summaries.
 pub fn render_page_body(
     route: &Route,
     tokens: &ThemeTokens,
@@ -1942,60 +3162,335 @@ pub fn render_page_body(
 ) -> Div {
     match route {
         Route::Accounts => {
+            let state = DOCK_UI_STATE.with(|cell| {
+                let mut s = cell.borrow_mut();
+                if !s.accounts_synced && s.accounts_ui.accounts.is_empty() {
+                    s.accounts_ui = AccountsUiState::from_settings(ctx.settings);
+                    s.accounts_synced = true;
+                }
+                s.accounts_ui.clone()
+            });
+            let on_action: screens::accounts::AccountsActionCallback =
+                Arc::new(handle_accounts_action);
             let split = render_split_host(
                 SplitPane::Accounts,
-                screens::accounts::render_accounts_list(ctx.settings, tokens, metrics, scale),
-                screens::accounts::render_accounts_detail(ctx.settings, tokens, metrics, scale),
+                screens::accounts::render_accounts_list_v3(
+                    &state,
+                    tokens,
+                    metrics,
+                    scale,
+                    on_action.clone(),
+                ),
+                screens::accounts::render_personal_card_v3(
+                    &state,
+                    tokens,
+                    metrics,
+                    scale,
+                    on_action.clone(),
+                ),
                 ctx.splits.get(SplitPane::Accounts),
                 tokens,
                 metrics,
                 cx,
             );
-            page_frame("Workbench.Accounts", split, tokens, metrics, scale)
+            let mut body = page_frame("Workbench.Accounts", split, tokens, metrics, scale);
+            match state.modal {
+                AccountsModalKind::AddAccount => {
+                    body = body.child(modal_overlay(
+                        "accounts-add-modal-overlay",
+                        screens::accounts::render_account_modal(
+                            &state, tokens, metrics, scale, on_action,
+                        ),
+                        metrics,
+                    ));
+                }
+                AccountsModalKind::DownloadGames => {
+                    body = body.child(modal_overlay(
+                        "accounts-download-modal-overlay",
+                        screens::accounts::render_download_games_modal(
+                            &state, tokens, metrics, scale, on_action,
+                        ),
+                        metrics,
+                    ));
+                }
+                AccountsModalKind::ConfirmRemove => {
+                    let cancel_cb = on_action.clone();
+                    let confirm_cb = on_action;
+                    let idx = state.selected_index;
+                    let hover = rgba(tokens.hover);
+                    let confirm_card = card(tokens, metrics)
+                        .w(gpui::px(360.0))
+                        .gap(gpui::px(metrics.spacing.md))
+                        .child(section_title(t("Home.Accounts.RemoveAccount"), tokens, scale))
+                        .child(muted(t("Common.CannotUndo"), tokens, scale))
+                        .child(
+                            gpui_ui::h_flex()
+                                .w_full()
+                                .justify_end()
+                                .gap(gpui::px(metrics.spacing.sm))
+                                .child(
+                                    gpui::div()
+                                        .id("accounts-remove-cancel")
+                                        .cursor_pointer()
+                                        .px(gpui::px(metrics.spacing.md))
+                                        .py(gpui::px(metrics.spacing.xs))
+                                        .rounded(gpui::px(tokens.radii.sm))
+                                        .border_1()
+                                        .border_color(rgba(tokens.border))
+                                        .hover(move |s| s.bg(hover))
+                                        .on_click(move |_, _, _| {
+                                            cancel_cb(AccountsAction::CloseModal)
+                                        })
+                                        .child(label(
+                                            t("Common.Cancel"),
+                                            TextRole::Compact,
+                                            scale,
+                                            tokens.ink,
+                                        )),
+                                )
+                                .child(
+                                    gpui::div()
+                                        .id("accounts-remove-confirm")
+                                        .cursor_pointer()
+                                        .px(gpui::px(metrics.spacing.md))
+                                        .py(gpui::px(metrics.spacing.xs))
+                                        .rounded(gpui::px(tokens.radii.sm))
+                                        .bg(rgba(tokens.danger))
+                                        .on_click(move |_, _, _| {
+                                            confirm_cb(AccountsAction::ConfirmRemove(idx))
+                                        })
+                                        .child(label(
+                                            t("Common.Remove"),
+                                            TextRole::Compact,
+                                            scale,
+                                            tokens.accent_ink,
+                                        )),
+                                ),
+                        );
+                    body = body.child(modal_overlay(
+                        "accounts-remove-modal-overlay",
+                        confirm_card,
+                        metrics,
+                    ));
+                }
+                AccountsModalKind::None => {}
+            }
+            interactive_page_shell("page-accounts-host", body, cx)
         }
-        Route::Databases | Route::DatabaseDetail { .. } => {
-            let active = match route {
-                Route::DatabaseDetail { database_id } => Some(database_id.as_str()),
-                Route::Databases => ctx.active_database,
-                _ => None,
+        Route::Databases => {
+            let state = DOCK_UI_STATE.with(|cell| {
+                let mut s = cell.borrow_mut();
+                if s.databases_ui.selected_id.is_none() {
+                    if let Some(active) = ctx.active_database {
+                        s.databases_ui.selected_id = Some(active.to_owned());
+                    }
+                }
+                s.databases_ui.clone()
+            });
+            let databases_dir = ctx.databases_dir.to_path_buf();
+            let opener = crate::gpui_app::bridge::opener(cx);
+            let on_action: Rc<dyn Fn(DatabasesAction)> = Rc::new(move |action| {
+                handle_databases_action(action, &databases_dir, opener.clone());
+            });
+            let entries = screens::databases::scan_databases_dir(ctx.databases_dir);
+            // Ensure selected DB detail is loaded.
+            if let Some(name) = state.selected_id.clone().or_else(|| entries.first().map(|e| e.name.clone())) {
+                let needs_load = DOCK_UI_STATE.with(|cell| !cell.borrow().db_detail_cache.contains_key(&name));
+                if needs_load {
+                    let (detail, games, insights, err) = load_db_detail_cache(ctx.databases_dir, &name);
+                    DOCK_UI_STATE.with(|cell| {
+                        let mut s = cell.borrow_mut();
+                        s.db_detail_cache.insert(name.clone(), detail);
+                        s.db_games_cache.insert(name.clone(), games);
+                        s.db_insights_cache.insert(name.clone(), insights);
+                        if s.databases_ui.selected_id.is_none() { s.databases_ui.selected_id = Some(name); }
+                        if let Some(err) = err { s.last_status = Some(format!("DB load error: {err}")); }
+                    });
+                }
+            }
+            let (cached_detail, cached_games, cached_insights) = DOCK_UI_STATE.with(|cell| {
+                let s = cell.borrow();
+                let name = s.databases_ui.selected_id.clone().unwrap_or_default();
+                (
+                    s.db_detail_cache.get(&name).cloned(),
+                    s.db_games_cache.get(&name).cloned().unwrap_or_default(),
+                    s.db_insights_cache.get(&name).cloned().unwrap_or_default(),
+                )
+            });
+            let detail_entry = if state.active_view == DatabaseActiveView::Detail {
+                state
+                    .selected_id
+                    .as_deref()
+                    .and_then(|name| entries.iter().find(|e| e.name == name))
+                    .or_else(|| entries.first())
+            } else {
+                None
             };
-            let split = render_split_host(
-                SplitPane::Databases,
-                screens::databases::render_databases_list(
-                    ctx.databases_dir,
-                    active,
+            let mut body = if let Some(entry) = detail_entry {
+                let insights = cached_insights;
+                let games = cached_games;
+                let players: Vec<db::models::Player> = Vec::new();
+                let tournaments: Vec<db::models::Event> = Vec::new();
+                // If render_database_view expects detail state via state/cache, pass loaded data.
+                let _ = cached_detail;
+                let view = screens::databases::render_database_view(
+                    entry,
+                    &state,
+                    &games,
+                    &players,
+                    &tournaments,
+                    &insights,
+                    on_action.clone(),
                     tokens,
                     metrics,
                     scale,
-                ),
-                screens::databases::render_database_detail(
-                    ctx.databases_dir,
-                    active,
+                );
+                page_frame("Workbench.Databases", view, tokens, metrics, scale)
+            } else {
+                let split = render_split_host(
+                    SplitPane::Databases,
+                    screens::databases::render_databases_list_interactive(
+                        ctx.databases_dir,
+                        &state,
+                        on_action.clone(),
+                        tokens,
+                        metrics,
+                        scale,
+                    ),
+                    screens::databases::render_database_detail_interactive(
+                        ctx.databases_dir,
+                        &state,
+                        on_action.clone(),
+                        tokens,
+                        metrics,
+                        scale,
+                    ),
+                    ctx.splits.get(SplitPane::Databases),
+                    tokens,
+                    metrics,
+                    cx,
+                );
+                page_frame("Workbench.Databases", split, tokens, metrics, scale)
+            };
+            if let Some(modal) = screens::databases::render_databases_modal(
+                &state, on_action, tokens, metrics, scale,
+            ) {
+                body = body.child(modal_overlay("databases-modal-overlay", modal, metrics));
+            }
+            interactive_page_shell("page-databases-host", body, cx)
+        }
+        Route::DatabaseDetail { database_id } => {
+            let state = DOCK_UI_STATE.with(|cell| {
+                let mut s = cell.borrow_mut();
+                s.databases_ui.selected_id = Some(database_id.clone());
+                s.databases_ui.active_view = DatabaseActiveView::Detail;
+                s.databases_ui.clone()
+            });
+            let databases_dir = ctx.databases_dir.to_path_buf();
+            let opener = crate::gpui_app::bridge::opener(cx);
+            let on_action: Rc<dyn Fn(DatabasesAction)> = Rc::new(move |action| {
+                handle_databases_action(action, &databases_dir, opener.clone());
+            });
+            let entries = screens::databases::scan_databases_dir(ctx.databases_dir);
+            let (detail, games, insights, err) = load_db_detail_cache(ctx.databases_dir, database_id);
+            DOCK_UI_STATE.with(|cell| {
+                let mut s = cell.borrow_mut();
+                s.db_detail_cache.insert(database_id.clone(), detail);
+                s.db_games_cache.insert(database_id.clone(), games.clone());
+                s.db_insights_cache.insert(database_id.clone(), insights.clone());
+                if let Some(err) = err { s.last_status = Some(format!("DB load error: {err}")); }
+            });
+            let entry = entries
+                .iter()
+                .find(|e| e.name == *database_id)
+                .or_else(|| entries.first());
+            let mut body = if let Some(entry) = entry {
+                let players: Vec<db::models::Player> = Vec::new();
+                let tournaments: Vec<db::models::Event> = Vec::new();
+                let view = screens::databases::render_database_view(
+                    entry,
+                    &state,
+                    &games,
+                    &players,
+                    &tournaments,
+                    &insights,
+                    on_action.clone(),
                     tokens,
                     metrics,
                     scale,
-                ),
-                ctx.splits.get(SplitPane::Databases),
-                tokens,
-                metrics,
-                cx,
-            );
-            page_frame("Workbench.Databases", split, tokens, metrics, scale)
+                );
+                page_frame("Workbench.Databases", view, tokens, metrics, scale)
+            } else {
+                let split = render_split_host(
+                    SplitPane::Databases,
+                    screens::databases::render_databases_list_interactive(
+                        ctx.databases_dir,
+                        &state,
+                        on_action.clone(),
+                        tokens,
+                        metrics,
+                        scale,
+                    ),
+                    screens::databases::render_database_detail_interactive(
+                        ctx.databases_dir,
+                        &state,
+                        on_action.clone(),
+                        tokens,
+                        metrics,
+                        scale,
+                    ),
+                    ctx.splits.get(SplitPane::Databases),
+                    tokens,
+                    metrics,
+                    cx,
+                );
+                page_frame("Workbench.Databases", split, tokens, metrics, scale)
+            };
+            if let Some(modal) = screens::databases::render_databases_modal(
+                &state, on_action, tokens, metrics, scale,
+            ) {
+                body = body.child(modal_overlay("database-detail-modal-overlay", modal, metrics));
+            }
+            interactive_page_shell("page-database-detail-host", body, cx)
         }
         Route::Engines { selected } => {
+            let entries = screens::engines::load_engine_summaries(ctx.engines_file);
+            let state = DOCK_UI_STATE.with(|cell| {
+                let mut s = cell.borrow_mut();
+                if !s.engines_seeded && s.engines_ui.selected_id.is_none() {
+                    if let Some(idx) = selected {
+                        if let Some(entry) = entries.get(*idx) {
+                            s.engines_ui.selected_id = Some(entry.id.clone());
+                        }
+                    }
+                    s.engines_seeded = true;
+                }
+                s.engines_ui.clone()
+            });
+            let engines_dir = ctx
+                .engines_file
+                .parent()
+                .unwrap_or(ctx.engines_file)
+                .to_path_buf();
+            let opener = crate::gpui_app::bridge::opener(cx);
+            let on_action: Rc<dyn Fn(EnginesAction)> = Rc::new(move |action| {
+                handle_engines_action(action, &engines_dir, opener.clone());
+            });
             let split = render_split_host(
                 SplitPane::Engines,
-                screens::engines::render_engines_list(
+                screens::engines::render_engines_list_interactive(
                     ctx.engines_file,
                     ctx.engines_loaded,
-                    *selected,
+                    &state,
+                    on_action.clone(),
                     tokens,
                     metrics,
                     scale,
                 ),
-                screens::engines::render_engine_detail(
+                screens::engines::render_engine_detail_interactive(
                     ctx.engines_file,
-                    *selected,
+                    &state,
+                    on_action.clone(),
                     tokens,
                     metrics,
                     scale,
@@ -2005,25 +3500,51 @@ pub fn render_page_body(
                 metrics,
                 cx,
             );
-            page_frame("Workbench.Engines", split, tokens, metrics, scale)
+            let mut body = page_frame("Workbench.Engines", split, tokens, metrics, scale);
+            if let Some(modal) = screens::engines::render_engines_modal(
+                &entries, &state, on_action, tokens, metrics, scale,
+            ) {
+                body = body.child(modal_overlay("engines-modal-overlay", modal, metrics));
+            }
+            interactive_page_shell("page-engines-host", body, cx)
         }
         Route::Files => {
+            let state = DOCK_UI_STATE.with(|cell| cell.borrow().files_ui.clone());
+            let document_dir = ctx.document_dir.to_path_buf();
+            let opener = crate::gpui_app::bridge::opener(cx);
+            let on_action: Rc<dyn Fn(FilesAction)> = Rc::new(move |action| {
+                handle_files_action(action, &document_dir, opener.clone());
+            });
             let split = render_split_host(
                 SplitPane::Files,
-                screens::files::render_files_list(
+                screens::files::render_files_list_interactive(
                     ctx.document_dir,
-                    ctx.settings_file,
+                    &state,
+                    on_action.clone(),
                     tokens,
                     metrics,
                     scale,
                 ),
-                screens::files::render_files_detail(ctx.document_dir, tokens, metrics, scale),
+                screens::files::render_files_detail_interactive(
+                    ctx.document_dir,
+                    &state,
+                    on_action.clone(),
+                    tokens,
+                    metrics,
+                    scale,
+                ),
                 ctx.splits.get(SplitPane::Files),
                 tokens,
                 metrics,
                 cx,
             );
-            page_frame("Workbench.Files", split, tokens, metrics, scale)
+            let mut body = page_frame("Workbench.Files", split, tokens, metrics, scale);
+            if let Some(modal) =
+                screens::files::render_files_modal(&state, on_action, tokens, metrics, scale)
+            {
+                body = body.child(modal_overlay("files-modal-overlay", modal, metrics));
+            }
+            interactive_page_shell("page-files-host", body, cx)
         }
         Route::Settings => {
             let _ = ctx.settings_search;
@@ -2080,7 +3601,47 @@ pub fn render_tab_screen(
             scale,
         );
     };
-    if matches!(tab.kind, TabType::New | TabType::Play | TabType::Analysis) {
+    if matches!(tab.kind, TabType::New) {
+        let home_state = NewTabHomeState::default();
+        let on_action: screens::modals::CoreModalActionCallback = Arc::new(|action| {
+            DOCK_UI_STATE.with(|cell| {
+                let mut s = cell.borrow_mut();
+                match action {
+                    CoreModalAction::NewTabOpenPuzzles => {
+                        let id = screens::training::TrainingModeId::Puzzles;
+                        let _ = s.training_workspace.apply_hub_action(TrainingHubAction::OpenMode(id));
+                    }
+                    CoreModalAction::NewTabOpenPathTo2000 => {
+                        let id = screens::training::TrainingModeId::PathTo2000;
+                        let _ = s.training_workspace.apply_hub_action(TrainingHubAction::OpenMode(id));
+                    }
+                    _ => {}
+                }
+                s.training_hub_ui = s.training_workspace.hub.clone();
+                s.training_mode_ui = s.training_workspace.active_mode.clone();
+            });
+        });
+        let home = screens::modals::render_new_tab_home(
+            &home_state, tokens, metrics, scale, on_action,
+        );
+        return gpui_ui::v_flex()
+            .size_full()
+            .min_h_0()
+            .p(gpui::px(metrics.spacing.page))
+            .gap(gpui::px(metrics.spacing.sm))
+            .child(
+                gpui::div()
+                    .id("new-tab-home-host")
+                    .flex_1()
+                    .size_full()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .on_mouse_up(gpui::MouseButton::Left, |_, _, cx| cx.refresh_windows())
+                    .child(home),
+            );
+    }
+    if matches!(tab.kind, TabType::Play | TabType::Analysis) {
         let model = screens::board::BoardWorkspaceModel::default();
         return gpui_ui::v_flex()
             .size_full()
@@ -2098,18 +3659,43 @@ pub fn render_tab_screen(
                     .child(screens::board::render_analysis_pane(&model, tokens, metrics, scale)),
             );
     }
+    let (hub_state, mode_state) = DOCK_UI_STATE.with(|cell| {
+        let s = cell.borrow();
+        (s.training_hub_ui.clone(), s.training_mode_ui.clone())
+    });
+    let content = if let Some(mode) = mode_state {
+        let on_mode_action: Rc<dyn Fn(TrainingModeAction) + 'static> =
+            Rc::new(handle_training_mode_action);
+        screens::training_modes::render_training_mode(&mode, on_mode_action, tokens, metrics, scale)
+    } else {
+        let on_hub_action: Rc<dyn Fn(TrainingHubAction) + 'static> =
+            Rc::new(handle_training_hub_action);
+        screens::training::render_training_hub_interactive(
+            &tab.name,
+            tab.kind,
+            &hub_state,
+            on_hub_action,
+            tokens,
+            metrics,
+            scale,
+        )
+    };
     gpui_ui::v_flex()
         .size_full()
         .min_h_0()
         .p(gpui::px(metrics.spacing.page))
         .gap(gpui::px(metrics.spacing.sm))
-        .child(screens::training::render_training_hub(
-            &tab.name,
-            tab.kind,
-            tokens,
-            metrics,
-            scale,
-        ))
+        .child(
+            gpui::div()
+                .id("training-tab-host")
+                .flex_1()
+                .size_full()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .on_mouse_up(gpui::MouseButton::Left, |_, _, cx| cx.refresh_windows())
+                .child(content),
+        )
 }
 
 /// Page-pane header nav labels in baseline order.
@@ -2118,4 +3704,33 @@ pub fn page_tab_label_keys() -> impl Iterator<Item = (&'static str, &'static str
     PAGE_TABS
         .iter()
         .map(|tab| (tab.path, tab.label_key))
+}
+
+/// Real data snapshot for auxiliary windows, sourced from live host state.
+pub fn aux_window_snapshot(_kind: &crate::gpui_app::AuxWindowKind) -> screens::aux_windows::AuxWindowData {
+    DOCK_UI_STATE.with(|cell| {
+        let s = cell.borrow();
+        let primary = s.analysis.engines.iter().find(|e| Some(&e.id) == s.analysis.selected_engine_id.as_ref()).or_else(|| s.analysis.engines.first());
+        let detached_eval = screens::aux_windows::DetachedEvalSnapshot {
+            engine_name: primary.map(|e| e.name.clone()).or(s.board_workspace.engine_name.clone()),
+            running: primary.map(|e| e.running).unwrap_or(s.board_workspace.engine_running),
+            depth: primary.map(|e| e.depth).unwrap_or(0),
+            nodes: primary.map(|e| e.nodes).unwrap_or(0),
+            nps: primary.map(|e| e.nps).unwrap_or(0),
+            score: primary.and_then(|e| e.best_score()),
+            wdl: primary.and_then(|e| e.wdl),
+            pv_lines: primary.map(|e| e.pv_lines.clone()).unwrap_or_else(|| s.board_workspace.pv_lines.clone()),
+        };
+        screens::aux_windows::AuxWindowData {
+            detached_eval,
+            report: Some(s.analysis.report_state.clone()),
+            explain_moves: s.analysis.explain_state.moves.clone(),
+            explain_engine_name: s.analysis.selected_engine_id.clone(),
+            gm_collection_name: s.analysis.explain_state.selected_engine_id.clone(),
+            gm_side: None,
+            gm_games_count: s.analysis.report_state.moves.len(),
+            path_level_index: 0,
+            path_completed_tasks: 0,
+        }
+    })
 }

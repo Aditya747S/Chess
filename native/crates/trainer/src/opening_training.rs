@@ -93,6 +93,11 @@ pub fn default_opening_book_entries() -> Vec<OpeningBookEntry> {
         .collect()
 }
 
+/// The bundled opening book entries (the TS `OPENING_TRAINING_BOOK`).
+pub fn opening_training_book() -> Vec<OpeningBookEntry> {
+    default_opening_book_entries()
+}
+
 pub fn filter_opening_entries<'a>(
     entries: &'a [OpeningTrainingEntry],
     detailed: bool,
@@ -169,14 +174,16 @@ pub struct OpeningTrainingOptions {
     pub mandatory_plies: u32,
 }
 
+pub const DEFAULT_OPENING_TRAINING_OPTIONS: OpeningTrainingOptions = OpeningTrainingOptions {
+    book_id: None,
+    opponent_mode: OpponentMode::Line,
+    strict_top_move: false,
+    mandatory_plies: 0,
+};
+
 impl Default for OpeningTrainingOptions {
     fn default() -> Self {
-        Self {
-            book_id: None,
-            opponent_mode: OpponentMode::Line,
-            strict_top_move: false,
-            mandatory_plies: 0,
-        }
+        Self::DEFAULT_OPENING_TRAINING_OPTIONS
     }
 }
 
@@ -674,6 +681,16 @@ impl OpeningTrainingSession {
         played: &[String],
         book: &[OpeningBookEntry],
     ) -> Option<String> {
+        self.handle_show_move_with_prefix(played, book).0
+    }
+
+    /// Computes the revealed move and the board prefix to keep; mirrors the
+    /// UI `takeBackToMatched()` + session update in `handleShowMove`.
+    pub fn handle_show_move_with_prefix(
+        &mut self,
+        played: &[String],
+        book: &[OpeningBookEntry],
+    ) -> (Option<String>, Vec<String>) {
         let (_, first_mismatch) = self.restrict_side(played);
         let index = if self.wrong_move.is_some() {
             self.step
@@ -683,13 +700,11 @@ impl OpeningTrainingSession {
             self.step
         };
         let expected = self.expected_move_at(played, index, book);
-        if first_mismatch.is_some() || self.wrong_move.is_some() {
-            // UI takes back to the matched prefix before revealing.
-        }
+        let valid_prefix = self.valid_prefix_after_take_back(played);
         self.wrong_move = None;
         self.revealed_move = expected.clone();
         self.hint_visible = true;
-        expected
+        (expected, valid_prefix)
     }
 
     pub fn handle_ignore(&mut self) {
@@ -713,23 +728,25 @@ impl OpeningTrainingSession {
         next_side
     }
 
-    pub fn handle_ctrl_n(&mut self, replay_line: bool) -> Side {
+    /// Pure part of the Ctrl+N handler. When `learn_moves` is false the host
+    /// should replay the opening line on the board; the session jumps to its end.
+    pub fn handle_ctrl_n(&mut self) -> Side {
         let next_side = if self.change_sides {
             self.user_side.other()
         } else {
             self.user_side
         };
         self.user_side = next_side;
-        self.step = if !replay_line || self.learn_moves {
-            0
-        } else {
-            self.sans.len()
-        };
+        self.step = if self.learn_moves { 0 } else { self.sans.len() };
         self.completed = false;
         self.ignored = false;
         self.wrong_move = None;
         self.revealed_move = None;
         next_side
+    }
+
+    pub fn should_replay_line_on_ctrl_n(&self) -> bool {
+        !self.learn_moves
     }
 }
 
@@ -884,9 +901,18 @@ mod tests {
         dev.sync_played(&["d4".into()], &book, &mut || 0.0);
         assert_eq!(dev.wrong_move.as_deref(), Some("d4"));
         assert_eq!(dev.step, 0);
+        let (expected, prefix) = dev.handle_show_move_with_prefix(&["d4".into()], &book);
+        assert!(expected.is_some());
+        assert!(prefix.is_empty());
+        assert!(dev.revealed_move.is_some());
         dev.handle_take_back();
         assert!(dev.wrong_move.is_none());
         dev.handle_ignore();
         assert!(dev.ignored);
+        let side = session.handle_ctrl_n();
+        assert_eq!(side, Side::White);
+        assert_eq!(session.step, 0);
+        assert_eq!(opening_training_book().len(), 150);
+        assert_eq!(DEFAULT_OPENING_TRAINING_OPTIONS.opponent_mode, OpponentMode::Line);
     }
 }

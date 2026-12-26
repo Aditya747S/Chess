@@ -1,17 +1,19 @@
 //! Reusable adaptive widget foundation for the native GPUI rewrite.
 //!
-//! Pure modules (`policy`, `state`, `duration`, `table`, `virtual_list`) compile
-//! without GPUI and hold all sizing, truncation, validation, sort, virtual-window
-//! and state logic so it can be tested by inspection and used by the default
-//! pure feature. The `gpui` submodule is gated behind the existing `gpui-ui`
-//! feature and only applies Aero tokens/metrics to GPUI elements and the
-//! `gpui-component` input/select/slider primitives.
+//! Pure modules (`animation`, `color`, `date`, `duration`, `icon`, `overlay`,
+//! `policy`, `state`, `table`, `virtual_list`) compile without GPUI and hold
+//! all sizing, truncation, validation, sort, virtual-window, colour/date,
+//! animation, overlay and state logic so it can be tested by inspection and
+//! used by the default pure feature. The `gpui` submodule is gated behind the
+//! existing `gpui-ui` feature and only applies Aero tokens/metrics to GPUI
+//! elements and the `gpui-component` input/select/slider primitives.
 //!
 //! See `widgets/README.md` for API, token use, adaptive rules and known gaps.
 
 pub mod animation;
 pub mod color;
 pub mod date;
+pub mod drag;
 pub mod duration;
 pub mod icon;
 pub mod overlay;
@@ -40,6 +42,10 @@ pub use color::{
 pub use date::{
     CalendarKey, CalendarMonth, Date, DateFormat, DateInputError, Month, calendar_key_action,
     clamp_date, date_allowed, days_in_month, is_leap_year, parse_date_input, parse_year,
+};
+pub use drag::{
+    DRAG_START_THRESHOLD_PX, drop_slot, exceeds_drag_threshold, reorder_insert_index,
+    reorder_move,
 };
 pub use duration::{
     DurationUnit, format_duration, parse_duration_ms, time_seconds,
@@ -70,9 +76,9 @@ pub use state::{
     step_number, toast_remaining_fraction, validate_text,
 };
 pub use table::{
-    SortDirection, SortState, TableColumnSpec, column_policy, resolve_columns,
+    PaginationState, SortDirection, SortState, TableColumnSpec, column_policy, resolve_columns,
 };
 pub use virtual_list::{
     DEFAULT_OVERSCAN, MAX_OVERSCAN, VirtualListWindow, virtual_content_height,
-    virtual_list_window, virtual_row_offset, visible_slice,
+    virtual_list_window, virtual_list_window_variable, virtual_row_offset, visible_slice,
 };

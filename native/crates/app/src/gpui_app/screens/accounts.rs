@@ -3,7 +3,14 @@
 
 use std::sync::Arc;
 
+use serde_json;
+
 use gpui::{Div, FontWeight, SharedString, div, prelude::*, px};
+use online::download_options::{
+    DOWNLOAD_SPEEDS, DownloadOptions, DownloadSpeed, chess_com_rules_to_variant_key,
+    is_download_options_valid, lichess_perf_types,
+};
+use online::lichess::LichessAccount;
 use platform::settings::LegacySettings;
 use ui::gpui_ui::{self, AeroStyleExt};
 use ui::metrics::LayoutMetrics;
@@ -211,10 +218,10 @@ impl AccountPlatform {
         }
     }
 
-    pub fn short_label(self) -> &'static str {
+    pub fn short_label(self) -> String {
         match self {
-            Self::Lichess => "Lichess",
-            Self::ChessCom => "Chess.com",
+            Self::Lichess => t("Insights.LichessAccount"),
+            Self::ChessCom => t("Insights.ChessComAccount"),
         }
     }
 }
@@ -495,6 +502,168 @@ pub fn load_account_cards(settings: &LegacySettings) -> Vec<AccountCardEntry> {
     }
     cards
 }
+
+/// Converts a UI `DownloadGamesDraft` into `online::download_options::DownloadOptions`.
+pub fn download_options_from_draft(draft: &DownloadGamesDraft) -> DownloadOptions {
+    let variants = draft
+        .variants
+        .iter()
+        .filter_map(|key| {
+            chess_core::Variant::ALL
+                .into_iter()
+                .find(|variant| variant.key() == key.as_str())
+        })
+        .collect();
+    let speeds = draft
+        .speeds
+        .iter()
+        .filter_map(|key| DownloadSpeed::parse(key))
+        .collect();
+    DownloadOptions {
+        variants,
+        speeds,
+        rated: draft.rated,
+        casual: draft.casual,
+        since: None,
+        until: None,
+    }
+}
+
+/// Returns the Lichess perf types implied by the current download modal draft.
+pub fn download_perf_types(draft: &DownloadGamesDraft) -> Vec<String> {
+    lichess_perf_types(&download_options_from_draft(draft))
+}
+
+/// Validates the current download modal draft using `online::download_options`.
+pub fn is_download_draft_valid(draft: &DownloadGamesDraft) -> bool {
+    is_download_options_valid(&download_options_from_draft(draft))
+}
+
+/// Converts a `LichessAccount` response's bullet/blitz/rapid/classical ratings
+/// into account card stat rows.
+pub fn rating_stats_from_lichess_account(account: &LichessAccount) -> Vec<AccountRatingStat> {
+    account
+        .rating_stats()
+        .into_iter()
+        .map(|stat| AccountRatingStat {
+            label: stat.label,
+            value: stat.value.max(0) as u32,
+            diff: stat.diff.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
+        })
+        .collect()
+}
+
+/// Maps a Chess.com API `rules` field to a `chess_core::Variant`.
+pub fn chesscom_variant_for_rules(rules: &str) -> Option<chess_core::Variant> {
+    chess_com_rules_to_variant_key(rules)
+}
+
+/// Applies account actions with real persistence/write-back. Host can delegate.
+pub fn apply_accounts_action_full(
+    state: &mut AccountsUiState,
+    settings: &mut platform::settings::LegacySettings,
+    action: AccountsAction,
+) {
+    match action.clone() {
+        AccountsAction::SelectAccount(idx) => {
+            if idx < state.accounts.len() { state.selected_index = idx; }
+        }
+        AccountsAction::OpenAddAccount => {
+            state.modal_draft = AccountModalDraft::default();
+            state.modal = AccountsModalKind::AddAccount;
+        }
+        AccountsAction::OpenDownloadGames(idx) => {
+            if idx < state.accounts.len() { state.selected_index = idx; }
+            state.download_draft = DownloadGamesDraft::default();
+            state.modal = AccountsModalKind::DownloadGames;
+        }
+        AccountsAction::OpenConfirmRemove(idx) => {
+            if idx < state.accounts.len() { state.selected_index = idx; }
+            state.modal = AccountsModalKind::ConfirmRemove;
+        }
+        AccountsAction::CloseModal => state.modal = AccountsModalKind::None,
+        AccountsAction::ConfirmRemove(idx) => {
+            let mut sessions = settings.get("sessions").cloned().unwrap_or(serde_json::Value::Array(vec![]));
+            crate::gpui_app::online_bridge::remove_session(&mut sessions, idx);
+            settings.set("sessions".to_owned(), sessions);
+            state.accounts = load_account_cards(settings);
+            if state.selected_index >= state.accounts.len() { state.selected_index = state.accounts.len().saturating_sub(1); }
+            state.modal = AccountsModalKind::None;
+        }
+        AccountsAction::SwitchPersonalTab(tab) => state.active_tab = tab,
+        AccountsAction::SetWebsiteFilter(filter) => state.website_filter = filter,
+        AccountsAction::SetColorFilter(color) => state.color_filter = color,
+        AccountsAction::SetTimeControlFilter(tc) => state.time_control_filter = tc,
+        AccountsAction::SetDateRange(range) => state.date_range = range,
+        AccountsAction::ToggleActivityGranularity => state.activity_monthly = !state.activity_monthly,
+        AccountsAction::OpeningDrillIn(san) => state.opening_history.push(san),
+        AccountsAction::OpeningJumpTo(depth) => match depth { None => state.opening_history.clear(), Some(n) => state.opening_history.truncate(n.saturating_add(1)) },
+        AccountsAction::OpeningSetColor(is_white) => state.opening_is_white = is_white,
+        AccountsAction::SetModalPlatform(platform) => state.modal_draft.platform = platform,
+        AccountsAction::ToggleModalOAuth => state.modal_draft.use_oauth = !state.modal_draft.use_oauth,
+        AccountsAction::ToggleDownloadVariant(variant) => toggle_vec_item(&mut state.download_draft.variants, variant),
+        AccountsAction::ToggleDownloadSpeed(speed) => toggle_vec_item(&mut state.download_draft.speeds, speed),
+        AccountsAction::ToggleDownloadRated => state.download_draft.rated = !state.download_draft.rated,
+        AccountsAction::ToggleDownloadCasual => state.download_draft.casual = !state.download_draft.casual,
+        AccountsAction::SubmitAddAccount => {
+            // Real add: persist session entry (OAuth token wiring handled by host via online_bridge).
+            let username = state.modal_draft.username.trim().to_owned();
+            if username.is_empty() { return; }
+            let player = if state.modal_draft.player_alias.trim().is_empty() { username.clone() } else { state.modal_draft.player_alias.trim().to_owned() };
+            let mut sessions = settings.get("sessions").cloned().unwrap_or(serde_json::Value::Array(vec![]));
+            match state.modal_draft.platform {
+                AccountPlatform::Lichess => {
+                    let lichess = crate::gpui_app::online_bridge::lichess_session_value(&username, None, None);
+                    crate::gpui_app::online_bridge::upsert_session(&mut sessions, &player, Some(lichess), None);
+                }
+                AccountPlatform::ChessCom => {
+                    let cc = crate::gpui_app::online_bridge::chesscom_session_value(&username);
+                    crate::gpui_app::online_bridge::upsert_session(&mut sessions, &player, None, Some(cc));
+                }
+            }
+            settings.set("sessions".to_owned(), sessions);
+            state.accounts = load_account_cards(settings);
+            state.modal = AccountsModalKind::None;
+        }
+        AccountsAction::SubmitDownloadGames => {
+            // Validate and mark downloading; actual HTTP/download/import is performed by host using online_bridge URL.
+            if !is_download_draft_valid(&state.download_draft) {
+                return;
+            }
+            state.download_draft.is_downloading = true;
+            state.download_draft.progress = Some(0.0);
+            // Keep modal open to show progress; host will update.
+        }
+        AccountsAction::RefreshAccount(idx) => {
+            // Refresh is performed by host (network). We mark last_update placeholder.
+            if let Some(acc) = state.accounts.get_mut(idx) {
+                acc.last_update = "refresh requested".to_owned();
+            }
+        }
+        AccountsAction::OpenFideInfo => {
+            // Host opens URL; we expose the URL here for wiring.
+            state.modal = AccountsModalKind::None;
+        }
+    }
+}
+
+fn toggle_vec_item(vec: &mut Vec<String>, item: String) {
+    if let Some(pos) = vec.iter().position(|v| v == &item) { vec.remove(pos); } else { vec.push(item); }
+}
+
+pub fn fide_info_url() -> &'static str { "https://ratings.fide.com/" }
+
+pub fn build_download_url_for_selected(state: &AccountsUiState) -> Option<String> {
+    let acc = state.selected_account()?;
+    if acc.platform != AccountPlatform::Lichess { return None; }
+    crate::gpui_app::online_bridge::lichess_download_url_for_draft(&acc.username, &state.download_draft).ok()
+}
+
+pub fn set_modal_username(state: &mut AccountsUiState, username: String) { state.modal_draft.username = username; }
+pub fn set_modal_player_alias(state: &mut AccountsUiState, alias: String) { state.modal_draft.player_alias = alias; }
+pub fn set_download_from_date(state: &mut AccountsUiState, date: String) { state.download_draft.from_date = date; }
+pub fn set_download_to_date(state: &mut AccountsUiState, date: String) { state.download_draft.to_date = date; }
+
 
 // ---------------------------------------------------------------------------
 // Local interactive building blocks
@@ -1072,7 +1241,7 @@ fn render_overview_panel(
             let cb = on_action.clone();
             chip_button(
                 "ov-site-lichess",
-                "Lichess",
+                t("Insights.LichessAccount"),
                 state.website_filter == Some(AccountPlatform::Lichess),
                 tokens,
                 metrics,
@@ -1084,7 +1253,7 @@ fn render_overview_panel(
             let cb = on_action.clone();
             chip_button(
                 "ov-site-chesscom",
-                "Chess.com",
+                t("Insights.ChessComAccount"),
                 state.website_filter == Some(AccountPlatform::ChessCom),
                 tokens,
                 metrics,
@@ -1664,7 +1833,7 @@ pub fn render_account_modal(
                         .gap(px(metrics.spacing.xs))
                         .child(chip_button(
                             "modal-site-lichess",
-                            "Lichess",
+                            t("Insights.LichessAccount"),
                             draft.platform == AccountPlatform::Lichess,
                             tokens,
                             metrics,
@@ -1673,7 +1842,7 @@ pub fn render_account_modal(
                         ))
                         .child(chip_button(
                             "modal-site-chesscom",
-                            "Chess.com",
+                            t("Insights.ChessComAccount"),
                             draft.platform == AccountPlatform::ChessCom,
                             tokens,
                             metrics,
@@ -1765,14 +1934,6 @@ pub fn render_download_games_modal(
     on_action: AccountsActionCallback,
 ) -> Div {
     let draft = &state.download_draft;
-    let speeds = [
-        ("ultraBullet", t("TimeControl.UltraBullet")),
-        ("bullet", t("TimeControl.Bullet")),
-        ("blitz", t("TimeControl.Blitz")),
-        ("rapid", t("TimeControl.Rapid")),
-        ("classical", t("TimeControl.Classical")),
-        ("correspondence", t("TimeControl.Correspondence")),
-    ];
     let mut variant_chips = gpui_ui::h_flex()
         .w_full()
         .flex_wrap()
@@ -1797,7 +1958,9 @@ pub fn render_download_games_modal(
         .w_full()
         .flex_wrap()
         .gap(px(metrics.spacing.xs));
-    for (key, lbl) in speeds {
+    for speed in DOWNLOAD_SPEEDS {
+        let key = speed.as_str();
+        let lbl = t(speed.label_key());
         let cb = on_action.clone();
         let active = draft.speeds.iter().any(|s| s == key);
         let owned = key.to_owned();

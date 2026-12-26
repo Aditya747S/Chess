@@ -145,9 +145,26 @@ pub(crate) fn write_json_setting<T: Serialize>(
     key: &str,
     value: &T,
 ) {
-    if let Ok(text) = serde_json::to_string(value) {
-        settings.set(key, Value::String(text));
+    match serde_json::to_string(value) {
+        Ok(text) => {
+            settings.set(key, Value::String(text));
+        }
+        Err(err) => {
+            // Keep prior value intact; surface in debug logs only, no panic.
+            // Caller uses typed restore defaults when value is missing/invalid.
+            eprintln!("persistence: failed to serialize setting {key}: {err}");
+        }
     }
+}
+
+pub(crate) fn write_json_setting_result<T: Serialize>(
+    settings: &mut LegacySettings,
+    key: &str,
+    value: &T,
+) -> Result<(), serde_json::Error> {
+    let text = serde_json::to_string(value)?;
+    settings.set(key, Value::String(text));
+    Ok(())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -264,6 +281,81 @@ impl RecentFiles {
 
     pub fn persist(&self, settings: &mut LegacySettings) {
         write_json_setting(settings, RECENT_FILES_KEY, &self.entries);
+    }
+
+    /// Remove entries whose paths no longer exist on disk. Returns number removed.
+    pub fn validate_existing(&mut self) -> usize {
+        let before = self.entries.len();
+        self.entries.retain(|entry| std::path::Path::new(&entry.path).exists());
+        before.saturating_sub(self.entries.len())
+    }
+
+    /// Mark/open a recent file: move to front and refresh timestamp.
+    pub fn touch_open(&mut self, path: &str, now: u64) -> bool {
+        if let Some(pos) = self.entries.iter().position(|e| e.path == path) {
+            let mut entry = self.entries.remove(pos);
+            entry.last_opened = now;
+            self.entries.insert(0, entry);
+            return true;
+        }
+        false
+    }
+
+    pub fn remove_path(&mut self, path: &str) -> bool {
+        let before = self.entries.len();
+        self.entries.retain(|e| e.path != path);
+        before != self.entries.len()
+    }
+}
+
+pub const DUE_POSITIONS_KEY: &str = "wb-due-positions-v1";
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct DuePosition {
+    pub id: String,
+    pub fen: String,
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub due_at: u64,
+    #[serde(default)]
+    pub interval_days: u32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DuePositions {
+    #[serde(default)]
+    pub items: Vec<DuePosition>,
+}
+
+impl DuePositions {
+    pub fn restore(settings: &LegacySettings) -> Self {
+        read_json_setting(settings, DUE_POSITIONS_KEY).unwrap_or_default()
+    }
+
+    pub fn persist(&self, settings: &mut LegacySettings) {
+        write_json_setting(settings, DUE_POSITIONS_KEY, self);
+    }
+
+    pub fn due_now(&self, now: u64) -> Vec<&DuePosition> {
+        let mut items: Vec<&DuePosition> = self.items.iter().filter(|p| p.due_at <= now).collect();
+        items.sort_by_key(|p| p.due_at);
+        items
+    }
+
+    pub fn upsert(&mut self, pos: DuePosition) {
+        if let Some(existing) = self.items.iter_mut().find(|p| p.id == pos.id) {
+            *existing = pos;
+        } else {
+            self.items.push(pos);
+        }
+    }
+
+    pub fn remove(&mut self, id: &str) -> bool {
+        let before = self.items.len();
+        self.items.retain(|p| p.id != id);
+        before != self.items.len()
     }
 }
 
@@ -505,6 +597,32 @@ impl SettingsStore {
         let mut recent = self.recent_files();
         recent.add(name, path, kind, now);
         self.set_recent_files(&recent);
+    }
+
+    pub fn validate_recent_files(&mut self) -> usize {
+        let mut recent = self.recent_files();
+        let removed = recent.validate_existing();
+        if removed > 0 {
+            self.set_recent_files(&recent);
+        }
+        removed
+    }
+
+    pub fn touch_recent_file(&mut self, path: &str, now: u64) -> bool {
+        let mut recent = self.recent_files();
+        let changed = recent.touch_open(path, now);
+        if changed {
+            self.set_recent_files(&recent);
+        }
+        changed
+    }
+
+    pub fn due_positions(&self) -> DuePositions {
+        DuePositions::restore(&self.settings)
+    }
+
+    pub fn set_due_positions(&mut self, positions: &DuePositions) {
+        positions.persist(&mut self.settings);
     }
 
     pub fn keymap(&self, platform: platform::paths::PlatformKind) -> KeyMap {

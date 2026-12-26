@@ -294,6 +294,7 @@ pub struct DatasetBucket {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DatasetSummary {
     pub total_games: u64,
     pub already_analyzed: u64,
@@ -343,6 +344,7 @@ pub fn dataset_buckets_include_variants(
 // ----------------------------------------------------------- streaming
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DatasetStreamOptions {
     /// Inclusive date bounds in the database's `YYYY.MM.DD` format.
     pub start_date: Option<String>,
@@ -476,6 +478,7 @@ pub enum ResourceSource {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SystemResources {
     pub cpu_cores: u32,
     pub total_ram_mb: u64,
@@ -805,6 +808,7 @@ pub fn build_engine_uci_options(
         "Hash".to_string(),
         format!("{}", 16.0_f64.max(ram_per_analysis_mb.floor()) as i64),
     );
+    drop(set);
     order
         .into_iter()
         .map(|name| {
@@ -1339,25 +1343,30 @@ pub fn inject_analysis_into_tree(
                 && matches!(annotation, "??" | "?" | "?!")
                 && i > 0
                 && !analysis[i - 1].best.is_empty()
-                && let Some(parent_id) = parent
-                && let Some(best_move_uci) = analysis[i - 1].best[0].uci_moves.first().cloned()
-                && let Ok(best_move) = tree.node(parent_id).pos.parse_uci(&best_move_uci)
             {
-                let exists = tree
-                    .node(parent_id)
-                    .children
-                    .iter()
-                    .any(|&child| tree.node(child).mv == Some(best_move));
-                if !exists {
-                    let var_node = tree.add_move(parent_id, best_move);
-                    let pv = analysis[i - 1].best[0].uci_moves.clone();
-                    let mut cursor = var_node;
-                    for pv_move in pv.iter().skip(1).take(7) {
-                        let Ok(next_move) = tree.node(cursor).pos.parse_uci(pv_move) else {
-                            break;
-                        };
-                        let next_node = tree.add_move(cursor, next_move);
-                        cursor = next_node;
+                if let Some(parent_id) = parent {
+                    let best_move_uci = analysis[i - 1].best[0].uci_moves.first().cloned();
+                    if let Some(best_move_uci) = best_move_uci {
+                        if let Ok(best_move) = tree.node(parent_id).pos.parse_uci(&best_move_uci) {
+                            let exists = tree
+                                .node(parent_id)
+                                .children
+                                .iter()
+                                .any(|&child| tree.node(child).mv == Some(best_move));
+                            if !exists {
+                                let var_node = tree.add_move(parent_id, best_move);
+                                let pv = analysis[i - 1].best[0].uci_moves.clone();
+                                let mut cursor = var_node;
+                                for pv_move in pv.iter().skip(1).take(7) {
+                                    let Ok(next_move) = tree.node(cursor).pos.parse_uci(pv_move)
+                                    else {
+                                        break;
+                                    };
+                                    let next_node = tree.add_move(cursor, next_move);
+                                    cursor = next_node;
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1394,7 +1403,7 @@ pub fn inject_analysis_into_tree(
     }
 }
 
-fn parse_tree_for_injection(game: &NormalizedGame) -> Result<GameTree, DatasetError> {
+pub fn parse_game_tree_for_analysis(game: &NormalizedGame) -> Result<GameTree, DatasetError> {
     let trimmed = game.moves.trim_start();
     if trimmed.starts_with('[') {
         let versions = chess_core::parse_pgn(&game.moves)?;
@@ -1412,7 +1421,7 @@ fn parse_tree_for_injection(game: &NormalizedGame) -> Result<GameTree, DatasetEr
         )?);
     }
     let mut pgn = String::with_capacity(game.moves.len() + fen.len() + 64);
-    if !fen.is_empty() && fen != default_fen {
+    if !fen.is_empty() && fen != default_fen.as_str() {
         pgn.push_str("[SetUp \"1\"]\n[FEN \"");
         pgn.push_str(fen);
         pgn.push_str("\"]\n");
@@ -1474,7 +1483,7 @@ pub fn inject_analysis_into_game_pgn(
     analysis: &[MoveAnalysis],
     options: &InjectOptions,
 ) -> Result<String, DatasetError> {
-    let mut tree = parse_tree_for_injection(game)?;
+    let mut tree = parse_game_tree_for_analysis(game)?;
     let summary = inject_analysis_into_tree(&mut tree, analysis, options);
     let mut headers = build_game_headers(game);
     let mut other = headers.other.take().unwrap_or_default();
@@ -1502,6 +1511,12 @@ pub fn inject_analysis_into_game_pgn(
         pgn.push('\n');
     }
     Ok(pgn)
+}
+
+/// Mainline UCI moves of a stored game, used as the `analyzeGame` input.
+pub fn game_mainline_ucis(game: &NormalizedGame) -> Result<Vec<String>, DatasetError> {
+    let tree = parse_game_tree_for_analysis(game)?;
+    Ok(extract_mainline_ucis_from_root(&tree))
 }
 
 pub fn extract_mainline_ucis_from_root(tree: &GameTree) -> Vec<String> {

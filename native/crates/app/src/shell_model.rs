@@ -37,6 +37,42 @@ pub const WINDOW_STATE_LABEL: &str = "main";
 
 pub const MAX_NOTIFICATIONS: usize = 8;
 
+/// Stable i18n keys for shell/menu actions (v0.3.3 parity). Use these instead
+/// of hardcoded UI strings in view code.
+pub mod i18n_keys {
+    pub const MENU_FILE: &str = "Menu.File";
+    pub const MENU_EDIT: &str = "Menu.Edit";
+    pub const MENU_VIEW: &str = "Menu.View";
+    pub const MENU_HELP: &str = "Menu.Help";
+    pub const MENU_FILE_NEW_TAB: &str = "Menu.File.NewTab";
+    pub const MENU_FILE_NEW_WINDOW: &str = "Menu.File.NewWindow";
+    pub const MENU_FILE_OPEN_FILE: &str = "Menu.File.OpenFile";
+    pub const MENU_FILE_SAVE: &str = "Menu.File.Save";
+    pub const MENU_FILE_CLOSE_TAB: &str = "Menu.File.CloseTab";
+    pub const MENU_FILE_EXIT: &str = "Menu.File.Exit";
+    pub const MENU_EDIT_UNDO: &str = "Menu.Edit.Undo";
+    pub const MENU_EDIT_REDO: &str = "Menu.Edit.Redo";
+    pub const MENU_VIEW_RELOAD: &str = "Menu.View.Reload";
+    pub const MENU_HELP_ABOUT: &str = "Menu.Help.About";
+    pub const MENU_HELP_CHECK_UPDATE: &str = "Menu.Help.CheckUpdate";
+    pub const SIDEBAR_SETTINGS: &str = "SideBar.Settings";
+    pub const WORKBENCH_PRINT: &str = "Workbench.Print";
+    pub const WORKBENCH_FULLSCREEN: &str = "Workbench.FullScreen";
+    pub const WORKBENCH_TOGGLE_RIBBON: &str = "Workbench.ToggleRibbon";
+    pub const WORKBENCH_STATUS_BAR: &str = "Workbench.StatusBar";
+    pub const WORKBENCH_FLIP_BOARD: &str = "Workbench.FlipBoard";
+    pub const WORKBENCH_ENGINE_LOGS: &str = "Workbench.EngineLogs";
+    pub const COMMON_BACK: &str = "Common.Back";
+    pub const TAB_DUPLICATE: &str = "Tabs.Duplicate";
+    pub const TAB_RENAME: &str = "Tabs.Rename";
+    pub const TAB_CLOSE: &str = "Tabs.Close";
+    pub const TAB_CLOSE_OTHERS: &str = "Tabs.CloseOthers";
+    pub const UNSAVED_CHANGES_TITLE: &str = "Tabs.UnsavedChanges";
+    pub const UNSAVED_CHANGES_SAVE_AND_CLOSE: &str = "Tabs.SaveAndClose";
+    pub const UNSAVED_CHANGES_DISCARD: &str = "Tabs.Discard";
+    pub const REPORT_IN_PROGRESS_TITLE: &str = "Reports.InProgress";
+}
+
 /// Settings categories implemented by the native shell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsCategory {
@@ -895,6 +931,13 @@ pub enum NotificationKind {
     Info,
     Warning,
     Error,
+    Success,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NotificationAction {
+    pub label_key: &'static str,
+    pub command: RibbonCommand,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -903,6 +946,139 @@ pub struct ShellNotification {
     pub title_key: &'static str,
     pub message: String,
     pub kind: NotificationKind,
+    pub actions: Vec<NotificationAction>,
+    pub read: bool,
+}
+
+impl ShellNotification {
+    pub fn new(id: u64, title_key: &'static str, message: impl Into<String>, kind: NotificationKind) -> Self {
+        Self { id, title_key, message: message.into(), kind, actions: Vec::new(), read: false }
+    }
+}
+
+/// Command palette entry (searchable by label key / id / keywords).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommandPaletteItem {
+    pub id: &'static str,
+    pub label_key: &'static str,
+    pub category_key: &'static str,
+    pub command: RibbonCommand,
+    pub keywords: &'static [&'static str],
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CommandPaletteModel {
+    pub query: String,
+    pub selected: usize,
+}
+
+impl CommandPaletteModel {
+    pub fn set_query(&mut self, query: impl Into<String>) {
+        self.query = query.into();
+        self.selected = 0;
+    }
+
+    pub fn filtered<'a>(&'a self, items: &'a [CommandPaletteItem]) -> Vec<&'a CommandPaletteItem> {
+        let q = self.query.trim().to_ascii_lowercase();
+        if q.is_empty() {
+            return items.iter().collect();
+        }
+        items
+            .iter()
+            .filter(|item| {
+                item.label_key.to_ascii_lowercase().contains(&q)
+                    || item.id.to_ascii_lowercase().contains(&q)
+                    || item.category_key.to_ascii_lowercase().contains(&q)
+                    || item.keywords.iter().any(|k| k.to_ascii_lowercase().contains(&q))
+            })
+            .collect()
+    }
+}
+
+/// Top-level menu model (File/Edit/View/Help) with parity actions.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MenuEntry {
+    pub id: &'static str,
+    pub label_key: &'static str,
+    pub shortcut_action: Option<KeyAction>,
+    pub command: Option<RibbonCommand>,
+    pub divider_before: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MenuGroupModel {
+    pub id: &'static str,
+    pub label_key: &'static str,
+    pub entries: Vec<MenuEntry>,
+}
+
+pub fn default_menu_model() -> Vec<MenuGroupModel> {
+    vec![
+        MenuGroupModel {
+            id: "file",
+            label_key: "Menu.File",
+            entries: vec![
+                MenuEntry { id: "file.new", label_key: "Menu.File.NewTab", shortcut_action: Some(KeyAction::NewAnalysisTab), command: Some(RibbonCommand::NewAnalysis), divider_before: false },
+                MenuEntry { id: "file.new_window", label_key: "Menu.File.NewWindow", shortcut_action: Some(KeyAction::NewWindow), command: Some(RibbonCommand::OpenModal("new-window")), divider_before: false },
+                MenuEntry { id: "file.open", label_key: "Menu.File.OpenFile", shortcut_action: Some(KeyAction::OpenFile), command: Some(RibbonCommand::Key(KeyAction::OpenFile)), divider_before: false },
+                MenuEntry { id: "file.save", label_key: "Menu.File.Save", shortcut_action: Some(KeyAction::SaveFile), command: Some(RibbonCommand::Key(KeyAction::SaveFile)), divider_before: true },
+                MenuEntry { id: "file.print", label_key: "Workbench.Print", shortcut_action: None, command: Some(RibbonCommand::FileAction("print")), divider_before: false },
+                MenuEntry { id: "file.close_tab", label_key: "Menu.File.CloseTab", shortcut_action: Some(KeyAction::CloseTab), command: Some(RibbonCommand::FileAction("close-tab")), divider_before: true },
+                MenuEntry { id: "file.hide", label_key: "Menu.Application.Hide", shortcut_action: None, command: Some(RibbonCommand::FileAction("hide")), divider_before: false },
+                MenuEntry { id: "file.quit", label_key: "Menu.File.Exit", shortcut_action: None, command: Some(RibbonCommand::FileAction("quit")), divider_before: true },
+            ],
+        },
+        MenuGroupModel {
+            id: "edit",
+            label_key: "Menu.Edit",
+            entries: vec![
+                MenuEntry { id: "edit.undo", label_key: "Menu.Edit.Undo", shortcut_action: None, command: Some(RibbonCommand::FileAction("undo")), divider_before: false },
+                MenuEntry { id: "edit.redo", label_key: "Menu.Edit.Redo", shortcut_action: None, command: Some(RibbonCommand::FileAction("redo")), divider_before: false },
+                MenuEntry { id: "edit.copy_pgn", label_key: "Workbench.CopyPGN", shortcut_action: Some(KeyAction::CopyPgn), command: Some(RibbonCommand::Key(KeyAction::CopyPgn)), divider_before: true },
+            ],
+        },
+        MenuGroupModel {
+            id: "view",
+            label_key: "Menu.View",
+            entries: vec![
+                MenuEntry { id: "view.reload", label_key: "Menu.View.Reload", shortcut_action: Some(KeyAction::ReloadWindow), command: Some(RibbonCommand::FileAction("reload")), divider_before: false },
+                MenuEntry { id: "view.fullscreen", label_key: "Workbench.FullScreen", shortcut_action: Some(KeyAction::ToggleFullscreen), command: Some(RibbonCommand::ToggleFullscreen), divider_before: false },
+                MenuEntry { id: "view.ribbon", label_key: "Workbench.ToggleRibbon", shortcut_action: Some(KeyAction::ToggleRibbon), command: Some(RibbonCommand::ToggleRibbon), divider_before: true },
+                MenuEntry { id: "view.status_bar", label_key: "Workbench.StatusBar", shortcut_action: Some(KeyAction::ToggleStatusBar), command: Some(RibbonCommand::ToggleStatusBar), divider_before: false },
+                MenuEntry { id: "view.flip", label_key: "Workbench.FlipBoard", shortcut_action: Some(KeyAction::SwapOrientation), command: Some(RibbonCommand::Key(KeyAction::SwapOrientation)), divider_before: true },
+                MenuEntry { id: "view.prev", label_key: "Common.Back", shortcut_action: Some(KeyAction::PreviousMove), command: Some(RibbonCommand::Key(KeyAction::PreviousMove)), divider_before: false },
+                MenuEntry { id: "view.logs", label_key: "Workbench.EngineLogs", shortcut_action: Some(KeyAction::ShowLogs), command: Some(RibbonCommand::OpenModal("engine-logs")), divider_before: true },
+            ],
+        },
+        MenuGroupModel {
+            id: "help",
+            label_key: "Menu.Help",
+            entries: vec![
+                MenuEntry { id: "help.about", label_key: "Menu.Help.About", shortcut_action: None, command: Some(RibbonCommand::About), divider_before: false },
+                MenuEntry { id: "help.update", label_key: "Menu.Help.CheckUpdate", shortcut_action: None, command: Some(RibbonCommand::FileAction("check-update")), divider_before: false },
+                MenuEntry { id: "help.settings", label_key: "SideBar.Settings", shortcut_action: Some(KeyAction::OpenSettings), command: Some(RibbonCommand::Navigate("/settings")), divider_before: true },
+            ],
+        },
+    ]
+}
+
+pub fn command_palette_items() -> Vec<CommandPaletteItem> {
+    vec![
+        CommandPaletteItem { id: "new-analysis", label_key: "Workbench.NewAnalysis", category_key: "Workbench.Home", command: RibbonCommand::NewAnalysis, keywords: &["new", "analysis", "tab"] },
+        CommandPaletteItem { id: "new-game", label_key: "Workbench.NewGame", category_key: "Workbench.Home", command: RibbonCommand::NewGame, keywords: &["new", "game", "play"] },
+        CommandPaletteItem { id: "open-file", label_key: "Menu.File.OpenFile", category_key: "Menu.File", command: RibbonCommand::Key(KeyAction::OpenFile), keywords: &["open", "pgn", "file"] },
+        CommandPaletteItem { id: "save-file", label_key: "Menu.File.Save", category_key: "Menu.File", command: RibbonCommand::Key(KeyAction::SaveFile), keywords: &["save", "pgn"] },
+        CommandPaletteItem { id: "settings", label_key: "SideBar.Settings", category_key: "Menu.Help", command: RibbonCommand::Navigate("/settings"), keywords: &["settings", "preferences"] },
+        CommandPaletteItem { id: "toggle-ribbon", label_key: "Workbench.ToggleRibbon", category_key: "Menu.View", command: RibbonCommand::ToggleRibbon, keywords: &["ribbon", "toggle"] },
+        CommandPaletteItem { id: "toggle-status-bar", label_key: "Workbench.StatusBar", category_key: "Menu.View", command: RibbonCommand::ToggleStatusBar, keywords: &["status", "bar"] },
+        CommandPaletteItem { id: "toggle-fullscreen", label_key: "Workbench.FullScreen", category_key: "Menu.View", command: RibbonCommand::ToggleFullscreen, keywords: &["fullscreen"] },
+        CommandPaletteItem { id: "reload", label_key: "Menu.View.Reload", category_key: "Menu.View", command: RibbonCommand::FileAction("reload"), keywords: &["reload"] },
+        CommandPaletteItem { id: "logs", label_key: "Workbench.EngineLogs", category_key: "Menu.View", command: RibbonCommand::OpenModal("engine-logs"), keywords: &["logs", "engine"] },
+        CommandPaletteItem { id: "about", label_key: "Menu.Help.About", category_key: "Menu.Help", command: RibbonCommand::About, keywords: &["about", "version"] },
+        CommandPaletteItem { id: "check-update", label_key: "Menu.Help.CheckUpdate", category_key: "Menu.Help", command: RibbonCommand::FileAction("check-update"), keywords: &["update", "check"] },
+        CommandPaletteItem { id: "flip-board", label_key: "Workbench.FlipBoard", category_key: "Menu.View", command: RibbonCommand::Key(KeyAction::SwapOrientation), keywords: &["flip", "board"] },
+        CommandPaletteItem { id: "prev-move", label_key: "Common.Back", category_key: "Menu.View", command: RibbonCommand::Key(KeyAction::PreviousMove), keywords: &["previous", "back", "move"] },
+    ]
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -934,8 +1110,11 @@ pub struct ShellChromeState {
     pub native_title_bar: bool,
     pub last_action: Option<String>,
     pub notifications: VecDeque<ShellNotification>,
+    pub notification_history: VecDeque<ShellNotification>,
     pub next_notification_id: u64,
     pub modal: Option<ShellModal>,
+    pub command_palette: CommandPaletteModel,
+    pub command_palette_open: bool,
     pub page_minimized: bool,
     pub page_maximized: bool,
     // Board / view toggles
@@ -958,6 +1137,7 @@ pub struct ShellChromeState {
     pub pane_moves_controls: bool,
     pub pane_material: bool,
     pub pane_eval_chart: bool,
+    pub pane_eval_bar: bool,
     pub pane_analysis_board: bool,
 }
 
@@ -970,8 +1150,11 @@ impl Default for ShellChromeState {
             native_title_bar: false,
             last_action: None,
             notifications: VecDeque::new(),
+            notification_history: VecDeque::new(),
             next_notification_id: 0,
             modal: None,
+            command_palette: CommandPaletteModel::default(),
+            command_palette_open: false,
             page_minimized: false,
             page_maximized: false,
             board_sounds: true,
@@ -991,6 +1174,7 @@ impl Default for ShellChromeState {
             pane_moves_controls: true,
             pane_material: true,
             pane_eval_chart: true,
+            pane_eval_bar: true,
             pane_analysis_board: true,
         }
     }
@@ -1050,6 +1234,9 @@ impl ShellChromeState {
             pane_eval_chart: settings
                 .get_bool("wb-pane-eval-chart")
                 .unwrap_or(d.pane_eval_chart),
+            pane_eval_bar: settings
+                .get_bool("wb-pane-eval-bar")
+                .unwrap_or(d.pane_eval_bar),
             pane_analysis_board: settings
                 .get_bool("wb-pane-analysis-board")
                 .unwrap_or(d.pane_analysis_board),
@@ -1081,6 +1268,7 @@ impl ShellChromeState {
         settings.set("wb-pane-moves-controls", Value::Bool(self.pane_moves_controls));
         settings.set("wb-pane-material", Value::Bool(self.pane_material));
         settings.set("wb-pane-eval-chart", Value::Bool(self.pane_eval_chart));
+        settings.set("wb-pane-eval-bar", Value::Bool(self.pane_eval_bar));
         settings.set("wb-pane-analysis-board", Value::Bool(self.pane_analysis_board));
     }
 
@@ -1105,16 +1293,49 @@ impl ShellChromeState {
     ) -> u64 {
         let id = self.next_notification_id;
         self.next_notification_id = self.next_notification_id.wrapping_add(1);
+        let n = ShellNotification::new(id, title_key, message, kind);
+        self.notification_history.push_back(n.clone());
+        while self.notification_history.len() > 100 {
+            let _ = self.notification_history.pop_front();
+        }
         while self.notifications.len() >= MAX_NOTIFICATIONS {
             let _ = self.notifications.pop_front();
         }
-        self.notifications.push_back(ShellNotification {
-            id,
-            title_key,
-            message: message.into(),
-            kind,
-        });
+        self.notifications.push_back(n);
         id
+    }
+
+    pub fn push_notification_with_actions(
+        &mut self,
+        title_key: &'static str,
+        message: impl Into<String>,
+        kind: NotificationKind,
+        actions: Vec<NotificationAction>,
+    ) -> u64 {
+        let id = self.next_notification_id;
+        self.next_notification_id = self.next_notification_id.wrapping_add(1);
+        let mut n = ShellNotification::new(id, title_key, message, kind);
+        n.actions = actions;
+        self.notification_history.push_back(n.clone());
+        while self.notification_history.len() > 100 {
+            let _ = self.notification_history.pop_front();
+        }
+        while self.notifications.len() >= MAX_NOTIFICATIONS {
+            let _ = self.notifications.pop_front();
+        }
+        self.notifications.push_back(n);
+        id
+    }
+
+    pub fn dismiss_notification(&mut self, id: u64) {
+        self.notifications.retain(|n| n.id != id);
+        if let Some(n) = self.notification_history.iter_mut().find(|n| n.id == id) {
+            n.read = true;
+        }
+    }
+
+    pub fn notification_history(&self) -> &VecDeque<ShellNotification> {
+        &self.notification_history
     }
 
     pub fn dismiss_notification(&mut self, id: u64) {
@@ -1181,6 +1402,7 @@ impl ShellChromeState {
             "game-setup-notation" | "moves-controls" => &mut self.pane_game_setup_notation,
             "material" => &mut self.pane_material,
             "eval-chart" => &mut self.pane_eval_chart,
+            "eval-bar" => &mut self.pane_eval_bar,
             "analysis-board" => &mut self.pane_analysis_board,
             _ => return None,
         };

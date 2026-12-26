@@ -395,3 +395,38 @@ impl From<rusqlite::Error> for OnlineError {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::keys::keys;
+
+    #[test]
+    fn error_keys_map_to_translation_and_stable_keys() {
+        let error = OnlineError::InvalidDownloadOptions;
+        assert_eq!(error.key(), keys::ERR_DOWNLOAD_OPTIONS_INVALID);
+        assert_eq!(error.message().key, keys::ERR_DOWNLOAD_OPTIONS_INVALID);
+        let error = OnlineError::LichessExplorerUnavailable {
+            kind: LichessExplorerKind::Masters,
+            status: 401,
+            status_text: "Unauthorized".into(),
+        };
+        assert_eq!(error.key(), keys::ERR_LICHESS_MASTERS_FETCH);
+        let message = error.message();
+        assert_eq!(
+            message.params.iter().find(|(name, _)| *name == "status").map(|(_, v)| v.as_str()),
+            Some("401")
+        );
+        let error = OnlineError::ChessComEventUrl {
+            url: "https://www.chess.com/events/1".into(),
+        };
+        assert_eq!(error.key(), keys::ERR_CHESSCOM_EVENT_URL);
+        let error = OnlineError::HttpStatus {
+            service: Service::Lichess,
+            status: 500,
+            status_text: "Internal".into(),
+            url: "https://lichess.org/api".into(),
+        };
+        assert_eq!(error.key(), keys::ERR_NETWORK);
+    }
+}

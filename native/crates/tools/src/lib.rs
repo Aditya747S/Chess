@@ -10,6 +10,7 @@ pub mod simulation;
 pub mod simulation_runner;
 pub mod sound;
 pub mod vision;
+pub mod vision_training;
 
 use serde::{Deserialize, Serialize};
 
@@ -19,7 +20,7 @@ pub use gaviota::{
     role_to_tb, tb_from_chess,
 };
 #[cfg(feature = "gaviota")]
-pub use gaviota::probe_gaviota;
+pub use gaviota::{probe_gaviota, probe_gaviota_resource};
 pub use simulation::{
     PiecePath, SimulationAggregator, SimulationConfig, SimulationEngineOption,
     SimulationFirstMove, SimulationOutcome, SimulationResult, SimulationUpdateEvent,
@@ -27,10 +28,15 @@ pub use simulation::{
 pub use simulation_runner::run_simulation_with_policy;
 pub use vision::{
     MAX_IMAGE_ALLOC, MAX_IMAGE_DIMENSION, MODEL_FILE_NAME, RgbImageBuffer, SIZE, SYMBOLS,
-    fen_from_logits, imported_fen, model_path, placement, resize_normalize,
+    fen_from_logits, imported_fen, model_path, placement, preprocess, resize_normalize,
 };
-#[cfg(feature = "image")]
-pub use vision::preprocess;
+
+pub use opening::endgame::{
+    EndgameCategory, EndgameEntry, EndgameLibraryCache, EndgameSource, EndgameSourceId,
+    endgame_catalog, endgame_library_from_texts, load_endgame_library_from_public,
+    search_endgame_entries,
+};
+pub use opening::repertoire::{complete_opening_fen, create_tournament_initial_fen};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -146,19 +152,9 @@ impl PolyglotEntry {
     }
 }
 
-/// Decodes common HTML entities found in legacy PGN comments/headers.
+/// Decodes HTML entities found in legacy PGN comments/headers/opening names.
 pub fn decode_html_entities(input: &str) -> String {
-    if !input.contains('&') {
-        return input.to_owned();
-    }
-    input
-        .replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&apos;", "'")
-        .replace("&nbsp;", " ")
+    html_entities::decode_html_entities(input)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::Cursor;
+use std::path::Path;
 use std::ops::ControlFlow;
 
 use chess_core::shakmaty::attacks::pawn_attacks;
@@ -53,6 +54,7 @@ impl BuildBookOptions {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct BuiltBook {
     pub entries: Vec<PolyglotEntry>,
     /// FEN of every position seen while building, for PGN export.
@@ -167,8 +169,8 @@ pub fn polyglot_key(pos: &Chess) -> String {
 /// king moving onto its own rook; promotions use the piece index.
 pub fn encode_polyglot_move(pos: &Chess, mv: Move) -> ToolsResult<u16> {
     if matches!(mv, Move::Put { .. }) {
-        return Err(ToolsError::Polyglot(
-            "books do not support drops".to_owned(),
+        return Err(ToolsError::message(
+            "Polyglot books do not support drops",
         ));
     }
     let from = mv
@@ -438,19 +440,6 @@ impl Visitor for BookCollector {
     }
 }
 
-fn parse_book_games(text: &str) -> std::io::Result<Vec<BookGame>> {
-    let mut reader = Reader::new(Cursor::new(text.as_bytes()));
-    let mut visitor = BookCollector;
-    let mut games = Vec::new();
-    while let Some(game) = reader.read_game(&mut visitor)? {
-        games.push(game);
-    }
-    Ok(games)
-}
-
-/// Same variant detection as `parseVariant` in `chessops/pgn`: returns true
-/// when the effective rules are standard chess (chess960/from-position names
-/// also map to the chess rules in chessops).
 fn variant_is_chess(header: Option<&str>) -> bool {
     let Some(header) = header else {
         return true;
@@ -478,109 +467,141 @@ fn starting_position(game: &BookGame) -> Option<Chess> {
     }
 }
 
-/// Build a book from PGN games. Each legal mainline move increments its
-/// (position, move) weight by one game; optional filters drop rare moves and
-/// weak scores. Statistics/positions stay in memory only for the supplied
-/// games, and parsing is streaming per game.
-pub fn build_book(pgns: &[String], options: &BuildBookOptions) -> BuiltBook {
-    let min_games = options.min_games();
-    let min_score = options.min_score();
-    let uniform = options.uniform();
-    let mut stats: HashMap<String, (String, u16, u32, f64)> = HashMap::new();
-    let mut positions: BTreeMap<String, String> = BTreeMap::new();
-    let mut games = 0u32;
-    let mut skipped_games = 0u32;
+/// Streaming PGN-to-book accumulator: one game is parsed and applied at a time
+/// so a large PGN does not need to be materialized as game trees.
+#[derive(Default)]
+pub struct BookBuilder {
+    stats: HashMap<String, (String, u16, u32, f64)>,
+    positions: BTreeMap<String, String>,
+    games: u32,
+    skipped_games: u32,
+}
 
-    for text in pgns {
-        let parsed = match parse_book_games(text) {
-            Ok(games) => games,
-            Err(_) => {
-                skipped_games = skipped_games.saturating_add(1);
-                continue;
-            }
+impl BookBuilder {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn games(&self) -> u32 {
+        self.games
+    }
+
+    pub fn skipped_games(&self) -> u32 {
+        self.skipped_games
+    }
+
+    fn process_game(&mut self, game: BookGame) {
+        let Some(mut pos) = starting_position(&game) else {
+            self.skipped_games = self.skipped_games.saturating_add(1);
+            return;
         };
-        for game in parsed {
-            let Some(mut pos) = starting_position(&game) else {
-                skipped_games = skipped_games.saturating_add(1);
-                continue;
-            };
-            let result = game
-                .headers
-                .get("Result")
-                .map(String::as_str)
-                .unwrap_or("*");
-            let white_score = match result {
-                "1-0" => 1.0,
-                "0-1" => 0.0,
-                _ => 0.5,
-            };
-            let mut played = false;
+        let result = game
+            .headers
+            .get("Result")
+            .map(String::as_str)
+            .unwrap_or("*");
+        let white_score = match result {
+            "1-0" => 1.0,
+            "0-1" => 0.0,
+            _ => 0.5,
+        };
+        let mut played = false;
 
-            for san_plus in game.sans {
-                let key = polyglot_key(&pos);
-                if !positions.contains_key(&key) {
-                    positions.insert(
-                        key.clone(),
-                        Fen::from_position(&pos, EnPassantMode::Legal).to_string(),
-                    );
-                }
-                let Ok(mv) = san_plus.san.to_move(&pos) else {
-                    break;
-                };
-                if matches!(mv, Move::Put { .. }) {
-                    break;
-                }
-                let raw = match encode_polyglot_move(&pos, mv) {
-                    Ok(raw) => raw,
-                    Err(_) => break,
-                };
-                let id = format!("{key}:{raw}");
-                let side_score = if pos.turn() == Color::White {
-                    white_score
-                } else {
-                    1.0 - white_score
-                };
-                if let Some((_, _, count, score)) = stats.get_mut(&id) {
-                    *count = count.saturating_add(1);
-                    *score += side_score;
-                } else {
-                    stats.insert(id, (key, raw, 1, side_score));
-                }
-                pos.play_unchecked(mv);
-                played = true;
+        for san_plus in game.sans {
+            let key = polyglot_key(&pos);
+            if !self.positions.contains_key(&key) {
+                self.positions.insert(
+                    key.clone(),
+                    Fen::from_position(&pos, EnPassantMode::Legal).to_string(),
+                );
             }
-
-            if played {
-                games = games.saturating_add(1);
+            let Ok(mv) = san_plus.san.to_move(&pos) else {
+                break;
+            };
+            if matches!(mv, Move::Put { .. }) {
+                break;
+            }
+            let raw = match encode_polyglot_move(&pos, mv) {
+                Ok(raw) => raw,
+                Err(_) => break,
+            };
+            let id = format!("{key}:{raw}");
+            let side_score = if pos.turn() == Color::White {
+                white_score
             } else {
-                skipped_games = skipped_games.saturating_add(1);
+                1.0 - white_score
+            };
+            if let Some((_, _, count, score)) = self.stats.get_mut(&id) {
+                *count = count.saturating_add(1);
+                *score += side_score;
+            } else {
+                self.stats.insert(id, (key, raw, 1, side_score));
+            }
+            pos.play_unchecked(mv);
+            played = true;
+        }
+
+        if played {
+            self.games = self.games.saturating_add(1);
+        } else {
+            self.skipped_games = self.skipped_games.saturating_add(1);
+        }
+    }
+
+    /// Parses all games of one PGN text, one game at a time.
+    pub fn add_pgn(&mut self, text: &str) -> bool {
+        let mut reader = Reader::new(Cursor::new(text.as_bytes()));
+        let mut visitor = BookCollector;
+        loop {
+            match reader.read_game(&mut visitor) {
+                Ok(Some(game)) => self.process_game(game),
+                Ok(None) => return true,
+                Err(_) => {
+                    self.skipped_games = self.skipped_games.saturating_add(1);
+                    return false;
+                }
             }
         }
     }
 
-    let mut entries: Vec<PolyglotEntry> = Vec::new();
-    for (key, mv, count, score) in stats.into_values() {
-        if count < min_games {
-            continue;
+    pub fn finish(&self, options: &BuildBookOptions) -> BuiltBook {
+        let min_games = options.min_games();
+        let min_score = options.min_score();
+        let uniform = options.uniform();
+        let mut entries: Vec<PolyglotEntry> = Vec::new();
+        for (key, mv, count, score) in &self.stats {
+            if *count < min_games {
+                continue;
+            }
+            if min_score > 0.0 && (*score / *count as f64) * 100.0 < min_score {
+                continue;
+            }
+            entries.push(PolyglotEntry {
+                key: key.clone(),
+                r#move: *mv,
+                weight: if uniform { 1 } else { *count },
+                learn: 0,
+            });
         }
-        if min_score > 0.0 && (score / count as f64) * 100.0 < min_score {
-            continue;
+        entries.sort_by(compare_entries);
+        BuiltBook {
+            entries: scale_weights(&entries),
+            positions: self.positions.clone(),
+            games: self.games,
+            skipped_games: self.skipped_games,
         }
-        entries.push(PolyglotEntry {
-            key,
-            r#move: mv,
-            weight: if uniform { 1 } else { count },
-            learn: 0,
-        });
     }
-    entries.sort_by(compare_entries);
+}
 
-    BuiltBook {
-        entries: scale_weights(&entries),
-        positions,
-        games,
-        skipped_games,
+/// Build a book from in-memory PGN games. Each legal mainline move increments
+/// its (position, move) weight by one; optional filters drop rare moves and
+/// weak scores.
+pub fn build_book(pgns: &[String], options: &BuildBookOptions) -> BuiltBook {
+    let mut builder = BookBuilder::new();
+    for text in pgns {
+        builder.add_pgn(text);
     }
+    builder.finish(options)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -651,6 +672,30 @@ pub fn book_to_pgn(
         pgn: games.join("\n"),
         skipped,
     }
+}
+
+pub fn write_polyglot_pgn_file(path: &Path, book: &BookPgn) -> ToolsResult<()> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(path, book.pgn.as_bytes())?;
+    Ok(())
+}
+
+/// Reads PGN files one at a time and accumulates the book (each game is
+/// applied while parsing instead of collecting every file/game in memory).
+pub fn build_book_from_pgn_files(
+    paths: &[std::path::PathBuf],
+    options: &BuildBookOptions,
+) -> ToolsResult<BuiltBook> {
+    let mut builder = BookBuilder::new();
+    for path in paths {
+        let text = std::fs::read_to_string(path)?;
+        builder.add_pgn(&text);
+    }
+    Ok(builder.finish(options))
 }
 
 #[cfg(test)]
@@ -771,7 +816,7 @@ mod tests {
         );
         let mut entry = entry(START_KEY, E4, 100);
         entry.learn = 7;
-        assert_eq!(write_polyglot_book(&[entry]), fixture);
+        assert_eq!(write_polyglot_book(&[entry]), fixture.to_vec());
 
         let fixture_entries = vec![entry(START_KEY, E4, 100), entry(START_KEY, D4, 50)];
         let bytes = write_polyglot_book(&fixture_entries);
@@ -892,7 +937,7 @@ mod tests {
     fn skips_invalid_games_and_ignores_variations() {
         let pgns = vec![
             "1. e4 (1. d4) e5 *".to_owned(),
-            "1. e4 q9 *".to_owned(),
+            "1. Ke3 *".to_owned(),
             "[Variant \"atomic\"]\n1. e4 e5 *".to_owned(),
             "[FEN \"not a fen\"]\n1. e4 *".to_owned(),
         ];

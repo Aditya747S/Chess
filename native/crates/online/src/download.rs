@@ -312,6 +312,59 @@ pub fn cancelled_error(url: &str) -> OnlineError {
     }
 }
 
+/// Marks a downloaded engine/binary executable (`fs.rs::set_file_as_executable`).
+pub fn set_file_as_executable(path: &Path) -> Result<(), OnlineError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let metadata = fs::metadata(path).map_err(|error| OnlineError::Io {
+            path: Some(path.to_path_buf()),
+            message: error.to_string(),
+        })?;
+        let mut permissions = metadata.permissions();
+        permissions.set_mode(0o755);
+        fs::set_permissions(path, permissions).map_err(|error| OnlineError::Io {
+            path: Some(path.to_path_buf()),
+            message: error.to_string(),
+        })?;
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+    Ok(())
+}
+
+pub fn file_exists(path: &Path) -> bool {
+    path.exists()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct FileMetadata {
+    pub last_modified: u32,
+}
+
+/// `get_file_metadata` from `src-tauri/src/fs.rs`.
+pub fn get_file_metadata(path: &Path) -> Result<FileMetadata, OnlineError> {
+    let metadata = fs::metadata(path).map_err(|error| OnlineError::Io {
+        path: Some(path.to_path_buf()),
+        message: error.to_string(),
+    })?;
+    let modified = metadata.modified().map_err(|error| OnlineError::Io {
+        path: Some(path.to_path_buf()),
+        message: error.to_string(),
+    })?;
+    let duration = modified
+        .duration_since(std::time::SystemTime::UNIX_EPOCH)
+        .map_err(|error| OnlineError::Io {
+            path: Some(path.to_path_buf()),
+            message: error.to_string(),
+        })?;
+    Ok(FileMetadata {
+        last_modified: duration.as_secs() as u32,
+    })
+}
+
 /// Optional URL space encoding helper matching `fs.rs` line 41.
 pub fn encode_download_url(url: &str) -> String {
     url.replace(' ', "%20")

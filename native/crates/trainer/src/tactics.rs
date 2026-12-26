@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::formats::{FnsEntry, parse_fns};
-use crate::lines::{play_uci, solution_to_uci};
+use crate::lines::{play_uci, solution_to_uci, uci_line_to_san};
 
 pub const GM_MATE_TACTICS_ROOT: &str = "/training/library/Trainings/Checkmates in GM games";
 pub const UWE_TACTICS_ROOT: &str = "/training/library/Tactics/Tactics by Uwe Auerswald";
@@ -132,6 +132,78 @@ pub fn tactic0_collection() -> TacticsCollection {
         sample: Some(TACTIC0_DEFAULT_SAMPLE),
         format: Some(TacticsFormat::Tactic0),
     }
+}
+
+
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CollectionOption {
+    pub value: String,
+    pub label: String,
+}
+
+pub fn collection_options(collections: &[TacticsCollection]) -> Vec<CollectionOption> {
+    collections
+        .iter()
+        .map(|collection| CollectionOption {
+            value: collection.id.clone(),
+            label: if collection.mate_in.is_some() {
+                collection.label.clone()
+            } else if collection.files.len() > 1 {
+                format!("{} ({} files)", collection.label, collection.files.len())
+            } else {
+                collection.label.clone()
+            },
+        })
+        .collect()
+}
+
+fn encode_component(text: &str) -> String {
+    let mut out = String::new();
+    for byte in text.bytes() {
+        let unreserved = byte.is_ascii_alphanumeric()
+            || matches!(byte, b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')');
+        if unreserved {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+pub fn collection_file_url(collection: &TacticsCollection, file: &str) -> String {
+    let root = collection.root.as_deref().unwrap_or(LIBRARY_DATA_ROOT);
+    let encoded = file
+        .split('/')
+        .map(encode_component)
+        .collect::<Vec<_>>()
+        .join("/");
+    format!("{root}/{encoded}")
+}
+
+/// Synchronous form of `loadTacticsCollection` for already-read files.
+pub fn load_tactics_collection_from_texts(
+    collection: &TacticsCollection,
+    texts: &[String],
+) -> Vec<TacticPuzzle> {
+    let mut puzzles = Vec::new();
+    for (file_index, text) in texts.iter().enumerate() {
+        let prepared: String = match collection.sample {
+            Some(limit) => sample_fns_text(text, limit),
+            None => text.clone(),
+        };
+        if collection.format == Some(TacticsFormat::Tactic0) {
+            puzzles.extend(tactic0_puzzles_from_text(&prepared, collection));
+        } else {
+            puzzles.extend(tactic_puzzles_from_text(
+                &prepared,
+                collection,
+                &format!("{file_index}:"),
+            ));
+        }
+    }
+    puzzles
 }
 
 fn br_tag_len(text: &str) -> Option<usize> {
@@ -330,6 +402,8 @@ pub struct TacticPlayState {
     pub errors: u32,
     pub hint: Option<String>,
     pub finished: bool,
+    #[serde(default)]
+    pub message: Option<String>,
     #[serde(skip)]
     pub user_side: Option<Color>,
 }
@@ -345,6 +419,7 @@ pub fn create_tactic_play_state(puzzle: &TacticPuzzle) -> Option<TacticPlayState
         errors: 0,
         hint: None,
         finished: false,
+        message: None,
         user_side: Some(pos.turn()),
     })
 }
@@ -370,6 +445,7 @@ pub fn play_tactic_move(
     if uci != expected {
         let mut next = state.clone();
         next.errors = next.errors.saturating_add(1);
+        next.message = Some("Training.WrongAnswer".to_owned());
         if next.errors >= 2 {
             next.hint = Some(expected.to_owned());
         }
@@ -382,12 +458,15 @@ pub fn play_tactic_move(
     next.fen = after;
     next.index = state.index + 1;
     next.hint = None;
+    next.message = None;
     let user_side = state.user_side.unwrap_or(Color::White);
     let mut finished = next.index >= puzzle.solution.len();
     if !finished {
         if let Ok(pos) = GamePosition::from_fen(&next.fen) {
             if pos.is_checkmate() {
                 finished = true;
+                next.index = puzzle.solution.len();
+                next.message = finish_message(next.errors);
             }
         }
     }
@@ -417,25 +496,41 @@ pub fn play_tactic_move(
         }
     }
     next.finished = finished;
+    if finished && next.message.is_none() {
+        next.message = finish_message(next.errors);
+    }
     next
 }
 
-pub fn show_tactic_hint(state: &TacticPlayState, puzzle: &TacticPuzzle) -> TacticPlayState {
-    let mut next = state.clone();
-    if let Some(expected) = puzzle.solution.get(state.index) {
-        next.hint = Some(expected.clone());
+fn finish_message(errors: u32) -> Option<String> {
+    if errors == 0 {
+        Some("Training.Solved".to_owned())
+    } else {
+        Some(format!("Training.SolvedWithErrors:{errors}"))
     }
+}
+
+pub fn show_tactic_hint(state: &TacticPlayState, puzzle: &TacticPuzzle) -> TacticPlayState {
+    if state.finished {
+        return state.clone();
+    }
+    let mut next = state.clone();
+    next.hint = puzzle.solution.get(state.index).cloned();
     next.errors = next.errors.saturating_add(1);
+    next.message = Some("Training.HelpAddsError".to_owned());
     next
 }
 
 pub fn show_tactic_solution(state: &TacticPlayState, puzzle: &TacticPuzzle) -> TacticPlayState {
-    let mut next = state.clone();
-    if let Some(expected) = puzzle.solution.get(state.index) {
-        next.hint = Some(expected.clone());
+    if state.finished {
+        return state.clone();
     }
+    let mut next = state.clone();
+    let san = uci_line_to_san(&state.fen, &puzzle.solution[state.index.min(puzzle.solution.len())..]).join(" ");
+    next.hint = puzzle.solution.get(state.index).cloned();
     next.errors = next.errors.saturating_add(1);
     next.finished = true;
+    next.message = Some(format!("Solution: {}", if san.is_empty() { "—" } else { &san }));
     next
 }
 
@@ -556,12 +651,45 @@ mod tests {
         assert_eq!(state.hint.as_deref(), Some("g4h3"));
         state = play_tactic_move(&state, &puzzle, "g4h3");
         assert_eq!(state.index, 2);
+        let hinted = show_tactic_hint(&state, &puzzle);
+        assert_eq!(hinted.errors, state.errors + 1);
+        assert_eq!(hinted.hint.as_deref(), Some("h3h1"));
+        let solution = show_tactic_solution(&state, &puzzle);
+        assert!(solution.finished);
+        assert!(solution.message.as_deref().unwrap_or("").starts_with("Solution:"));
         state = play_tactic_move(&state, &puzzle, "h3h1");
         state = play_tactic_move(&state, &puzzle, "h1c1");
         assert!(state.finished);
-        let hinted = show_tactic_hint(&state, &puzzle);
-        assert_eq!(hinted.errors, state.errors + 1);
-        let solution = show_tactic_solution(&state, &puzzle);
-        assert!(solution.finished);
+        assert_eq!(state.index, puzzle.solution.len());
     }
+    #[test]
+    fn collection_urls_options_and_text_loading() {
+        let collection = collection_by_id("pin").unwrap();
+        let url = collection_file_url(&collection, "Sub dir/Pin_0.fns");
+        assert!(url.starts_with("/training/library/Tactics/Tactics by Uwe Auerswald/"));
+        assert!(url.contains("Sub%20dir/Pin_0.fns"));
+        let options = collection_options(&tactics_collections());
+        assert_eq!(options.len(), tactics_collections().len());
+        assert!(options.iter().any(|o| o.label == "Pin (5 files)"));
+        assert!(options.iter().any(|o| o.label == "Mate in 1"));
+        let text = "6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1|Back rank|1. Rd8#";
+        let collection = TacticPuzzleCollectionHelper::mate1();
+        let loaded = load_tactics_collection_from_texts(&collection, &[text.to_owned()]);
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].id, "mate-1:0:0");
+        let tactic0 = tactic0_collection();
+        let t0 = load_tactics_collection_from_texts(
+            &tactic0,
+            &["6k1/5ppp/5PPP/8/8/8/8/3R2K1 w - - 0 1|d1d8|1. Rd8#|tag|3".to_owned()],
+        );
+        assert_eq!(t0.len(), 1);
+    }
+
+    struct TacticPuzzleCollectionHelper;
+    impl TacticPuzzleCollectionHelper {
+        fn mate1() -> TacticsCollection {
+            collection_by_id("mate-1").unwrap()
+        }
+    }
+
 }

@@ -807,7 +807,7 @@ impl RenderOnce for ContextMenu {
                             if let Some(next) = menu_navigation(
                                 current,
                                 key,
-                                &enabled_for_keys,
+                                enabled_for_keys.as_slice(),
                                 true,
                             ) {
                                 if let Some(handle) = handles_for_keys.get(next) {
@@ -865,7 +865,9 @@ impl RenderOnce for ContextMenu {
                             let run_click = click.clone();
                             let run_close = close.clone();
                             row = row.on_click(move |_, window, cx| {
-                                run_close.as_ref().map(|handler| handler(window, cx));
+                                if let Some(handler) = &run_close {
+                                    handler(window, cx);
+                                }
                                 if let Some(handler) = &run_click {
                                     handler(window, cx);
                                 }

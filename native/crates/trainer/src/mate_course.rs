@@ -15,6 +15,18 @@ use crate::progress::{
 
 pub const MATE_COURSE_STORAGE_KEY: &str = "mate-course-progress-v1";
 
+/// Timer formatting used by the mate-course UI (`m:ss` or `Ns`).
+pub fn format_duration(ms: u64) -> String {
+    let total_seconds = ms / 1000;
+    let minutes = total_seconds / 60;
+    let seconds = total_seconds % 60;
+    if minutes > 0 {
+        format!("{minutes}:{seconds:02}")
+    } else {
+        format!("{seconds}s")
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MateLevel {
     pub id: String,
@@ -220,6 +232,7 @@ pub struct MateCourseSession {
     pub position_done: bool,
     pub block_done: bool,
     pub passed: bool,
+    pub message: Option<String>,
     pub help_line: Option<String>,
     pub board_key: u64,
 }
@@ -246,6 +259,7 @@ impl MateCourseSession {
             position_done: false,
             block_done: false,
             passed: false,
+            message: None,
             help_line: None,
             board_key: 0,
         }
@@ -281,6 +295,7 @@ pub fn start_mate_block(
         position_done: false,
         block_done: false,
         passed: false,
+        message: None,
         help_line: None,
         board_key: 0,
     };
@@ -311,6 +326,7 @@ pub fn play_mate_session_move(
         next.ply = 0;
         next.fen = session.entry.fen.clone();
         next.position_done = false;
+        next.message = Some("Training.WrongMoveRepeat".to_owned());
         next.help_line = None;
         next.board_key = next.board_key.saturating_add(1);
         return (updated, next);
@@ -338,6 +354,9 @@ pub fn play_mate_session_move(
     next.fen = pos.to_fen();
     next.ply = ply;
     next.position_done = ply >= session.line.len();
+    next.message = next
+        .position_done
+        .then(|| "Training.PositionSolved".to_owned());
     next.help_line = None;
     (progress.clone(), next)
 }
@@ -363,6 +382,11 @@ pub fn next_mate_session_position(
         next.block_done = true;
         next.passed = passed;
         next.elapsed_ms = Some(elapsed_ms);
+        next.message = Some(if passed {
+            "Training.BlockPassed".to_owned()
+        } else {
+            "Training.BlockFailed".to_owned()
+        });
         return (updated, Some(next));
     }
     let Some(entry) = block.get(next_index).cloned() else {
@@ -380,6 +404,7 @@ pub fn next_mate_session_position(
     next.ply = 0;
     next.orientation = orientation;
     next.position_done = false;
+    next.message = None;
     next.help_line = None;
     next.board_key = next.board_key.saturating_add(1);
     (progress.clone(), Some(next))
@@ -413,6 +438,7 @@ pub fn show_mate_session_help(
     let updated = record_mate_error(progress, &session.level_id, session.block_index);
     let mut next = session.clone();
     next.errors = next.errors.saturating_add(1);
+    next.message = Some("Training.HelpAddsError".to_owned());
     next.help_line = Some(format_mate_line(&session.entry));
     (updated, next)
 }
@@ -525,11 +551,28 @@ mod tests {
         let (progress, session) = play_mate_session_move(&progress, &session, "d1", "d7", 1_100);
         assert_eq!(session.errors, 1);
         assert_eq!(session.fen, session.entry.fen);
+        assert_eq!(session.message.as_deref(), Some("Training.WrongMoveRepeat"));
         let (progress, session) = play_mate_session_move(&progress, &session, "d1", "d8", 1_200);
         assert!(session.position_done);
+        assert_eq!(session.message.as_deref(), Some("Training.PositionSolved"));
         let (progress, next_session) =
             next_mate_session_position(&levels, &progress, &session, 2_200);
         assert_eq!(next_session.unwrap().position_index, 1);
         assert_eq!(progress.blocks["M1"][0].errors, 1);
     }
+    #[test]
+    fn duration_formatting_and_help_message() {
+        assert_eq!(format_duration(0), "0s");
+        assert_eq!(format_duration(59_900), "59s");
+        assert_eq!(format_duration(60_000), "1:00");
+        assert_eq!(format_duration(125_500), "2:05");
+        let entries = vec![entry("M1", "6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1", &["d1d8"])];
+        let levels = build_mate_levels(entries);
+        let progress = empty_mate_course_progress(&levels);
+        let (progress, session) = start_mate_block(&levels, &progress, "M1", 0, 0).unwrap();
+        let (_, session) = show_mate_session_help(&progress, &session);
+        assert_eq!(session.message.as_deref(), Some("Training.HelpAddsError"));
+        assert_eq!(session.help_line.as_deref(), Some("Rd8#"));
+    }
+
 }

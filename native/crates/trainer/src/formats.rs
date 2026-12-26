@@ -648,8 +648,8 @@ impl<R: BufRead> FindAllMovesDkvReader<R> {
                         self.lookahead = None;
                         self.started = true;
                     }
-                    Ok(Some(_)) => self.lookahead = None,
-                    Ok(None) => {
+                    Ok(Some(_)) | Ok(None) => {
+                        self.lookahead = None;
                         self.done = true;
                         return None;
                     }
@@ -1553,11 +1553,29 @@ fn encode_component(text: &str) -> String {
     out
 }
 
+pub const RESOURCE_DOWNLOADS_URL: &str = "https://lucaschess.pythonanywhere.com/downloads";
+pub const GM_LIST_URL: &str =
+    "https://lucaschess.pythonanywhere.com/static/gm_mw/_listaGM.txt";
+pub const GM_ARCHIVE_BASE_URL: &str =
+    "https://lucaschess.pythonanywhere.com/static/gm_mw";
+pub const GM_SUBDIR: &str = "gm_mw";
+pub const GM_LIST_FILE: &str = "_listaGM.txt";
+pub const GM_MANIFEST_URL: &str = "/training/gm-manifest.json";
+pub const TRAINING_RESOURCE_FORMATS: [(&str, &str); 10] = [
+    (".xgm", "Game collection"),
+    (".fns", "Games file"),
+    (".dkv", "Opening book"),
+    (".mfn", "Move list"),
+    (".vis", "Visualization data"),
+    (".bm", "Book moves"),
+    (".ini", "Settings file"),
+    (".bin", "Binary data"),
+    (".pgn", "PGN games"),
+    (".zip", "ZIP archive"),
+];
+
 pub fn gm_archive_url(gm: &str) -> String {
-    format!(
-        "https://lucaschess.pythonanywhere.com/static/gm_mw/{}.zip",
-        encode_component(gm)
-    )
+    format!("{GM_ARCHIVE_BASE_URL}/{}.zip", encode_component(gm))
 }
 
 pub fn gm_xgm_file_name(gm: &str) -> String {
@@ -1799,6 +1817,7 @@ mod tests {
         assert_eq!(levels.len(), 2);
         assert_eq!(levels[1], vec!["7k/8/8/8/8/8/8/K7 w - - 0 1"]);
         assert!(parse_find_all_moves_dkv("not a list").is_empty());
+        assert!(parse_find_all_moves_dkv("junk [[\"8/8/8/8/8/8/8/K6k w - -\"]]").is_empty());
     }
 
     #[test]

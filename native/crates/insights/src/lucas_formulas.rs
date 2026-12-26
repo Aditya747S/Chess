@@ -30,7 +30,6 @@ use crate::insights::{parse_insight_game_parts, InsightScore};
 
 const DEFAULT_FEN: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
-/// The formula files the frontend loads. Keep in sync with the TS list.
 pub const LUCAS_FORMULA_DIR: &str = "training/library/IntFiles/Formulas";
 
 /// The formula files the frontend loads. Keep in sync with the TS list.
@@ -678,12 +677,12 @@ pub fn compute_metrics(
         .collect()
 }
 
-pub async fn compute_lucas_metrics(
+pub fn compute_lucas_metrics(
     games: Vec<LucasGameInput>,
     formulas: HashMap<String, String>,
 ) -> Vec<LucasMetric> {
-    // Async so Tauri runs this off the main thread: averaging a large database
-    // replays every game.
+    // Averaging a large database replays every game; native callers run this
+    // on a worker thread.
     compute_metrics(&games, &formulas)
 }
 

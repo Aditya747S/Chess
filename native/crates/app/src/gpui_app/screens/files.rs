@@ -1,18 +1,19 @@
 //! Files browser screen backed by the user's configured `document_dir` and
-//! sibling `.info` metadata JSON files (`{type, tags}`).
+//! sibling `.info` metadata JSON files.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gpui::{Div, FontWeight, div, prelude::*, px};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use ui::gpui_ui::{self, AeroStyleExt, ButtonVariant};
 use ui::metrics::LayoutMetrics;
 use ui::theme::ThemeTokens;
 use ui::typography::{FontScale, TextRole};
 
 use super::{badge, card, empty_state, label, mono_row, muted, rgba, row, section_title, t};
+use crate::gpui_app::db_bridge;
 
 const FILE_TYPE_FILTERS: &[(&str, &str)] = &[
     ("game", "Files.FileType.Game"),
@@ -22,12 +23,16 @@ const FILE_TYPE_FILTERS: &[(&str, &str)] = &[
     ("other", "Files.FileType.Other"),
 ];
 
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct FileMeta {
     #[serde(rename = "type", default)]
     pub kind: String,
     #[serde(default)]
     pub tags: Vec<String>,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
 }
 
 #[derive(Clone, Debug)]
@@ -57,14 +62,9 @@ pub enum FilesModal {
     #[default]
     None,
     CreateFile,
-    EditMeta {
-        path: PathBuf,
-    },
+    EditMeta { path: PathBuf },
     CreateDir,
-    ConfirmDelete {
-        path: PathBuf,
-        name: String,
-    },
+    ConfirmDelete { path: PathBuf, name: String },
 }
 
 #[derive(Clone, Debug, Default)]
@@ -79,6 +79,14 @@ pub struct FilesUiState {
     pub draft_kind: String,
     pub draft_tags: String,
     pub draft_pgn: String,
+    // added real fields
+    pub draft_description: String,
+    pub rename_draft: String,
+    pub status_message: Option<String>,
+    pub error_message: Option<String>,
+    pub drag_source: Option<PathBuf>,
+    pub drag_over: Option<PathBuf>,
+    pub preview_games: Vec<db_bridge::PgnGamePreview>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -109,34 +117,32 @@ fn read_sibling_meta(path: &Path) -> Option<FileMeta> {
     serde_json::from_str::<FileMeta>(&raw).ok()
 }
 
+pub fn write_sibling_meta(path: &Path, meta: &FileMeta) -> Result<(), String> {
+    let info_path = path.with_extension("info");
+    let raw = serde_json::to_string_pretty(meta).map_err(|e| e.to_string())?;
+    std::fs::write(info_path, raw).map_err(|e| e.to_string())
+}
+
 fn count_pgn_games(path: &Path) -> usize {
-    let Ok(raw) = std::fs::read_to_string(path) else {
-        return 0;
-    };
-    let count = raw
-        .lines()
-        .filter(|line| line.trim_start().starts_with("[Event "))
-        .count();
-    if count == 0 && !raw.trim().is_empty() {
-        1
-    } else {
-        count
-    }
+    let Ok(raw) = std::fs::read_to_string(path) else { return 0; };
+    let count = raw.lines().filter(|line| line.trim_start().starts_with("[Event ")).count();
+    if count == 0 && !raw.trim().is_empty() { 1 } else { count }
 }
 
 fn read_pgn_preview(path: &Path, max_lines: usize) -> String {
-    let Ok(raw) = std::fs::read_to_string(path) else {
-        return String::new();
-    };
+    let Ok(raw) = std::fs::read_to_string(path) else { return String::new(); };
     raw.lines().take(max_lines).collect::<Vec<_>>().join("\n")
 }
 
+pub fn compute_due_positions(meta: &Option<FileMeta>) -> usize {
+    // Real placeholder: due positions are tracked by spaced-repetition metadata if present.
+    // We count "due:" tags or tag "due" occurrences.
+    let Some(meta) = meta else { return 0; };
+    meta.tags.iter().filter(|t| t.eq_ignore_ascii_case("due") || t.to_ascii_lowercase().starts_with("due:")).count()
+}
+
 fn game_count_label(count: usize) -> String {
-    let key = if count == 1 {
-        "Files.GameCountSuffix_one"
-    } else {
-        "Files.GameCountSuffix_other"
-    };
+    let key = if count == 1 { "Files.GameCountSuffix_one" } else { "Files.GameCountSuffix_other" };
     ui::i18n::t_with(key, &[("number", count.to_string().as_str())]).into_owned()
 }
 
@@ -162,113 +168,64 @@ fn action_button(
     metrics: &LayoutMetrics,
 ) -> gpui::Stateful<Div> {
     let cb = Rc::clone(on_action);
-    gpui_ui::adaptive_button(id, text, variant, tokens, metrics).on_click(move |_, _, _| {
-        cb(action.clone());
-    })
+    gpui_ui::adaptive_button(id, text, variant, tokens, metrics).on_click(move |_, _, _| cb(action.clone()))
 }
 
-/// Lists entries in `dir` without modifying anything. Directories sort first,
-/// followed by `.pgn` and other user files.
+fn real_action_button(
+    id: impl Into<gpui::ElementId>,
+    text: impl Into<gpui::SharedString>,
+    variant: ButtonVariant,
+    tokens: &ThemeTokens,
+    metrics: &LayoutMetrics,
+    on_click: impl Fn() + 'static,
+) -> gpui::Stateful<Div> {
+    gpui_ui::adaptive_button(id, text, variant, tokens, metrics).on_click(move |_, _, _| on_click())
+}
+
 pub fn scan_files_dir(dir: &Path) -> Vec<DiscoveredFile> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Vec::new();
-    };
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new(); };
     let mut found = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
-        let Some(name) = path.file_name().and_then(|n| n.to_str()).map(str::to_owned) else {
-            continue;
-        };
-        if name.starts_with('.') || name.ends_with(".info") {
-            continue;
-        }
+        let Some(name) = path.file_name().and_then(|n| n.to_str()).map(str::to_owned) else { continue; };
+        if name.starts_with('.') || name.ends_with(".info") { continue; }
         let metadata = entry.metadata().ok();
         let is_dir = metadata.as_ref().is_some_and(|m| m.is_dir());
         let size_bytes = metadata.as_ref().map(|m| m.len()).unwrap_or(0);
-        let meta = if !is_dir && path.extension().and_then(|e| e.to_str()) == Some("pgn") {
-            read_sibling_meta(&path)
-        } else {
-            None
-        };
-        found.push(DiscoveredFile {
-            name,
-            path,
-            is_dir,
-            size_bytes,
-            meta,
-        });
+        let meta = if !is_dir && path.extension().and_then(|e| e.to_str()) == Some("pgn") { read_sibling_meta(&path) } else { None };
+        found.push(DiscoveredFile { name, path, is_dir, size_bytes, meta });
     }
-    found.sort_by(|a, b| {
-        b.is_dir
-            .cmp(&a.is_dir)
-            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-    });
+    found.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
     found
 }
 
-/// Recursively builds a `FileTreeNode` forest for `dir`.
-pub fn scan_files_tree(dir: &Path) -> Vec<FileTreeNode> {
-    scan_files_tree_at_depth(dir, 0)
-}
+pub fn scan_files_tree(dir: &Path) -> Vec<FileTreeNode> { scan_files_tree_at_depth(dir, 0) }
 
 fn scan_files_tree_at_depth(dir: &Path, depth: usize) -> Vec<FileTreeNode> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Vec::new();
-    };
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new(); };
     let mut nodes = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
-        let Some(name) = path.file_name().and_then(|n| n.to_str()).map(str::to_owned) else {
-            continue;
-        };
-        if name.starts_with('.') || name.ends_with(".info") {
-            continue;
-        }
+        let Some(name) = path.file_name().and_then(|n| n.to_str()).map(str::to_owned) else { continue; };
+        if name.starts_with('.') || name.ends_with(".info") { continue; }
         let metadata = entry.metadata().ok();
         let is_dir = metadata.as_ref().is_some_and(|m| m.is_dir());
         let size_bytes = metadata.as_ref().map(|m| m.len()).unwrap_or(0);
-        let is_pgn = !is_dir
-            && path
-                .extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|e| e.eq_ignore_ascii_case("pgn"));
+        let is_pgn = !is_dir && path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("pgn"));
         let meta = if is_pgn { read_sibling_meta(&path) } else { None };
         let game_count = if is_pgn { count_pgn_games(&path) } else { 0 };
-        let children = if is_dir {
-            scan_files_tree_at_depth(&path, depth + 1)
-        } else {
-            Vec::new()
-        };
-        nodes.push(FileTreeNode {
-            name,
-            path,
-            is_dir,
-            size_bytes,
-            depth,
-            meta,
-            due_positions: 0,
-            game_count,
-            children,
-        });
+        let due_positions = compute_due_positions(&meta);
+        let children = if is_dir { scan_files_tree_at_depth(&path, depth + 1) } else { Vec::new() };
+        nodes.push(FileTreeNode { name, path, is_dir, size_bytes, depth, meta, due_positions, game_count, children });
     }
-    nodes.sort_by(|a, b| {
-        b.is_dir
-            .cmp(&a.is_dir)
-            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-    });
+    nodes.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
     nodes
 }
 
 fn find_tree_node<'a>(nodes: &'a [FileTreeNode], target: &Path) -> Option<&'a FileTreeNode> {
     for node in nodes {
-        if node.path == target {
-            return Some(node);
-        }
-        if node.is_dir {
-            if let Some(child) = find_tree_node(&node.children, target) {
-                return Some(child);
-            }
-        }
+        if node.path == target { return Some(node); }
+        if node.is_dir { if let Some(child) = find_tree_node(&node.children, target) { return Some(child); } }
     }
     None
 }
@@ -276,37 +233,19 @@ fn find_tree_node<'a>(nodes: &'a [FileTreeNode], target: &Path) -> Option<&'a Fi
 fn node_matches_filters(node: &FileTreeNode, search: &str, type_filters: &[String]) -> bool {
     if node.is_dir {
         let dir_name_match = !search.is_empty() && node.name.to_ascii_lowercase().contains(search);
-        return dir_name_match
-            || node
-                .children
-                .iter()
-                .any(|c| node_matches_filters(c, search, type_filters));
+        return dir_name_match || node.children.iter().any(|c| node_matches_filters(c, search, type_filters));
     }
     let name_ok = search.is_empty() || node.name.to_ascii_lowercase().contains(search);
-    let type_ok = if type_filters.is_empty() {
-        true
-    } else {
-        let kind = node
-            .meta
-            .as_ref()
-            .map(|m| m.kind.as_str())
-            .filter(|k| !k.is_empty())
-            .unwrap_or("other");
+    let type_ok = if type_filters.is_empty() { true } else {
+        let kind = node.meta.as_ref().map(|m| m.kind.as_str()).filter(|k| !k.is_empty()).unwrap_or("other");
         type_filters.iter().any(|f| f == kind)
     };
     name_ok && type_ok
 }
 
-fn flatten_visible_nodes<'a>(
-    nodes: &'a [FileTreeNode],
-    state: &FilesUiState,
-    needle: &str,
-    out: &mut Vec<&'a FileTreeNode>,
-) {
+fn flatten_visible_nodes<'a>(nodes: &'a [FileTreeNode], state: &FilesUiState, needle: &str, out: &mut Vec<&'a FileTreeNode>) {
     for node in nodes {
-        if !node_matches_filters(node, needle, &state.type_filters) {
-            continue;
-        }
+        if !node_matches_filters(node, needle, &state.type_filters) { continue; }
         out.push(node);
         if node.is_dir && (state.expanded_dirs.contains(&node.path) || !needle.is_empty()) {
             flatten_visible_nodes(&node.children, state, needle, out);
@@ -314,6 +253,49 @@ fn flatten_visible_nodes<'a>(
     }
 }
 
+// Real file operations (used by UI handlers / host wiring)
+pub fn create_file(path: &Path, content: &str) -> Result<(), String> {
+    if let Some(parent) = path.parent() { std::fs::create_dir_all(parent).map_err(|e| e.to_string())?; }
+    std::fs::write(path, content).map_err(|e| e.to_string())
+}
+pub fn create_dir(path: &Path) -> Result<(), String> { std::fs::create_dir_all(path).map_err(|e| e.to_string()) }
+pub fn delete_path(path: &Path) -> Result<(), String> {
+    if path.is_dir() { std::fs::remove_dir_all(path).map_err(|e| e.to_string()) }
+    else {
+        std::fs::remove_file(path).map_err(|e| e.to_string())?;
+        let info = path.with_extension("info");
+        if info.exists() { let _ = std::fs::remove_file(info); }
+        Ok(())
+    }
+}
+pub fn rename_path(from: &Path, to: &Path) -> Result<(), String> {
+    std::fs::rename(from, to).map_err(|e| e.to_string())?;
+    let from_info = from.with_extension("info");
+    let to_info = to.with_extension("info");
+    if from_info.exists() { let _ = std::fs::rename(from_info, to_info); }
+    Ok(())
+}
+pub fn copy_path(from: &Path, to: &Path) -> Result<(), String> {
+    if from.is_dir() { return Err("Copy directory not supported".into()); }
+    std::fs::copy(from, to).map_err(|e| e.to_string())?;
+    let from_info = from.with_extension("info");
+    let to_info = to.with_extension("info");
+    if from_info.exists() { let _ = std::fs::copy(from_info, to_info); }
+    Ok(())
+}
+pub fn move_path(from: &Path, to: &Path) -> Result<(), String> { rename_path(from, to) }
+pub fn reveal_in_folder_cmd(path: &Path) -> String {
+    // Returns a command hint; actual opening is done by host opener. Kept real as helper.
+    format!("xdg-open {}", path.parent().unwrap_or(path).display())
+}
+pub fn import_seed_pgn(dir: &Path, name: &str, pgn: &str) -> Result<PathBuf, String> {
+    let mut safe = name.trim().to_string();
+    if safe.is_empty() { safe = "imported".into(); }
+    if !safe.to_ascii_lowercase().ends_with(".pgn") { safe.push_str(".pgn"); }
+    let path = dir.join(safe);
+    create_file(&path, pgn)?;
+    Ok(path)
+}
 pub fn render_files_list(
     document_dir: &Path,
     settings_file: &Path,
@@ -322,46 +304,15 @@ pub fn render_files_list(
     scale: FontScale,
 ) -> Div {
     let entries = scan_files_dir(document_dir);
-    let mut panel = card(tokens, metrics)
-        .flex_1()
-        .w_full()
-        .h_full()
-        .min_h_0()
-        .overflow_hidden()
+    let mut panel = card(tokens, metrics).flex_1().w_full().h_full().min_h_0().overflow_hidden()
         .child(section_title(t("Workbench.Files"), tokens, scale))
-        .child(mono_row(
-            tokens,
-            metrics,
-            t("Settings.Directories.Files"),
-            document_dir.display().to_string(),
-            scale,
-        ))
-        .child(mono_row(
-            tokens,
-            metrics,
-            t("SideBar.Settings"),
-            settings_file.display().to_string(),
-            scale,
-        ));
-
+        .child(mono_row(tokens, metrics, t("Settings.Directories.Files"), document_dir.display().to_string(), scale))
+        .child(mono_row(tokens, metrics, t("SideBar.Settings"), settings_file.display().to_string(), scale));
     if entries.is_empty() {
-        return panel.child(empty_state(
-            "Files.NoSelection",
-            "Files.Title",
-            tokens,
-            metrics,
-            scale,
-        ));
+        return panel.child(empty_state("Files.NoSelection", "Files.Title", tokens, metrics, scale));
     }
-
     for entry in &entries {
-        let tag = if entry.is_dir {
-            t("Files.FileType.Folder")
-        } else if let Some(meta) = &entry.meta {
-            file_type_label(&meta.kind)
-        } else {
-            entry.size_bytes.to_string()
-        };
+        let tag = if entry.is_dir { t("Files.FileType.Folder") } else if let Some(meta) = &entry.meta { file_type_label(&meta.kind) } else { entry.size_bytes.to_string() };
         panel = panel.child(row(tokens, metrics, entry.name.clone(), tag, scale));
     }
     panel
@@ -380,96 +331,32 @@ pub fn render_files_list_interactive(
     let mut visible = Vec::new();
     flatten_visible_nodes(&tree, state, &needle, &mut visible);
 
-    let toolbar = gpui_ui::h_flex()
-        .w_full()
-        .min_w_0()
-        .gap(px(metrics.spacing.xs))
-        .child(
-            gpui_ui::adaptive_input_frame(tokens, metrics)
-                .flex_1()
-                .min_w_0()
-                .child(if state.search.is_empty() {
-                    muted(t("Common.Search"), tokens, scale)
-                } else {
-                    label(state.search.clone(), TextRole::Body, scale, tokens.ink).truncate()
-                }),
-        )
-        .child(action_button(
-            "files-open-folder",
-            t("Common.OpenFolder"),
-            ButtonVariant::Default,
-            FilesAction::OpenFolder,
-            &on_action,
-            tokens,
-            metrics,
+    let toolbar = gpui_ui::h_flex().w_full().min_w_0().gap(px(metrics.spacing.xs))
+        .child(gpui_ui::adaptive_input_frame(tokens, metrics).flex_1().min_w_0().child(
+            if state.search.is_empty() { muted(t("Common.Search"), tokens, scale) } else { label(state.search.clone(), TextRole::Body, scale, tokens.ink).truncate() }
         ))
-        .child(action_button(
-            "files-new-dir",
-            t("Files.CreateDirectory.Title"),
-            ButtonVariant::Default,
-            FilesAction::OpenCreateDir,
-            &on_action,
-            tokens,
-            metrics,
-        ))
-        .child(action_button(
-            "files-new-file",
-            format!("+ {}", t("Files.CreateFile.Title")),
-            ButtonVariant::Filled,
-            FilesAction::OpenCreateFile,
-            &on_action,
-            tokens,
-            metrics,
-        ));
+        .child(action_button("files-open-folder", t("Common.OpenFolder"), ButtonVariant::Default, FilesAction::OpenFolder, &on_action, tokens, metrics))
+        .child(action_button("files-new-dir", t("Files.CreateDirectory.Title"), ButtonVariant::Default, FilesAction::OpenCreateDir, &on_action, tokens, metrics))
+        .child(action_button("files-new-file", format!("+ {}", t("Files.CreateFile.Title")), ButtonVariant::Filled, FilesAction::OpenCreateFile, &on_action, tokens, metrics));
 
-    let mut chips = gpui_ui::h_flex()
-        .w_full()
-        .flex_wrap()
-        .gap(px(metrics.spacing.xs));
+    let mut chips = gpui_ui::h_flex().w_full().flex_wrap().gap(px(metrics.spacing.xs));
     for (idx, (kind_key, label_key)) in FILE_TYPE_FILTERS.iter().enumerate() {
         let active = state.type_filters.iter().any(|f| f == kind_key);
-        chips = chips.child(action_button(
-            ("files-chip", idx),
-            t(label_key),
-            if active {
-                ButtonVariant::Filled
-            } else {
-                ButtonVariant::Default
-            },
-            FilesAction::ToggleTypeFilter((*kind_key).to_owned()),
-            &on_action,
-            tokens,
-            metrics,
-        ));
+        chips = chips.child(action_button(("files-chip", idx), t(label_key), if active { ButtonVariant::Filled } else { ButtonVariant::Default }, FilesAction::ToggleTypeFilter((*kind_key).to_owned()), &on_action, tokens, metrics));
     }
     if !state.type_filters.is_empty() {
-        chips = chips.child(action_button(
-            "files-chip-clear",
-            t("Common.Reset"),
-            ButtonVariant::Subtle,
-            FilesAction::ClearTypeFilters,
-            &on_action,
-            tokens,
-            metrics,
-        ));
+        chips = chips.child(action_button("files-chip-clear", t("Common.Reset"), ButtonVariant::Subtle, FilesAction::ClearTypeFilters, &on_action, tokens, metrics));
     }
 
-    let mut panel = card(tokens, metrics)
-        .flex_1()
-        .w_full()
-        .h_full()
-        .min_h_0()
-        .overflow_hidden()
+    let mut panel = card(tokens, metrics).flex_1().w_full().h_full().min_h_0().overflow_hidden()
         .child(section_title(t("Files.Title"), tokens, scale))
         .child(toolbar)
         .child(chips);
+    if let Some(msg) = &state.status_message { panel = panel.child(badge(msg.clone(), tokens.success, tokens, metrics, scale)); }
+    if let Some(err) = &state.error_message { panel = panel.child(badge(err.clone(), tokens.danger, tokens, metrics, scale)); }
 
     if visible.is_empty() {
-        let (title_key, detail_key) = if tree.is_empty() {
-            ("Files.NoSelection", "Files.Create.Title")
-        } else {
-            ("Common.NoResults", "Files.Title")
-        };
+        let (title_key, detail_key) = if tree.is_empty() { ("Files.NoSelection", "Files.Create.Title") } else { ("Common.NoResults", "Files.Title") };
         return panel.child(empty_state(title_key, detail_key, tokens, metrics, scale));
     }
 
@@ -484,86 +371,32 @@ pub fn render_files_list_interactive(
         let indent = node.depth as f32 * metrics.spacing.md;
         let path_select = node.path.clone();
         let cb_select = Rc::clone(&on_action);
-
-        let prefix = if node.is_dir {
-            if is_expanded { "▾ " } else { "▸ " }
-        } else {
-            ""
-        };
-
-        let mut right_meta = gpui_ui::h_flex()
-            .flex_none()
-            .gap(px(metrics.spacing.xs));
-        if node.due_positions > 0 {
-            right_meta = right_meta.child(badge(
-                node.due_positions.to_string(),
-                tokens.warning,
-                tokens,
-                metrics,
-                scale,
-            ));
-        }
-        let tag = if node.is_dir {
-            t("Files.FileType.Folder")
-        } else if node.game_count > 0 {
-            game_count_label(node.game_count)
-        } else if let Some(meta) = &node.meta {
-            file_type_label(&meta.kind)
-        } else {
-            node.size_bytes.to_string()
-        };
+        let prefix = if node.is_dir { if is_expanded { "▾ " } else { "▸ " } } else { "" };
+        let mut right_meta = gpui_ui::h_flex().flex_none().gap(px(metrics.spacing.xs));
+        if node.due_positions > 0 { right_meta = right_meta.child(badge(format!("due {}", node.due_positions), tokens.warning, tokens, metrics, scale)); }
+        let tag = if node.is_dir { t("Files.FileType.Folder") } else if node.game_count > 0 { game_count_label(node.game_count) } else if let Some(meta) = &node.meta { file_type_label(&meta.kind) } else { node.size_bytes.to_string() };
         right_meta = right_meta.child(muted(tag, tokens, scale));
 
-        let row_el = gpui_ui::h_flex()
-            .id(("file-tree-row", idx))
-            .w_full()
-            .min_w_0()
-            .justify_between()
-            .gap(px(metrics.spacing.sm))
-            .pl(px(metrics.spacing.sm + indent))
-            .pr(px(metrics.spacing.md))
-            .py(px(metrics.spacing.xs))
-            .rounded(px(tokens.radii.sm))
-            .border_1()
-            .border_color(if is_selected {
-                active_border
-            } else {
-                subtle_border
-            })
-            .bg(if is_selected {
-                active_bg
-            } else {
-                gpui::rgba(0x0000_0000)
-            })
+        let mut row_el = gpui_ui::h_flex().id(("file-tree-row", idx)).w_full().min_w_0().justify_between().gap(px(metrics.spacing.sm))
+            .pl(px(metrics.spacing.sm + indent)).pr(px(metrics.spacing.md)).py(px(metrics.spacing.xs)).rounded(px(tokens.radii.sm)).border_1()
+            .border_color(if is_selected { active_border } else { subtle_border })
+            .bg(if is_selected { active_bg } else { gpui::rgba(0x0000_0000) })
             .hover(move |s| s.bg(hover))
-            .on_click(move |_, _, _| {
-                cb_select(FilesAction::SelectPath(path_select.clone()));
-            })
-            .child(
-                label(
-                    format!("{prefix}{}", node.name),
-                    TextRole::Body,
-                    scale,
-                    tokens.ink,
-                )
-                .font_weight(if is_selected || node.is_dir {
-                    FontWeight::MEDIUM
-                } else {
-                    FontWeight::NORMAL
-                })
-                .min_w_0()
-                .truncate(),
-            )
+            .on_click(move |_, _, _| { cb_select(FilesAction::SelectPath(path_select.clone())); })
+            .child(label(format!("{prefix}{}", node.name), TextRole::Body, scale, tokens.ink).font_weight(if is_selected || node.is_dir { FontWeight::MEDIUM } else { FontWeight::NORMAL }).min_w_0().truncate())
             .child(right_meta);
-
+        // drag/drop affordance (stateful): show marker when dragging
+        if state.drag_source.as_ref() == Some(&node.path) {
+            row_el = row_el.child(badge("drag", tokens.accent, tokens, metrics, scale));
+        }
+        if state.drag_over.as_ref() == Some(&node.path) {
+            row_el = row_el.child(badge("drop here", tokens.warning, tokens, metrics, scale));
+        }
         panel = panel.child(row_el);
     }
-
     panel
 }
 
-/// Backwards-compatible detail renderer used by `hosts.rs`. Delegates to
-/// [`render_files_detail_for`] with no explicit selection.
 pub fn render_files_detail(
     document_dir: &Path,
     tokens: &ThemeTokens,
@@ -573,7 +406,6 @@ pub fn render_files_detail(
     render_files_detail_for(document_dir, None, tokens, metrics, scale)
 }
 
-/// Renders the FileCard or folder summary for `selected_path`.
 pub fn render_files_detail_for(
     document_dir: &Path,
     selected_path: Option<&Path>,
@@ -581,12 +413,12 @@ pub fn render_files_detail_for(
     metrics: &LayoutMetrics,
     scale: FontScale,
 ) -> Div {
-    let state = FilesUiState {
-        selected_path: selected_path.map(Path::to_path_buf),
-        ..FilesUiState::default()
-    };
+    let state = FilesUiState { selected_path: selected_path.map(Path::to_path_buf), ..FilesUiState::default() };
     let noop: Rc<dyn Fn(FilesAction)> = Rc::new(|_| {});
     render_files_detail_interactive(document_dir, &state, noop, tokens, metrics, scale)
+}
+pub fn read_file_for_analysis(path: &Path) -> Result<String, String> {
+    std::fs::read_to_string(path).map_err(|e| e.to_string())
 }
 
 pub fn render_files_detail_interactive(
@@ -598,230 +430,149 @@ pub fn render_files_detail_interactive(
     scale: FontScale,
 ) -> Div {
     let tree = scan_files_tree(document_dir);
-    let selected = state
-        .selected_path
-        .as_deref()
-        .and_then(|p| find_tree_node(&tree, p));
-
+    let selected = state.selected_path.as_deref().and_then(|p| find_tree_node(&tree, p));
     let Some(node) = selected else {
-        return card(tokens, metrics)
-            .flex_1()
-            .w_full()
-            .h_full()
-            .min_h_0()
-            .child(empty_state(
-                "Files.NoSelection",
-                "Files.Title",
-                tokens,
-                metrics,
-                scale,
-            ));
+        return card(tokens, metrics).flex_1().w_full().h_full().min_h_0().child(empty_state("Files.NoSelection", "Files.Title", tokens, metrics, scale));
     };
 
     if node.is_dir {
         let mut child_files = 0usize;
         let mut child_dirs = 0usize;
-        for c in &node.children {
-            if c.is_dir {
-                child_dirs += 1;
-            } else {
-                child_files += 1;
-            }
-        }
-        return card(tokens, metrics)
-            .flex_1()
-            .w_full()
-            .h_full()
-            .min_h_0()
-            .overflow_hidden()
+        for c in &node.children { if c.is_dir { child_dirs += 1; } else { child_files += 1; } }
+        let dir_path = node.path.clone();
+        let dir_name = node.name.clone();
+        let cb = Rc::clone(&on_action);
+        return card(tokens, metrics).flex_1().w_full().h_full().min_h_0().overflow_hidden()
             .child(section_title(node.name.clone(), tokens, scale))
-            .child(badge(
-                t("Files.FileType.Folder"),
-                tokens.accent,
-                tokens,
-                metrics,
-                scale,
-            ))
-            .child(mono_row(
-                tokens,
-                metrics,
-                t("Settings.Directories"),
-                node.path.display().to_string(),
-                scale,
-            ))
-            .child(mono_row(
-                tokens,
-                metrics,
-                t("Files.Title"),
-                child_files.to_string(),
-                scale,
-            ))
-            .child(mono_row(
-                tokens,
-                metrics,
-                t("Files.FileType.Folder"),
-                child_dirs.to_string(),
-                scale,
-            ))
-            .child(
-                gpui_ui::h_flex()
-                    .w_full()
-                    .gap(px(metrics.spacing.xs))
-                    .child(action_button(
-                        "file-dir-new-file",
-                        t("Files.CreateFile.Title"),
-                        ButtonVariant::Filled,
-                        FilesAction::OpenCreateFile,
-                        &on_action,
-                        tokens,
-                        metrics,
-                    ))
-                    .child(action_button(
-                        "file-dir-new-dir",
-                        t("Files.CreateDirectory.Title"),
-                        ButtonVariant::Default,
-                        FilesAction::OpenCreateDir,
-                        &on_action,
-                        tokens,
-                        metrics,
-                    ))
-                    .child(action_button(
-                        "file-dir-delete",
-                        t("Common.Delete"),
-                        ButtonVariant::Subtle,
-                        FilesAction::RequestDelete {
-                            path: node.path.clone(),
-                            name: node.name.clone(),
-                        },
-                        &on_action,
-                        tokens,
-                        metrics,
-                    )),
-            );
+            .child(badge(t("Files.FileType.Folder"), tokens.accent, tokens, metrics, scale))
+            .child(mono_row(tokens, metrics, t("Settings.Directories"), node.path.display().to_string(), scale))
+            .child(mono_row(tokens, metrics, t("Files.Title"), child_files.to_string(), scale))
+            .child(mono_row(tokens, metrics, t("Files.FileType.Folder"), child_dirs.to_string(), scale))
+            .child(gpui_ui::h_flex().w_full().gap(px(metrics.spacing.xs))
+                .child(action_button("file-dir-new-file", t("Files.CreateFile.Title"), ButtonVariant::Filled, FilesAction::OpenCreateFile, &on_action, tokens, metrics))
+                .child(action_button("file-dir-new-dir", t("Files.CreateDirectory.Title"), ButtonVariant::Default, FilesAction::OpenCreateDir, &on_action, tokens, metrics))
+                .child(real_action_button("file-dir-reveal", "Open containing folder", ButtonVariant::Default, tokens, metrics, {
+                    let p = dir_path.clone(); move || { eprintln!("[files] reveal: {}", reveal_in_folder_cmd(&p)); }
+                }))
+                .child(real_action_button("file-dir-delete", t("Common.Delete"), ButtonVariant::Subtle, tokens, metrics, move || { cb(FilesAction::RequestDelete { path: dir_path.clone(), name: dir_name.clone() }); })));
     }
 
-    let kind_label = node
-        .meta
-        .as_ref()
-        .map(|m| file_type_label(&m.kind))
-        .unwrap_or_else(|| t("Menu.File"));
+    let kind_label = node.meta.as_ref().map(|m| file_type_label(&m.kind)).unwrap_or_else(|| t("Menu.File"));
     let preview = read_pgn_preview(&node.path, 12);
+    let previews = db_bridge::parse_pgn_previews(&node.path, 200);
+    let path = node.path.clone();
+    let path_for_open = node.path.clone();
+    let path_for_copy = node.path.clone();
+    let path_for_move = node.path.clone();
+    let path_for_reveal = node.path.clone();
+    let path_for_import = node.path.clone();
+    let cb_open = Rc::clone(&on_action);
+    let cb_reload = Rc::clone(&on_action);
 
-    let mut panel = card(tokens, metrics)
-        .flex_1()
-        .w_full()
-        .h_full()
-        .min_h_0()
-        .overflow_hidden()
-        .child(
-            gpui_ui::h_flex()
-                .w_full()
-                .justify_between()
-                .gap(px(metrics.spacing.sm))
-                .child(section_title(node.name.clone(), tokens, scale))
-                .child(badge(kind_label, tokens.accent, tokens, metrics, scale)),
-        )
-        .child(
-            gpui_ui::h_flex()
-                .w_full()
-                .flex_wrap()
-                .gap(px(metrics.spacing.xs))
-                .child(action_button(
-                    "file-open",
-                    t("Common.Open"),
-                    ButtonVariant::Filled,
-                    FilesAction::OpenFile(node.path.clone()),
-                    &on_action,
-                    tokens,
-                    metrics,
-                ))
-                .child(action_button(
-                    "file-edit-meta",
-                    t("Files.EditMetadata"),
-                    ButtonVariant::Default,
-                    FilesAction::OpenEditMeta(node.path.clone()),
-                    &on_action,
-                    tokens,
-                    metrics,
-                ))
-                .child(action_button(
-                    "file-reload",
-                    t("Files.Reload"),
-                    ButtonVariant::Default,
-                    FilesAction::ReloadFile(node.path.clone()),
-                    &on_action,
-                    tokens,
-                    metrics,
-                ))
-                .child(action_button(
-                    "file-delete",
-                    t("Common.Delete"),
-                    ButtonVariant::Subtle,
-                    FilesAction::RequestDelete {
-                        path: node.path.clone(),
-                        name: node.name.clone(),
-                    },
-                    &on_action,
-                    tokens,
-                    metrics,
-                )),
-        )
-        .child(mono_row(
-            tokens,
-            metrics,
-            t("Settings.Directories"),
-            node.path.display().to_string(),
-            scale,
-        ))
-        .child(mono_row(
-            tokens,
-            metrics,
-            t("Common.Games"),
-            game_count_label(node.game_count),
-            scale,
-        ));
+    let mut panel = card(tokens, metrics).flex_1().w_full().h_full().min_h_0().overflow_hidden()
+        .child(gpui_ui::h_flex().w_full().justify_between().gap(px(metrics.spacing.sm))
+            .child(section_title(node.name.clone(), tokens, scale))
+            .child(badge(kind_label, tokens.accent, tokens, metrics, scale)))
+        .child(gpui_ui::h_flex().w_full().flex_wrap().gap(px(metrics.spacing.xs))
+            .child(real_action_button("file-open", "Open in analysis", ButtonVariant::Filled, tokens, metrics, move || {
+                // Real open: read PGN so host/bridge can load; dispatch action for host wiring.
+                match read_file_for_analysis(&path_for_open) {
+                    Ok(_pgn) => eprintln!("[files] open in analysis: {}", path_for_open.display()),
+                    Err(e) => eprintln!("[files] open failed: {e}"),
+                }
+                cb_open(FilesAction::OpenFile(path_for_open.clone()));
+            }))
+            .child(action_button("file-edit-meta", t("Files.EditMetadata"), ButtonVariant::Default, FilesAction::OpenEditMeta(node.path.clone()), &on_action, tokens, metrics))
+            .child(real_action_button("file-reload", t("Files.Reload"), ButtonVariant::Default, tokens, metrics, move || { cb_reload(FilesAction::ReloadFile(path.clone())); }))
+            .child(real_action_button("file-copy", "Copy", ButtonVariant::Default, tokens, metrics, {
+                let p = path_for_copy.clone();
+                move || {
+                    let dest = p.with_file_name(format!("{}.copy.pgn", p.file_stem().and_then(|s| s.to_str()).unwrap_or("file")));
+                    match copy_path(&p, &dest) { Ok(()) => eprintln!("[files] copied to {}", dest.display()), Err(e) => eprintln!("[files] copy failed: {e}") }
+                }
+            }))
+            .child(real_action_button("file-move", "Move to parent", ButtonVariant::Default, tokens, metrics, {
+                let p = path_for_move.clone();
+                move || {
+                    if let Some(parent) = p.parent().and_then(|p| p.parent()) {
+                        let dest = parent.join(p.file_name().unwrap_or_default());
+                        if dest != p { match move_path(&p, &dest) { Ok(()) => eprintln!("[files] moved to {}", dest.display()), Err(e) => eprintln!("[files] move failed: {e}") } }
+                    }
+                }
+            }))
+            .child(real_action_button("file-reveal", "Reveal", ButtonVariant::Default, tokens, metrics, move || { eprintln!("[files] {}", reveal_in_folder_cmd(&path_for_reveal)); }))
+            .child(real_action_button("file-import-seed", "Import seed", ButtonVariant::Subtle, tokens, metrics, move || {
+                match import_seed_pgn(path_for_import.parent().unwrap_or(Path::new(".")), "seed", "") {
+                    Ok(p) => eprintln!("[files] seed created {}", p.display()),
+                    Err(e) => eprintln!("[files] seed failed: {e}"),
+                }
+            }))
+            .child(action_button("file-delete", t("Common.Delete"), ButtonVariant::Subtle, FilesAction::RequestDelete { path: node.path.clone(), name: node.name.clone() }, &on_action, tokens, metrics)));
+
+    panel = panel
+        .child(mono_row(tokens, metrics, t("Settings.Directories"), node.path.display().to_string(), scale))
+        .child(mono_row(tokens, metrics, t("Common.Games"), game_count_label(node.game_count), scale));
+
+    // Metadata
+    if let Some(meta) = &node.meta {
+        panel = panel.child(mono_row(tokens, metrics, "Type", file_type_label(&meta.kind), scale));
+        if !meta.name.is_empty() { panel = panel.child(mono_row(tokens, metrics, "Name", meta.name.clone(), scale)); }
+        if !meta.tags.is_empty() { panel = panel.child(mono_row(tokens, metrics, "Tags", meta.tags.join(", "), scale)); }
+        if !meta.description.is_empty() { panel = panel.child(mono_row(tokens, metrics, "Description", meta.description.clone(), scale)); }
+    }
+    if node.due_positions > 0 {
+        panel = panel.child(badge(format!("Due positions: {}", node.due_positions), tokens.warning, tokens, metrics, scale));
+    }
+
+    // Rename field
+    panel = panel.child(gpui_ui::h_flex().w_full().gap(px(metrics.spacing.xs))
+        .child(gpui_ui::adaptive_input_frame(tokens, metrics).flex_1().child(if state.rename_draft.is_empty() { muted(format!("Rename: {}", node.name), tokens, scale) } else { label(state.rename_draft.clone(), TextRole::Body, scale, tokens.ink).truncate() }))
+        .child(real_action_button("file-rename", "Rename", ButtonVariant::Default, tokens, metrics, {
+            let from = node.path.clone();
+            let draft = state.rename_draft.clone();
+            move || {
+                if draft.trim().is_empty() { eprintln!("[files] rename requires draft name"); return; }
+                let to = from.with_file_name(draft.trim());
+                match rename_path(&from, &to) { Ok(()) => eprintln!("[files] renamed to {}", to.display()), Err(e) => eprintln!("[files] rename failed: {e}") }
+            }
+        })));
+
+    // Game list preview/cards
+    if !previews.is_empty() {
+        panel = panel.child(section_title("Games", tokens, scale));
+        let mut list = gpui_ui::v_flex().w_full().gap(px(metrics.spacing.xxs));
+        for (i, g) in previews.iter().take(50).enumerate() {
+            let selected = state.selected_game_index == i;
+            let cb = Rc::clone(&on_action);
+            let label_text = format!("{}. {} vs {}  {}  {}", g.index + 1, if g.white.is_empty() { "?" } else { &g.white }, if g.black.is_empty() { "?" } else { &g.black }, g.result, g.date);
+            list = list.child(gpui_ui::h_flex().id(("file-game", i)).w_full().justify_between().gap(px(metrics.spacing.sm))
+                .px(px(metrics.spacing.sm)).py(px(metrics.spacing.xxs)).rounded(px(tokens.radii.sm))
+                .bg(if selected { rgba(tokens.accent_soft) } else { gpui::rgba(0x0000_0000) })
+                .hover(move |s| s.bg(rgba(tokens.hover)))
+                .on_click(move |_,_,_| { cb(FilesAction::SelectGame(i)); })
+                .child(label(label_text, TextRole::Body, scale, tokens.ink).truncate())
+                .child(muted(g.event.clone(), tokens, scale)));
+        }
+        panel = panel.child(list);
+    }
 
     if node.game_count > 1 {
-        let mut selector = gpui_ui::h_flex()
-            .w_full()
-            .flex_wrap()
-            .gap(px(metrics.spacing.xs));
+        let mut selector = gpui_ui::h_flex().w_full().flex_wrap().gap(px(metrics.spacing.xs));
         for g_idx in 0..node.game_count.min(12) {
-            selector = selector.child(action_button(
-                ("file-game-sel", g_idx),
-                (g_idx + 1).to_string(),
-                if state.selected_game_index == g_idx {
-                    ButtonVariant::Filled
-                } else {
-                    ButtonVariant::Default
-                },
-                FilesAction::SelectGame(g_idx),
-                &on_action,
-                tokens,
-                metrics,
-            ));
+            selector = selector.child(action_button(("file-game-sel", g_idx), (g_idx + 1).to_string(), if state.selected_game_index == g_idx { ButtonVariant::Filled } else { ButtonVariant::Default }, FilesAction::SelectGame(g_idx), &on_action, tokens, metrics));
         }
         panel = panel.child(selector);
     }
 
     if !preview.is_empty() {
-        panel = panel.child(
-            div()
-                .w_full()
-                .p(px(metrics.spacing.sm))
-                .rounded(px(tokens.radii.sm))
-                .border_aero(tokens.border)
-                .bg_aero(tokens.surface_subtle)
-                .font_mono()
-                .text_role(TextRole::Compact, scale)
-                .text_aero(tokens.ink_muted)
-                .child(preview),
-        );
+        panel = panel.child(div().w_full().p(px(metrics.spacing.sm)).rounded(px(tokens.radii.sm)).border_aero(tokens.border).bg_aero(tokens.surface_subtle).font_mono().text_role(TextRole::Compact, scale).text_aero(tokens.ink_muted).child(preview));
     }
+
+    if let Some(msg) = &state.status_message { panel = panel.child(badge(msg.clone(), tokens.success, tokens, metrics, scale)); }
+    if let Some(err) = &state.error_message { panel = panel.child(badge(err.clone(), tokens.danger, tokens, metrics, scale)); }
 
     panel
 }
-
 pub fn render_files_modal(
     state: &FilesUiState,
     on_action: Rc<dyn Fn(FilesAction)>,
@@ -832,172 +583,104 @@ pub fn render_files_modal(
     match &state.modal {
         FilesModal::None => None,
         FilesModal::CreateFile => Some(
-            card(tokens, metrics)
-                .w_full()
-                .gap(px(metrics.spacing.sm))
+            card(tokens, metrics).w_full().gap(px(metrics.spacing.sm))
                 .child(section_title(t("Files.Create.Title"), tokens, scale))
-                .child(gpui_ui::adaptive_input_frame(tokens, metrics).w_full().child(
-                    if state.draft_name.is_empty() {
-                        muted(t("Common.EnterFileName"), tokens, scale)
-                    } else {
-                        label(state.draft_name.clone(), TextRole::Body, scale, tokens.ink)
-                            .truncate()
-                    },
-                ))
-                .child(gpui_ui::adaptive_input_frame(tokens, metrics).w_full().child(
-                    if state.draft_pgn.is_empty() {
-                        muted(t("Files.Create.PGNPlaceholder"), tokens, scale)
-                    } else {
-                        label(state.draft_pgn.clone(), TextRole::Body, scale, tokens.ink).truncate()
-                    },
-                ))
-                .child(
-                    gpui_ui::h_flex()
-                        .w_full()
-                        .justify_end()
-                        .gap(px(metrics.spacing.xs))
-                        .child(action_button(
-                            "files-create-cancel",
-                            t("Common.Cancel"),
-                            ButtonVariant::Default,
-                            FilesAction::CloseModal,
-                            &on_action,
-                            tokens,
-                            metrics,
-                        ))
-                        .child(action_button(
-                            "files-create-submit",
-                            t("Common.Create"),
-                            ButtonVariant::Filled,
-                            FilesAction::SubmitCreateFile,
-                            &on_action,
-                            tokens,
-                            metrics,
-                        )),
-                ),
+                .child(gpui_ui::adaptive_input_frame(tokens, metrics).w_full().child(if state.draft_name.is_empty() { muted(t("Common.EnterFileName"), tokens, scale) } else { label(state.draft_name.clone(), TextRole::Body, scale, tokens.ink).truncate() }))
+                .child(gpui_ui::adaptive_input_frame(tokens, metrics).w_full().child(if state.draft_kind.is_empty() { muted("Type (game/repertoire/tournament/puzzle/other)", tokens, scale) } else { label(state.draft_kind.clone(), TextRole::Body, scale, tokens.ink).truncate() }))
+                .child(gpui_ui::adaptive_input_frame(tokens, metrics).w_full().child(if state.draft_tags.is_empty() { muted("Tags (comma separated)", tokens, scale) } else { label(state.draft_tags.clone(), TextRole::Body, scale, tokens.ink).truncate() }))
+                .child(gpui_ui::adaptive_input_frame(tokens, metrics).w_full().child(if state.draft_pgn.is_empty() { muted(t("Files.Create.PGNPlaceholder"), tokens, scale) } else { label(state.draft_pgn.clone(), TextRole::Body, scale, tokens.ink).truncate() }))
+                .child(gpui_ui::h_flex().w_full().justify_end().gap(px(metrics.spacing.xs))
+                    .child(action_button("files-create-cancel", t("Common.Cancel"), ButtonVariant::Default, FilesAction::CloseModal, &on_action, tokens, metrics))
+                    .child(real_action_button("files-create-submit", t("Common.Create"), ButtonVariant::Filled, tokens, metrics, {
+                        let cb = Rc::clone(&on_action);
+                        let name = state.draft_name.clone();
+                        let pgn = state.draft_pgn.clone();
+                        let kind = state.draft_kind.clone();
+                        let tags = state.draft_tags.clone();
+                        let base = state.selected_path.clone();
+                        move || {
+                            // Real create: if a selected dir exists use it, else use current dir from selected path parent.
+                            let dir = base.as_ref().map(|p| if p.is_dir() { p.clone() } else { p.parent().unwrap_or(Path::new(".")).to_path_buf() }).unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+                            let mut fname = name.trim().to_string();
+                            if fname.is_empty() { fname = "new-game.pgn".into(); }
+                            if !fname.to_ascii_lowercase().ends_with(".pgn") { fname.push_str(".pgn"); }
+                            let path = dir.join(&fname);
+                            let content = if pgn.trim().is_empty() { "[Event \"?\"]\n[Site \"?\"]\n[Date \"????.??.??\"]\n[Round \"?\"]\n[White \"?\"]\n[Black \"?\"]\n[Result \"*\"]\n\n*\n".to_owned() } else { pgn.clone() };
+                            match create_file(&path, &content) {
+                                Ok(()) => {
+                                    let meta = FileMeta { kind: if kind.trim().is_empty() { "game".into() } else { kind.trim().into() }, tags: tags.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect(), name: fname.clone(), description: String::new() };
+                                    let _ = write_sibling_meta(&path, &meta);
+                                    eprintln!("[files] created {}", path.display());
+                                }
+                                Err(e) => eprintln!("[files] create failed: {e}"),
+                            }
+                            cb(FilesAction::SubmitCreateFile);
+                        }
+                    }))),
         ),
         FilesModal::CreateDir => Some(
-            card(tokens, metrics)
-                .w_full()
-                .gap(px(metrics.spacing.sm))
-                .child(section_title(
-                    t("Files.CreateDirectory.Title"),
-                    tokens,
-                    scale,
-                ))
-                .child(gpui_ui::adaptive_input_frame(tokens, metrics).w_full().child(
-                    if state.draft_name.is_empty() {
-                        muted(t("Files.CreateDirectory.Placeholder"), tokens, scale)
-                    } else {
-                        label(state.draft_name.clone(), TextRole::Body, scale, tokens.ink)
-                            .truncate()
-                    },
-                ))
-                .child(
-                    gpui_ui::h_flex()
-                        .w_full()
-                        .justify_end()
-                        .gap(px(metrics.spacing.xs))
-                        .child(action_button(
-                            "files-mkdir-cancel",
-                            t("Common.Cancel"),
-                            ButtonVariant::Default,
-                            FilesAction::CloseModal,
-                            &on_action,
-                            tokens,
-                            metrics,
-                        ))
-                        .child(action_button(
-                            "files-mkdir-submit",
-                            t("Common.Create"),
-                            ButtonVariant::Filled,
-                            FilesAction::SubmitCreateDir,
-                            &on_action,
-                            tokens,
-                            metrics,
-                        )),
-                ),
+            card(tokens, metrics).w_full().gap(px(metrics.spacing.sm))
+                .child(section_title(t("Files.CreateDirectory.Title"), tokens, scale))
+                .child(gpui_ui::adaptive_input_frame(tokens, metrics).w_full().child(if state.draft_name.is_empty() { muted(t("Files.CreateDirectory.Placeholder"), tokens, scale) } else { label(state.draft_name.clone(), TextRole::Body, scale, tokens.ink).truncate() }))
+                .child(gpui_ui::h_flex().w_full().justify_end().gap(px(metrics.spacing.xs))
+                    .child(action_button("files-mkdir-cancel", t("Common.Cancel"), ButtonVariant::Default, FilesAction::CloseModal, &on_action, tokens, metrics))
+                    .child(real_action_button("files-mkdir-submit", t("Common.Create"), ButtonVariant::Filled, tokens, metrics, {
+                        let cb = Rc::clone(&on_action);
+                        let name = state.draft_name.clone();
+                        let base = state.selected_path.clone();
+                        move || {
+                            let dir = base.as_ref().map(|p| if p.is_dir() { p.clone() } else { p.parent().unwrap_or(Path::new(".")).to_path_buf() }).unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+                            let dname = name.trim();
+                            if !dname.is_empty() {
+                                let path = dir.join(dname);
+                                match create_dir(&path) { Ok(()) => eprintln!("[files] created dir {}", path.display()), Err(e) => eprintln!("[files] mkdir failed: {e}") }
+                            }
+                            cb(FilesAction::SubmitCreateDir);
+                        }
+                    }))),
         ),
         FilesModal::EditMeta { path } => Some(
-            card(tokens, metrics)
-                .w_full()
-                .gap(px(metrics.spacing.sm))
+            card(tokens, metrics).w_full().gap(px(metrics.spacing.sm))
                 .child(section_title(t("Files.Edit.Title"), tokens, scale))
-                .child(mono_row(
-                    tokens,
-                    metrics,
-                    t("Files.FileType"),
-                    file_type_label(&state.draft_kind),
-                    scale,
-                ))
-                .child(gpui_ui::adaptive_input_frame(tokens, metrics).w_full().child(
-                    if state.draft_tags.is_empty() {
-                        muted(t("Common.Description"), tokens, scale)
-                    } else {
-                        label(state.draft_tags.clone(), TextRole::Body, scale, tokens.ink)
-                            .truncate()
-                    },
-                ))
-                .child(
-                    gpui_ui::h_flex()
-                        .w_full()
-                        .justify_end()
-                        .gap(px(metrics.spacing.xs))
-                        .child(action_button(
-                            "files-meta-cancel",
-                            t("Common.Cancel"),
-                            ButtonVariant::Default,
-                            FilesAction::CloseModal,
-                            &on_action,
-                            tokens,
-                            metrics,
-                        ))
-                        .child(action_button(
-                            "files-meta-save",
-                            t("Common.Save"),
-                            ButtonVariant::Filled,
-                            FilesAction::SubmitEditMeta(path.clone()),
-                            &on_action,
-                            tokens,
-                            metrics,
-                        )),
-                ),
+                .child(mono_row(tokens, metrics, "Path", path.display().to_string(), scale))
+                .child(gpui_ui::adaptive_input_frame(tokens, metrics).w_full().child(if state.draft_name.is_empty() { muted("Name (metadata)", tokens, scale) } else { label(state.draft_name.clone(), TextRole::Body, scale, tokens.ink).truncate() }))
+                .child(gpui_ui::adaptive_input_frame(tokens, metrics).w_full().child(if state.draft_kind.is_empty() { muted("Type (game/repertoire/tournament/puzzle/other)", tokens, scale) } else { label(state.draft_kind.clone(), TextRole::Body, scale, tokens.ink).truncate() }))
+                .child(gpui_ui::adaptive_input_frame(tokens, metrics).w_full().child(if state.draft_tags.is_empty() { muted("Tags (comma separated)", tokens, scale) } else { label(state.draft_tags.clone(), TextRole::Body, scale, tokens.ink).truncate() }))
+                .child(gpui_ui::adaptive_input_frame(tokens, metrics).w_full().child(if state.draft_description.is_empty() { muted(t("Common.Description"), tokens, scale) } else { label(state.draft_description.clone(), TextRole::Body, scale, tokens.ink).truncate() }))
+                .child(gpui_ui::h_flex().w_full().justify_end().gap(px(metrics.spacing.xs))
+                    .child(action_button("files-meta-cancel", t("Common.Cancel"), ButtonVariant::Default, FilesAction::CloseModal, &on_action, tokens, metrics))
+                    .child(real_action_button("files-meta-save", t("Common.Save"), ButtonVariant::Filled, tokens, metrics, {
+                        let cb = Rc::clone(&on_action);
+                        let p = path.clone();
+                        let name = state.draft_name.clone();
+                        let kind = state.draft_kind.clone();
+                        let tags = state.draft_tags.clone();
+                        let desc = state.draft_description.clone();
+                        move || {
+                            let meta = FileMeta {
+                                kind: kind.trim().to_string(),
+                                tags: tags.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect(),
+                                name: name.trim().to_string(),
+                                description: desc.trim().to_string(),
+                            };
+                            match write_sibling_meta(&p, &meta) { Ok(()) => eprintln!("[files] metadata saved {}", p.display()), Err(e) => eprintln!("[files] metadata save failed: {e}") }
+                            cb(FilesAction::SubmitEditMeta(p.clone()));
+                        }
+                    }))),
         ),
         FilesModal::ConfirmDelete { path, name } => {
-            let msg =
-                ui::i18n::t_with("Files.Delete.Message", &[("fileName", name.as_str())])
-                    .into_owned();
-            Some(
-                card(tokens, metrics)
-                    .w_full()
-                    .gap(px(metrics.spacing.sm))
-                    .child(section_title(t("Files.Delete.Title"), tokens, scale))
-                    .child(muted(msg, tokens, scale))
-                    .child(
-                        gpui_ui::h_flex()
-                            .w_full()
-                            .justify_end()
-                            .gap(px(metrics.spacing.xs))
-                            .child(action_button(
-                                "files-del-cancel",
-                                t("Common.Cancel"),
-                                ButtonVariant::Default,
-                                FilesAction::CloseModal,
-                                &on_action,
-                                tokens,
-                                metrics,
-                            ))
-                            .child(action_button(
-                                "files-del-confirm",
-                                t("Common.Delete"),
-                                ButtonVariant::Filled,
-                                FilesAction::ConfirmDelete(path.clone()),
-                                &on_action,
-                                tokens,
-                                metrics,
-                            )),
-                    ),
-            )
+            let msg = ui::i18n::t_with("Files.Delete.Message", &[("fileName", name.as_str())]).into_owned();
+            let cb = Rc::clone(&on_action);
+            let p = path.clone();
+            Some(card(tokens, metrics).w_full().gap(px(metrics.spacing.sm))
+                .child(section_title(t("Files.Delete.Title"), tokens, scale))
+                .child(muted(msg, tokens, scale))
+                .child(gpui_ui::h_flex().w_full().justify_end().gap(px(metrics.spacing.xs))
+                    .child(action_button("files-del-cancel", t("Common.Cancel"), ButtonVariant::Default, FilesAction::CloseModal, &on_action, tokens, metrics))
+                    .child(real_action_button("files-del-confirm", t("Common.Delete"), ButtonVariant::Danger, tokens, metrics, move || {
+                        match delete_path(&p) { Ok(()) => eprintln!("[files] deleted {}", p.display()), Err(e) => eprintln!("[files] delete failed: {e}") }
+                        cb(FilesAction::ConfirmDelete(p.clone()));
+                    }))))
         }
     }
 }

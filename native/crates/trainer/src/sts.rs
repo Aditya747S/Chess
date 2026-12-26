@@ -190,6 +190,30 @@ pub fn parse_sts_ini(text: &str) -> Vec<StsTheme> {
     themes
 }
 
+pub fn first_playable_sts_theme_id(themes: &[StsTheme]) -> Option<&str> {
+    themes
+        .iter()
+        .find(|theme| !theme.positions.is_empty())
+        .map(|theme| theme.id.as_str())
+}
+
+/// Keeps the previously selected theme id when it still exists, otherwise
+/// picks the first theme with positions (modal theme selection behavior).
+pub fn resolve_sts_theme_id<'a>(
+    themes: &'a [StsTheme],
+    previous_id: Option<&str>,
+) -> Option<&'a str> {
+    if let Some(previous) = previous_id
+        && themes.iter().any(|theme| theme.id == previous)
+    {
+        return themes
+            .iter()
+            .find(|theme| theme.id == previous)
+            .map(|theme| theme.id.as_str());
+    }
+    first_playable_sts_theme_id(themes)
+}
+
 /// Points the suite awards for a move; unlisted moves earn nothing.
 pub fn score_for_move(position: &StsPosition, uci: &str) -> u32 {
     position

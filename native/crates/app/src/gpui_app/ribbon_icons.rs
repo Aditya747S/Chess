@@ -195,6 +195,16 @@ fn icon_for_key(key: &str) -> IconKind {
         "Workbench.DarkTheme" => IconKind::Moon,
         "Workbench.LightTheme" => IconKind::Sun,
 
+        // Menu/shell parity actions
+        "Menu.File.NewTab" | "Workbench.NewAnalysisTab" => IconKind::AnalysisChart,
+        "Menu.File.NewWindow" => IconKind::Board2D,
+        "Menu.File.OpenFile" => IconKind::OpenFolder,
+        "Menu.File.Save" => IconKind::Save,
+        "Menu.File.CloseTab" => IconKind::ClearX,
+        "Menu.File.Exit" => IconKind::Flag,
+        "Menu.View.Reload" => IconKind::Flip,
+        "Workbench.ToggleRibbon" => IconKind::Layout,
+
         _ => IconKind::Board2D,
     }
 }

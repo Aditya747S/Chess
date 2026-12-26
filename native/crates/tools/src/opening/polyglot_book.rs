@@ -88,7 +88,7 @@ fn build_bundled_books() -> Vec<BundledBook> {
 
 pub fn bundled_books() -> &'static [BundledBook] {
     static BOOKS: OnceLock<Vec<BundledBook>> = OnceLock::new();
-    BOOKS.get_or_init(build_bundled_books)
+    BOOKS.get_or_init(build_bundled_books).as_slice()
 }
 
 pub fn bundled_book_by_id(id: &str) -> Option<&'static BundledBook> {
@@ -323,7 +323,7 @@ pub fn book_moves_for_position(pos: &Chess, entries: &[PolyglotEntry]) -> Vec<Bo
     moves.sort_by(|a, b| {
         b.weight
             .cmp(&a.weight)
-            .then_with(|| a.san.cmp(&b.san))
+            .then_with(|| super::training::locale_compare(&a.san, &b.san))
     });
     moves
 }
@@ -337,7 +337,6 @@ pub fn position_fen(pos: &Chess) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chess_core::Square;
     use shakmaty::san::San;
 
     const START_KEY: &str = "463b96181691fc9c";
@@ -464,7 +463,6 @@ mod tests {
         if lkop_path.is_file() {
             assert!(parse_lkop(&std::fs::read_to_string(lkop_path).unwrap()).len() > 1000);
         }
-        let _ = Square::A1;
     }
 
     #[test]

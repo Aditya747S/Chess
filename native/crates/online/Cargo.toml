@@ -10,7 +10,6 @@ chess_core.workspace = true
 flate2 = "1"
 futures-util = "0.3.24"
 oauth2 = "5.0.0"
-platform.workspace = true
 reqwest = { version = "0.13.5", features = ["stream", "json"] }
 rusqlite.workspace = true
 serde.workspace = true

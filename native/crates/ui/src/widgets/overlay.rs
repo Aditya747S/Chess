@@ -548,7 +548,8 @@ mod tests {
         assert!(min_range.end - min_range.start >= 100.0 - 1e-6);
         let near_top = normalize_range(2940.0, 3000.0, 0.0, 3000.0, 10.0, 100.0);
         approx(near_top.end as f32 - near_top.start as f32, 100.0);
-        assert_eq!(slider_mark_fraction(1000.0, 0.0, 3000.0), Some(1.0 / 3.0));
+        let mark = slider_mark_fraction(1000.0, 0.0, 3000.0).unwrap();
+        approx(mark, 1.0 / 3.0);
         assert_eq!(slider_mark_fraction(1.0, 2.0, 2.0), None);
 
         assert_eq!(parse_number_input("", Some(1.0), None, None), Some(1.0));

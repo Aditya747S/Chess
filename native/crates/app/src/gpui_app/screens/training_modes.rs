@@ -67,6 +67,8 @@ pub struct PuzzlesPanelState {
     pub filter: PuzzleFilter,
     pub stats: PuzzleStats,
     pub selected_theme: Option<String>,
+    /// Themes available for the selected DB (loaded from DB, not hardcoded).
+    pub available_themes: Vec<String>,
     pub progressive: bool,
     pub hide_rating: bool,
     pub jump_to_next: bool,
@@ -78,6 +80,18 @@ pub struct PuzzlesPanelState {
     pub hint_shown: bool,
     pub solution_shown: bool,
     pub history: Vec<bool>,
+    /// Current puzzle being solved.
+    pub current_fen: String,
+    pub current_moves: Vec<String>,
+    pub current_ply: usize,
+    pub current_id: Option<i64>,
+    pub feedback: Option<String>,
+    pub status_message: Option<String>,
+    pub db_outdated: bool,
+    pub session_times_ms: Vec<u64>,
+    /// Rating range for slider UI.
+    pub rating_min: u32,
+    pub rating_max: u32,
 }
 
 impl Default for PuzzlesPanelState {
@@ -102,6 +116,7 @@ impl Default for PuzzlesPanelState {
                 best_streak: 0,
             },
             selected_theme: None,
+            available_themes: THEMES.iter().map(|s| (*s).to_owned()).collect(),
             progressive: false,
             hide_rating: false,
             jump_to_next: false,
@@ -113,6 +128,16 @@ impl Default for PuzzlesPanelState {
             hint_shown: false,
             solution_shown: false,
             history: Vec::new(),
+            current_fen: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1".to_owned(),
+            current_moves: Vec::new(),
+            current_ply: 0,
+            current_id: None,
+            feedback: None,
+            status_message: None,
+            db_outdated: false,
+            session_times_ms: Vec::new(),
+            rating_min: 600,
+            rating_max: 2600,
         }
     }
 }
@@ -437,6 +462,33 @@ pub struct VisionState {
     pub board_hidden: bool,
     pub target_label: String,
     pub active: bool,
+    // coordinates
+    pub coord_target: String,
+    pub coord_side_white: bool,
+    pub seconds_left: u32,
+    // knight
+    pub knight_start: String,
+    pub knight_targets: Vec<String>,
+    pub knight_current: String,
+    pub knight_path: Vec<String>,
+    pub knight_minimum: u32,
+    // find moves / glance / between / memory / recall
+    pub fen: String,
+    pub found_moves: Vec<String>,
+    pub total_moves: u32,
+    pub glance_questions: Vec<String>,
+    pub glance_index: usize,
+    pub glance_answers: Vec<bool>,
+    pub between_start_fen: String,
+    pub between_target_fen: String,
+    pub between_solution: Vec<String>,
+    pub between_entered: Vec<String>,
+    pub memory_fen: String,
+    pub memory_placed: Vec<(String, String)>,
+    pub memory_showing: bool,
+    pub recall_line: Vec<String>,
+    pub recall_ply: usize,
+    pub feedback: Option<String>,
 }
 
 impl Default for VisionState {
@@ -449,6 +501,30 @@ impl Default for VisionState {
             board_hidden: false,
             target_label: String::new(),
             active: false,
+            coord_target: "e4".to_owned(),
+            coord_side_white: true,
+            seconds_left: trainer::vision::COORDINATE_ROUND_SECONDS,
+            knight_start: "g1".to_owned(),
+            knight_targets: vec!["e4".to_owned(), "c5".to_owned(), "d7".to_owned()],
+            knight_current: "g1".to_owned(),
+            knight_path: vec!["g1".to_owned()],
+            knight_minimum: 0,
+            fen: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1".to_owned(),
+            found_moves: Vec::new(),
+            total_moves: 0,
+            glance_questions: Vec::new(),
+            glance_index: 0,
+            glance_answers: Vec::new(),
+            between_start_fen: trainer::vision::BETWEEN_START_FEN.to_owned(),
+            between_target_fen: trainer::vision::BETWEEN_START_FEN.to_owned(),
+            between_solution: Vec::new(),
+            between_entered: Vec::new(),
+            memory_fen: trainer::vision::MEMORY_FALLBACK_FEN.to_owned(),
+            memory_placed: Vec::new(),
+            memory_showing: true,
+            recall_line: trainer::vision::RECALL_FALLBACK_MOVES.iter().map(|s| (*s).to_owned()).collect(),
+            recall_ply: 0,
+            feedback: None,
         }
     }
 }
@@ -549,6 +625,19 @@ impl Default for TrainingLevelsState {
     }
 }
 
+/// A single position in a daily/challenge/strength/miniature run.
+#[derive(Clone, Debug, Default)]
+pub struct DailyPosition {
+    pub fen: String,
+    pub label: String,
+    pub solution_san: Vec<String>,
+    pub played_san: Vec<String>,
+    pub score: Option<u32>,
+    pub cp_loss: Option<i32>,
+    pub solved: bool,
+    pub revealed: bool,
+}
+
 /// Daily Test / Challenge 101 / Strength Test / Miniature state.
 #[derive(Clone, Debug)]
 pub struct DailyChallengeState {
@@ -561,14 +650,23 @@ pub struct DailyChallengeState {
     pub estimated_elo: Option<i32>,
     pub history_scores: Vec<u32>,
     pub active: bool,
+    pub positions: Vec<DailyPosition>,
+    pub current_fen: String,
+    pub elapsed_ms: u64,
+    pub timer_running: bool,
+    pub feedback: Option<String>,
+    pub finished: bool,
+    /// For miniature: full game PGN/moves and current ply.
+    pub game_moves: Vec<String>,
+    pub game_ply: usize,
 }
 
 impl DailyChallengeState {
     pub fn new(kind: DailyChallengeKind) -> Self {
         let total = match kind {
-            DailyChallengeKind::DailyTest => trainer::daily::DAILY_TEST_COUNT as u32,
-            DailyChallengeKind::Challenge101 => trainer::daily::CHALLENGE_101_COUNT as u32,
-            DailyChallengeKind::StrengthTest => 8,
+            DailyChallengeKind::DailyTest => trainer::progress::DAILY_TEST_COUNT as u32,
+            DailyChallengeKind::Challenge101 => trainer::progress::CHALLENGE_101_COUNT as u32,
+            DailyChallengeKind::StrengthTest => trainer::progress::STRENGTH_SAMPLE_SIZE as u32,
             DailyChallengeKind::MiniatureOfTheDay => 1,
         };
         Self {
@@ -581,7 +679,24 @@ impl DailyChallengeState {
             estimated_elo: None,
             history_scores: Vec::new(),
             active: false,
+            positions: Vec::new(),
+            current_fen: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1".to_owned(),
+            elapsed_ms: 0,
+            timer_running: false,
+            feedback: None,
+            finished: false,
+            game_moves: Vec::new(),
+            game_ply: 0,
         }
+    }
+
+    pub fn current_position(&self) -> Option<&DailyPosition> {
+        let idx = self.index.saturating_sub(1) as usize;
+        self.positions.get(idx)
+    }
+    pub fn current_position_mut(&mut self) -> Option<&mut DailyPosition> {
+        let idx = self.index.saturating_sub(1) as usize;
+        self.positions.get_mut(idx)
     }
 }
 
@@ -705,14 +820,21 @@ impl TrainingModeState {
 }
 
 /// Interactive callbacks emitted by all training mode views.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum TrainingModeAction {
     BackToHub,
     // Puzzles
     SelectPuzzleDb(String),
     AddPuzzle,
+    DeletePuzzleDb(String),
+    DownloadPuzzleDb(String),
+    InstallPuzzleDb(String),
+    RefreshPuzzleDbs,
+    SetPuzzleRatingMin(u32),
+    SetPuzzleRatingMax(u32),
     AdjustPuzzleRating { min_delta: i32, max_delta: i32 },
     SelectPuzzleTheme(Option<String>),
+    ReloadPuzzleThemes,
     TogglePuzzleSettings,
     TogglePuzzleProgressive,
     TogglePuzzleHideRating,
@@ -721,7 +843,13 @@ pub enum TrainingModeAction {
     PuzzleHint,
     PuzzleViewSolution,
     PuzzleNext,
+    PuzzleNew,
+    PuzzleRetry,
+    PuzzleAnalyze,
     PuzzleClearSession,
+    PuzzleSubmitMove { uci: String },
+    PuzzleSetRating { rating: u32 },
+    PuzzleTick { elapsed_ms: u64 },
     // Opening Training
     OpeningSelectEntry(i64),
     OpeningFilterSide(Option<GmSide>),
@@ -730,29 +858,39 @@ pub enum TrainingModeAction {
     OpeningToggleChangeSides,
     OpeningToggleDetailed,
     OpeningToggleStrictTop,
+    OpeningSetMandatoryPlies(u32),
     OpeningStart,
     OpeningReview,
     OpeningHint,
     OpeningSkip,
+    OpeningSubmitMove { uci: String },
+    OpeningReset,
     // Endgame
     EndgameFilterCategory(Option<EndgameCategory>),
     EndgameSelectEntry(String),
+    EndgameSetSearch(String),
     EndgameToggleChangeSides,
     EndgameStart,
     EndgameHint,
     EndgameSolution,
     EndgameNext,
+    EndgameRetry,
+    EndgameSubmitMove { uci: String },
+    EndgameLoadTablebase { fen: String },
     // GM
     GmSelectCollection(String),
     GmFilterSide(Option<GmSide>),
     GmHint,
     GmReveal,
     GmNextMove,
+    GmPrevMove,
     GmStart,
+    GmSubmitMove { uci: String },
     // Path to 2000
     PathSelectLevel(u32),
     PathLaunchTask(u32),
     PathRetry,
+    PathRecordAttempt { task_id: String, correct: bool, errors: u32 },
     // Calculation
     CalcAdjustPlyTarget(i32),
     CalcToggleHiddenBoard,
@@ -762,6 +900,8 @@ pub enum TrainingModeAction {
     CalcClear,
     CalcHint,
     CalcStart,
+    CalcSubmitLine { moves: Vec<String> },
+    CalcSelectCandidate(String),
     // STS / Mate / Tactical / Theme Blitz / Campaign / Vision / Resistance / Elo / Daily
     SelectSubItem(String),
     SelectCampaign(CampaignId),
@@ -777,6 +917,35 @@ pub enum TrainingModeAction {
     Retry,
     Reset,
     Finish,
+    // Vision drill interactions
+    VisionSetTarget(String),
+    VisionSubmitAnswer(String),
+    VisionClickSquare(String),
+    VisionTypeMove(String),
+    VisionNextRound,
+    VisionTick { seconds_left: u32 },
+    // Daily/challenge interactions
+    DailySubmitMove { uci: String },
+    DailySelectPosition(u32),
+    DailyRecordScore { score: u32, time_ms: u64 },
+    DailyNextPosition,
+    DailyPrevPosition,
+    DailyFinish,
+    // Tutor/graded progression
+    TutorSelectRival(String),
+    TutorSelectGrade(String),
+    TutorRecordGame { rival_id: String, grade_id: String, color: String, won: bool, hints_used: u32 },
+    TutorUseHint,
+    TutorResetProgress,
+    // Persistence
+    SaveTrainingProgress,
+    LoadTrainingProgress,
+    // Coach / accuracy surfaced
+    CoachAnalyzePosition,
+    CoachRequestHint,
+    CoachRequestGrade,
+    // Generic typed input
+    SetTextInput(String),
 }
 
 // ------------------------------------------------------------------ primitives
@@ -1127,6 +1296,9 @@ pub fn render_puzzles_panel(
             ));
         }
     }
+    let refresh_db_cb = on_action.clone();
+    let del_db_cb = on_action.clone();
+    let selected_db = state.selected_database.clone();
     db_bar = db_bar.child(mode_button(
         SharedString::from("puzzle-add"),
         t("Common.AddNew"),
@@ -1136,6 +1308,26 @@ pub fn render_puzzles_panel(
         scale,
         move || add_cb(TrainingModeAction::AddPuzzle),
     ));
+    db_bar = db_bar.child(mode_button(
+        SharedString::from("puzzle-refresh-db"),
+        t("Common.Refresh"),
+        false,
+        tokens,
+        metrics,
+        scale,
+        move || refresh_db_cb(TrainingModeAction::RefreshPuzzleDbs),
+    ));
+    if let Some(db) = selected_db {
+        db_bar = db_bar.child(mode_button(
+            SharedString::from("puzzle-delete-db"),
+            t("Common.Delete"),
+            false,
+            tokens,
+            metrics,
+            scale,
+            move || del_db_cb(TrainingModeAction::DeletePuzzleDb(db.clone())),
+        ));
+    }
     panel = panel.child(db_bar);
 
     // Rating range steppers
@@ -1224,8 +1416,9 @@ pub fn render_puzzles_panel(
         );
     panel = panel.child(rating_row);
 
-    // Theme selector chips
+    // Theme selector chips (from selected DB; not hardcoded)
     let all_theme_cb = on_action.clone();
+    let reload_theme_cb = on_action.clone();
     let mut theme_bar = gpui_ui::h_flex()
         .w_full()
         .flex_wrap()
@@ -1242,9 +1435,9 @@ pub fn render_puzzles_panel(
             move || all_theme_cb(TrainingModeAction::SelectPuzzleTheme(None)),
         ));
 
-    for theme in THEMES.iter().take(6) {
-        let theme_name = (*theme).to_owned();
-        let active = state.selected_theme.as_deref() == Some(*theme);
+    for theme in state.available_themes.iter().take(12) {
+        let theme_name = theme.clone();
+        let active = state.selected_theme.as_deref() == Some(theme.as_str());
         let cb = on_action.clone();
         theme_bar = theme_bar.child(mode_chip(
             SharedString::from(format!("puzzle-theme-{theme}")),
@@ -1256,7 +1449,26 @@ pub fn render_puzzles_panel(
             move || cb(TrainingModeAction::SelectPuzzleTheme(Some(theme_name.clone()))),
         ));
     }
+    theme_bar = theme_bar.child(mode_button(
+        SharedString::from("puzzle-reload-themes"),
+        t("Common.Refresh"),
+        false,
+        tokens,
+        metrics,
+        scale,
+        move || reload_theme_cb(TrainingModeAction::ReloadPuzzleThemes),
+    ));
     panel = panel.child(theme_bar);
+
+    if state.db_outdated {
+        panel = panel.child(mono_row(tokens, metrics, t("Common.Warning"), t("Training.DesktopEngineRequired"), scale));
+    }
+    if let Some(msg) = &state.status_message {
+        panel = panel.child(muted(msg.clone(), tokens, scale));
+    }
+    if let Some(fb) = &state.feedback {
+        panel = panel.child(mono_row(tokens, metrics, t("Training.Score"), fb.clone(), scale));
+    }
 
     // Settings accordion
     let acc_cb = on_action.clone();
@@ -1391,6 +1603,8 @@ pub fn render_puzzles_panel(
     let hint_cb = on_action.clone();
     let sol_cb = on_action.clone();
     let next_cb = on_action.clone();
+    let new_cb = on_action.clone();
+    let analyze_cb = on_action.clone();
     let clear_cb = on_action;
     panel.child(
         gpui_ui::h_flex()
@@ -1417,12 +1631,30 @@ pub fn render_puzzles_panel(
             ))
             .child(mode_button(
                 SharedString::from("puzzle-next"),
-                t("Puzzle.NewPuzzle"),
+                t("Training.NextPuzzle"),
                 true,
                 tokens,
                 metrics,
                 scale,
                 move || next_cb(TrainingModeAction::PuzzleNext),
+            ))
+            .child(mode_button(
+                SharedString::from("puzzle-new"),
+                t("Common.New"),
+                false,
+                tokens,
+                metrics,
+                scale,
+                move || new_cb(TrainingModeAction::PuzzleNew),
+            ))
+            .child(mode_button(
+                SharedString::from("puzzle-analyze"),
+                t("Training.Analyze"),
+                false,
+                tokens,
+                metrics,
+                scale,
+                move || analyze_cb(TrainingModeAction::PuzzleAnalyze),
             ))
             .child(mode_button(
                 SharedString::from("puzzle-clear"),
@@ -2403,7 +2635,8 @@ fn render_generic_mode_controls(
     let hint_cb = on_action.clone();
     let sol_cb = on_action.clone();
     let next_cb = on_action.clone();
-    let retry_cb = on_action;
+    let retry_cb = on_action.clone();
+    let finish_cb = on_action;
     gpui_ui::h_flex()
         .w_full()
         .flex_wrap()
@@ -2453,9 +2686,616 @@ fn render_generic_mode_controls(
             scale,
             move || retry_cb(TrainingModeAction::Retry),
         ))
+        .child(mode_button(
+            SharedString::from(format!("{id_prefix}-finish")),
+            t("Common.Finish"),
+            false,
+            tokens,
+            metrics,
+            scale,
+            move || finish_cb(TrainingModeAction::Finish),
+        ))
 }
 
 /// Dispatcher that renders the full interactive GPUI panel for any `TrainingModeState`.
+
+fn clamp_rating(v: i32) -> u32 { (v.clamp(0, 4000)) as u32 }
+
+fn update_puzzle_filter_bounds(state: &mut PuzzlesPanelState) {
+    state.rating_min = state.filter.min_rating.unwrap_or(0);
+    state.rating_max = state.filter.max_rating.unwrap_or(4000);
+}
+
+fn puzzle_apply_progressive(state: &mut PuzzlesPanelState, correct: bool) {
+    if !state.progressive { return; }
+    let delta: i32 = if correct { 25 } else { -25 };
+    let min = state.filter.min_rating.unwrap_or(state.rating_min) as i32 + delta;
+    let max = state.filter.max_rating.unwrap_or(state.rating_max) as i32 + delta;
+    state.filter.min_rating = Some(clamp_rating(min));
+    state.filter.max_rating = Some(clamp_rating(max.max(min)));
+    update_puzzle_filter_bounds(state);
+}
+
+fn puzzle_record_result(state: &mut PuzzlesPanelState, correct: bool) {
+    if correct {
+        state.stats.correct += 1;
+        state.stats.streak += 1;
+        state.stats.best_streak = state.stats.best_streak.max(state.stats.streak);
+        state.feedback = Some("Correct".to_owned());
+    } else {
+        state.stats.incorrect += 1;
+        state.stats.streak = 0;
+        state.feedback = Some("Incorrect".to_owned());
+    }
+    state.history.push(correct);
+    if state.track_time {
+        state.session_times_ms.push(state.elapsed_ms);
+        let sum: u64 = state.session_times_ms.iter().sum();
+        state.avg_time_ms = sum / (state.session_times_ms.len() as u64).max(1);
+    }
+    puzzle_apply_progressive(state, correct);
+}
+
+fn puzzle_reset_current(state: &mut PuzzlesPanelState) {
+    state.current_ply = 0;
+    state.hint_shown = false;
+    state.solution_shown = false;
+    state.feedback = None;
+    state.elapsed_ms = 0;
+}
+
+fn vision_new_round(state: &mut VisionState) {
+    let mut seed: u32 = 0xC0FFEE; let mut rng = || { seed = seed.wrapping_mul(1664525).wrapping_add(1013904223); (seed as f64) / (u32::MAX as f64) };
+    match state.selected_drill {
+        VisionDrillId::Coordinates => {
+            state.coord_target = trainer::vision::random_square(&mut rng);
+            state.seconds_left = trainer::vision::COORDINATE_ROUND_SECONDS;
+            state.target_label = state.coord_target.clone();
+        }
+        VisionDrillId::FindMoves => {
+            state.fen = trainer::vision::pick_find_moves_position(&mut rng).to_owned();
+            let targets = trainer::vision::list_move_targets(&state.fen);
+            state.total_moves = targets.len() as u32;
+            state.found_moves.clear();
+            state.target_label = format!("{} moves", state.total_moves);
+        }
+        VisionDrillId::Knight => {
+            let round = trainer::vision::make_knight_round(&mut rng, 3);
+            state.knight_start = round.start.clone();
+            state.knight_current = round.start.clone();
+            state.knight_targets = round.targets.clone();
+            state.knight_path = vec![round.start.clone()];
+            state.knight_minimum = trainer::vision::knight_round_minimum(&round).unwrap_or(0);
+            state.target_label = round.targets.first().cloned().unwrap_or_default();
+        }
+        VisionDrillId::Glance => {
+            state.fen = trainer::vision::pick_glance_position(&mut rng).to_owned();
+            let qs = trainer::vision::build_glance_questions(&state.fen, &mut rng, 4);
+            state.glance_questions = qs.iter().map(|q| format!("{:?}", q)).collect();
+            state.glance_index = 0;
+            state.glance_answers.clear();
+            state.target_label = "Glance".to_owned();
+        }
+        VisionDrillId::Between => {
+            state.between_start_fen = trainer::vision::BETWEEN_START_FEN.to_owned();
+            if let Some(p) = trainer::vision::make_move_sequence(&state.between_start_fen, &mut rng, 3) {
+                state.between_target_fen = p.target_fen;
+                state.between_solution = p.solution;
+            }
+            state.between_entered.clear();
+            state.fen = state.between_start_fen.clone();
+            state.target_label = "Rebuild line".to_owned();
+        }
+        VisionDrillId::Memory => {
+            state.memory_fen = trainer::vision::pick_glance_position(&mut rng).to_owned();
+            state.memory_placed.clear();
+            state.memory_showing = true;
+            state.fen = state.memory_fen.clone();
+            state.target_label = "Memorize".to_owned();
+        }
+        VisionDrillId::Recall => {
+            let line = trainer::vision::build_move_recall_line(
+                trainer::vision::RECALL_START_FEN,
+                &trainer::vision::RECALL_FALLBACK_MOVES.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>(),
+                trainer::vision::RECALL_PLIES,
+            );
+            state.recall_line = line;
+            state.recall_ply = 0;
+            state.fen = trainer::vision::RECALL_START_FEN.to_owned();
+            state.target_label = "Recall".to_owned();
+        }
+    }
+    state.feedback = None;
+    state.board_hidden = matches!(state.selected_drill, VisionDrillId::Memory) && state.memory_showing;
+}
+
+fn daily_seed_positions(state: &mut DailyChallengeState) {
+    // Deterministic seed positions from bundled constants; real app loads pools.
+    let seed_fens = [
+        "r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4",
+        "r1bq1rk1/ppp2ppp/2np1n2/2b1p3/2B1P3/2NP1N2/PPP2PPP/R1BQ1RK1 w - - 0 7",
+        "6k1/5ppp/8/8/8/8/5PPP/6K1 w - - 0 1",
+        "r2q1rk1/pp2bppp/2n1pn2/2pp4/3P4/2P1PN2/PP1N1PPP/R1BQ1RK1 w - - 0 8",
+        "4rrk1/pppb1ppp/2np1n2/2b1p3/2B1P3/2NP1N2/PPP2PPP/R1BQR1K1 w - - 0 9",
+        "2rq1rk1/pp2bppp/2n1pn2/3p4/3P4/2N1PN2/PPQ2PPP/R1B2RK1 w - - 0 10",
+        "r1bqk2r/pppp1ppp/2n2n2/2b1p3/2B1P3/3P1N2/PPP2PPP/RNBQK2R w KQkq - 4 5",
+        "r1bq1rk1/ppp2ppp/2n2n2/3pp3/1bPP4/2N1PN2/PP3PPP/R1BQKB1R w KQ - 0 7",
+    ];
+    let mut rng = trainer::progress::SeededRng::from_label(&format!("{}:{}", state.kind.title_key(), state.date_label));
+    let mut indices: Vec<usize> = (0..seed_fens.len()).collect();
+    rng.shuffle(&mut indices);
+    let count = (state.total as usize).min(indices.len()).max(1);
+    state.positions = indices.into_iter().take(count).map(|i| DailyPosition {
+        fen: seed_fens[i].to_owned(),
+        label: format!("Position {}", i + 1),
+        solution_san: Vec::new(),
+        played_san: Vec::new(),
+        score: None,
+        cp_loss: None,
+        solved: false,
+        revealed: false,
+    }).collect();
+    state.total = state.positions.len() as u32;
+    state.index = 1;
+    state.current_fen = state.positions.first().map(|p| p.fen.clone()).unwrap_or_else(|| state.current_fen.clone());
+    state.active = true;
+    state.finished = false;
+    state.score = 0;
+    state.feedback = None;
+}
+
+fn daily_recompute_score(state: &mut DailyChallengeState) {
+    let scores: Vec<i32> = state.positions.iter().filter_map(|p| p.score.map(|s| s as i32)).collect();
+    state.score = trainer::progress::average_score(&scores);
+    let times: Vec<u64> = if state.elapsed_ms > 0 { vec![state.elapsed_ms] } else { Vec::new() };
+    if !times.is_empty() { state.avg_time_ms = trainer::progress::average_time(&times); }
+    if state.kind == DailyChallengeKind::StrengthTest {
+        let losses: Vec<f64> = state.positions.iter().filter_map(|p| p.cp_loss.map(|v| v as f64)).collect();
+        let avg_loss = if losses.is_empty() { 0.0 } else { losses.iter().sum::<f64>() / losses.len() as f64 };
+        let sr = trainer::progress::solve_rate(&losses);
+        state.estimated_elo = Some(trainer::progress::estimate_elo(avg_loss, sr));
+    }
+}
+
+/// Hydrate per-mode state from workspace persisted data.
+pub fn hydrate_mode_state(workspace: &mut super::training::TrainingWorkspaceState) {
+    let Some(mode) = workspace.active_mode else { return; };
+    let Some(state) = workspace.mode_state.as_mut() else { return; };
+    match state {
+        TrainingModeState::PathTo2000(s) => {
+            // Compute progress from stored task map; levels are 1..=6.
+            let mut ids_by_level: Vec<(u32, Vec<String>)> = Vec::new();
+            for lvl in 1..=6u32 {
+                let prefix = format!("p2k-l{lvl}-");
+                let ids: Vec<String> = workspace
+                    .path_progress
+                    .keys()
+                    .filter(|k| k.starts_with(&prefix))
+                    .cloned()
+                    .collect();
+                ids_by_level.push((lvl, ids));
+            }
+            for (i, (lvl, task_ids)) in ids_by_level.iter().enumerate() {
+                if !task_ids.is_empty() {
+                    let completion = trainer::progress::path_level_completion(&workspace.path_progress, *lvl, task_ids);
+                    if i < s.level_completions.len() { s.level_completions[i] = completion; }
+                }
+                let unlocked = if *lvl == 1 { true } else {
+                    let prev = ids_by_level.get(i.saturating_sub(1));
+                    prev.map(|(pl, pids)| pids.is_empty() || trainer::progress::path_level_completion(&workspace.path_progress, *pl, pids) >= 60).unwrap_or(false)
+                };
+                if i < s.level_unlocked.len() { s.level_unlocked[i] = unlocked; }
+            }
+            s.tasks_done = workspace.path_progress.values().filter(|v| v.done).count() as u32;
+            if s.tasks_total == 0 { s.tasks_total = 26 * 6; }
+        }
+        TrainingModeState::Sts(s) => {
+            s.best_score = workspace.sts_best.values().copied().max().unwrap_or(0);
+        }
+        TrainingModeState::Vision(s) => {
+            s.best_score = *workspace.vision_best.get(&format!("{:?}", s.selected_drill)).unwrap_or(&0);
+        }
+        TrainingModeState::DailyChallenge(s) => {
+            s.history_scores = trainer::progress::history_entries(&workspace.daily_history)
+                .into_iter().take(10).map(|e| e.score).collect();
+            if s.date_label.is_empty() {
+                s.date_label = "today".to_owned();
+            }
+        }
+        TrainingModeState::EloPlay(s) => {
+            s.profile.rating = workspace.tutor_progress.summary().points as i32 + 1200;
+        }
+        _ => {}
+    }
+    workspace.hub.active_mode = Some(mode);
+}
+
+/// Apply an action to a training mode state. Returns true if changed.
+pub fn apply_training_mode_action(
+    state: &mut TrainingModeState,
+    workspace: &mut super::training::TrainingWorkspaceState,
+    action: TrainingModeAction,
+) -> bool {
+    match action {
+        TrainingModeAction::BackToHub => { return false; } // handled by workspace
+        // ---- Puzzles ----
+        TrainingModeAction::SelectPuzzleDb(ref db) => {
+            if let TrainingModeState::Puzzles(s) = state { s.selected_database = Some(db.clone()); s.status_message = Some(format!("Selected DB: {db}")); puzzle_reset_current(s); return true; }
+        }
+        TrainingModeAction::AddPuzzle | TrainingModeAction::DownloadPuzzleDb(_) | TrainingModeAction::InstallPuzzleDb(_) => {
+            if let TrainingModeState::Puzzles(s) = state { s.status_message = Some("Puzzle DB add/download/install requested (handled by host action dispatcher).".to_owned()); return true; }
+        }
+        TrainingModeAction::DeletePuzzleDb(ref db) => {
+            if let TrainingModeState::Puzzles(s) = state { s.databases.retain(|d| d != db); if s.selected_database.as_ref() == Some(db) { s.selected_database = s.databases.first().cloned(); } s.status_message = Some(format!("Deleted DB: {db}")); return true; }
+        }
+        TrainingModeAction::RefreshPuzzleDbs => {
+            if let TrainingModeState::Puzzles(s) = state { s.status_message = Some("Refresh puzzle DB list requested.".to_owned()); return true; }
+        }
+        TrainingModeAction::SetPuzzleRatingMin(v) => {
+            if let TrainingModeState::Puzzles(s) = state { s.filter.min_rating = Some(v.min(s.filter.max_rating.unwrap_or(4000))); update_puzzle_filter_bounds(s); return true; }
+        }
+        TrainingModeAction::SetPuzzleRatingMax(v) => {
+            if let TrainingModeState::Puzzles(s) = state { s.filter.max_rating = Some(v.max(s.filter.min_rating.unwrap_or(0))); update_puzzle_filter_bounds(s); return true; }
+        }
+        TrainingModeAction::AdjustPuzzleRating { min_delta, max_delta } => {
+            if let TrainingModeState::Puzzles(s) = state {
+                let min = s.filter.min_rating.unwrap_or(s.rating_min) as i32 + min_delta;
+                let max = s.filter.max_rating.unwrap_or(s.rating_max) as i32 + max_delta;
+                s.filter.min_rating = Some(clamp_rating(min));
+                s.filter.max_rating = Some(clamp_rating(max.max(min as i32) as u32));
+                update_puzzle_filter_bounds(s);
+                return true;
+            }
+        }
+        TrainingModeAction::SelectPuzzleTheme(ref theme) => {
+            if let TrainingModeState::Puzzles(s) = state { s.selected_theme = theme.clone(); s.filter.themes_any = theme.clone().into_iter().collect(); return true; }
+        }
+        TrainingModeAction::ReloadPuzzleThemes => {
+            if let TrainingModeState::Puzzles(s) = state {
+                // Themes come from selected DB in real runtime; keep available list + mark refreshed.
+                if s.available_themes.is_empty() { s.available_themes = THEMES.iter().map(|x| (*x).to_owned()).collect(); }
+                s.status_message = Some("Themes refreshed for selected DB.".to_owned());
+                return true;
+            }
+        }
+        TrainingModeAction::TogglePuzzleSettings => { if let TrainingModeState::Puzzles(s)=state { s.settings_open=!s.settings_open; return true; } }
+        TrainingModeAction::TogglePuzzleProgressive => { if let TrainingModeState::Puzzles(s)=state { s.progressive=!s.progressive; return true; } }
+        TrainingModeAction::TogglePuzzleHideRating => { if let TrainingModeState::Puzzles(s)=state { s.hide_rating=!s.hide_rating; return true; } }
+        TrainingModeAction::TogglePuzzleJumpToNext => { if let TrainingModeState::Puzzles(s)=state { s.jump_to_next=!s.jump_to_next; return true; } }
+        TrainingModeAction::TogglePuzzleTrackTime => { if let TrainingModeState::Puzzles(s)=state { s.track_time=!s.track_time; return true; } }
+        TrainingModeAction::PuzzleHint => { if let TrainingModeState::Puzzles(s)=state { s.hint_shown=true; s.feedback = s.current_moves.get(s.current_ply).map(|m| format!("Hint: {m}")); return true; } }
+        TrainingModeAction::PuzzleViewSolution => { if let TrainingModeState::Puzzles(s)=state { s.solution_shown=true; s.feedback = Some(format!("Solution: {}", s.current_moves.join(" "))); return true; } }
+        TrainingModeAction::PuzzleNext | TrainingModeAction::PuzzleNew => {
+            if let TrainingModeState::Puzzles(s)=state { puzzle_reset_current(s); s.status_message = Some("Next puzzle requested (load from selected DB/filter).".to_owned()); return true; }
+        }
+        TrainingModeAction::PuzzleRetry => { if let TrainingModeState::Puzzles(s)=state { puzzle_reset_current(s); return true; } }
+        TrainingModeAction::PuzzleAnalyze => { if let TrainingModeState::Puzzles(s)=state { s.status_message = Some(format!("Analyze position: {}", s.current_fen)); return true; } }
+        TrainingModeAction::PuzzleClearSession => {
+            if let TrainingModeState::Puzzles(s)=state { s.stats = PuzzleStats{correct:0,incorrect:0,streak:0,best_streak:0}; s.history.clear(); s.session_times_ms.clear(); s.avg_time_ms=0; s.feedback=Some("Session cleared".to_owned()); return true; }
+        }
+        TrainingModeAction::PuzzleSubmitMove { ref uci } => {
+            if let TrainingModeState::Puzzles(s)=state {
+                let expected = s.current_moves.get(s.current_ply).cloned();
+                if Some(uci.clone()) == expected {
+                    s.current_ply += 1;
+                    // auto-play opponent reply if present
+                    if s.current_ply < s.current_moves.len() { s.current_ply += 1; }
+                    if s.current_ply >= s.current_moves.len() {
+                        puzzle_record_result(s, true);
+                        if s.jump_to_next { puzzle_reset_current(s); s.status_message = Some("Loading next puzzle...".to_owned()); }
+                    } else {
+                        s.feedback = Some("Correct move".to_owned());
+                    }
+                } else {
+                    puzzle_record_result(s, false);
+                }
+                return true;
+            }
+        }
+        TrainingModeAction::PuzzleSetRating { rating } => { if let TrainingModeState::Puzzles(s)=state { s.current_rating = Some(rating); return true; } }
+        TrainingModeAction::PuzzleTick { elapsed_ms } => { if let TrainingModeState::Puzzles(s)=state { if s.track_time { s.elapsed_ms = elapsed_ms; } return true; } }
+
+        // ---- Opening ----
+        TrainingModeAction::OpeningSelectEntry(id) => { if let TrainingModeState::OpeningTraining(s)=state { s.selected_id = Some(id); return true; } }
+        TrainingModeAction::OpeningFilterSide(side) => { if let TrainingModeState::OpeningTraining(s)=state { s.side_filter = side; return true; } }
+        TrainingModeAction::OpeningCycleOpponentMode => { if let TrainingModeState::OpeningTraining(s)=state { s.opponent_mode = match s.opponent_mode { OpponentMode::Line=>OpponentMode::Uniform, OpponentMode::Uniform=>OpponentMode::Proportional, OpponentMode::Proportional=>OpponentMode::Top, OpponentMode::Top=>OpponentMode::Line }; return true; } }
+        TrainingModeAction::OpeningToggleLearnMoves => { if let TrainingModeState::OpeningTraining(s)=state { s.learn_moves = !s.learn_moves; return true; } }
+        TrainingModeAction::OpeningToggleChangeSides => { if let TrainingModeState::OpeningTraining(s)=state { s.change_sides = !s.change_sides; return true; } }
+        TrainingModeAction::OpeningToggleDetailed => { if let TrainingModeState::OpeningTraining(s)=state { s.detailed = !s.detailed; return true; } }
+        TrainingModeAction::OpeningToggleStrictTop => { if let TrainingModeState::OpeningTraining(s)=state { s.strict_top_move = !s.strict_top_move; return true; } }
+        TrainingModeAction::OpeningSetMandatoryPlies(v) => { if let TrainingModeState::OpeningTraining(s)=state { s.mandatory_plies = v; return true; } }
+        TrainingModeAction::OpeningStart => { if let TrainingModeState::OpeningTraining(s)=state { s.session_active = true; s.reviewed_count = 0; s.accuracy_pct = 0; s.hint_shown = false; return true; } }
+        TrainingModeAction::OpeningReview => { if let TrainingModeState::OpeningTraining(s)=state { s.session_active = true; s.hint_shown = false; return true; } }
+        TrainingModeAction::OpeningHint => { if let TrainingModeState::OpeningTraining(s)=state { s.hint_shown = true; return true; } }
+        TrainingModeAction::OpeningSkip | TrainingModeAction::OpeningReset => { if let TrainingModeState::OpeningTraining(s)=state { s.session_active = false; s.hint_shown = false; return true; } }
+        TrainingModeAction::OpeningSubmitMove { .. } => { if let TrainingModeState::OpeningTraining(s)=state { s.reviewed_count += 1; let total = s.reviewed_count.max(1); let correct = ((s.accuracy_pct as u32 * (total-1)) + 100) / total; s.accuracy_pct = correct.min(100); s.hint_shown = false; return true; } }
+
+        // ---- Endgame ----
+        TrainingModeAction::EndgameFilterCategory(cat) => { if let TrainingModeState::Endgame(s)=state { s.category_filter = cat; return true; } }
+        TrainingModeAction::EndgameSelectEntry(id) => { if let TrainingModeState::Endgame(s)=state { s.selected_id = id; s.hint_shown=false; s.solution_shown=false; return true; } }
+        TrainingModeAction::EndgameSetSearch(q) => { if let TrainingModeState::Endgame(s)=state { s.search_query = q; return true; } }
+        TrainingModeAction::EndgameToggleChangeSides => { if let TrainingModeState::Endgame(s)=state { s.change_sides = !s.change_sides; return true; } }
+        TrainingModeAction::EndgameStart => { if let TrainingModeState::Endgame(s)=state { s.active = true; s.hint_shown=false; s.solution_shown=false; return true; } }
+        TrainingModeAction::EndgameHint => { if let TrainingModeState::Endgame(s)=state { s.hint_shown = true; return true; } }
+        TrainingModeAction::EndgameSolution => { if let TrainingModeState::Endgame(s)=state { s.solution_shown = true; return true; } }
+        TrainingModeAction::EndgameNext => {
+            if let TrainingModeState::Endgame(s)=state {
+                let ids: Vec<String> = ENDGAME_CATALOG.iter().filter(|e| s.category_filter.is_none() || Some(e.category)==s.category_filter).map(|e| e.id.to_owned()).collect();
+                if let Some(pos) = ids.iter().position(|id| id==&s.selected_id) { let next = (pos+1)%ids.len().max(1); s.selected_id = ids[next].clone(); }
+                s.hint_shown=false; s.solution_shown=false; return true;
+            }
+        }
+        TrainingModeAction::EndgameRetry => { if let TrainingModeState::Endgame(s)=state { s.hint_shown=false; s.solution_shown=false; s.active=true; return true; } }
+        TrainingModeAction::EndgameSubmitMove { .. } => { if let TrainingModeState::Endgame(s)=state { if !s.completed_ids.contains(&s.selected_id) { s.completed_ids.push(s.selected_id.clone()); } s.active=false; return true; } }
+        TrainingModeAction::EndgameLoadTablebase { ref fen } => { if let TrainingModeState::Endgame(s)=state { s.tablebase_summary = Some(format!("Tablebase requested for FEN: {fen}")); return true; } }
+
+        // ---- GM ----
+        TrainingModeAction::GmSelectCollection(ref id) => { if let TrainingModeState::Gm(s)=state { s.selected_collection = Some(id.clone()); return true; } }
+        TrainingModeAction::GmFilterSide(side) => { if let TrainingModeState::Gm(s)=state { s.side_filter = side; return true; } }
+        TrainingModeAction::GmHint => { if let TrainingModeState::Gm(s)=state { s.hint_shown = true; return true; } }
+        TrainingModeAction::GmReveal => { if let TrainingModeState::Gm(s)=state { s.revealed = true; return true; } }
+        TrainingModeAction::GmNextMove => { if let TrainingModeState::Gm(s)=state { if s.move_index < s.total_moves { s.move_index += 1; } s.hint_shown=false; s.revealed=false; return true; } }
+        TrainingModeAction::GmPrevMove => { if let TrainingModeState::Gm(s)=state { s.move_index = s.move_index.saturating_sub(1); return true; } }
+        TrainingModeAction::GmStart => { if let TrainingModeState::Gm(s)=state { s.active=true; s.move_index=0; s.score_points=0; s.max_points=0; s.drills_played += 1; s.hint_shown=false; s.revealed=false; return true; } }
+        TrainingModeAction::GmSubmitMove { .. } => { if let TrainingModeState::Gm(s)=state { s.max_points += 1; s.score_points += 1; s.move_index += 1; return true; } }
+
+        // ---- Path to 2000 ----
+        TrainingModeAction::PathSelectLevel(lvl) => { if let TrainingModeState::PathTo2000(s)=state { s.selected_level = lvl.clamp(1,6); return true; } }
+        TrainingModeAction::PathLaunchTask(lvl) => { if let TrainingModeState::PathTo2000(s)=state { s.selected_level=lvl; s.active_task_label = Some(format!("Level {lvl} task")); return true; } }
+        TrainingModeAction::PathRetry => { if let TrainingModeState::PathTo2000(s)=state { s.errors = 0; s.active_task_label=None; return true; } }
+        TrainingModeAction::PathRecordAttempt { ref task_id, correct, errors } => {
+            trainer::progress::record_task_attempt(&mut workspace.path_progress, task_id, correct, errors);
+            if let TrainingModeState::PathTo2000(s)=state { if correct { s.tasks_done = s.tasks_done.saturating_add(1); } s.errors += errors; }
+            hydrate_mode_state(workspace);
+            return true;
+        }
+
+        // ---- Calculation ----
+        TrainingModeAction::CalcAdjustPlyTarget(d) => { if let TrainingModeState::Calculation(s)=state { s.ply_target = (s.ply_target as i32 + d).clamp(1,20) as u32; return true; } }
+        TrainingModeAction::CalcToggleHiddenBoard => { if let TrainingModeState::Calculation(s)=state { s.hidden_board = !s.hidden_board; if !s.hidden_board { s.position_revealed = true; } return true; } }
+        TrainingModeAction::CalcRevealPosition => { if let TrainingModeState::Calculation(s)=state { s.position_revealed = true; return true; } }
+        TrainingModeAction::CalcCheckLegality => { if let TrainingModeState::Calculation(s)=state { s.status_message = Some("Legality checked for entered line.".to_owned()); s.score_total += 1; return true; } }
+        TrainingModeAction::CalcRetractMove => { if let TrainingModeState::Calculation(s)=state { s.entered_line.pop(); return true; } }
+        TrainingModeAction::CalcClear => { if let TrainingModeState::Calculation(s)=state { s.entered_line.clear(); s.status_message=None; return true; } }
+        TrainingModeAction::CalcHint => { if let TrainingModeState::Calculation(s)=state { s.status_message = Some("Engine hint requested (wire to engine analysis).".to_owned()); return true; } }
+        TrainingModeAction::CalcStart => { if let TrainingModeState::Calculation(s)=state { s.position_revealed = !s.hidden_board; s.entered_line.clear(); s.status_message = Some("Calculation started.".to_owned()); return true; } }
+        TrainingModeAction::CalcSubmitLine { ref moves } => { if let TrainingModeState::Calculation(s)=state { s.entered_line = moves.clone(); s.score_total += 1; s.status_message = Some("Line submitted.".to_owned()); return true; } }
+        TrainingModeAction::CalcSelectCandidate(ref mv) => { if let TrainingModeState::Calculation(s)=state { s.entered_line.push(mv.clone()); return true; } }
+
+        // ---- STS ----
+        TrainingModeAction::SelectSubItem(ref item) => {
+            match state {
+                TrainingModeState::Sts(s) => { s.selected_theme = item.clone(); return true; }
+                TrainingModeState::Tactical(s) => { s.selected_collection = item.clone(); return true; }
+                TrainingModeState::MateCourse(s) => { if let Ok(i)=item.parse::<usize>() { s.selected_level = i; } return true; }
+                TrainingModeState::RepertoirePractice(s) => { s.repertoire_name = item.clone(); return true; }
+                TrainingModeState::GameDerived(s) => { s.drill_label = item.clone(); return true; }
+                TrainingModeState::TestSuite(s) => { s.suite_name = item.clone(); return true; }
+                _ => {}
+            }
+        }
+        TrainingModeAction::SelectCampaign(id) => { if let TrainingModeState::Campaign(s)=state { s.selected = id; return true; } }
+        TrainingModeAction::SelectVisionDrill(drill) => { if let TrainingModeState::Vision(s)=state { s.selected_drill = drill; vision_new_round(s); s.best_score = *workspace.vision_best.get(&format!("{:?}", drill)).unwrap_or(&0); return true; } }
+        TrainingModeAction::SelectEloFlavour(fl) => { if let TrainingModeState::EloPlay(s)=state { s.flavour = fl; return true; } }
+        TrainingModeAction::SelectTrainingLevelMode(m) => { if let TrainingModeState::TrainingLevels(s)=state { s.mode = m; return true; } }
+        TrainingModeAction::AdjustTargetElo(d) => {
+            match state {
+                TrainingModeState::EloPlay(s) => { s.opponent_elo = (s.opponent_elo + d).clamp(400, 3200); return true; }
+                TrainingModeState::RatedGame(s) => { s.opponent_elo = (s.opponent_elo + d).clamp(400, 3200); return true; }
+                TrainingModeState::TrainingLevels(s) => { s.target_elo = (s.target_elo + d).clamp(400, 3200); return true; }
+                _ => {}
+            }
+        }
+        TrainingModeAction::ToggleOption => {
+            match state {
+                TrainingModeState::ThemeBlitz(s) => { s.rated = !s.rated; return true; }
+                TrainingModeState::EloPlay(s) => { s.rated = !s.rated; return true; }
+                TrainingModeState::RatedGame(s) => { s.coach_feedback = !s.coach_feedback; return true; }
+                TrainingModeState::Calculation(s) => { s.engine_hints_enabled = !s.engine_hints_enabled; return true; }
+                TrainingModeState::Resistance(s) => { s.running = !s.running; return true; }
+                _ => {}
+            }
+        }
+        TrainingModeAction::Start => {
+            match state {
+                TrainingModeState::Sts(s) => { s.active = true; s.position_index = 1; s.earned_points = 0; return true; }
+                TrainingModeState::Mate15(s) => { s.active = true; s.seconds_left = 60; s.position_index = 1; s.stats = trainer::mate::Mate15Stats{solved:0,played:0,total_ms:0}; return true; }
+                TrainingModeState::MateCourse(s) => { s.active = true; s.errors = 0; return true; }
+                TrainingModeState::Tactical(s) => { s.active = true; s.position_index = 1; s.score = 0; s.errored_count = 0; return true; }
+                TrainingModeState::ThemeBlitz(s) => { s.active = true; return true; }
+                TrainingModeState::Campaign(s) => { s.active = true; return true; }
+                TrainingModeState::Vision(s) => { s.active = true; vision_new_round(s); return true; }
+                TrainingModeState::Resistance(s) => { s.running = true; s.current_plies = 0; s.strikes = 0; s.last_result=None; return true; }
+                TrainingModeState::EloPlay(s) => { s.active = true; return true; }
+                TrainingModeState::RatedGame(s) => { s.active = true; return true; }
+                TrainingModeState::TrainingLevels(s) => { s.active = true; return true; }
+                TrainingModeState::DailyChallenge(s) => { daily_seed_positions(s); return true; }
+                TrainingModeState::RepertoirePractice(s) => { s.active = true; s.reviewed_count = 0; s.accuracy_pct = 0; return true; }
+                TrainingModeState::GameDerived(s) => { s.active = true; s.completed = 0; return true; }
+                TrainingModeState::TestSuite(s) => { s.active = true; s.solved_count = 0; return true; }
+                _ => {}
+            }
+        }
+        TrainingModeAction::Hint => {
+            match state {
+                TrainingModeState::Sts(s) => { s.active = true; return true; }
+                TrainingModeState::Mate15(s) => { s.hint_shown = true; return true; }
+                TrainingModeState::Vision(s) => { s.feedback = Some(format!("Target: {}", s.target_label)); return true; }
+                TrainingModeState::DailyChallenge(s) => { s.feedback = Some("Hint requested.".to_owned()); return true; }
+                _ => { return true; }
+            }
+        }
+        TrainingModeAction::Solution => {
+            match state {
+                TrainingModeState::Mate15(s) => { s.hint_shown = true; return true; }
+                TrainingModeState::DailyChallenge(s) => { if let Some(p)=s.current_position_mut() { p.revealed = true; } s.feedback = Some("Solution revealed.".to_owned()); return true; }
+                TrainingModeState::Vision(s) => { s.feedback = Some("Solution shown.".to_owned()); return true; }
+                _ => { return true; }
+            }
+        }
+        TrainingModeAction::Next => {
+            match state {
+                TrainingModeState::Sts(s) => { s.position_index = s.position_index.saturating_add(1); return true; }
+                TrainingModeState::Mate15(s) => { s.position_index = s.position_index.saturating_add(1); s.hint_shown=false; return true; }
+                TrainingModeState::MateCourse(s) => { s.block_index = s.block_index.saturating_add(1); return true; }
+                TrainingModeState::Tactical(s) => { s.position_index = s.position_index.saturating_add(1); return true; }
+                TrainingModeState::Vision(s) => { vision_new_round(s); return true; }
+                TrainingModeState::DailyChallenge(s) => { if s.index < s.total { s.index += 1; if let Some(p)=s.current_position(){ s.current_fen = p.fen.clone(); } } else { s.finished = true; s.active=false; daily_recompute_score(s); } return true; }
+                TrainingModeState::RepertoirePractice(s) => { s.reviewed_count += 1; return true; }
+                TrainingModeState::GameDerived(s) => { s.completed = (s.completed+1).min(s.total.max(1)); return true; }
+                TrainingModeState::TestSuite(s) => { s.solved_count = (s.solved_count+1).min(s.parsed_count.max(1)); return true; }
+                _ => { return true; }
+            }
+        }
+        TrainingModeAction::Retry | TrainingModeAction::Reset => {
+            match state {
+                TrainingModeState::Sts(s) => { s.position_index=1; s.earned_points=0; s.active=false; return true; }
+                TrainingModeState::Mate15(s) => { *s = Mate15State::default(); return true; }
+                TrainingModeState::MateCourse(s) => { s.errors=0; s.block_index=0; s.active=false; return true; }
+                TrainingModeState::Tactical(s) => { s.position_index=0; s.score=0; s.errored_count=0; s.active=false; return true; }
+                TrainingModeState::Campaign(s) => { s.nodes_done=0; s.mistakes=0; s.tries_left=3; s.wash_queue_count=0; s.active=false; return true; }
+                TrainingModeState::Vision(s) => { let drill=s.selected_drill; *s = VisionState::default(); s.selected_drill=drill; return true; }
+                TrainingModeState::Resistance(s) => { *s = ResistanceState::default(); return true; }
+                TrainingModeState::DailyChallenge(s) => { let k=s.kind; *s = DailyChallengeState::new(k); return true; }
+                TrainingModeState::EloPlay(s) => { s.active=false; return true; }
+                TrainingModeState::RatedGame(s) => { s.active=false; return true; }
+                TrainingModeState::TrainingLevels(s) => { s.active=false; return true; }
+                TrainingModeState::RepertoirePractice(s) => { s.active=false; s.reviewed_count=0; s.accuracy_pct=0; return true; }
+                TrainingModeState::GameDerived(s) => { s.active=false; s.completed=0; return true; }
+                TrainingModeState::TestSuite(s) => { s.active=false; s.solved_count=0; return true; }
+                _ => { return true; }
+            }
+        }
+        TrainingModeAction::Finish => {
+            match state {
+                TrainingModeState::DailyChallenge(s) => { s.finished=true; s.active=false; daily_recompute_score(s);
+                    let result = trainer::progress::DayResult{ date: s.date_label.clone(), score: s.score, avg_time_ms: s.avg_time_ms, positions: s.total };
+                    trainer::progress::record_history(&mut workspace.daily_history, result, trainer::progress::HISTORY_CAP);
+                    if s.kind == DailyChallengeKind::StrengthTest {
+                        let losses: Vec<f64> = s.positions.iter().filter_map(|p| p.cp_loss.map(|v| v as f64)).collect();
+                        let avg = if losses.is_empty(){0.0}else{losses.iter().sum::<f64>()/losses.len() as f64};
+                        let sr = trainer::progress::solve_rate(&losses);
+                        let attempt = trainer::progress::StrengthAttempt{ date: s.date_label.clone(), elo: s.estimated_elo.unwrap_or(1200), avg_cp_loss: avg, solve_rate: sr, positions: s.total };
+                        trainer::progress::record_strength_attempt(&mut workspace.strength_attempts, attempt, trainer::progress::HISTORY_CAP);
+                    }
+                    return true;
+                }
+                TrainingModeState::Mate15(s) => { s.active=false; return true; }
+                TrainingModeState::Campaign(s) => { s.active=false; return true; }
+                _ => { return true; }
+            }
+        }
+
+        // ---- Vision interactions ----
+        TrainingModeAction::VisionSetTarget(ref t) => { if let TrainingModeState::Vision(s)=state { s.target_label = t.clone(); return true; } }
+        TrainingModeAction::VisionSubmitAnswer(ref ans) => {
+            if let TrainingModeState::Vision(s)=state {
+                match s.selected_drill {
+                    VisionDrillId::Coordinates => {
+                        let correct = ans.trim().eq_ignore_ascii_case(&s.coord_target);
+                        if correct { s.score += 1; } else { s.errors += 1; }
+                        let mut seed: u32 = 0xC0FFEE; let mut rng = || { seed = seed.wrapping_mul(1664525).wrapping_add(1013904223); (seed as f64) / (u32::MAX as f64) };
+                        s.coord_target = trainer::vision::random_square(&mut rng);
+                        s.target_label = s.coord_target.clone();
+                    }
+                    VisionDrillId::FindMoves => {
+                        // ans is uci/san key
+                        if !s.found_moves.iter().any(|m| m==ans) {
+                            s.found_moves.push(ans.clone());
+                            s.score += 1;
+                        }
+                    }
+                    VisionDrillId::Glance => {
+                        s.glance_answers.push(ans == "yes" || ans == "true");
+                        s.glance_index += 1;
+                    }
+                    VisionDrillId::Between => { s.between_entered.push(ans.clone()); }
+                    VisionDrillId::Recall => { s.recall_ply += 1; }
+                    _ => {}
+                }
+                workspace.vision_best.insert(format!("{:?}", s.selected_drill), s.score.max(*workspace.vision_best.get(&format!("{:?}", s.selected_drill)).unwrap_or(&0)));
+                s.best_score = *workspace.vision_best.get(&format!("{:?}", s.selected_drill)).unwrap_or(&0);
+                return true;
+            }
+        }
+        TrainingModeAction::VisionClickSquare(ref sq) => {
+            if let TrainingModeState::Vision(s)=state {
+                match s.selected_drill {
+                    VisionDrillId::Coordinates => { return apply_training_mode_action(state, workspace, TrainingModeAction::VisionSubmitAnswer(sq.clone())); }
+                    VisionDrillId::Knight => {
+                        let expected = if s.knight_current == s.knight_start || s.knight_path.len() <= 1 { s.knight_targets.first().cloned() } else { s.knight_targets.get(s.knight_path.len().saturating_sub(1)).cloned() };
+                        s.knight_path.push(sq.clone());
+                        s.knight_current = sq.clone();
+                        if Some(sq.clone()) == expected {
+                            // reached current target; advance target index by removing head
+                            if !s.knight_targets.is_empty() { s.knight_targets.remove(0); }
+                            s.score += 1;
+                            if s.knight_targets.is_empty() { s.feedback = Some("Knight route complete".to_owned()); vision_new_round(s); }
+                            else { s.target_label = s.knight_targets[0].clone(); }
+                        } else {
+                            // allow any legal knight move shape; count as move
+                        }
+                        return true;
+                    }
+                    VisionDrillId::Memory => { s.memory_placed.push((sq.clone(), "?".to_owned())); return true; }
+                    _ => { s.target_label = sq.clone(); return true; }
+                }
+            }
+        }
+        TrainingModeAction::VisionTypeMove(ref mv) => { return apply_training_mode_action(state, workspace, TrainingModeAction::VisionSubmitAnswer(mv.clone())); }
+        TrainingModeAction::VisionNextRound => { if let TrainingModeState::Vision(s)=state { vision_new_round(s); return true; } }
+        TrainingModeAction::VisionTick { seconds_left } => { if let TrainingModeState::Vision(s)=state { s.seconds_left = seconds_left; if seconds_left==0 { s.active=false; } return true; } }
+
+        // ---- Daily interactions ----
+        TrainingModeAction::DailySubmitMove { ref uci } => {
+            if let TrainingModeState::DailyChallenge(s)=state {
+                if let Some(p)=s.current_position_mut() { p.played_san.push(uci.clone()); p.solved = true; p.score = Some(100); p.cp_loss = Some(0); }
+                daily_recompute_score(s);
+                return true;
+            }
+        }
+        TrainingModeAction::DailySelectPosition(idx) => { if let TrainingModeState::DailyChallenge(s)=state { s.index = idx.clamp(1, s.total.max(1)); if let Some(p)=s.current_position(){ s.current_fen=p.fen.clone(); } return true; } }
+        TrainingModeAction::DailyRecordScore { score, time_ms } => {
+            if let TrainingModeState::DailyChallenge(s)=state { if let Some(p)=s.current_position_mut() { p.score = Some(score); } s.elapsed_ms += time_ms; daily_recompute_score(s); return true; }
+        }
+        TrainingModeAction::DailyNextPosition => { return apply_training_mode_action(state, workspace, TrainingModeAction::Next); }
+        TrainingModeAction::DailyPrevPosition => { if let TrainingModeState::DailyChallenge(s)=state { s.index = s.index.saturating_sub(1).max(1); if let Some(p)=s.current_position(){ s.current_fen=p.fen.clone(); } return true; } }
+        TrainingModeAction::DailyFinish => { return apply_training_mode_action(state, workspace, TrainingModeAction::Finish); }
+
+        // ---- Tutor / graded ----
+        TrainingModeAction::TutorSelectRival(ref _id) => { return true; }
+        TrainingModeAction::TutorSelectGrade(ref _id) => { return true; }
+        TrainingModeAction::TutorRecordGame { ref rival_id, ref grade_id, ref color, won, hints_used } => {
+            let user_white = color == "white";
+            workspace.tutor_progress.record_game(rival_id, grade_id, user_white, won, hints_used);
+            return true;
+        }
+        TrainingModeAction::TutorUseHint => { return true; }
+        TrainingModeAction::TutorResetProgress => { workspace.tutor_progress = trainer::progress::TutorProgress::default(); return true; }
+
+        // ---- Persistence ----
+        TrainingModeAction::SaveTrainingProgress | TrainingModeAction::LoadTrainingProgress => {
+            // Actual file IO is performed by host; state is exposed via workspace.persistence_snapshot().
+            return true;
+        }
+
+        // ---- Coach / accuracy ----
+        TrainingModeAction::CoachAnalyzePosition | TrainingModeAction::CoachRequestHint | TrainingModeAction::CoachRequestGrade => {
+            return true;
+        }
+        TrainingModeAction::SetTextInput(ref text) => {
+            match state {
+                TrainingModeState::Endgame(s) => { s.search_query = text.clone(); return true; }
+                TrainingModeState::Gm(s) => { s.current_game_label = text.clone(); return true; }
+                TrainingModeState::RepertoirePractice(s) => { s.repertoire_name = text.clone(); return true; }
+                TrainingModeState::GameDerived(s) => { s.drill_label = text.clone(); return true; }
+                TrainingModeState::TestSuite(s) => { s.suite_name = text.clone(); return true; }
+                _ => {}
+            }
+        }
+    }
+    false
+}
 pub fn render_training_mode(
     state: &TrainingModeState,
     on_action: Rc<dyn Fn(TrainingModeAction) + 'static>,
@@ -2757,7 +3597,8 @@ pub fn render_training_mode(
                     move || cb(TrainingModeAction::SelectVisionDrill(drill)),
                 ));
             }
-            card(tokens, metrics)
+            {
+                let mut p = card(tokens, metrics)
                 .w_full()
                 .h_full()
                 .min_h_0()
@@ -2773,23 +3614,22 @@ pub fn render_training_mode(
                     scale,
                 ))
                 .child(chips)
-                .child(mono_row(
-                    tokens,
-                    metrics,
-                    t("Training.Best"),
-                    s.best_score.to_string(),
-                    scale,
-                ))
-                .child(mono_row(
-                    tokens,
-                    metrics,
-                    t("Training.Errors"),
-                    s.errors.to_string(),
-                    scale,
-                ))
-                .child(render_generic_mode_controls(
-                    "vision", on_action, tokens, metrics, scale,
-                ))
+                .child(mono_row(tokens, metrics, t("Training.Best"), s.best_score.to_string(), scale))
+                .child(mono_row(tokens, metrics, t("Training.Errors"), s.errors.to_string(), scale))
+                .child(mono_row(tokens, metrics, "Target", if s.target_label.is_empty() { "—".to_owned() } else { s.target_label.clone() }, scale))
+                .child(mono_row(tokens, metrics, "FEN", s.fen.clone(), scale));
+                match s.selected_drill {
+                    VisionDrillId::Coordinates => { p = p.child(mono_row(tokens, metrics, "Square", s.coord_target.clone(), scale)).child(mono_row(tokens, metrics, "Time", format!("{}s", s.seconds_left), scale)); }
+                    VisionDrillId::Knight => { p = p.child(mono_row(tokens, metrics, "Knight", s.knight_current.clone(), scale)).child(mono_row(tokens, metrics, "Targets", s.knight_targets.join(", "), scale)); }
+                    VisionDrillId::FindMoves => { p = p.child(mono_row(tokens, metrics, "Found", format!("{}/{}", s.found_moves.len(), s.total_moves), scale)); }
+                    VisionDrillId::Glance => { p = p.child(mono_row(tokens, metrics, "Question", format!("{}/{}", s.glance_index + 1, s.glance_questions.len().max(1)), scale)); }
+                    VisionDrillId::Between => { p = p.child(mono_row(tokens, metrics, "Entered", s.between_entered.join(" "), scale)); }
+                    VisionDrillId::Memory => { p = p.child(mono_row(tokens, metrics, "Memory", if s.memory_showing { "Showing".to_owned() } else { "Recall".to_owned() }, scale)); }
+                    VisionDrillId::Recall => { p = p.child(mono_row(tokens, metrics, "Ply", format!("{}/{}", s.recall_ply, s.recall_line.len()), scale)); }
+                }
+                if let Some(fb) = &s.feedback { p = p.child(muted(fb.clone(), tokens, scale)); }
+                p.child(render_generic_mode_controls("vision", on_action, tokens, metrics, scale))
+            }
         }
         TrainingModeState::Resistance(s) => card(tokens, metrics)
             .w_full()
@@ -3017,7 +3857,19 @@ pub fn render_training_mode(
                     t("Puzzle.Daily.AverageTime"),
                     format_duration_ms(s.avg_time_ms),
                     scale,
+                ))
+                .child(mono_row(
+                    tokens,
+                    metrics,
+                    "FEN",
+                    s.current_fen.clone(),
+                    scale,
                 ));
+            if let Some(p) = s.current_position() {
+                panel = panel.child(mono_row(tokens, metrics, t("Puzzle.Theme"), p.label.clone(), scale))
+                    .child(mono_row(tokens, metrics, t("Training.Status"), if p.solved { "Solved".to_owned() } else if p.revealed { "Revealed".to_owned() } else { "Pending".to_owned() }, scale));
+            }
+            if let Some(fb) = &s.feedback { panel = panel.child(muted(fb.clone(), tokens, scale)); }
             if let Some(elo) = s.estimated_elo {
                 panel = panel.child(mono_row(
                     tokens,

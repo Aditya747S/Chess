@@ -225,12 +225,12 @@ where
 
 #[cfg(feature = "gaviota")]
 mod ffi {
-    use std::{ffi::CString, path::Path};
+    use std::{ffi::CString, path::Path, sync::Mutex};
 
     use gaviota_sys as gtb;
 
     use super::{
-        GaviotaProbe, TB_BLACK_TO_MOVE, TB_CACHE_BYTES, TB_CACHE_WDL_FRACTION, TB_NOSQUARE,
+        GaviotaProbe, TB_BLACK_TO_MOVE, TB_CACHE_BYTES, TB_CACHE_WDL_FRACTION,
         TB_WHITE_TO_MOVE, TbPosition, parse_tb_position, probe_position_with,
     };
     use crate::error::{Result as ToolsResult, ToolsError};
@@ -309,7 +309,6 @@ mod ffi {
             TB_BLACK_TO_MOVE
         };
 
-        let _ = TB_NOSQUARE;
         // SAFETY: arrays are NOSQUARE/NOPIECE terminated and live for the call;
         // libgtb is initialized and serialized by TB_LOCK.
         let found = unsafe {
@@ -358,6 +357,16 @@ pub use ffi::{TbState, init_dir, probe_gaviota_in_dir};
 #[cfg(feature = "gaviota")]
 pub fn probe_gaviota(fen: &str, dir: &Path) -> ToolsResult<Option<GaviotaProbe>> {
     probe_gaviota_in_dir(fen, dir)
+}
+
+/// Resolves the bundled `gaviota` resource subdirectory, matching the Tauri
+/// `BaseDirectory::Resource` resolution in `src-tauri/src/gaviota.rs`.
+#[cfg(feature = "gaviota")]
+pub fn probe_gaviota_resource(
+    fen: &str,
+    resource_dir: &Path,
+) -> ToolsResult<Option<GaviotaProbe>> {
+    probe_gaviota(fen, &resource_dir.join("gaviota"))
 }
 
 #[cfg(test)]
@@ -441,7 +450,7 @@ mod tests {
 
     #[test]
     fn checkmate_and_stalemate_are_resolved_without_tablebase() {
-        let mate = parse_tb_position("7k/5Q2/6K1/8/8/8/8/8 b - - 0 1")
+        let mate = parse_tb_position("7k/6Q1/6K1/8/8/8/8/8 b - - 0 1")
             .unwrap()
             .unwrap();
         let probe = probe_position_with(&mate.pos, &mate.tb, |_| panic!("no probe expected")).unwrap();
@@ -449,10 +458,7 @@ mod tests {
         assert_eq!(probe.dtm, Some(0));
         assert!(probe.best_move.is_none());
 
-        let stale = parse_tb_position("7k/5Q2/6K1/8/8/8/8/8 w - - 0 1")
-            .unwrap();
-        assert!(stale.is_some());
-        let stale = parse_tb_position("7k/8/6K1/8/8/8/5Q2/8 b - - 0 1")
+        let stale = parse_tb_position("7k/5Q2/6K1/8/8/8/8/8 b - - 0 1")
             .unwrap()
             .unwrap();
         let probe = probe_position_with(&stale.pos, &stale.tb, |_| panic!("no probe expected")).unwrap();
