@@ -846,8 +846,9 @@ impl TrainingWorkspaceState {
             }
             TrainingHubAction::StartQuickDrill(mode) => {
                 self.open_mode(mode);
-                if let Some(state) = self.mode_state.as_mut() {
-                    super::training_modes::apply_training_mode_action(state, self, TrainingModeAction::Start);
+                if let Some(mut state) = self.mode_state.take() {
+                    super::training_modes::apply_training_mode_action(&mut state, self, TrainingModeAction::Start);
+                    self.mode_state = Some(state);
                 }
                 true
             }
@@ -868,10 +869,12 @@ impl TrainingWorkspaceState {
             self.back_to_hub();
             return true;
         }
-        let Some(state) = self.mode_state.as_mut() else {
+        let Some(mut state) = self.mode_state.take() else {
             return false;
         };
-        super::training_modes::apply_training_mode_action(state, self, action)
+        let changed = super::training_modes::apply_training_mode_action(&mut state, self, action);
+        self.mode_state = Some(state);
+        changed
     }
 
     /// Persisted snapshot for saving (JSON-serializable).

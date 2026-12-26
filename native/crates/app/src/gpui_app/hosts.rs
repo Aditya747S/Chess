@@ -1942,7 +1942,7 @@ fn render_mosaic_leaf(
                                     .analysis
                                     .engines
                                     .iter()
-                                    .find(|e| Some(&e.id) == engine_id.as_deref())
+                                    .find(|e| Some(e.id.as_str()) == engine_id.as_deref())
                                     .map(|e| e.name.clone())
                                 {
                                     if state.analysis.logs.is_empty() {
@@ -3248,7 +3248,8 @@ fn handle_training_mode_action(action: TrainingModeAction) {
     DOCK_UI_STATE.with(|cell| {
         let mut s = cell.borrow_mut();
         if matches!(action, TrainingModeAction::BackToHub) {
-            let _ = s.training_workspace.apply_hub_action(TrainingHubAction::SelectCategory(s.training_workspace.hub.selected_category));
+            let selected_category = s.training_workspace.hub.selected_category;
+            let _ = s.training_workspace.apply_hub_action(TrainingHubAction::SelectCategory(selected_category));
             s.training_workspace.hub.active_mode = None;
             s.training_workspace.active_mode = None;
         } else {
@@ -3622,17 +3623,14 @@ pub fn render_page_body(
             };
             let mut body = if let Some(entry) = detail_entry {
                 let insights = cached_insights;
-                let games = cached_games;
-                let players: Vec<db::models::Player> = Vec::new();
-                let tournaments: Vec<db::models::Event> = Vec::new();
-                // If render_database_view expects detail state via state/cache, pass loaded data.
-                let _ = cached_detail;
+                let detail = cached_detail.unwrap_or_default();
+                let _ = cached_games;
                 let view = screens::databases::render_database_view(
                     entry,
                     &state,
-                    &games,
-                    &players,
-                    &tournaments,
+                    &detail.games,
+                    &detail.players,
+                    &detail.tournaments,
                     &insights,
                     on_action.clone(),
                     tokens,

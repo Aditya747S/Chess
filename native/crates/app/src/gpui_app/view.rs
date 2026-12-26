@@ -285,7 +285,7 @@ impl ShellView {
                 }
             },
         );
-        let mut sound = SoundPlayer::new(sound_player::SoundPreferences {
+        let sound = SoundPlayer::new(sound_player::SoundPreferences {
             enabled: settings.settings().get_bool("sound-enabled").unwrap_or(true),
             collection: settings
                 .settings()
