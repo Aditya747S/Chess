@@ -21,8 +21,7 @@ pub use polyglot::{
     BookBuilder, BookPgn, BuildBookOptions, BuiltBook, DecodedPolyglotMove, PolyglotEntry, book_to_pgn,
     build_book, decode_polyglot_move, decode_polyglot_move_to_chess, dedupe_entries,
     build_book_from_pgn_files, encode_polyglot_move, merge_books, parse_standard_chess,
-    polyglot_key, read_polyglot_book, read_polyglot_book_file, write_polyglot_book,
-    write_polyglot_book_file, write_polyglot_pgn_file,
+    polyglot_key, read_polyglot_book, write_polyglot_book, write_polyglot_pgn_file,
 };
 pub use polyglot_book::{
     BookCache, BookMove, BundledBook, DEFAULT_BUNDLED_BOOK_ID, LKOP_BOOK_ID,

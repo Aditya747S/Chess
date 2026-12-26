@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use chess_core::{Color, GamePosition, Position, Variant};
+use chess_core::{Color, GamePosition, Variant};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 

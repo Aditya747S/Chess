@@ -569,7 +569,7 @@ impl BookBuilder {
         let min_score = options.min_score();
         let uniform = options.uniform();
         let mut entries: Vec<PolyglotEntry> = Vec::new();
-        for (key, mv, count, score) in &self.stats {
+        for (_, (key, mv, count, score)) in &self.stats {
             if *count < min_games {
                 continue;
             }

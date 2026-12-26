@@ -1,3 +1,5 @@
+#![recursion_limit = "256"]
+
 //! Dataset insights and analysis domain foundation for the native rewrite.
 //!
 //! Ports the complete v0.3.3 domain:
