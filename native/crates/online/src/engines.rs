@@ -686,7 +686,9 @@ mod tests {
             LocalEngine::new("lc0-cpu", "CPU", "/e/c"),
             LocalEngine::new("sf", "SF", "/e/s"),
         ];
-        let ids = |engine: &LocalEngine| engine.id.as_str();
+        fn ids(engine: &LocalEngine) -> &str {
+            engine.id.as_str()
+        }
         let filtered = filter_engines_by_gpu(&engines, None, ids);
         assert_eq!(filtered.len(), 2);
         assert!(filtered.iter().any(|e| e.id == "lc0-cpu"));

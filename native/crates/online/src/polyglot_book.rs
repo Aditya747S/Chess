@@ -307,8 +307,8 @@ mod tests {
         let e4 = encode_polyglot_move(&start, start.parse_uci("e2e4").unwrap()).unwrap();
         let d4 = encode_polyglot_move(&start, start.parse_uci("d2d4").unwrap()).unwrap();
         let at_start: Vec<&PolyglotEntry> = entries.iter().filter(|e| e.key == start_key).collect();
-        assert_eq!(at_start.iter().find(|e| e.move == e4).unwrap().weight, 2);
-        assert_eq!(at_start.iter().find(|e| e.move == d4).unwrap().weight, 1);
+        assert_eq!(at_start.iter().find(|e| e.r#move == e4).unwrap().weight, 2);
+        assert_eq!(at_start.iter().find(|e| e.r#move == d4).unwrap().weight, 1);
 
         let after = parse_lkop(&line("e2e4 e7e5 g1f3"));
         let mut pos = GamePosition::start(Variant::Standard);
@@ -317,7 +317,7 @@ mod tests {
         let nf3 = encode_polyglot_move(&pos, pos.parse_uci("g1f3").unwrap()).unwrap();
         assert!(after
             .iter()
-            .any(|entry| entry.key == polyglot_key(&pos) && entry.move == nf3));
+            .any(|entry| entry.key == polyglot_key(&pos) && entry.r#move == nf3));
     }
 
     #[test]
@@ -352,19 +352,19 @@ mod tests {
         let entries = vec![
             PolyglotEntry {
                 key: key.clone(),
-                move: e4,
+                r#move: e4,
                 weight: 3,
                 learn: 0,
             },
             PolyglotEntry {
                 key: key.clone(),
-                move: d4,
+                r#move: d4,
                 weight: 1,
                 learn: 0,
             },
             PolyglotEntry {
                 key: key.clone(),
-                move: e4,
+                r#move: e4,
                 weight: 1,
                 learn: 0,
             },
@@ -392,13 +392,13 @@ mod tests {
             },
             PolyglotEntry {
                 key: key.clone(),
-                move: (0 << 6) | 63,
+                r#move: (0 << 6) | 63,
                 weight: 10,
                 learn: 0,
             },
             PolyglotEntry {
                 key,
-                move: (11 << 6) | 27,
+                r#move: (11 << 6) | 27,
                 weight: 2,
                 learn: 0,
             },

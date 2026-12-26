@@ -12,6 +12,7 @@ codec = [
   "dep:aix-chess-compression",
   "dep:bzip2",
   "dep:chrono",
+  "dep:pgn-reader",
   "dep:zstd",
 ]
 # Real DuckDB v2 + aix extension wiring, legacy conversion, migrations, puzzles.
@@ -20,7 +21,7 @@ duckdb = ["codec", "dep:duckdb", "dep:r2d2"]
 [dependencies]
 bzip2 = { version = "0.4.3", optional = true }
 chrono = { version = "0.4.23", optional = true }
-pgn-reader.workspace = true
+pgn-reader = { workspace = true, optional = true }
 rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true

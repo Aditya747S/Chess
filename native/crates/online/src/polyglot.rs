@@ -638,7 +638,7 @@ mod tests {
         assert_eq!(
             merged
                 .iter()
-                .find(|e| e.key == START_KEY && e.move == E4)
+                .find(|e| e.key == START_KEY && e.r#move == E4)
                 .unwrap()
                 .weight,
             5
@@ -664,7 +664,7 @@ mod tests {
         assert_eq!(
             at_start
                 .iter()
-                .find(|e| e.move == E4)
+                .find(|e| e.r#move == E4)
                 .unwrap()
                 .weight,
             2
@@ -672,7 +672,7 @@ mod tests {
         assert_eq!(
             at_start
                 .iter()
-                .find(|e| e.move == D4)
+                .find(|e| e.r#move == D4)
                 .unwrap()
                 .weight,
             1

@@ -542,7 +542,7 @@ mod tests {
         assert_eq!(standard_only["standard"]["blitz"], "sf");
         assert!(!standard_only.contains_key("crazyhouse"));
         let komodo = local("komodo", "Komodo 14", false);
-        assert!(default_engine_matrix_for(&[komodo]).is_empty());
+        assert!(default_engine_matrix_for(&[komodo.clone()]).is_empty());
         assert!(default_pinned_engine_ids(&[komodo]).is_empty());
         assert_eq!(
             default_pinned_engine_ids(&[local("sf", "Stockfish 19", false), local("fairy", "Fairy-Stockfish", true)]),
@@ -611,7 +611,7 @@ mod tests {
             fun_engine_presets().len() + standard_fun_engine_presets().len()
         );
         assert!(seeds.variant && seeds.standard);
-        let (created, seeds) = plan_fun_engines(&[standard], FunEngineSeeds::default());
+        let (created, seeds) = plan_fun_engines(&[standard.clone()], FunEngineSeeds::default());
         assert_eq!(created.len(), standard_fun_engine_presets().len());
         assert!(!seeds.variant && seeds.standard);
         let (created, seeds) = plan_fun_engines(
