@@ -374,7 +374,7 @@ pub fn adaptive_button(
         let hover_border_color = hover_border
             .or(border)
             .map(|color| gpui::rgba(color.to_rgba_u32()))
-            .unwrap_or_else(gpui::transparent_black);
+            .unwrap_or_else(|| gpui::rgba(0));
         element = element
             .cursor_pointer()
             .hover(move |style| style.bg(hover).border_color(hover_border_color));

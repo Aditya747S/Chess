@@ -791,7 +791,7 @@ impl BoardView {
 
     fn render_outside_coordinates(
         &self,
-        palette: BoardPalette,
+        _palette: BoardPalette,
         orientation: Orientation,
         side: Pixels,
         board_height: Pixels,

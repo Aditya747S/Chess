@@ -15,7 +15,6 @@ use std::sync::OnceLock;
 
 pub(crate) const MAX_RAW_ENTRIES: usize = 200_000;
 pub(crate) const MAX_RAW_BYTES: usize = 64 * 1024 * 1024;
-const MAX_RECORD_BYTES: usize = 16 * 1024 * 1024;
 const MAX_BLOCK_BYTES: usize = 16 * 1024 * 1024;
 const MAX_FRAGMENTS: usize = 16 * 1024 * 1024;
 const LOG_BLOCK_SIZE: usize = 32 * 1024;
@@ -59,10 +58,6 @@ impl LatestEntries {
             self.bytes += key_len + new_value_len;
             self.map.insert(key, (seq, value));
         }
-    }
-
-    pub(crate) fn len(&self) -> usize {
-        self.map.len()
     }
 
     pub(crate) fn into_latest(self) -> BTreeMap<Vec<u8>, Option<Vec<u8>>> {

@@ -9,8 +9,6 @@
 
 #[cfg(feature = "gaviota")]
 use std::path::Path;
-#[cfg(feature = "gaviota")]
-use std::sync::Mutex;
 
 use chess_core::{CastlingMode, Chess, Color, EnPassantMode, Role};
 use serde::Serialize;

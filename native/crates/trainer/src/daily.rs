@@ -176,7 +176,7 @@ pub fn pick_miniature<'a>(
 /// Auto-queen move built from board squares, matching the daily/challenge
 /// modal `moveUci` helper.
 pub fn move_uci_auto_queen(fen: &str, orig: &str, dest: &str) -> Option<String> {
-    let mut pos = GamePosition::from_fen(fen).ok()?;
+    let pos = GamePosition::from_fen(fen).ok()?;
     let from = orig.parse::<Square>().ok()?;
     let to = dest.parse::<Square>().ok()?;
     let promotion = pos
