@@ -4215,10 +4215,16 @@ pub fn render_training_mode(
     };
 
     div()
-        .id("training-mode-scroll")
         .w_full()
         .h_full()
         .min_h_0()
-        .overflow_y_scroll()
-        .child(inner)
+        .child(
+            div()
+                .id("training-mode-scroll")
+                .w_full()
+                .h_full()
+                .min_h_0()
+                .overflow_y_scroll()
+                .child(inner),
+        )
 }

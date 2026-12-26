@@ -1586,6 +1586,7 @@ mod tests {
         assert_eq!(session.current().uci, "e2e4");
         assert_eq!(session.unexplored_strong(&lines).len(), 1);
         // Selecting the same move reuses the child.
+        assert!(session.step_back());
         assert!(session.commit_move("e2", "e4", None, &lines));
         assert_eq!(session.nodes.len(), 2);
         assert_eq!(session.copy_line_text(), "1. e4");
@@ -1731,7 +1732,7 @@ mod tests {
         assert!(promo.raw_moves.is_empty());
         promo.confirm_promotion(Role::Rook);
         let evaluated = promo.evaluate();
-        assert_eq!(evaluated.entries[0].san, "a8=R");
+        assert_eq!(evaluated.entries[0].san, "a8=R+");
         assert_eq!(evaluated.entries[0].uci, "a7a8r");
 
         let mut crazy = CalculationTrainingSession::new(

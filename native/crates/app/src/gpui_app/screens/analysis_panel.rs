@@ -795,7 +795,7 @@ where
         on_action.clone(),
     ));
 
-    let mut panel = gpui_ui::v_flex()
+    let panel = gpui_ui::v_flex()
         .w_full()
         .h_full()
         .min_h_0()
@@ -2752,13 +2752,18 @@ where
         }
     }
 
-    panel.child(muted(
-        if explain.engine_running {
-            t("ExplainMoves.FooterHint")
-        } else {
-            t("ExplainMoves.FooterStopped")
-        },
-        tokens,
-        scale,
-    ))
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .child(panel.child(muted(
+            if explain.engine_running {
+                t("ExplainMoves.FooterHint")
+            } else {
+                t("ExplainMoves.FooterStopped")
+            },
+            tokens,
+            scale,
+        )))
 }

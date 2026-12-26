@@ -2,6 +2,7 @@
 //! docks/mosaic host, status bar, menus, notifications and modals.
 
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
 use std::time::Duration;
 
 use gpui::{
@@ -1387,7 +1388,7 @@ impl ShellView {
         self.engine_logs.push(line);
     }
 
-    fn poll_async_tasks(&mut self) -> bool {
+    fn poll_async_tasks(&mut self, cx: &mut Context<Self>) -> bool {
         let mut changed = false;
         if let Some(rx) = self.updater_rx.take() {
             match rx.try_recv() {
@@ -1511,7 +1512,7 @@ impl ShellView {
         self.sound.set_preferences(prefs);
     }
 
-    fn persist_settings(&mut self, cx: &mut Context<Self>) {
+    fn persist_settings(&mut self, _cx: &mut Context<Self>) {
         self.chrome.persist(self.settings.settings_mut());
         self.layouts.write_to_settings(self.settings.settings_mut());
         self.splits.write_to_settings(self.settings.settings_mut());
@@ -2349,15 +2350,12 @@ impl ShellView {
         config.options = summary
             .settings
             .iter()
-            .filter_map(|opt| opt.value.as_ref().map(|v| {
-                let value = match v {
-                    serde_json::Value::String(s) => s.clone(),
-                    serde_json::Value::Bool(b) => b.to_string(),
-                    serde_json::Value::Number(n) => n.to_string(),
-                    other => other.to_string(),
-                };
-                (opt.name.clone(), value)
-            }))
+            .filter_map(|opt| Some((opt.name.clone(), match &opt.value {
+                serde_json::Value::String(s) => s.clone(),
+                serde_json::Value::Bool(b) => b.to_string(),
+                serde_json::Value::Number(n) => n.to_string(),
+                other => other.to_string(),
+            })))
             .collect();
         let supervisor = super::bridge::engine_handle(cx)?;
         match supervisor.start(config) {
@@ -4147,7 +4145,7 @@ fn ribbon_menu_row(
         .children(
             icon_key.map(|key| super::ribbon_icons::render_ribbon_icon(key, 15.0 * factor, tokens)),
         )
-        .child(div().flex_1().min_w(0.0).truncate().child(label))
+        .child(div().flex_1().min_w_0().truncate().child(label))
         .when(checked, |el| {
             el.child(
                 div()
@@ -4799,7 +4797,7 @@ impl ShellView {
                     })
                     .child(format!("+ {}", ui::i18n::t("Workbench.AddPieceDesign"))),
             );
-            return panel;
+            return div().child(panel);
         }
 
         let items = ribbon_dropdown(menu.item_key);
@@ -4817,7 +4815,7 @@ impl ShellView {
             ));
         }
         let _ = scale;
-        panel
+        div().child(panel)
     }
 
     fn render_ribbon(
@@ -4890,7 +4888,7 @@ impl ShellView {
                         this.run_command(ShellCommand::SelectRibbon(tab), window, cx);
                     }
                 }))
-                .child(div().min_w(0.0).truncate().child(label.clone()));
+                .child(div().min_w_0().truncate().child(label.clone()));
             element = with_tooltip(element, label.into());
             tabs_row = tabs_row.child(element);
         }
@@ -4999,7 +4997,7 @@ impl ShellView {
         );
 
         tabs_row = tabs_row
-            .child(div().flex_1().min_w(0.0))
+            .child(div().flex_1().min_w_0())
             .child(open_tabs)
             .child(style)
             .child(help)
@@ -5576,10 +5574,10 @@ impl ShellView {
         metrics: &LayoutMetrics,
         scale: FontScale,
         viewport_w: f32,
-        viewport_h: f32,
+        _viewport_h: f32,
         cx: &mut Context<Self>,
     ) -> Div {
-        let mut area = div()
+        let area = div()
             .relative()
             .flex_1()
             .min_h_0()
@@ -6372,7 +6370,7 @@ impl ShellView {
             rows.push(settings_row(
                 label,
                 ui::i18n::t(desc_key).to_owned(),
-                control,
+                div().child(control),
                 tokens,
                 metrics,
                 scale,
@@ -6765,7 +6763,7 @@ impl ShellView {
             rows.push(settings_row(
                 ui::i18n::t("Settings.Appearance.3DMode").to_owned(),
                 ui::i18n::t("Settings.Appearance.3DMode.Desc").to_owned(),
-                control,
+                div().child(control),
                 tokens,
                 metrics,
                 scale,
@@ -7382,7 +7380,7 @@ impl ShellView {
             .child(menu_item(
                 "open-tabs-rename-active",
                 ui::i18n::t("Tabs.Rename").into(),
-                Some("F2"),
+                Some("F2".into()),
                 ShellCommand::RenameTab(active_tab_id.clone(), String::new()),
                 entity.clone(),
                 tokens,
@@ -7909,7 +7907,7 @@ impl ShellView {
                                 continue;
                             }
                             let click_entity = entity.clone();
-                            let vname = variant.name().to_owned();
+                            let vname = variant.label().to_owned();
                             list = list.child(
                                 styled_button(
                                     ("new-game-variant", idx),
@@ -8110,6 +8108,7 @@ impl ShellView {
                     }
                     "engine-logs" => {
                         let mut list = gpui_ui::v_flex()
+                            .id("engine-logs-scroll")
                             .gap(px(metrics.spacing.xxs))
                             .max_h(px(360.0))
                             .overflow_y_scroll()
@@ -8279,7 +8278,7 @@ impl Render for ShellView {
         if self.poll_engine_events(cx) > 0 {
             cx.notify();
         }
-        if self.poll_async_tasks() {
+        if self.poll_async_tasks(cx) {
             cx.notify();
         }
         for action in drain_training_actions() {

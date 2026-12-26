@@ -2186,8 +2186,8 @@ fn render_opening_book_panel(
         scroll = scroll.child(muted(t("Openings.NoBookLines"), tokens, scale));
     } else if state.games.is_empty() {
         for (idx, entry) in matching_lines.iter().enumerate() {
-            let tokens = trainer::opening_training::tokenize_pgn_tokens(&entry.pgn);
-            let next_san = tokens.get(played_sans.len()).cloned().unwrap_or_default();
+            let pgn_tokens = trainer::opening_training::tokenize_pgn_tokens(&entry.pgn);
+            let next_san = pgn_tokens.get(played_sans.len()).cloned().unwrap_or_default();
             let item = gpui_ui::h_flex()
                 .id(SharedString::from(format!("book-line-{idx}-{}", entry.id)))
                 .w_full()
@@ -2898,7 +2898,12 @@ pub fn render_annotation_panel(
         comment_body = comment_body.font_mono();
     }
 
-    root.child(editor_toolbar).child(comment_body)
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .child(root.child(editor_toolbar).child(comment_body))
 }
 
 // ---------------------------------------------------------------------------
@@ -3387,19 +3392,27 @@ pub fn render_info_panel(
             scale,
         ));
 
-    gpui_ui::v_flex()
-        .id("info-panel-scroll")
+    div()
+        .flex()
+        .flex_col()
         .flex_1()
         .min_h_0()
         .w_full()
-        .gap(px(metrics.spacing.sm))
-        .overflow_y_scroll()
-        .child(game_info)
-        .child(result_strip)
-        .child(variant_strip)
-        .child(fen_section)
-        .child(pgn_section)
-        .child(stats_row)
+        .child(
+            gpui_ui::v_flex()
+                .id("info-panel-scroll")
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .gap(px(metrics.spacing.sm))
+                .overflow_y_scroll()
+                .child(game_info)
+                .child(result_strip)
+                .child(variant_strip)
+                .child(fen_section)
+                .child(pgn_section)
+                .child(stats_row),
+        )
 }
 
 // ---------------------------------------------------------------------------

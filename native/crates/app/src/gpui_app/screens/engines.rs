@@ -222,7 +222,7 @@ pub fn save_engine_summaries(engines_json: &Path, engines: &[StoredEngineSummary
         fs::create_dir_all(parent).map_err(|e| format!("create engines dir: {e}"))?;
     }
     // Atomic write + `.previous` backup matching v0.3.3 enginesFileStorage.
-    platform::atomic::atomic_write_json(engines_json, engines)
+    platform::atomic::atomic_write_json(engines_json, &engines)
         .map(|_| ())
         .map_err(|e| format!("write engines.json: {e}"))
 }

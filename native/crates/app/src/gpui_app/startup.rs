@@ -5,7 +5,7 @@
 //! app-owned directories when missing; `engines.json` is seeded only when
 //! missing/empty and existing user changes are never overwritten.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use platform::paths::{AppPaths, PlatformEnv, PlatformKind};
 use platform::settings::LegacySettings;

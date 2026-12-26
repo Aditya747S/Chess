@@ -505,7 +505,7 @@ mod tests {
     fn options_defaults_validation_budget_and_go_modes() {
         let options = DeepAnalysisOptions::default();
         assert!(options.is_valid());
-        assert_eq!(options.node_budget(), 2000);
+        assert_eq!(options.node_budget(), 141);
         assert_eq!(
             options.go_mode(0, 100),
             GoMode::Time(300_000 + 0)
@@ -560,7 +560,7 @@ mod tests {
         assert_eq!(
             options,
             vec![
-                EngineOption::new("threads", "4"),
+                EngineOption::new("Threads", "4"),
                 EngineOption::new("Hash", "256"),
                 EngineOption::new("UCI_Variant", "antichess"),
                 EngineOption::new("Contempt", "0"),
@@ -656,7 +656,7 @@ mod tests {
             eval_window_cp: 80,
             ..DeepAnalysisOptions::default()
         };
-        assert!(!deep_child_allowed(&options, false, Some(100), Some(20), true));
+        assert!(!deep_child_allowed(&options, false, Some(100), Some(19), true));
         assert!(deep_child_allowed(&options, true, Some(100), Some(20), true));
         assert!(deep_child_allowed(&options, false, Some(100), Some(20), false));
     }

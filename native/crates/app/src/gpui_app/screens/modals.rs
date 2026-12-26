@@ -7,13 +7,13 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    App, Div, ElementId, Entity, FontWeight, IntoElement, RenderOnce, SharedString, Subscription,
-    Window, div, prelude::*, px,
+    App, Div, ElementId, Entity, Focusable, FontWeight, IntoElement, RenderOnce, SharedString,
+    Subscription, Window, div, prelude::*, px,
 };
 use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use ui::gpui_ui::{self, AeroStyleExt};
 use ui::metrics::LayoutMetrics;
-use ui::theme::{Color, ThemeTokens};
+use ui::theme::ThemeTokens;
 use ui::typography::{FontScale, TextRole};
 
 use super::{badge, card, label, muted, rgba, row, section_title, t};
@@ -522,7 +522,7 @@ impl RenderOnce for LiveInput {
         let border = if focused { tokens.accent } else { tokens.border };
         let padding = metrics.controls.input_padding();
         gpui_ui::h_flex()
-            .id(("live-input", id))
+            .id(SharedString::from(format!("live-input-{id}")))
             .key_context("Input")
             .w_full()
             .min_w_0()
@@ -601,7 +601,7 @@ impl RenderOnce for LiveArea {
         let height = metrics.typography.px(TextRole::Body) * self.rows as f32
             + metrics.spacing.sm * 2.0;
         div()
-            .id(("live-area", id))
+            .id(SharedString::from(format!("live-area-{id}")))
             .key_context("Input")
             .w_full()
             .min_w_0()
@@ -1911,22 +1911,24 @@ pub fn render_new_tab_home(
         .child(modal_header(t("Home.RecentFiles.Title"), tokens, metrics, scale))
         .child(recent_list);
 
-    div()
-        .id("new-tab-home-scroll")
-        .w_full()
-        .h_full()
-        .min_h_0()
-        .overflow_y_scroll()
-        .child(
-            gpui_ui::v_flex()
-                .w_full()
-                .min_h_0()
-                .gap(px(metrics.spacing.lg))
-                .p(px(metrics.spacing.lg))
-                .child(action_row)
-                .child(path_banner)
-                .child(recent_card),
-        )
+    div().w_full().h_full().min_h_0().child(
+        div()
+            .id("new-tab-home-scroll")
+            .w_full()
+            .h_full()
+            .min_h_0()
+            .overflow_y_scroll()
+            .child(
+                gpui_ui::v_flex()
+                    .w_full()
+                    .min_h_0()
+                    .gap(px(metrics.spacing.lg))
+                    .p(px(metrics.spacing.lg))
+                    .child(action_row)
+                    .child(path_banner)
+                    .child(recent_card),
+            ),
+    )
 }
 
 // ---------------------------------------------------------------------------

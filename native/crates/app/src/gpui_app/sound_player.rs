@@ -175,15 +175,17 @@ impl SoundPlayer {
 
     pub fn set_volume(&self, volume: f32) {
         if let Ok(mut inner) = self.inner.lock() {
-            inner.prefs.volume = tools::sound::clamp_volume(volume);
-            inner.controller.set_volume(inner.prefs.volume);
+            let volume = tools::sound::clamp_volume(volume);
+            inner.prefs.volume = volume;
+            inner.controller.set_volume(volume);
         }
     }
 
     pub fn set_collection(&self, collection: impl Into<String>) {
         if let Ok(mut inner) = self.inner.lock() {
-            inner.prefs.collection = collection.into();
-            inner.controller.set_collection(inner.prefs.collection.clone());
+            let collection = collection.into();
+            inner.prefs.collection = collection.clone();
+            inner.controller.set_collection(collection);
             inner.cache.clear();
         }
     }

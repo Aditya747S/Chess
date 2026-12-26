@@ -850,7 +850,7 @@ pub fn render_training_hub_interactive(
                     scale,
                 ))
                 .child(soft_badge(
-                    format!("{}: {}", t("Training.Hub.Back"), visible_len_hint(state)),
+                    format!("{}: {}", t("Training.Hub.Back"), TrainingModeId::ALL.len()),
                     tokens.accent,
                     tokens,
                     metrics,

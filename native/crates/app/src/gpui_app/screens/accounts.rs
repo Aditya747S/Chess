@@ -1551,7 +1551,12 @@ fn render_overview_panel(
         .child(section_title(t("Home.Personal.Activity"), tokens, scale));
 
     if state.activity.is_empty() {
-        return panel.child(muted(t("Home.Personal.NoGames"), tokens, scale));
+        return div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .child(panel.child(muted(t("Home.Personal.NoGames"), tokens, scale)));
     }
 
     let mut bars = gpui_ui::h_flex()
@@ -1586,7 +1591,12 @@ fn render_overview_panel(
     }
 
     panel = panel.child(bars);
-    panel
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .child(panel)
 }
 
 fn render_ratings_panel(
@@ -1860,7 +1870,12 @@ fn render_openings_panel(
         .child(crumbs);
 
     if state.opening_rows.is_empty() {
-        return panel.child(muted(t("OpeningsPanel.NoDatabase"), tokens, scale));
+        return div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .child(panel.child(muted(t("OpeningsPanel.NoDatabase"), tokens, scale)));
     }
 
     let total_games: u32 = state.opening_rows.iter().map(|r| r.total).sum::<u32>().max(1);
@@ -1926,7 +1941,12 @@ fn render_openings_panel(
         );
     }
 
-    panel
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .child(panel)
 }
 
 // ---------------------------------------------------------------------------

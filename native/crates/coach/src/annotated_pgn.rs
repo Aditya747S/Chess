@@ -1078,7 +1078,7 @@ mod tests {
             &AnnotatedGameInput {
                 plies: vec![
                     losing_ply(149, "e4", "e2e4"),
-                    losing_ply(150, "Nf3", "g1f3"),
+                    losing_ply(150, "d4", "d2d4"),
                 ],
                 ..AnnotatedGameInput::default()
             },

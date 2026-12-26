@@ -405,6 +405,7 @@ pub fn render_ribbon_icon(label_key: &str, size: f32, tokens: &ThemeTokens) -> D
     }
     let kind = icon_for_key(label_key);
     let ink = hsla(tokens.ink);
+    let outline = hsla(tokens.ink.mix(tokens.surface, 0.24));
     let muted = hsla(tokens.ink_muted);
     let accent = hsla(tokens.accent);
     let success = hsla(tokens.success);
@@ -423,7 +424,7 @@ pub fn render_ribbon_icon(label_key: &str, size: f32, tokens: &ThemeTokens) -> D
             };
             let c = Palette {
                 ink,
-                outline: hsla(tokens.ink.mix(tokens.surface, 0.24)),
+                outline,
                 muted,
                 accent,
                 success,
@@ -624,8 +625,8 @@ fn paint_icon(kind: IconKind, p: &Painter, c: &Palette, w: &mut Window) {
         }
         IconKind::InfiniteAnalysis => {
             // infinity symbol (v0.3.3)
-            let left = p.circle_pts(8.2, 12.0, 4.8, 28);
-            let right = p.circle_pts(15.8, 12.0, 4.8, 28);
+            let left = Painter::circle_pts(8.2, 12.0, 4.8, 28);
+            let right = Painter::circle_pts(15.8, 12.0, 4.8, 28);
             p.poly_stroke(w, &left, true, 2.6, c.blue);
             p.poly_stroke(w, &right, true, 2.6, c.teal);
         }
@@ -802,7 +803,7 @@ fn paint_icon(kind: IconKind, p: &Painter, c: &Palette, w: &mut Window) {
                 p.line(w, 10.8, y+1.4, 17.0, y+1.4, 1.0, c.muted);
             }
         }
-        IconKind::DeepAnalysis | IconKind::AnalysisChart => {
+        IconKind::DeepAnalysis => {
             p.rounded_rect_fill(w, 3.0, 3.5, 18.0, 15.0, 1.2, c.light);
             p.rounded_rect_stroke(w, 3.0, 3.5, 18.0, 15.0, 1.2, 1.0, rgb(100, 116, 139));
             p.line(w, 5.5, 15.5, 18.5, 15.5, 1.0, rgb(148, 163, 184));
@@ -862,7 +863,7 @@ fn paint_icon(kind: IconKind, p: &Painter, c: &Palette, w: &mut Window) {
         IconKind::Blindfold => {
             // board with blindfold band
             p.rounded_rect_fill(w, 3.0, 5.0, 18.0, 14.0, 1.4, c.light);
-            p.rounded_rect_stroke(w, 3.0, 5.0, 18.0, 14.0, 1.4, rgb(100,116,139));
+            p.rounded_rect_stroke(w, 3.0, 5.0, 18.0, 14.0, 1.4, 1.0, rgb(100,116,139));
             for r in 0..2 { for col in 0..4 { if (r+col)%2==0 { p.rect_fill(w, 3.0 + col as f32*4.5, 12.0 + r as f32*3.5, 4.5, 3.5, rgb(148,163,184)); } } }
             p.rect_fill(w, 2.0, 8.0, 20.0, 4.2, rgb(51, 65, 85));
             p.circle_stroke(w, 8.5, 10.1, 1.4, 0.9, rgb(148,163,184));
@@ -870,18 +871,18 @@ fn paint_icon(kind: IconKind, p: &Painter, c: &Palette, w: &mut Window) {
         }
         IconKind::PasteFen => {
             p.rounded_rect_fill(w, 4.0, 3.0, 14.0, 16.0, 1.2, c.light);
-            p.rounded_rect_stroke(w, 4.0, 3.0, 14.0, 16.0, 1.2, rgb(100,116,139));
+            p.rounded_rect_stroke(w, 4.0, 3.0, 14.0, 16.0, 1.2, 1.0, rgb(100,116,139));
             p.line(w, 6.5, 7.0, 15.5, 7.0, 1.0, c.blue);
             p.line(w, 6.5, 9.5, 15.5, 9.5, 1.0, c.muted);
             p.line(w, 6.5, 12.0, 13.0, 12.0, 1.0, c.muted);
             p.rounded_rect_fill(w, 12.0, 12.5, 9.0, 7.0, 1.0, rgb(255, 251, 235));
-            p.rounded_rect_stroke(w, 12.0, 12.5, 9.0, 7.0, 1.0, rgb(183,121,31));
+            p.rounded_rect_stroke(w, 12.0, 12.5, 9.0, 7.0, 1.0, 1.0, rgb(183,121,31));
             p.line(w, 14.0, 15.0, 19.0, 15.0, 0.9, rgb(183,121,31));
             p.line(w, 14.0, 17.2, 17.5, 17.2, 0.9, rgb(183,121,31));
         }
         IconKind::PastePgn | IconKind::ImportPgn => {
             p.rounded_rect_fill(w, 4.0, 3.0, 14.0, 16.0, 1.2, c.light);
-            p.rounded_rect_stroke(w, 4.0, 3.0, 14.0, 16.0, 1.2, rgb(100,116,139));
+            p.rounded_rect_stroke(w, 4.0, 3.0, 14.0, 16.0, 1.2, 1.0, rgb(100,116,139));
             p.line(w, 6.5, 7.0, 15.5, 7.0, 1.0, c.blue);
             p.line(w, 6.5, 9.8, 14.0, 9.8, 1.0, c.muted);
             p.line(w, 6.5, 12.6, 12.5, 12.6, 1.0, c.muted);
@@ -893,16 +894,16 @@ fn paint_icon(kind: IconKind, p: &Painter, c: &Palette, w: &mut Window) {
         }
         IconKind::CopyPgn => {
             p.rounded_rect_fill(w, 5.0, 3.0, 11.0, 14.0, 1.2, c.soft);
-            p.rounded_rect_stroke(w, 5.0, 3.0, 11.0, 14.0, 1.0, rgb(100,116,139));
+            p.rounded_rect_stroke(w, 5.0, 3.0, 11.0, 14.0, 1.0, 1.0, rgb(100,116,139));
             p.rounded_rect_fill(w, 8.0, 6.0, 11.0, 14.0, 1.2, c.light);
-            p.rounded_rect_stroke(w, 8.0, 6.0, 11.0, 14.0, 1.0, c.blue);
+            p.rounded_rect_stroke(w, 8.0, 6.0, 11.0, 14.0, 1.0, 1.0, c.blue);
             p.line(w, 10.2, 9.8, 16.8, 9.8, 1.0, c.blue);
             p.line(w, 10.2, 12.6, 16.8, 12.6, 1.0, c.blue);
             p.line(w, 10.2, 15.4, 14.5, 15.4, 1.0, c.muted);
         }
         IconKind::ExportPgn => {
             p.rounded_rect_fill(w, 4.0, 3.0, 14.0, 16.0, 1.2, c.light);
-            p.rounded_rect_stroke(w, 4.0, 3.0, 14.0, 16.0, 1.2, rgb(100,116,139));
+            p.rounded_rect_stroke(w, 4.0, 3.0, 14.0, 16.0, 1.2, 1.0, rgb(100,116,139));
             p.line(w, 6.5, 7.0, 15.5, 7.0, 1.0, c.blue);
             p.line(w, 6.5, 9.8, 14.0, 9.8, 1.0, c.muted);
             p.circle_fill(w, 16.5, 16.5, 4.0, c.amber);

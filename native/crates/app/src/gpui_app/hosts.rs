@@ -45,7 +45,7 @@ use crate::gpui_app::screens::databases::{
 };
 use crate::gpui_app::screens::engines::{EngineModal, EnginesAction, EnginesUiState};
 use crate::gpui_app::screens::files::{FilesAction, FilesModal, FilesUiState};
-use crate::gpui_app::screens::modals::{CoreModalAction, NewTabHomeState};
+use crate::gpui_app::screens::modals::NewTabHomeState;
 use crate::gpui_app::screens::training::{TrainingHubAction, TrainingHubState};
 use crate::gpui_app::screens::training_modes::{TrainingModeAction, TrainingModeState};
 use crate::gpui_app::view::ShellView;
@@ -1798,7 +1798,7 @@ fn fallback_app_data_dir() -> PathBuf {
         .unwrap_or_else(|_| std::env::temp_dir().join("en-croissant"))
 }
 
-fn fallback_document_dir() -> PathBuf {
+pub(crate) fn fallback_document_dir() -> PathBuf {
     platform::paths::AppDirs::resolve("org.en-croissant.app")
         .map(|d| d.default_document_dir())
         .unwrap_or_else(|_| std::env::temp_dir().join("en-croissant").join("documents"))
@@ -1920,6 +1920,7 @@ fn handle_accounts_action(action: AccountsAction, document_dir: &Path, settings_
                             out.clone(),
                             None,
                         );
+                        let out_display = out.display().to_string();
                         std::thread::spawn(move || {
                             let message = match rx.recv() {
                                 Ok(Ok(bytes)) => format!("Downloaded {bytes} bytes to {}", out.display()),
@@ -1938,13 +1939,14 @@ fn handle_accounts_action(action: AccountsAction, document_dir: &Path, settings_
                                 &loaded,
                             );
                         });
-                        s.last_status = Some(format!("Downloading games to {}", out.display()));
+                        s.last_status = Some(format!("Downloading games to {out_display}"));
                     } else {
                         let rx = crate::gpui_app::online_bridge::spawn_download_chesscom_games(
                             username.clone(),
                             opts,
                             out.clone(),
                         );
+                        let out_display = out.display().to_string();
                         std::thread::spawn(move || {
                             let message = match rx.recv() {
                                 Ok(Ok(count)) => format!("Downloaded {count} games to {}", out.display()),
@@ -1963,7 +1965,7 @@ fn handle_accounts_action(action: AccountsAction, document_dir: &Path, settings_
                                 &loaded,
                             );
                         });
-                        s.last_status = Some(format!("Downloading games to {}", out.display()));
+                        s.last_status = Some(format!("Downloading games to {out_display}"));
                     }
                 }
                 s.accounts_ui.modal = AccountsModalKind::None;
@@ -3613,7 +3615,7 @@ pub fn set_engines_status(status: impl Into<String>) {
     });
 }
 
-pub fn aux_window_snapshot(kind: &crate::gpui_app::AuxWindowKind) -> screens::aux_windows::AuxWindowData {
+pub fn aux_window_snapshot(_kind: &crate::gpui_app::AuxWindowKind) -> screens::aux_windows::AuxWindowData {
     DOCK_UI_STATE.with(|cell| {
         let s = cell.borrow();
         let training_active = s

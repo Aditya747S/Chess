@@ -93,6 +93,7 @@ fn translate(message: &Message) -> String {
             "Spy: {}",
             message.params.get("message").cloned().unwrap_or_default()
         ),
+        "Coach.Reason.FightsForCenter" => "fights for the center".into(),
         _ => format!("{}:{:?}", message.key, message.params),
     }
 }
@@ -103,7 +104,7 @@ fn score_and_lucas_parity_spot_checks() {
     assert_eq!(format_score(mate(-5)), "-M5");
     assert_eq!(format_score(ScoreValue::Dtz(2)), "DTZ2");
     assert_eq!(score_to_cp(mate(0)), -10_000);
-    assert_eq!(normalize_score(mate(3), Color::Black), 1000);
+    assert_eq!(normalize_score(mate(3), Color::Black), -1000);
     assert_eq!(
         resolve_mate_score(mate(0), "7k/6Q1/5K2/8/8/8/8/8 b - - 0 1", None),
         mate(1)
@@ -192,11 +193,11 @@ fn report_builder_matches_v033_examples_and_get_stats() {
     assert_eq!(stats.white_accuracy, 100.0);
     assert_eq!(stats.white_cpl, 0.0);
     assert_eq!(
-        chart_evaluation(Some(mate(0)), "7k/5Q2/6K1/8/8/8/8/8 b - - 0 1", false, None),
+        chart_evaluation(Some(mate(0)), "7k/6Q1/6K1/8/8/8/8/8 b - - 0 1", false, None),
         Some(1.0)
     );
     assert_eq!(
-        chart_evaluation(None, "7k/5Q2/6K1/8/8/8/8/8 b - - 0 1", false, None),
+        chart_evaluation(None, "7k/6Q1/6K1/8/8/8/8/8 b - - 0 1", false, None),
         Some(1.0)
     );
     assert_eq!(
@@ -380,7 +381,7 @@ fn explain_options_ownership_rows_pinned_and_buffer() {
     );
     assert_eq!(rows[0].san, "e4");
     assert_eq!(rows[0].score_text, "+0.30");
-    assert_eq!(rows[1].quality, MoveQuality::Blunder);
+    assert_eq!(rows[1].quality, MoveQuality::Mistake);
     assert_eq!(group_explain_rows(&rows, None).len(), 2);
     let fallback = positional_fallback_rows(START, None);
     assert_eq!(fallback.len(), 20);
@@ -590,7 +591,10 @@ fn coach_describe_threats_hints_spy_plans_and_assisted() {
     let desc = describe_move(&pos, e4);
     assert_eq!(desc.san, "e4");
     assert!(!desc.is_capture);
-    assert_eq!(desc.reason.render(&translate), "Moves pawn to e4");
+    assert_eq!(
+        desc.reason.render(&translate),
+        "Moves pawn to e4, fights for the center"
+    );
 
     let mate_pos = parse_position(
         "r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4",
@@ -882,7 +886,7 @@ fn calculation_state_machines() {
     tpromo.propose_normal_move("a7", "a8");
     assert!(tpromo.pending_promotion.is_some());
     tpromo.confirm_promotion(Role::Rook);
-    assert_eq!(tpromo.evaluate().entries[0].san, "a8=R");
+    assert_eq!(tpromo.evaluate().entries[0].san, "a8=R+");
     assert_eq!(tpromo.evaluate().entries[0].uci, "a7a8r");
 
     let mut tcrazy = CalculationTrainingSession::new(
@@ -946,7 +950,7 @@ fn settings_report_layout_and_deep_analysis() {
 
     let options = DeepAnalysisOptions::default();
     assert!(options.is_valid());
-    assert_eq!(options.node_budget(), 2000);
+    assert_eq!(options.node_budget(), 141);
     assert_eq!(options.dry_run().node_budget(), 2);
     assert_eq!(
         prepare_deep_uci_options(

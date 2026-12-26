@@ -14,6 +14,30 @@ use ui::typography::{FontScale, TextRole};
 
 use super::{badge, card, empty_state, label, mono_row, muted, rgba, row, section_title, t};
 use crate::gpui_app::db_bridge;
+use crate::gpui_app::hosts::fallback_document_dir;
+
+fn unique_child_path(dir: &Path, name: &str) -> PathBuf {
+    let candidate = dir.join(name);
+    if !candidate.exists() {
+        return candidate;
+    }
+    let stem = Path::new(name)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(name);
+    let ext = Path::new(name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| format!(".{e}"))
+        .unwrap_or_default();
+    for index in 2..=999 {
+        let next = dir.join(format!("{stem}-{index}{ext}"));
+        if !next.exists() {
+            return next;
+        }
+    }
+    candidate
+}
 
 const FILE_TYPE_FILTERS: &[(&str, &str)] = &[
     ("game", "Files.FileType.Game"),

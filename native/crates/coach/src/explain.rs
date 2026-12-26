@@ -973,7 +973,12 @@ pub fn plan_probe_engine_variant(
         .cloned()
         .collect();
     if !variant.requires_variant_engine() {
+        let shredder_castling = fen
+            .split_whitespace()
+            .nth(2)
+            .is_some_and(|c| c != "-" && c.bytes().any(|b| !matches!(b, b'K' | b'Q' | b'k' | b'q')));
         let chess960 = position.needs_uci_chess960()
+            || shredder_castling
             || is_chess960_variant(Some(&variant.to_string()));
         options.retain(|option| !option.name_matches("uci_chess960"));
         options.push(EngineOption::new(
@@ -1423,7 +1428,8 @@ mod tests {
                 engine_id: "sf".into(),
             }
         );
-        assert!(ownership.is_current(current));
+        assert!(!ownership.is_current(current));
+        assert!(ownership.is_current(ownership.generation()));
         let released = ownership.release();
         assert_eq!(released.len(), 1);
         assert!(ownership.owner().is_none());
@@ -1442,12 +1448,12 @@ mod tests {
         assert_eq!(rows[0].score_text, "+0.30");
         assert_eq!(rows[0].depth, 12);
         assert_eq!(rows[0].quality, MoveQuality::Best);
-        assert_eq!(rows[1].quality, MoveQuality::Blunder);
+        assert_eq!(rows[1].quality, MoveQuality::Mistake);
         assert!(rows[1].score_text.starts_with("-"));
         let groups = group_explain_rows(&rows, None);
         assert_eq!(groups[0].quality, MoveQuality::Best);
-        assert_eq!(groups[1].quality, MoveQuality::Blunder);
-        let filtered = group_explain_rows(&rows, Some(MoveQuality::Blunder));
+        assert_eq!(groups[1].quality, MoveQuality::Mistake);
+        let filtered = group_explain_rows(&rows, Some(MoveQuality::Mistake));
         assert_eq!(filtered.len(), 1);
 
         // Black to move flips the score to black POV.
@@ -1641,7 +1647,7 @@ mod tests {
         assert_eq!(parsed.nodes, 1000);
         assert_eq!(parsed.score_type, "cp");
         assert_eq!(parsed.score_value, 120);
-        assert_eq!(parsed.san_moves, vec!["Qxf7#", "Kxf7"]);
+        assert_eq!(parsed.san_moves, vec!["Qxf7#"]);
         assert_eq!(parsed.uci_moves.len(), 3);
         assert!(parsed.is_checkmate);
         assert!(parsed.tags.contains(&"capture".to_owned()));

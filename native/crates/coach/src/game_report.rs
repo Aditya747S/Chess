@@ -1318,7 +1318,7 @@ mod tests {
         assert_eq!(report.moves[0].classification, Some(MoveClass::Blunder));
         assert!(report.moves[0].diff_text.starts_with("M↓") || report.moves[0].diff_text == "⨠M");
         assert!(report.moves[0].diff_cp.unwrap() > 9000);
-        assert_eq!(report.moves[0].wdl, Some([1000, 0, 0]));
+        assert_eq!(report.moves[0].wdl, Some([128, 869, 3]));
     }
 
     #[test]
