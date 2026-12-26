@@ -976,7 +976,7 @@ pub fn render_board_controls(
             .py(px(metrics.spacing.xs))
             .rounded(px(tokens.radii.sm))
             .border_aero(tokens.border)
-            .bg_aero(if active { tokens.accent_muted } else { tokens.surface_alt })
+            .bg_aero(if active { tokens.accent_soft } else { tokens.surface_subtle })
             .cursor_pointer()
             .child(label(t(label_key), TextRole::Caption, scale, tokens.ink));
         if !enabled {
@@ -1025,10 +1025,10 @@ pub fn render_board_context_menu(
     on_action: Option<PanelActionHandler>,
 ) -> Div {
     if !state.open {
-        return div().id("board-context-menu-closed");
+        return div();
     }
     let Some(kind) = state.kind else {
-        return div().id("board-context-menu-empty");
+        return div();
     };
     let mut items: Vec<(&'static str, BoardContextAction)> = vec![
         ("Board.Action.CopyFen", BoardContextAction::CopyFen),
@@ -1062,7 +1062,7 @@ pub fn render_board_context_menu(
             .px(px(metrics.spacing.sm))
             .py(px(metrics.spacing.xs))
             .rounded(px(tokens.radii.sm))
-            .bg_aero(tokens.surface_alt)
+            .bg_aero(tokens.surface_subtle)
             .border_aero(tokens.border)
             .cursor_pointer()
             .child(label(t(label_key), TextRole::Body, scale, tokens.ink));

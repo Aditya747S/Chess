@@ -5,10 +5,10 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use engine::{EngineConfig, EngineId};
-use gpui::{Div, FontWeight, div, prelude::*, px};
+use gpui::{Div, FontWeight, prelude::*, px};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use ui::gpui_ui::{self, AeroStyleExt, ButtonVariant};
+use ui::gpui_ui::{self, ButtonVariant};
 use ui::metrics::LayoutMetrics;
 use ui::theme::ThemeTokens;
 use ui::typography::{FontScale, TextRole};
@@ -720,7 +720,7 @@ pub fn render_engine_json_modal(state: &EnginesUiState, on_action: Rc<dyn Fn(Eng
     card(tokens, metrics).w(px(640.0)).gap(px(metrics.spacing.md))
         .child(section_title(t("Engines.Settings.EditJSON"), tokens, scale))
         .child(muted("Edit engines.json and Save. (Host wires text editing.)", tokens, scale))
-        .child(gpui_ui::adaptive_input_frame(tokens, metrics).w_full().h(px(260.0)).p(px(metrics.spacing.sm)).child(label(if state.json_draft.is_empty() { "[]".to_owned() } else { state.json_draft.clone() }, TextRole::Mono, scale, tokens.ink)))
+        .child(gpui_ui::adaptive_input_frame(tokens, metrics).w_full().h(px(260.0)).p(px(metrics.spacing.sm)).child(label(if state.json_draft.is_empty() { "[]".to_owned() } else { state.json_draft.clone() }, TextRole::Caption, scale, tokens.ink)))
         .child(gpui_ui::h_flex().w_full().justify_end().gap(px(metrics.spacing.xs))
             .child(action_button("eng-json-cancel", t("Common.Cancel"), ButtonVariant::Default, EnginesAction::CloseModal, &on_action, tokens, metrics))
             .child(action_button("eng-json-save", t("Common.Save"), ButtonVariant::Filled, EnginesAction::SaveJson, &on_action, tokens, metrics)))

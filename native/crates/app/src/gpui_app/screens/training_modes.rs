@@ -820,7 +820,7 @@ impl TrainingModeState {
 }
 
 /// Interactive callbacks emitted by all training mode views.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TrainingModeAction {
     BackToHub,
     // Puzzles
@@ -2795,10 +2795,18 @@ fn vision_new_round(state: &mut VisionState) {
         }
         VisionDrillId::Recall => {
             let line = trainer::vision::build_move_recall_line(
-                trainer::vision::RECALL_START_FEN,
-                &trainer::vision::RECALL_FALLBACK_MOVES.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>(),
+                &trainer::formats::GameRecord {
+                    headers: std::collections::BTreeMap::new(),
+                    moves: trainer::vision::RECALL_FALLBACK_MOVES
+                        .iter()
+                        .map(|s| (*s).to_owned())
+                        .collect(),
+                },
                 trainer::vision::RECALL_PLIES,
-            );
+            )
+            .into_iter()
+            .map(|step| step.uci)
+            .collect();
             state.recall_line = line;
             state.recall_ply = 0;
             state.fen = trainer::vision::RECALL_START_FEN.to_owned();
@@ -2893,7 +2901,7 @@ pub fn hydrate_mode_state(workspace: &mut super::training::TrainingWorkspaceStat
             s.best_score = workspace.sts_best.values().copied().max().unwrap_or(0);
         }
         TrainingModeState::Vision(s) => {
-            s.best_score = *workspace.vision_best.get(&format!("{:?}", s.selected_drill)).unwrap_or(&0);
+            s.best_score = workspace.vision_best.get(&s.selected_drill).copied().unwrap_or(0.0) as u32;
         }
         TrainingModeState::DailyChallenge(s) => {
             s.history_scores = trainer::progress::history_entries(&workspace.daily_history)
@@ -2942,13 +2950,13 @@ pub fn apply_training_mode_action(
                 let min = s.filter.min_rating.unwrap_or(s.rating_min) as i32 + min_delta;
                 let max = s.filter.max_rating.unwrap_or(s.rating_max) as i32 + max_delta;
                 s.filter.min_rating = Some(clamp_rating(min));
-                s.filter.max_rating = Some(clamp_rating(max.max(min as i32) as u32));
+                s.filter.max_rating = Some(clamp_rating(max.max(min as i32)));
                 update_puzzle_filter_bounds(s);
                 return true;
             }
         }
         TrainingModeAction::SelectPuzzleTheme(ref theme) => {
-            if let TrainingModeState::Puzzles(s) = state { s.selected_theme = theme.clone(); s.filter.themes_any = theme.clone().into_iter().collect(); return true; }
+            if let TrainingModeState::Puzzles(s) = state { s.selected_theme = theme.clone(); s.filter.themes_any = theme.iter().map(|s| std::sync::Arc::from(s.as_str())).collect(); return true; }
         }
         TrainingModeAction::ReloadPuzzleThemes => {
             if let TrainingModeState::Puzzles(s) = state {
@@ -3075,7 +3083,7 @@ pub fn apply_training_mode_action(
             }
         }
         TrainingModeAction::SelectCampaign(id) => { if let TrainingModeState::Campaign(s)=state { s.selected = id; return true; } }
-        TrainingModeAction::SelectVisionDrill(drill) => { if let TrainingModeState::Vision(s)=state { s.selected_drill = drill; vision_new_round(s); s.best_score = *workspace.vision_best.get(&format!("{:?}", drill)).unwrap_or(&0); return true; } }
+        TrainingModeAction::SelectVisionDrill(drill) => { if let TrainingModeState::Vision(s)=state { s.selected_drill = drill; vision_new_round(s); s.best_score = workspace.vision_best.get(&drill).copied().unwrap_or(0.0) as u32; return true; } }
         TrainingModeAction::SelectEloFlavour(fl) => { if let TrainingModeState::EloPlay(s)=state { s.flavour = fl; return true; } }
         TrainingModeAction::SelectTrainingLevelMode(m) => { if let TrainingModeState::TrainingLevels(s)=state { s.mode = m; return true; } }
         TrainingModeAction::AdjustTargetElo(d) => {
@@ -3213,8 +3221,10 @@ pub fn apply_training_mode_action(
                     VisionDrillId::Recall => { s.recall_ply += 1; }
                     _ => {}
                 }
-                workspace.vision_best.insert(format!("{:?}", s.selected_drill), s.score.max(*workspace.vision_best.get(&format!("{:?}", s.selected_drill)).unwrap_or(&0)));
-                s.best_score = *workspace.vision_best.get(&format!("{:?}", s.selected_drill)).unwrap_or(&0);
+                let current_best = workspace.vision_best.get(&s.selected_drill).copied().unwrap_or(0.0);
+                let next_best = (s.score as f64).max(current_best);
+                workspace.vision_best.insert(s.selected_drill, next_best);
+                s.best_score = next_best as u32;
                 return true;
             }
         }

@@ -32,12 +32,14 @@ use crate::gpui_app::screens::analysis_panel::{
     self, AnalysisPanelAction, AnalysisPanelState, EngineInstanceState, EvalDisplay,
 };
 use crate::gpui_app::screens::board_panels::{
-    self, AnnotationEditorMode, AnnotationPanelState, BoardPanelAction, ClockDisplayState,
-    EditingCardState, EvalBarState, EvalChartMode, EvalChartState, EvalDisplayMode,
-    InfoPanelState, NotationViewState, OpeningsBookState, PanelActionHandler, PgnExportOption,
+    self, AnnotationEditorMode, AnnotationPanelState, BoardContextAction, BoardPanelAction,
+    ClockDisplayState, EditingCardState, EvalBarState, EvalChartMode, EvalChartState,
+    EvalDisplayMode, InfoPanelState, NotationViewState, OpeningsBookState, PanelActionHandler,
+    PgnExportOption,
 };
 use crate::gpui_app::screens::databases::{
-    DatabaseActiveView, DatabaseInsightsSummary, DatabaseModal, DatabasesAction, DatabasesUiState,
+    DatabaseActiveView, DatabaseGameRow, DatabaseInsightsSummary, DatabaseModal,
+    DatabasePlayerRow, DatabaseTournamentRow, DatabasesAction, DatabasesUiState,
     ScoutfishCondition,
 };
 use crate::gpui_app::screens::engines::{EngineModal, EnginesAction, EnginesUiState};
@@ -394,6 +396,7 @@ struct DockUiState {
     eval_display: EvalDisplayMode,
     eval_chart_mode: EvalChartMode,
     editing_card: EditingCardState,
+    editing_open: bool,
     /// Real board workspace state used as source of truth for dock actions.
     board_workspace: screens::board::BoardWorkspaceModel,
     /// Last snapshot seen from ShellView; used to detect external updates.
@@ -404,7 +407,7 @@ struct DockUiState {
     /// Transient status surfaced in UI logs/status bars.
     last_status: Option<String>,
     /// Loaded DB detail cache keyed by db name.
-    db_detail_cache: BTreeMap<String, screens::databases::DatabaseDetailState>,
+    db_detail_cache: BTreeMap<String, DbDetailCache>,
     db_games_cache: BTreeMap<String, Vec<db::models::NormalizedGame>>,
     db_insights_cache: BTreeMap<String, DatabaseInsightsSummary>,
     /// Text queued by Info-tab Copy FEN / Copy PGN buttons to flush to GPUI clipboard.
@@ -437,6 +440,7 @@ impl Default for DockUiState {
             eval_display: EvalDisplayMode::Cp,
             eval_chart_mode: EvalChartMode::Cp,
             editing_card: EditingCardState::default(),
+            editing_open: false,
             board_workspace: screens::board::BoardWorkspaceModel::default(),
             last_shell_board_fen: None,
             last_shell_board_node: None,
@@ -653,7 +657,7 @@ fn handle_board_panel_action(
             }
             BoardPanelAction::SetResult(result) => {
                 state.info.result = result.clone();
-                state.board_workspace.tree.result = result.clone();
+                state.board_workspace.tree.set_header("Result", &result);
             }
             BoardPanelAction::TogglePgnOption(opt) => match opt {
                 PgnExportOption::Comments => state.info.include_comments = !state.info.include_comments,
@@ -715,7 +719,7 @@ fn apply_pending_board_actions(
     let mut view_fen: Option<String> = None;
     let mut view_flipped: Option<bool> = None;
     let mut view_editing: Option<bool> = None;
-    let mut view_overlay: Option<Vec<chess_core::Shape>> = None;
+    let mut view_overlay: Option<Vec<ui::board::Shape>> = None;
 
     for action in actions {
         match action {
@@ -739,7 +743,7 @@ fn apply_pending_board_actions(
             }
             BoardPanelAction::Resign(color) => {
                 let result = state.board_workspace.resign(color);
-                state.board_workspace.tree.result = result.clone();
+                state.board_workspace.tree.set_header("Result", &result);
                 state.info.result = result.clone();
                 state.last_status = Some(format!("Resigned: {}", result));
             }
@@ -748,11 +752,11 @@ fn apply_pending_board_actions(
                 view_flipped = Some(state.board_workspace.flipped);
             }
             BoardPanelAction::ToggleEditingMode => {
-                state.editing_card.open = !state.editing_card.open;
-                view_editing = Some(state.editing_card.open);
+                state.editing_open = !state.editing_open;
+                view_editing = Some(state.editing_open);
             }
             BoardPanelAction::CloseEditingCard => {
-                state.editing_card.open = false;
+                state.editing_open = false;
                 view_editing = Some(false);
             }
             BoardPanelAction::SetVariant(variant) => {
@@ -808,7 +812,7 @@ fn apply_pending_board_actions(
             }
             BoardPanelAction::SavePgn => {
                 let pgn = chess_core::pgn::write_pgn(&state.board_workspace.tree);
-                let dir = platform::dirs::app_data_dir().join("exports");
+                let dir = fallback_app_data_dir().join("exports");
                 if let Err(err) = std::fs::create_dir_all(&dir) {
                     state.last_status = Some(format!("Save PGN failed: {err}"));
                 } else {
@@ -823,59 +827,64 @@ fn apply_pending_board_actions(
             BoardPanelAction::SaveComment => {
                 let node_id = state.board_workspace.current_node_id();
                 let text = state.annotation.comment.clone();
-                state.board_workspace.tree.set_comment(node_id, text);
+                state.board_workspace.tree.node_mut(node_id).comment = Arc::from(text);
                 state.info.pgn_dirty = true;
             }
             BoardPanelAction::ClearComment => {
                 let node_id = state.board_workspace.current_node_id();
-                state.board_workspace.tree.set_comment(node_id, String::new());
+                state.board_workspace.tree.node_mut(node_id).comment = Arc::from("");
                 state.info.pgn_dirty = true;
             }
             BoardPanelAction::SetCommentText(text) => {
                 state.annotation.comment = text;
             }
             BoardPanelAction::SetNodeComment { node_id, text } => {
-                state.board_workspace.tree.set_comment(node_id, text);
+                state.board_workspace.tree.node_mut(node_id).comment = Arc::from(text);
                 state.info.pgn_dirty = true;
             }
             BoardPanelAction::AddCommentToNode(node_id) => {
                 let _ = state.board_workspace.cursor.goto(&state.board_workspace.tree, node_id);
-                let existing = state.board_workspace.tree.node(node_id).comment.clone().unwrap_or_default();
+                let existing = state.board_workspace.tree.node(node_id).comment.to_string();
                 state.annotation.comment = existing;
                 state.notation.active_tab = screens::board_panels::NotationDockTab::Annotate;
             }
             BoardPanelAction::ToggleNagGlyph(glyph) => {
-                let node_id = state.board_workspace.current_node_id();
-                let mut nags = state.board_workspace.tree.node(node_id).nags.clone();
-                if let Some(pos) = nags.iter().position(|n| n == &glyph) { nags.remove(pos); } else { nags.push(glyph); }
-                state.board_workspace.tree.set_nags(node_id, nags);
-                state.info.pgn_dirty = true;
+                if let Some(nag) = nag_from_glyph(&glyph) {
+                    let node_id = state.board_workspace.current_node_id();
+                    state.board_workspace.tree.toggle_nag(node_id, nag);
+                    state.info.pgn_dirty = true;
+                }
             }
             BoardPanelAction::PromoteVariation(node_id) => {
-                state.board_workspace.tree.promote_variation(node_id);
+                state.board_workspace.tree.promote(node_id);
                 state.info.pgn_dirty = true;
             }
             BoardPanelAction::DeleteVariation(node_id) => {
                 // Keep mainline/root safe; delete only non-root nodes.
                 if node_id != GameTree::ROOT {
-                    state.board_workspace.tree.delete_node(node_id);
+                    let next = state.board_workspace.tree.delete_from(node_id);
                     let cur = state.board_workspace.current_node_id();
-                    if state.board_workspace.tree.nodes.get(cur.index()).is_none() {
-                        let _ = state.board_workspace.cursor.goto(&state.board_workspace.tree, GameTree::ROOT);
+                    if cur == node_id {
+                        let _ = state.board_workspace.cursor.goto(&state.board_workspace.tree, next);
                     }
                     state.info.pgn_dirty = true;
                 }
             }
             BoardPanelAction::ForceVariation(node_id) => {
-                state.board_workspace.tree.make_main_line(node_id);
+                while !state.board_workspace.tree.is_on_mainline(node_id) {
+                    if !state.board_workspace.tree.promote(node_id) {
+                        break;
+                    }
+                }
                 state.info.pgn_dirty = true;
             }
             BoardPanelAction::SetHeaderField { key, value } => {
-                state.board_workspace.tree.headers_mut().insert(key.to_owned(), value);
+                state.board_workspace.tree.set_header(key, &value);
                 state.info.pgn_dirty = true;
             }
             BoardPanelAction::SetResult(result) => {
-                state.board_workspace.tree.result = result;
+                state.board_workspace.tree.set_header("Result", &result);
+                state.info.result = result;
             }
             BoardPanelAction::SnapshotPosition => {
                 let fen = state.board_workspace.current_fen();
@@ -1016,7 +1025,7 @@ pub fn render_mosaic(
         let pos = state.board_workspace.current_position().clone();
         let last = state.board_workspace.last_move();
         let flipped = state.board_workspace.flipped;
-        let editing = state.editing_card.open;
+        let editing = state.editing_open;
         board_view.update(cx, |view, cx| {
             let orient = if flipped { ui::board::Orientation::Black } else { ui::board::Orientation::White };
             view.set_orientation(orient, cx);
@@ -1915,7 +1924,10 @@ fn render_mosaic_leaf(
                             AnalysisPanelAction::PlayPvMove { engine_id, uci } => {
                                 let san_or_uci = uci.clone();
                                 // Try to apply UCI move to real board model.
-                                let applied = chess_core::Move::from_uci(&state.board_workspace.current_position(), &san_or_uci)
+                                let applied = state
+                                    .board_workspace
+                                    .current_position()
+                                    .parse_uci(&san_or_uci)
                                     .ok()
                                     .map(|mv| state.board_workspace.play_move(mv))
                                     .unwrap_or(false);
@@ -1926,20 +1938,38 @@ fn render_mosaic_leaf(
                                 });
                             }
                             AnalysisPanelAction::RefreshLogs(engine_id) => {
-                                if let Some(e) = state.analysis.engines.iter_mut().find(|e| e.id == engine_id) {
-                                    if e.logs.is_empty() {
-                                        e.logs.push(format!("[{}] no logs captured yet", e.name));
+                                if let Some(name) = state
+                                    .analysis
+                                    .engines
+                                    .iter()
+                                    .find(|e| Some(&e.id) == engine_id.as_deref())
+                                    .map(|e| e.name.clone())
+                                {
+                                    if state.analysis.logs.is_empty() {
+                                        state
+                                            .analysis
+                                            .logs
+                                            .push(format!("[{name}] no logs captured yet"));
                                     }
-                                    e.logs_expanded = true;
                                 }
                             }
                             AnalysisPanelAction::ToggleTablebaseExpanded => {
                                 state.analysis.tablebase_state.expanded = !state.analysis.tablebase_state.expanded;
                                 let fen = state.board_workspace.current_fen();
-                                state.analysis.tablebase_state.can_probe = crate::gpui_app::tools_bridge::is_tablebase_candidate(&fen);
+                                if state.analysis.tablebase_state.expanded
+                                    && !crate::gpui_app::tools_bridge::is_tablebase_candidate(&fen)
+                                {
+                                    state.analysis.tablebase_state.error =
+                                        Some("Position has too many pieces for tablebase probe".to_owned());
+                                } else {
+                                    state.analysis.tablebase_state.error = None;
+                                }
                             }
                             AnalysisPanelAction::PlayTablebaseMove(uci) => {
-                                let applied = chess_core::Move::from_uci(&state.board_workspace.current_position(), &uci)
+                                let applied = state
+                                    .board_workspace
+                                    .current_position()
+                                    .parse_uci(&uci)
                                     .ok()
                                     .map(|mv| state.board_workspace.play_move(mv))
                                     .unwrap_or(false);
@@ -2318,10 +2348,61 @@ pub struct PageContext<'a> {
     pub settings_search: Option<&'a gpui::Entity<InputState>>,
 }
 
-fn handle_accounts_action(action: AccountsAction) {
+fn fallback_app_data_dir() -> PathBuf {
+    platform::paths::AppDirs::resolve("org.en-croissant.app")
+        .map(|d| d.app_data)
+        .unwrap_or_else(|_| std::env::temp_dir().join("en-croissant"))
+}
+
+fn fallback_document_dir() -> PathBuf {
+    platform::paths::AppDirs::resolve("org.en-croissant.app")
+        .map(|d| d.default_document_dir())
+        .unwrap_or_else(|_| std::env::temp_dir().join("en-croissant").join("documents"))
+}
+
+fn nag_from_glyph(glyph: &str) -> Option<u8> {
+    Some(match glyph {
+        "!" => 1,
+        "?" => 2,
+        "!!" => 3,
+        "??" => 4,
+        "!?" => 5,
+        "?!" => 6,
+        "□" => 7,
+        "=" => 10,
+        "∞" => 13,
+        "⩲" => 14,
+        "⩱" => 15,
+        "±" => 16,
+        "∓" => 17,
+        "+-" => 18,
+        "-+" => 19,
+        "⨀" => 22,
+        "↑↑" => 32,
+        "↑" => 36,
+        "→" => 40,
+        "=∞" => 44,
+        "⇆" => 132,
+        "⊕" => 138,
+        "∆" => 140,
+        "N" => 146,
+        _ => return None,
+    })
+}
+
+#[derive(Clone, Debug, Default)]
+struct DbDetailCache {
+    games: Vec<DatabaseGameRow>,
+    players: Vec<DatabasePlayerRow>,
+    tournaments: Vec<DatabaseTournamentRow>,
+}
+
+fn handle_accounts_action(action: AccountsAction, document_dir: &Path, settings_file: &Path) {
     DOCK_UI_STATE.with(|cell| {
         let mut s = cell.borrow_mut();
-        let mut settings = platform::settings::LegacySettings::load_or_default();
+        let mut settings = platform::settings::load_settings(settings_file)
+            .map(|(loaded, _)| loaded)
+            .unwrap_or_else(|_| platform::settings::LegacySettings::new());
         // Use real applier for persistence/state transitions.
         screens::accounts::apply_accounts_action_full(&mut s.accounts_ui, &mut settings, action.clone());
 
@@ -2329,9 +2410,27 @@ fn handle_accounts_action(action: AccountsAction) {
         match action {
             AccountsAction::SubmitDownloadGames => {
                 if let Some(account) = s.accounts_ui.accounts.get(s.accounts_ui.selected_index) {
+                    let variants: Vec<chess_core::Variant> = s
+                        .accounts_ui
+                        .download_draft
+                        .variants
+                        .iter()
+                        .filter_map(|v| chess_core::Variant::from_name(v))
+                        .collect();
+                    let speeds: Vec<online::download_options::DownloadSpeed> = s
+                        .accounts_ui
+                        .download_draft
+                        .speeds
+                        .iter()
+                        .filter_map(|sp| online::download_options::DownloadSpeed::parse(sp))
+                        .collect();
                     let opts = online::download_options::DownloadOptions {
-                        variants: if s.accounts_ui.download_draft.variants.is_empty() { vec![chess_core::Variant::Standard] } else { s.accounts_ui.download_draft.variants.clone() },
-                        speeds: s.accounts_ui.download_draft.speeds.clone(),
+                        variants: if variants.is_empty() {
+                            vec![chess_core::Variant::Standard]
+                        } else {
+                            variants
+                        },
+                        speeds,
                         rated: s.accounts_ui.download_draft.rated,
                         casual: s.accounts_ui.download_draft.casual,
                         since: None,
@@ -2350,11 +2449,16 @@ fn handle_accounts_action(action: AccountsAction) {
                     if let Some(url) = url {
                         s.last_status = Some(format!("Download requested: {url}"));
                         settings.set("last_download_url", serde_json::Value::String(url.clone()));
-                        let _ = settings.save();
+                        let _ = platform::settings::save_settings(settings_file, &settings);
                         // Real download (best-effort, no secrets) in background.
-                        let out = platform::paths::app_document_dir().join(format!("{}_{}.pgn", platform_name, username.replace('/', "_")));
+                        let target_dir = if document_dir.as_os_str().is_empty() {
+                            fallback_document_dir()
+                        } else {
+                            document_dir.to_path_buf()
+                        };
+                        let out = target_dir.join(format!("{}_{}.pgn", platform_name, username.replace('/', "_")));
                         std::thread::spawn(move || {
-                            let _ = std::fs::create_dir_all(platform::paths::app_document_dir());
+                            let _ = std::fs::create_dir_all(&target_dir);
                             // Prefer curl/wget if present; otherwise leave URL persisted for manual/open flow.
                             let status = std::process::Command::new("curl").args(["-L", "-sS", "-o"]).arg(&out).arg(&url).status()
                                 .or_else(|_| std::process::Command::new("wget").args(["-q", "-O"]).arg(&out).arg(&url).status());
@@ -2370,9 +2474,9 @@ fn handle_accounts_action(action: AccountsAction) {
             }
             AccountsAction::SubmitAddAccount => {
                 // Persisted by apply_accounts_action_full; ensure saved.
-                let platform = s.accounts_ui.modal_platform();
-                let username = s.accounts_ui.add_username.trim().to_owned();
-                if let Err(err) = settings.save() {
+                let platform = s.accounts_ui.modal_draft.platform;
+                let username = s.accounts_ui.modal_draft.username.trim().to_owned();
+                if let Err(err) = platform::settings::save_settings(settings_file, &settings) {
                     s.last_status = Some(format!("Failed to save account: {err}"));
                 } else {
                     s.last_status = Some("Account saved".to_owned());
@@ -2380,23 +2484,29 @@ fn handle_accounts_action(action: AccountsAction) {
                 // Best-effort real OAuth loopback for Lichess when token not manually provided.
                 if matches!(platform, screens::accounts::AccountPlatform::Lichess) && !username.is_empty() {
                     if let Ok(handle) = crate::gpui_app::online_bridge::start_oauth_loopback() {
-                        let auth_url = handle.session.authorization_url();
-                        let _ = std::process::Command::new("xdg-open").arg(&auth_url).status()
-                            .or_else(|_| std::process::Command::new("open").arg(&auth_url).status())
-                            .or_else(|_| std::process::Command::new("cmd").args(["/C", "start", "", &auth_url]).status());
-                        // Complete exchange in background; token persistence is handled by a future settings write.
-                        std::thread::spawn(move || {
-                            if let Ok(Ok(_callback)) = handle.receiver.recv_timeout(std::time::Duration::from_secs(300)) {
-                                // Token exchange requires HTTP client; callback verified. Leave verified callback state for runtime wiring.
+                        match handle.session.authorize_url(&username) {
+                            Ok(auth_url) => {
+                                let _ = std::process::Command::new("xdg-open").arg(&auth_url).status()
+                                    .or_else(|_| std::process::Command::new("open").arg(&auth_url).status())
+                                    .or_else(|_| std::process::Command::new("cmd").args(["/C", "start", "", &auth_url]).status());
+                                // Complete exchange in background; token persistence is handled by a future settings write.
+                                std::thread::spawn(move || {
+                                    if let Ok(Ok(_callback)) = handle.receiver.recv_timeout(std::time::Duration::from_secs(300)) {
+                                        // Token exchange requires HTTP client; callback verified. Leave verified callback state for runtime wiring.
+                                    }
+                                });
+                                s.last_status = Some("Lichess OAuth started in browser".to_owned());
                             }
-                        });
-                        s.last_status = Some("Lichess OAuth started in browser".to_owned());
+                            Err(err) => {
+                                s.last_status = Some(format!("Failed to build Lichess OAuth URL: {err}"));
+                            }
+                        }
                     }
                 }
                 s.accounts_ui.modal = AccountsModalKind::None;
             }
             AccountsAction::RefreshAccount(_) => {
-                let _ = settings.save();
+                let _ = platform::settings::save_settings(settings_file, &settings);
                 s.last_status = Some("Account refresh requested".to_owned());
             }
             AccountsAction::OpenFideInfo => {
@@ -2411,12 +2521,12 @@ fn handle_accounts_action(action: AccountsAction) {
                 }
             }
             AccountsAction::ConfirmRemove(_) => {
-                let _ = settings.save();
+                let _ = platform::settings::save_settings(settings_file, &settings);
                 s.last_status = Some("Account removed".to_owned());
             }
             _ => {
                 // apply_accounts_action_full already mutated; persist when modal-changing actions occur.
-                let _ = settings.save();
+                let _ = platform::settings::save_settings(settings_file, &settings);
             }
         }
         s.accounts_synced = true;
@@ -2583,28 +2693,75 @@ fn spawn_database_maintenance(databases_dir: &Path, name: String, action_label: 
     });
 }
 
-fn load_db_detail_cache(databases_dir: &Path, name: &str) -> (screens::databases::DatabaseDetailState, Vec<db::models::NormalizedGame>, DatabaseInsightsSummary, Option<String>) {
+fn load_db_detail_cache(databases_dir: &Path, name: &str) -> (DbDetailCache, Vec<db::models::NormalizedGame>, DatabaseInsightsSummary, Option<String>) {
     let Some(path) = resolve_database_path(databases_dir, name) else {
-        return (screens::databases::DatabaseDetailState::default(), Vec::new(), DatabaseInsightsSummary::default(), Some(format!("Invalid database path: {name}")));
+        return (DbDetailCache::default(), Vec::new(), DatabaseInsightsSummary::default(), Some(format!("Invalid database path: {name}")));
     };
-    let detail = crate::gpui_app::db_bridge::load_database_detail_state(&path);
     let mut games = Vec::new();
     let mut err = None;
     match crate::gpui_app::db_bridge::query_games(&path, &db::query::GameQuery::default()) {
         Ok(resp) => games = resp.data,
         Err(e) => err = Some(e),
     }
+    let game_rows: Vec<DatabaseGameRow> = games.iter().cloned().map(DatabaseGameRow::from).collect();
+    let players: Vec<DatabasePlayerRow> = crate::gpui_app::db_bridge::get_players(
+        &path,
+        &crate::gpui_app::db_bridge::build_player_query(1, 50, None, db::query::PlayerSort::Name),
+    )
+    .map(|resp| {
+        resp.data
+            .into_iter()
+            .enumerate()
+            .map(|(i, p)| DatabasePlayerRow {
+                id: i as i64,
+                name: p.name.unwrap_or_else(|| "Unknown".into()),
+                elo: p.elo.map(|v| v as i64),
+                games: 0,
+                wins: 0,
+                draws: 0,
+                losses: 0,
+            })
+            .collect()
+    })
+    .unwrap_or_default();
+    let tournaments: Vec<DatabaseTournamentRow> = crate::gpui_app::db_bridge::get_tournaments(
+        &path,
+        &crate::gpui_app::db_bridge::build_tournament_query(1, 50, None),
+    )
+    .map(|resp| {
+        resp.data
+            .into_iter()
+            .enumerate()
+            .map(|(i, ev)| DatabaseTournamentRow {
+                id: i as i64,
+                name: ev.name.unwrap_or_else(|| "(unknown)".into()),
+                games: ev.games_count.max(0) as usize,
+                date: String::new(),
+            })
+            .collect()
+    })
+    .unwrap_or_default();
     // Insights summary best-effort from games count.
     let insights = DatabaseInsightsSummary {
-        total_games: games.len() as u64,
+        total_games: games.len(),
         ..DatabaseInsightsSummary::default()
     };
-    (detail, games, insights, err)
+    (
+        DbDetailCache {
+            games: game_rows,
+            players,
+            tournaments,
+        },
+        games,
+        insights,
+        err,
+    )
 }
 
 fn handle_databases_action(
     action: DatabasesAction,
     databases_dir: &Path,
+    settings_file: &Path,
     opener: Option<Arc<dyn Opener>>,
 ) {
     DOCK_UI_STATE.with(|cell| {
@@ -2661,13 +2818,17 @@ fn handle_databases_action(
                 if s.databases_ui.reference_id.as_deref() == Some(id.as_str()) { s.databases_ui.reference_id = None; }
                 else { s.databases_ui.reference_id = Some(id.clone()); }
                 // Persist reference selection in settings.json.
-                let mut settings = platform::settings::LegacySettings::load_or_default();
+                let mut settings = platform::settings::load_settings(settings_file)
+                    .map(|(loaded, _)| loaded)
+                    .unwrap_or_else(|_| platform::settings::LegacySettings::new());
                 if let Some(ref_id) = s.databases_ui.reference_id.clone() {
                     settings.set("reference_db", serde_json::Value::String(ref_id));
                 } else {
                     settings.set("reference_db", serde_json::Value::Null);
                 }
-                if let Err(err) = settings.save() { s.last_status = Some(format!("Failed to persist reference DB: {err}")); }
+                if let Err(err) = platform::settings::save_settings(settings_file, &settings) {
+                    s.last_status = Some(format!("Failed to persist reference DB: {err}"));
+                }
             }
             DatabasesAction::RequestDelete(name) => { s.databases_ui.modal = DatabaseModal::ConfirmDelete { name }; }
             DatabasesAction::ConfirmDelete(name) => {
@@ -2730,7 +2891,7 @@ fn handle_databases_action(
                     let game = crate::gpui_app::db_bridge::query_games(&path, &db::query::GameQuery::default())
                         .ok().and_then(|r| r.data.into_iter().next());
                     if let Some(g) = game {
-                        match chess_core::pgn::parse_pgn(&g.pgn) {
+                        match chess_core::pgn::parse_pgn(&g.moves) {
                             Ok(mut games) if !games.is_empty() => {
                                 let tree = games.remove(0);
                                 s.board_workspace.tree = tree;
@@ -2749,26 +2910,28 @@ fn handle_databases_action(
             }
             DatabasesAction::AddGames(name) => {
                 // Import from a PGN file located in documents dir with same stem, or a default import.pgn.
-                let doc_dir = platform::dirs::app_data_dir().join("documents");
+                let doc_dir = fallback_document_dir();
                 let candidate = doc_dir.join(format!("{name}.pgn"));
                 let pgn_path = if candidate.exists() { candidate } else { doc_dir.join("import.pgn") };
                 if let Some(db_path) = resolve_database_path(databases_dir, &name) {
-                    match (std::fs::read_to_string(&pgn_path), crate::gpui_app::db_bridge::open_database(&db_path)) {
-                        (Ok(pgn), Ok(mut db)) => {
-                            match db.import_pgn_with_progress(&pgn, db::PgnImportOptions::default(), &|_| {}) {
-                                Ok(count) => {
-                                    s.last_status = Some(format!("Imported {count} games into {name}"));
-                                    let (detail, games, insights, err) = load_db_detail_cache(databases_dir, &name);
-                                    s.db_detail_cache.insert(name.clone(), detail);
-                                    s.db_games_cache.insert(name.clone(), games);
-                                    s.db_insights_cache.insert(name.clone(), insights);
-                                    if let Some(err) = err { s.last_status = Some(format!("DB reload error: {err}")); }
-                                }
-                                Err(err) => s.last_status = Some(format!("PGN import failed: {err}")),
+                    #[cfg(feature = "duckdb")]
+                    {
+                        match crate::gpui_app::db_bridge::import_pgn(&db_path, &[pgn_path.clone()]) {
+                            Ok(count) => {
+                                s.last_status = Some(format!("Imported {count} games into {name}"));
+                                let (detail, games, insights, err) = load_db_detail_cache(databases_dir, &name);
+                                s.db_detail_cache.insert(name.clone(), detail);
+                                s.db_games_cache.insert(name.clone(), games);
+                                s.db_insights_cache.insert(name.clone(), insights);
+                                if let Some(err) = err { s.last_status = Some(format!("DB reload error: {err}")); }
                             }
+                            Err(err) => s.last_status = Some(format!("PGN import failed ({}): {err}", pgn_path.display())),
                         }
-                        (Err(err), _) => s.last_status = Some(format!("No PGN to import ({}): {err}", pgn_path.display())),
-                        (_, Err(err)) => s.last_status = Some(format!("Open DB failed: {err}")),
+                    }
+                    #[cfg(not(feature = "duckdb"))]
+                    {
+                        let _ = (db_path, pgn_path);
+                        s.last_status = Some("PGN import requires duckdb feature".to_owned());
                     }
                 }
             }
@@ -2777,8 +2940,8 @@ fn handle_databases_action(
                     match crate::gpui_app::db_bridge::query_games(&db_path, &db::query::GameQuery::default()) {
                         Ok(resp) => {
                             let mut out = String::new();
-                            for g in &resp.data { out.push_str(&g.pgn); if !out.ends_with("\n\n") { out.push_str("\n\n"); } }
-                            let export_dir = platform::dirs::app_data_dir().join("exports");
+                            for g in &resp.data { out.push_str(&g.moves); if !out.ends_with("\n\n") { out.push_str("\n\n"); } }
+                            let export_dir = fallback_app_data_dir().join("exports");
                             if let Err(err) = std::fs::create_dir_all(&export_dir) {
                                 s.last_status = Some(format!("Export failed: {err}"));
                             } else {
@@ -3077,7 +3240,7 @@ fn handle_training_hub_action(action: TrainingHubAction) {
         let _ = s.training_workspace.apply_hub_action(action);
         // Sync legacy fields used by existing renderers.
         s.training_hub_ui = s.training_workspace.hub.clone();
-        s.training_mode_ui = s.training_workspace.active_mode.clone();
+        s.training_mode_ui = s.training_workspace.active_mode.map(TrainingModeState::default_for);
     });
 }
 
@@ -3092,8 +3255,136 @@ fn handle_training_mode_action(action: TrainingModeAction) {
             let _ = s.training_workspace.apply_mode_action(action);
         }
         s.training_hub_ui = s.training_workspace.hub.clone();
-        s.training_mode_ui = s.training_workspace.active_mode.clone();
+        s.training_mode_ui = s.training_workspace.active_mode.map(TrainingModeState::default_for);
     });
+}
+
+fn render_databases_modal_dispatch(
+    state: &DatabasesUiState,
+    db_dir: &Path,
+    on_action: Rc<dyn Fn(DatabasesAction)>,
+    tokens: &ThemeTokens,
+    metrics: &LayoutMetrics,
+    scale: FontScale,
+) -> Option<Div> {
+    match &state.modal {
+        DatabaseModal::None => None,
+        DatabaseModal::AddDatabase { .. } => Some(screens::databases::render_add_database_modal(
+            state, on_action, tokens, metrics, scale,
+        )),
+        DatabaseModal::Scoutfish => Some(screens::databases::render_scoutfish_modal(
+            state, on_action, tokens, metrics, scale,
+        )),
+        DatabaseModal::ConfirmDelete { .. } => screens::databases::render_confirm_delete_modal(
+            state, db_dir, on_action, tokens, metrics, scale,
+        ),
+        DatabaseModal::LucasSettings => {
+            let cb = on_action.clone();
+            Some(
+                card(tokens, metrics)
+                    .w(gpui::px(420.0))
+                    .gap(gpui::px(metrics.spacing.sm))
+                    .child(section_title(t("Databases.Lucas.Title"), tokens, scale))
+                    .child(muted(
+                        "Configure Lucas Chess database path in Settings.",
+                        tokens,
+                        scale,
+                    ))
+                    .child(
+                        gpui_ui::h_flex().w_full().justify_end().child(
+                            gpui_ui::adaptive_button(
+                                "db-lucas-close",
+                                t("Common.Close"),
+                                gpui_ui::ButtonVariant::Default,
+                                tokens,
+                                metrics,
+                            )
+                            .on_click(move |_, _, cx| {
+                                cb(DatabasesAction::CloseModal);
+                                cx.refresh_windows();
+                            }),
+                        ),
+                    ),
+            )
+        }
+    }
+}
+
+fn render_engines_modal_dispatch(
+    state: &EnginesUiState,
+    engines_json: &Path,
+    on_action: Rc<dyn Fn(EnginesAction)>,
+    tokens: &ThemeTokens,
+    metrics: &LayoutMetrics,
+    scale: FontScale,
+) -> Option<Div> {
+    match &state.modal {
+        EngineModal::None => None,
+        EngineModal::AddEngine { .. } => Some(screens::engines::render_add_engine_modal(
+            state, on_action, tokens, metrics, scale,
+        )),
+        EngineModal::EditJson => Some(screens::engines::render_engine_json_modal(
+            state, on_action, tokens, metrics, scale,
+        )),
+        EngineModal::Kibitzers => Some(screens::engines::render_kibitzers_modal(
+            state, engines_json, on_action, tokens, metrics, scale,
+        )),
+        EngineModal::ConfirmDelete { index } => Some(screens::engines::render_engine_delete_modal(
+            *index, on_action, tokens, metrics, scale,
+        )),
+        EngineModal::VariantEngine {
+            variant_label,
+            rejected_engine_name,
+        } => {
+            let cb_dl = on_action.clone();
+            let cb_close = on_action.clone();
+            Some(
+                card(tokens, metrics)
+                    .w(gpui::px(480.0))
+                    .gap(gpui::px(metrics.spacing.sm))
+                    .child(section_title(t("VariantEngine.Title"), tokens, scale))
+                    .child(muted(
+                        format!(
+                            "{rejected_engine_name} does not support {variant_label}."
+                        ),
+                        tokens,
+                        scale,
+                    ))
+                    .child(
+                        gpui_ui::h_flex()
+                            .w_full()
+                            .justify_end()
+                            .gap(gpui::px(metrics.spacing.xs))
+                            .child(
+                                gpui_ui::adaptive_button(
+                                    "eng-var-dl",
+                                    t("VariantEngine.DownloadFairyStockfish"),
+                                    gpui_ui::ButtonVariant::Light,
+                                    tokens,
+                                    metrics,
+                                )
+                                .on_click(move |_, _, cx| {
+                                    cb_dl(EnginesAction::DownloadFairyStockfish);
+                                    cx.refresh_windows();
+                                }),
+                            )
+                            .child(
+                                gpui_ui::adaptive_button(
+                                    "eng-var-close",
+                                    t("Common.Close"),
+                                    gpui_ui::ButtonVariant::Default,
+                                    tokens,
+                                    metrics,
+                                )
+                                .on_click(move |_, _, cx| {
+                                    cb_close(EnginesAction::CloseModal);
+                                    cx.refresh_windows();
+                                }),
+                            ),
+                    ),
+            )
+        }
+    }
 }
 
 fn interactive_page_shell(
@@ -3170,8 +3461,10 @@ pub fn render_page_body(
                 }
                 s.accounts_ui.clone()
             });
+            let document_dir = ctx.document_dir.to_path_buf();
+            let settings_file = ctx.settings_file.to_path_buf();
             let on_action: screens::accounts::AccountsActionCallback =
-                Arc::new(handle_accounts_action);
+                Arc::new(move |action| handle_accounts_action(action, &document_dir, &settings_file));
             let split = render_split_host(
                 SplitPane::Accounts,
                 screens::accounts::render_accounts_list_v3(
@@ -3288,9 +3581,10 @@ pub fn render_page_body(
                 s.databases_ui.clone()
             });
             let databases_dir = ctx.databases_dir.to_path_buf();
+            let settings_file = ctx.settings_file.to_path_buf();
             let opener = crate::gpui_app::bridge::opener(cx);
             let on_action: Rc<dyn Fn(DatabasesAction)> = Rc::new(move |action| {
-                handle_databases_action(action, &databases_dir, opener.clone());
+                handle_databases_action(action, &databases_dir, &settings_file, opener.clone());
             });
             let entries = screens::databases::scan_databases_dir(ctx.databases_dir);
             // Ensure selected DB detail is loaded.
@@ -3372,8 +3666,8 @@ pub fn render_page_body(
                 );
                 page_frame("Workbench.Databases", split, tokens, metrics, scale)
             };
-            if let Some(modal) = screens::databases::render_databases_modal(
-                &state, on_action, tokens, metrics, scale,
+            if let Some(modal) = render_databases_modal_dispatch(
+                &state, ctx.databases_dir, on_action, tokens, metrics, scale,
             ) {
                 body = body.child(modal_overlay("databases-modal-overlay", modal, metrics));
             }
@@ -3387,16 +3681,17 @@ pub fn render_page_body(
                 s.databases_ui.clone()
             });
             let databases_dir = ctx.databases_dir.to_path_buf();
+            let settings_file = ctx.settings_file.to_path_buf();
             let opener = crate::gpui_app::bridge::opener(cx);
             let on_action: Rc<dyn Fn(DatabasesAction)> = Rc::new(move |action| {
-                handle_databases_action(action, &databases_dir, opener.clone());
+                handle_databases_action(action, &databases_dir, &settings_file, opener.clone());
             });
             let entries = screens::databases::scan_databases_dir(ctx.databases_dir);
             let (detail, games, insights, err) = load_db_detail_cache(ctx.databases_dir, database_id);
             DOCK_UI_STATE.with(|cell| {
                 let mut s = cell.borrow_mut();
-                s.db_detail_cache.insert(database_id.clone(), detail);
-                s.db_games_cache.insert(database_id.clone(), games.clone());
+                s.db_detail_cache.insert(database_id.clone(), detail.clone());
+                s.db_games_cache.insert(database_id.clone(), games);
                 s.db_insights_cache.insert(database_id.clone(), insights.clone());
                 if let Some(err) = err { s.last_status = Some(format!("DB load error: {err}")); }
             });
@@ -3405,14 +3700,12 @@ pub fn render_page_body(
                 .find(|e| e.name == *database_id)
                 .or_else(|| entries.first());
             let mut body = if let Some(entry) = entry {
-                let players: Vec<db::models::Player> = Vec::new();
-                let tournaments: Vec<db::models::Event> = Vec::new();
                 let view = screens::databases::render_database_view(
                     entry,
                     &state,
-                    &games,
-                    &players,
-                    &tournaments,
+                    &detail.games,
+                    &detail.players,
+                    &detail.tournaments,
                     &insights,
                     on_action.clone(),
                     tokens,
@@ -3446,8 +3739,8 @@ pub fn render_page_body(
                 );
                 page_frame("Workbench.Databases", split, tokens, metrics, scale)
             };
-            if let Some(modal) = screens::databases::render_databases_modal(
-                &state, on_action, tokens, metrics, scale,
+            if let Some(modal) = render_databases_modal_dispatch(
+                &state, ctx.databases_dir, on_action, tokens, metrics, scale,
             ) {
                 body = body.child(modal_overlay("database-detail-modal-overlay", modal, metrics));
             }
@@ -3501,8 +3794,8 @@ pub fn render_page_body(
                 cx,
             );
             let mut body = page_frame("Workbench.Engines", split, tokens, metrics, scale);
-            if let Some(modal) = screens::engines::render_engines_modal(
-                &entries, &state, on_action, tokens, metrics, scale,
+            if let Some(modal) = render_engines_modal_dispatch(
+                &state, ctx.engines_file, on_action, tokens, metrics, scale,
             ) {
                 body = body.child(modal_overlay("engines-modal-overlay", modal, metrics));
             }
@@ -3618,7 +3911,7 @@ pub fn render_tab_screen(
                     _ => {}
                 }
                 s.training_hub_ui = s.training_workspace.hub.clone();
-                s.training_mode_ui = s.training_workspace.active_mode.clone();
+                s.training_mode_ui = s.training_workspace.active_mode.map(TrainingModeState::default_for);
             });
         });
         let home = screens::modals::render_new_tab_home(

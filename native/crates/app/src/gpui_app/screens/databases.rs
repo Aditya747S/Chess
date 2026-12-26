@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use db::models::{NormalizedGame, Outcome};
+use db::models::NormalizedGame;
 use db::query::{GameSort, PlayerSort, SortDirection as DbSortDirection};
 use db::DatabaseFormat;
 use gpui::{Div, FontWeight, div, prelude::*, px};
@@ -678,7 +678,7 @@ pub fn render_database_detail_interactive(
     };
     let is_ref = state.reference_id.as_deref() == Some(entry.name.as_str());
     let format_color = match entry.format { DatabaseFormat::DuckDb => tokens.success, DatabaseFormat::LegacySqlite => tokens.warning, DatabaseFormat::Unknown => tokens.danger };
-    let path = entry.path.clone();
+    let _path = entry.path.clone();
     let path_for_export = entry.path.clone();
     let path_for_merge = entry.path.clone();
     let path_for_dedup = entry.path.clone();
@@ -799,8 +799,8 @@ fn pagination_bar(
     gpui_ui::h_flex().w_full().justify_between().gap(px(metrics.spacing.xs))
         .child(muted(format!("Page {page}/{total_pages} · {total} rows · {page_size}/page"), tokens, scale))
         .child(gpui_ui::h_flex().gap(px(metrics.spacing.xs))
-            .child(gpui_ui::adaptive_button((prefix.to_owned()+"-prev"), "Prev", ButtonVariant::Default, tokens, metrics).on_click(move |_,_,_| { let _ = prev_page; cb_prev(DatabasesAction::ClearFilters); /* host can wire real page action; kept safe */ }))
-            .child(gpui_ui::adaptive_button((prefix.to_owned()+"-next"), "Next", ButtonVariant::Default, tokens, metrics).on_click(move |_,_,_| { let _ = next_page; cb_next(DatabasesAction::ClearFilters); })))
+            .child(gpui_ui::adaptive_button(prefix.to_owned()+"-prev", "Prev", ButtonVariant::Default, tokens, metrics).on_click(move |_,_,_| { let _ = prev_page; cb_prev(DatabasesAction::ClearFilters); /* host can wire real page action; kept safe */ }))
+            .child(gpui_ui::adaptive_button(prefix.to_owned()+"-next", "Next", ButtonVariant::Default, tokens, metrics).on_click(move |_,_,_| { let _ = next_page; cb_next(DatabasesAction::ClearFilters); })))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -952,9 +952,27 @@ pub fn render_database_view(
             list
         }
         DatabaseDetailTab::Insights => {
-            let feasibility = db_bridge::dataset_feasibility_summary(insights.total_games, ::insights::VariantFilter::All);
+            let resources = ::insights::SystemResources::detect();
+            let config = ::insights::DatasetAnalysisConfig {
+                database_file: entry.name.clone(),
+                engine_id: String::new(),
+                cores_per_analysis: 1,
+                ram_per_analysis_mb: 256,
+                parallel_analyses: 1,
+                go_mode: ::insights::DatasetGoMode::Time(250),
+                skip_already_analyzed: true,
+                annotate_variations: false,
+            };
+            let feasibility = ::insights::check_feasibility(&config, &resources);
+            let estimate = ::insights::estimate_dataset_analysis_time(
+                insights.total_games as f64,
+                40.0,
+                &config.go_mode,
+                config.parallel_analyses as f64,
+                config.cores_per_analysis as f64,
+            );
             let status_color = if !feasibility.errors.is_empty() { tokens.danger } else if !feasibility.warnings.is_empty() { tokens.warning } else { tokens.success };
-            let status_label = if feasibility.feasible { format!("{} · {}", t("DatasetAnalysis.Title"), feasibility.estimated_duration) } else { format!("{} · {}", t("DatasetAnalysis.Title"), t("Common.Error")) };
+            let status_label = if feasibility.ok { format!("{} · {}", t("DatasetAnalysis.Title"), estimate.formatted) } else { format!("{} · {}", t("DatasetAnalysis.Title"), t("Common.Error")) };
             let mut panel = gpui_ui::v_flex().w_full().flex_1().min_h_0().gap(px(metrics.spacing.sm))
                 .child(mono_row(tokens, metrics, t("Insights.AllGames"), insights.total_games.to_string(), scale))
                 .child(mono_row(tokens, metrics, t("Insights.AvgAccuracy"), insights.avg_accuracy.map(|a| format!("{a:.1}%")).unwrap_or_else(|| "—".to_owned()), scale))
@@ -964,8 +982,8 @@ pub fn render_database_view(
                     .child(badge(format!("{} {:.0}%", t("Common.Black"), insights.black_win_pct), tokens.danger, tokens, metrics, scale)))
                 .child(gpui_ui::v_flex().w_full().gap(px(metrics.spacing.xs)).p(px(metrics.spacing.sm)).rounded(px(tokens.radii.sm)).border_aero(tokens.border).bg_aero(tokens.surface_subtle)
                     .child(gpui_ui::h_flex().w_full().justify_between().gap(px(metrics.spacing.xs)).child(section_title(t("DatasetAnalysis.Title"), tokens, scale)).child(badge(status_label, status_color, tokens, metrics, scale)))
-                    .child(mono_row(tokens, metrics, format!("{} / {}", format!("{}c", feasibility.cpu_cores), format!("{} MB", feasibility.usable_ram_mb)), format!("CPU {}% · RAM {}%", feasibility.cpu_utilization_pct, feasibility.ram_utilization_pct), scale))
-                    .child(mono_row(tokens, metrics, t("Workbench.Positions"), feasibility.total_positions.to_string(), scale)));
+                    .child(mono_row(tokens, metrics, format!("{} / {}", format!("{}c", resources.cpu_cores), format!("{} MB", resources.usable_ram_mb)), format!("CPU {}% · RAM {}%", feasibility.cpu_utilization_pct, feasibility.ram_utilization_pct), scale))
+                    .child(mono_row(tokens, metrics, t("Workbench.Positions"), estimate.total_positions.to_string(), scale)));
             for warning in &feasibility.warnings { panel = panel.child(badge(warning.clone(), tokens.warning, tokens, metrics, scale)); }
             for error in &feasibility.errors { panel = panel.child(badge(error.clone(), tokens.danger, tokens, metrics, scale)); }
             if !insights.top_openings.is_empty() {
@@ -1056,7 +1074,7 @@ pub fn render_confirm_delete_modal(
         .child(muted(format!("Delete database '{}' ? This cannot be undone.", name), tokens, scale))
         .child(gpui_ui::h_flex().w_full().justify_end().gap(px(metrics.spacing.xs))
             .child(action_button("db-del-cancel", t("Common.Cancel"), ButtonVariant::Default, DatabasesAction::CloseModal, &on_action, tokens, metrics))
-            .child(real_action_button("db-del-confirm", t("Common.Delete"), ButtonVariant::Danger, tokens, metrics, move || {
+            .child(real_action_button("db-del-confirm", t("Common.Delete"), ButtonVariant::Filled, tokens, metrics, move || {
                 let candidate = if path.exists() { Some(path.clone()) } else if path_db3.exists() { Some(path_db3.clone()) } else if path_sqlite.exists() { Some(path_sqlite.clone()) } else { None };
                 if let Some(p) = candidate {
                     match db_bridge::delete_database_file(&p) { Ok(()) => eprintln!("[databases] deleted {}", p.display()), Err(e) => eprintln!("[databases] delete failed: {e}") }

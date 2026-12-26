@@ -76,7 +76,7 @@ pub enum KeyAction {
 }
 
 impl KeyAction {
-    pub const ALL: [Self; 52] = [
+    pub const ALL: [Self; 54] = [
         Self::OpenFile,
         Self::SaveFile,
         Self::CopyPgn,

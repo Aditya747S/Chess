@@ -1338,10 +1338,6 @@ impl ShellChromeState {
         &self.notification_history
     }
 
-    pub fn dismiss_notification(&mut self, id: u64) {
-        self.notifications.retain(|notification| notification.id != id);
-    }
-
     pub fn close_modal(&mut self) {
         self.modal = None;
     }

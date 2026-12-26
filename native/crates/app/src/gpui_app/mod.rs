@@ -235,7 +235,8 @@ fn open_main_window(
         });
         cx.new(|cx| Root::new(view, window, cx))
     });
-    opened.map(|_| ()).map_err(|error| error.to_string())
+    opened.detach();
+    Ok(())
 }
 
 fn app_menus() -> Vec<Menu> {

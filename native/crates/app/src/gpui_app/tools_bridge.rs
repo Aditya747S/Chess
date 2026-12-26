@@ -27,7 +27,7 @@ pub const MAX_TABLEBASE_PIECES: usize = gaviota::MAX_TB_PIECES;
 // Tablebase / Gaviota
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct TablebaseUiState {
     pub enabled: bool,
     pub gaviota_dir: Option<PathBuf>,

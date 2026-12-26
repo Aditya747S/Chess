@@ -250,17 +250,18 @@ impl BoardWorkspaceModel {
     }
 
     pub fn result_from_outcome(&self) -> Option<String> {
-        self.current_position().outcome().map(|o| match o {
-            GameOutcome::Decisive { winner } => match winner {
+        match self.current_position().outcome() {
+            GameOutcome::Ongoing => None,
+            GameOutcome::Win { winner, .. } => Some(match winner {
                 chess_core::Color::White => "1-0".to_owned(),
                 chess_core::Color::Black => "0-1".to_owned(),
-            },
-            GameOutcome::Draw => "1/2-1/2".to_owned(),
-        })
+            }),
+            GameOutcome::Draw { .. } => Some("1/2-1/2".to_owned()),
+        }
     }
 
     pub fn is_game_over(&self) -> bool {
-        self.current_position().outcome().is_some()
+        self.current_position().outcome().is_over()
     }
 
     pub fn turn(&self) -> chess_core::Color {
@@ -273,7 +274,7 @@ impl BoardWorkspaceModel {
 
     /// Jump to a specific node id if present.
     pub fn goto_node(&mut self, node: NodeId) -> bool {
-        if self.tree.contains(node) {
+        if (node as usize) < self.tree.len() {
             self.cursor.goto(&self.tree, node)
         } else {
             false
@@ -288,23 +289,25 @@ impl BoardWorkspaceModel {
     }
 
     pub fn set_node_comment(&mut self, node: NodeId, comment: impl Into<String>) {
-        if self.tree.contains(node) {
-            self.tree.node_mut(node).comment = comment.into();
+        if (node as usize) < self.tree.len() {
+            self.tree.node_mut(node).comment = std::sync::Arc::from(comment.into());
         }
     }
     pub fn clear_node_comment(&mut self, node: NodeId) {
-        if self.tree.contains(node) {
-            self.tree.node_mut(node).comment.clear();
+        if (node as usize) < self.tree.len() {
+            self.tree.node_mut(node).comment = std::sync::Arc::from("");
         }
     }
     pub fn append_node_comment(&mut self, node: NodeId, comment: &str) {
-        if !self.tree.contains(node) || comment.trim().is_empty() { return; }
+        if (node as usize) >= self.tree.len() || comment.trim().is_empty() { return; }
         let node_ref = self.tree.node_mut(node);
         if node_ref.comment.is_empty() {
-            node_ref.comment = comment.to_owned();
+            node_ref.comment = std::sync::Arc::from(comment);
         } else {
-            node_ref.comment.push('\n');
-            node_ref.comment.push_str(comment);
+            let mut updated = String::from(&*node_ref.comment);
+            updated.push('\n');
+            updated.push_str(comment);
+            node_ref.comment = std::sync::Arc::from(updated);
         }
     }
 
@@ -322,7 +325,7 @@ impl BoardWorkspaceModel {
         let Some(pos) = children.iter().position(|&c| c == node) else { return false; };
         if children.len() <= 1 { return false; }
         children.remove(pos);
-        if !self.tree.contains(self.cursor.node()) {
+        if (self.cursor.node() as usize) >= self.tree.len() {
             self.cursor.goto(&self.tree, parent);
         }
         true
@@ -350,7 +353,7 @@ impl BoardWorkspaceModel {
     /// callers can resolve via chess_core. This helper applies a UCI string.
     pub fn play_uci(&mut self, uci: &str) -> bool {
         let pos = self.current_position().clone();
-        let Some(mv) = pos.parse_uci(uci) else { return false; };
+        let Ok(mv) = pos.parse_uci(uci) else { return false; };
         self.play_move(mv)
     }
 

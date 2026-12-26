@@ -583,7 +583,7 @@ pub fn apply_accounts_action_full(
         }
         AccountsAction::CloseModal => state.modal = AccountsModalKind::None,
         AccountsAction::ConfirmRemove(idx) => {
-            let mut sessions = settings.get("sessions").cloned().unwrap_or(serde_json::Value::Array(vec![]));
+            let mut sessions = settings.get("sessions").unwrap_or(serde_json::Value::Array(vec![]));
             crate::gpui_app::online_bridge::remove_session(&mut sessions, idx);
             settings.set("sessions".to_owned(), sessions);
             state.accounts = load_account_cards(settings);
@@ -610,7 +610,7 @@ pub fn apply_accounts_action_full(
             let username = state.modal_draft.username.trim().to_owned();
             if username.is_empty() { return; }
             let player = if state.modal_draft.player_alias.trim().is_empty() { username.clone() } else { state.modal_draft.player_alias.trim().to_owned() };
-            let mut sessions = settings.get("sessions").cloned().unwrap_or(serde_json::Value::Array(vec![]));
+            let mut sessions = settings.get("sessions").unwrap_or(serde_json::Value::Array(vec![]));
             match state.modal_draft.platform {
                 AccountPlatform::Lichess => {
                     let lichess = crate::gpui_app::online_bridge::lichess_session_value(&username, None, None);

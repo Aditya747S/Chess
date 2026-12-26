@@ -677,7 +677,7 @@ pub fn render_files_modal(
                 .child(muted(msg, tokens, scale))
                 .child(gpui_ui::h_flex().w_full().justify_end().gap(px(metrics.spacing.xs))
                     .child(action_button("files-del-cancel", t("Common.Cancel"), ButtonVariant::Default, FilesAction::CloseModal, &on_action, tokens, metrics))
-                    .child(real_action_button("files-del-confirm", t("Common.Delete"), ButtonVariant::Danger, tokens, metrics, move || {
+                    .child(real_action_button("files-del-confirm", t("Common.Delete"), ButtonVariant::Filled, tokens, metrics, move || {
                         match delete_path(&p) { Ok(()) => eprintln!("[files] deleted {}", p.display()), Err(e) => eprintln!("[files] delete failed: {e}") }
                         cb(FilesAction::ConfirmDelete(p.clone()));
                     }))))

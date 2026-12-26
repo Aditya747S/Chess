@@ -1652,7 +1652,7 @@ pub fn render_piece_sets_modal(state: &PieceSetsModalState, tokens: &ThemeTokens
     let mut m = card(tokens, metrics).w(px(420.0)).gap(px(metrics.spacing.sm))
         .child(section_title(t("Settings.Appearance.PieceSet"), tokens, scale));
     let opts = if state.options.is_empty() { vec!["staunty".into(),"cburnett".into(),"alpha".into(),"merida".into()] } else { state.options.clone() };
-    for opt in opts { let selected = opt == state.selected; m = m.child(row(tokens, metrics, opt, if selected { "selected".into() } else { "".into() }, scale)); }
+    for opt in opts { let selected = opt == state.selected; m = m.child(row(tokens, metrics, opt, if selected { "selected" } else { "" }, scale)); }
     m.child(gpui_ui::h_flex().w_full().justify_end().child(action_btn("pieces-close", t("Common.Close"), true, tokens, metrics, scale, move || close(CoreModalAction::Close))))
 }
 
@@ -1662,7 +1662,7 @@ pub fn render_board_presets_modal(state: &BoardPresetsModalState, tokens: &Theme
     let close = on_action;
     let mut m = card(tokens, metrics).w(px(420.0)).gap(px(metrics.spacing.sm)).child(section_title(t("Settings.Appearance.BoardImage"), tokens, scale));
     let opts = if state.options.is_empty() { vec!["wood".into(),"green".into(),"blue".into(),"brown".into()] } else { state.options.clone() };
-    for opt in opts { let selected = opt == state.selected; m = m.child(row(tokens, metrics, opt, if selected { "selected".into() } else { "".into() }, scale)); }
+    for opt in opts { let selected = opt == state.selected; m = m.child(row(tokens, metrics, opt, if selected { "selected" } else { "" }, scale)); }
     m.child(gpui_ui::h_flex().w_full().justify_end().child(action_btn("board-close", t("Common.Close"), true, tokens, metrics, scale, move || close(CoreModalAction::Close))))
 }
 
@@ -1672,7 +1672,7 @@ pub fn render_surface_presets_modal(state: &SurfacePresetsModalState, tokens: &T
     let close = on_action;
     let mut m = card(tokens, metrics).w(px(420.0)).gap(px(metrics.spacing.sm)).child(section_title(t("Settings.Appearance.Theme"), tokens, scale));
     let opts = if state.options.is_empty() { vec!["default".into(),"paper".into(),"dark".into()] } else { state.options.clone() };
-    for opt in opts { let selected = opt == state.selected; m = m.child(row(tokens, metrics, opt, if selected { "selected".into() } else { "".into() }, scale)); }
+    for opt in opts { let selected = opt == state.selected; m = m.child(row(tokens, metrics, opt, if selected { "selected" } else { "" }, scale)); }
     m.child(gpui_ui::h_flex().w_full().justify_end().child(action_btn("surface-close", t("Common.Close"), true, tokens, metrics, scale, move || close(CoreModalAction::Close))))
 }
 
@@ -1688,10 +1688,10 @@ pub fn render_engine_match_modal(state: &EngineMatchModalState, tokens: &ThemeTo
     let close = on_action;
     card(tokens, metrics).w(px(480.0)).gap(px(metrics.spacing.sm))
         .child(section_title("Engine Match", tokens, scale))
-        .child(row(tokens, metrics, "White".into(), if state.white_engine.is_empty() { "-".into() } else { state.white_engine.clone() }, scale))
-        .child(row(tokens, metrics, "Black".into(), if state.black_engine.is_empty() { "-".into() } else { state.black_engine.clone() }, scale))
-        .child(row(tokens, metrics, "Rounds".into(), state.rounds.to_string(), scale))
-        .child(row(tokens, metrics, "Move time (ms)".into(), state.movetime_ms.to_string(), scale))
+        .child(row(tokens, metrics, "White", if state.white_engine.is_empty() { "-".into() } else { state.white_engine.clone() }, scale))
+        .child(row(tokens, metrics, "Black", if state.black_engine.is_empty() { "-".into() } else { state.black_engine.clone() }, scale))
+        .child(row(tokens, metrics, "Rounds", state.rounds.to_string(), scale))
+        .child(row(tokens, metrics, "Move time (ms)", state.movetime_ms.to_string(), scale))
         .child(muted(if state.status.is_empty() { "Configure engines in Engines screen, then start match from host.".into() } else { state.status.clone() }, tokens, scale))
         .child(gpui_ui::h_flex().w_full().justify_end().child(action_btn("match-close", t("Common.Close"), true, tokens, metrics, scale, move || close(CoreModalAction::Close))))
 }
@@ -1708,7 +1708,7 @@ pub fn render_tournament_modal(state: &TournamentModalState, tokens: &ThemeToken
     let mut m = card(tokens, metrics).w(px(520.0)).gap(px(metrics.spacing.sm))
         .child(section_title(t("Files.FileType.Tournament"), tokens, scale))
         .child(row(tokens, metrics, t("Common.Name"), if state.name.is_empty() { "New tournament".into() } else { state.name.clone() }, scale))
-        .child(row(tokens, metrics, "Rounds".into(), state.rounds.to_string(), scale));
+        .child(row(tokens, metrics, "Rounds", state.rounds.to_string(), scale));
     if state.players.is_empty() { m = m.child(muted("No players added yet.", tokens, scale)); }
     for p in &state.players { m = m.child(muted(p.clone(), tokens, scale)); }
     m.child(muted(if state.status.is_empty() { "Pairings generated via tools::generate_round_robin_pairings when started by host.".into() } else { state.status.clone() }, tokens, scale))
@@ -1721,10 +1721,10 @@ pub fn render_epd_suite_modal(state: &EpdSuiteModalState, tokens: &ThemeTokens, 
     let close = on_action;
     card(tokens, metrics).w(px(480.0)).gap(px(metrics.spacing.sm))
         .child(section_title("EPD Suite", tokens, scale))
-        .child(row(tokens, metrics, "Suite".into(), if state.path.is_empty() { "No suite selected".into() } else { state.path.clone() }, scale))
-        .child(row(tokens, metrics, "Total".into(), state.total.to_string(), scale))
-        .child(row(tokens, metrics, "Passed".into(), state.passed.to_string(), scale))
-        .child(row(tokens, metrics, "Failed".into(), state.failed.to_string(), scale))
+        .child(row(tokens, metrics, "Suite", if state.path.is_empty() { "No suite selected".into() } else { state.path.clone() }, scale))
+        .child(row(tokens, metrics, "Total", state.total.to_string(), scale))
+        .child(row(tokens, metrics, "Passed", state.passed.to_string(), scale))
+        .child(row(tokens, metrics, "Failed", state.failed.to_string(), scale))
         .child(muted(if state.status.is_empty() { "Load an .epd file and run with selected engine (host).".into() } else { state.status.clone() }, tokens, scale))
         .child(gpui_ui::h_flex().w_full().justify_end().child(action_btn("epd-close", t("Common.Close"), true, tokens, metrics, scale, move || close(CoreModalAction::Close))))
 }
@@ -1735,7 +1735,7 @@ pub fn render_openings_book_modal(state: &OpeningsBookModalState, tokens: &Theme
     let close = on_action;
     let mut m = card(tokens, metrics).w(px(480.0)).gap(px(metrics.spacing.sm))
         .child(section_title("Opening Book", tokens, scale))
-        .child(row(tokens, metrics, "Book".into(), if state.path.is_empty() { "No book selected".into() } else { state.path.clone() }, scale));
+        .child(row(tokens, metrics, "Book", if state.path.is_empty() { "No book selected".into() } else { state.path.clone() }, scale));
     if state.moves.is_empty() { m = m.child(muted("No moves loaded. Select a .bin/.lkop book.", tokens, scale)); }
     for mv in state.moves.iter().take(20) { m = m.child(muted(mv.clone(), tokens, scale)); }
     m.child(muted(if state.status.is_empty() { "Uses tools::opening polyglot book reader.".into() } else { state.status.clone() }, tokens, scale))

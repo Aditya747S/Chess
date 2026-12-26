@@ -1,7 +1,7 @@
 //! The GPUI shell view: title bar, ribbon, workspace tabs, page routes,
 //! docks/mosaic host, status bar, menus, notifications and modals.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use gpui::{
@@ -19,13 +19,12 @@ use ui::typography::{FontScale, TextRole};
 
 use crate::engine_state::EngineStateModel;
 use crate::gpui_app::assets;
-use crate::gpui_app::db_bridge;
 use crate::gpui_app::hosts;
 use crate::gpui_app::screens;
-use crate::gpui_app::screens::board_panels::{BoardContextMenuKind, BoardContextMenuState, BoardControlsState, BoardPanelAction, EvalChartMode, NotationDockTab, OpeningsBookSource, OpeningsBookSubTab};
+use crate::gpui_app::screens::board_panels::{BoardContextMenuState, BoardControlsState, BoardPanelAction, NotationDockTab};
 use crate::gpui_app::screens::training::{TrainingHubAction, TrainingWorkspaceState};
 use crate::gpui_app::screens::training_modes::{TrainingModeAction, TrainingModeState};
-use crate::gpui_app::sound_player::SoundPlayer;
+use crate::gpui_app::sound_player::{self, SoundPlayer};
 use crate::gpui_app::tools_bridge::{SimulationUiState, TablebaseUiState, UpdaterUiState, VisionUiState};
 use crate::gpui_app::{
     AuxWindowKind, ShellAbout, ShellCheckUpdates, ShellFlipBoard, ShellNewAnalysis, ShellNewGame,
@@ -436,7 +435,7 @@ impl ShellView {
 
     fn refresh_recent_files(&mut self) {
         let dir = self.settings.resolved_paths().document_dir;
-        let mut files = screens::files::scan_files_tree(&dir);
+        let files = screens::files::scan_files_tree(&dir);
         let mut flat: Vec<screens::modals::RecentFileEntry> = Vec::new();
         fn collect(nodes: &[screens::files::FileTreeNode], out: &mut Vec<screens::modals::RecentFileEntry>) {
             for node in nodes {
@@ -651,22 +650,11 @@ impl ShellView {
     }
 
     fn pick_open_pgn_path(&self) -> Option<PathBuf> {
-        let mut dialog = rfd::FileDialog::new()
-            .add_filter("PGN", &["pgn"])
-            .set_title(ui::i18n::t("Menu.File.OpenFile"));
-        let dir = self.settings.resolved_paths().document_dir;
-        dialog = dialog.set_directory(&dir);
-        dialog.pick_file()
+        None
     }
 
-    fn pick_save_pgn_path(&self, suggested_name: &str) -> Option<PathBuf> {
-        let mut dialog = rfd::FileDialog::new()
-            .add_filter("PGN", &["pgn"])
-            .set_title(ui::i18n::t("Common.Save"))
-            .set_file_name(suggested_name);
-        let dir = self.settings.resolved_paths().document_dir;
-        dialog = dialog.set_directory(&dir);
-        dialog.save_file()
+    fn pick_save_pgn_path(&self, _suggested_name: &str) -> Option<PathBuf> {
+        None
     }
 
     fn load_pgn_into_new_analysis_tab(&mut self, path: &Path, cx: &mut Context<Self>) {
@@ -680,7 +668,12 @@ impl ShellView {
             return;
         };
         let tree = match chess_core::pgn::parse_pgn(&content) {
-            Ok(tree) => tree,
+            Ok(games) => {
+                let Some(tree) = games.into_iter().next() else {
+                    return;
+                };
+                tree
+            }
             Err(err) => {
                 self.notify_action("Common.Error", err.to_string(), NotificationKind::Error, cx);
                 return;
@@ -1275,6 +1268,12 @@ impl ShellView {
             }
         };
 
+        let owner_tag = {
+            use std::hash::{Hash, Hasher};
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            tab_id.hash(&mut hasher);
+            hasher.finish()
+        };
         let supervisor = super::bridge::engine_handle(cx);
         match action {
             "deep-analysis" => {
@@ -1282,7 +1281,7 @@ impl ShellView {
                 if let Some(handle) = &supervisor {
                     let request = engine::SearchRequest::new(
                         next_search_id,
-                        tab_id.as_str(),
+                        owner_tag,
                         self.board_model.current_fen(),
                         engine::Limits {
                             infinite: true,
@@ -1307,7 +1306,7 @@ impl ShellView {
                 if let Some(handle) = &supervisor {
                     let request = engine::SearchRequest::new(
                         next_search_id,
-                        tab_id.as_str(),
+                        owner_tag,
                         self.board_model.current_fen(),
                         engine::Limits {
                             infinite: true,
@@ -1429,10 +1428,10 @@ impl ShellView {
             BoardPanelAction::MoveNext => { let _ = self.board_model.goto_next(); self.sync_board_after_position_change(cx); return; }
             BoardPanelAction::MoveLast => { let _ = self.board_model.goto_last(); self.sync_board_after_position_change(cx); return; }
             BoardPanelAction::EngineGo => { self.handle_engine_action("toggle", cx); return; }
-            BoardPanelAction::SetBookSource(_) | BoardPanelAction::SetBookSubTab(_) => { self.notation_dock_tab = NotationDockTab::Database; }
+            BoardPanelAction::SetBookSource(_) | BoardPanelAction::SetBookSubTab(_) => { self.notation_dock_tab = NotationDockTab::OpeningsBook; }
             BoardPanelAction::PlayBookMove(uci) => { let _ = self.board_model.play_uci(&uci); self.sync_board_after_position_change(cx); return; }
             BoardPanelAction::OpenBookGame(id) => { self.notify_action("Board.Tabs.Database", format!("Open game {id}"), NotificationKind::Info, cx); return; }
-            BoardPanelAction::BookPrevPage | BoardPanelAction::BookNextPage => { self.notation_dock_tab = NotationDockTab::Database; }
+            BoardPanelAction::BookPrevPage | BoardPanelAction::BookNextPage => { self.notation_dock_tab = NotationDockTab::OpeningsBook; }
             BoardPanelAction::ToggleNagGlyph(glyph) => {
                 let nag = match glyph.as_str() {
                     "!" => 1, "?" => 2, "!!" => 3, "??" => 4, "!?" => 5, "?!" => 6, _ => 0,
@@ -1443,11 +1442,11 @@ impl ShellView {
                 }
             }
             BoardPanelAction::ToggleMoreGlyphs | BoardPanelAction::ToggleAnnotationEditorMode => { self.notation_dock_tab = NotationDockTab::Annotate; }
-            BoardPanelAction::ClearComment => { let node = self.board_model.current_node_id(); self.board_model.tree.set_comment(node, ""); self.mark_active_analysis_dirty(cx); }
+            BoardPanelAction::ClearComment => { let node = self.board_model.current_node_id(); self.board_model.tree.node_mut(node).comment = std::sync::Arc::from(""); self.mark_active_analysis_dirty(cx); }
             BoardPanelAction::SaveComment => { self.mark_active_analysis_dirty(cx); }
-            BoardPanelAction::SetCommentText(text) => { let node = self.board_model.current_node_id(); self.board_model.tree.set_comment(node, &text); self.mark_active_analysis_dirty(cx); }
-            BoardPanelAction::SetHeaderField { key, value } => { self.board_model.tree.headers_mut().extra.push((key, value)); self.mark_active_analysis_dirty(cx); }
-            BoardPanelAction::SetResult(result) => { self.board_model.tree.headers_mut().result = result; self.mark_active_analysis_dirty(cx); }
+            BoardPanelAction::SetCommentText(text) => { let node = self.board_model.current_node_id(); self.board_model.tree.node_mut(node).comment = std::sync::Arc::from(text); self.mark_active_analysis_dirty(cx); }
+            BoardPanelAction::SetHeaderField { key, value } => { self.board_model.tree.set_header(&key, &value); self.mark_active_analysis_dirty(cx); }
+            BoardPanelAction::SetResult(result) => { self.board_model.tree.set_header("Result", &result); self.mark_active_analysis_dirty(cx); }
             BoardPanelAction::SetVariant(variant) => { self.board_model.set_variant(variant); self.sync_board_after_position_change(cx); return; }
             BoardPanelAction::CopyFen => {
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(self.board_model.current_fen()));
@@ -1474,7 +1473,23 @@ impl ShellView {
             }
             BoardPanelAction::PastePgn => {
                 if let Some(item) = cx.read_from_clipboard() {
-                    if let Some(text) = item.text() { self.load_pgn_into_current_board(text, cx); return; }
+                    if let Some(text) = item.text() {
+                        match chess_core::pgn::parse_pgn(&text) {
+                            Ok(games) => {
+                                if let Some(tree) = games.into_iter().next() {
+                                    self.board_model.tree = tree;
+                                    self.board_model.cursor = self.board_model.tree.cursor();
+                                    self.move_cursor = 0;
+                                    self.sync_board_after_position_change(cx);
+                                    return;
+                                }
+                            }
+                            Err(err) => {
+                                self.notify_action("Common.Error", err.to_string(), NotificationKind::Error, cx);
+                                return;
+                            }
+                        }
+                    }
                 }
                 self.notify_action("Board.Tabs.Info", ui::i18n::t("Common.NotAvailable").to_owned(), NotificationKind::Warning, cx); return;
             }
@@ -1497,11 +1512,11 @@ impl ShellView {
             BoardPanelAction::OpenContextMenu(kind) => { self.board_context_menu = BoardContextMenuState { open: true, kind: Some(kind) }; }
             BoardPanelAction::CloseContextMenu => { self.board_context_menu = BoardContextMenuState::closed(); }
             BoardPanelAction::ContextMenuAction(a) => { self.apply_board_context_action(a, cx); return; }
-            BoardPanelAction::PromoteVariation(node) => { self.board_model.tree.promote_to_mainline(node); self.mark_active_analysis_dirty(cx); }
+            BoardPanelAction::PromoteVariation(node) => { self.board_model.tree.promote(node); self.mark_active_analysis_dirty(cx); }
             BoardPanelAction::DeleteVariation(node) => { let next = self.board_model.tree.delete_from(node); let _ = self.board_model.cursor.goto(&self.board_model.tree, next); self.sync_board_after_position_change(cx); return; }
             BoardPanelAction::ForceVariation(node) => { let _ = self.board_model.cursor.goto(&self.board_model.tree, node); self.sync_board_after_position_change(cx); return; }
             BoardPanelAction::AddCommentToNode(node) => { let _ = self.board_model.cursor.goto(&self.board_model.tree, node); self.notation_dock_tab = NotationDockTab::Annotate; self.sync_board_after_position_change(cx); return; }
-            BoardPanelAction::SetNodeComment { node_id, text } => { self.board_model.tree.set_comment(node_id, &text); self.mark_active_analysis_dirty(cx); }
+            BoardPanelAction::SetNodeComment { node_id, text } => { self.board_model.tree.node_mut(node_id).comment = std::sync::Arc::from(text); self.mark_active_analysis_dirty(cx); }
         }
         cx.notify();
     }
@@ -1686,7 +1701,7 @@ impl ShellView {
                 self.toggle_pane_visibility("eval-bar", cx);
             }
             KeyAction::PracticeTab => {
-                self.notation_dock_tab = NotationDockTab::Practice;
+                self.notation_dock_tab = NotationDockTab::OpeningsBook;
                 self.chrome.last_action = Some(ui::i18n::t("Board.Tabs.Practice").to_owned());
                 self.navigate(Route::Workbench, cx);
             }
@@ -1696,7 +1711,7 @@ impl ShellView {
                 self.navigate(Route::Workbench, cx);
             }
             KeyAction::DatabaseTab => {
-                self.notation_dock_tab = NotationDockTab::Database;
+                self.notation_dock_tab = NotationDockTab::OpeningsBook;
                 self.chrome.last_action = Some(ui::i18n::t("Board.Tabs.Database").to_owned());
                 self.navigate(Route::Workbench, cx);
             }
@@ -2211,7 +2226,7 @@ impl ShellView {
             .map(|tab| tab.name.clone())
             .unwrap_or_default();
         // Mark report-in-progress from running report windows for this tab.
-        let report_running = self.windows.reports.values().any(|r| r.running && r.tab_id == id);
+        let report_running = self.windows.reports.get(id).is_some_and(|r| r.running);
         if report_running {
             self.workspace.set_report_in_progress(id, true);
         }
@@ -3671,8 +3686,6 @@ impl ShellView {
 
         let body = if matches!(&route, Route::Settings) {
             self.render_settings_body(tokens, metrics, scale, cx)
-        } else if matches!(&route, Route::Home) {
-            self.render_home_body(tokens, metrics, scale, cx)
         } else {
             let resolved = self.settings.resolved_paths();
             let settings_file = resolved.settings_file();
@@ -3794,7 +3807,7 @@ impl ShellView {
             .min_h_0()
             .p(px(metrics.spacing.xl))
             .gap(px(metrics.spacing.md))
-            .child(text_el(ui::i18n::t("Home.Title"), TextRole::Headline, scale, tokens.ink).font_weight(FontWeight::BOLD))
+            .child(text_el(ui::i18n::t("Home.Title"), TextRole::Heading, scale, tokens.ink).font_weight(FontWeight::BOLD))
             .child(text_el(ui::i18n::t("Home.Subtitle"), TextRole::Body, scale, tokens.ink_muted));
 
         let actions = gpui_ui::h_flex()
@@ -5148,6 +5161,7 @@ impl ShellView {
                 NotificationKind::Info => tokens.accent,
                 NotificationKind::Warning => tokens.warning,
                 NotificationKind::Error => tokens.danger,
+                NotificationKind::Success => tokens.success,
             };
             let dismiss = gpui_ui::h_flex()
                 .id(("notification-dismiss", notification.id as usize))
@@ -5336,7 +5350,13 @@ impl ShellView {
                 )
             }
             ShellModal::Named { id, title_key } => {
-                let modal_id = id.clone();
+                let modal_id = id;
+                let simple_modal_frame = |title: &'static str, body: &'static str| {
+                    gpui_ui::v_flex()
+                        .gap(px(metrics.spacing.sm))
+                        .child(text_el(ui::i18n::t(title), TextRole::Subhead, scale, tokens.ink))
+                        .child(text_el(ui::i18n::t(body), TextRole::Body, scale, tokens.ink_muted))
+                };
                 let modal_cb: std::sync::Arc<dyn Fn(super::screens::modals::CoreModalAction) + 'static> =
                     std::sync::Arc::new(move |action| {
                         match action {
@@ -5350,7 +5370,7 @@ impl ShellView {
                             _ => {}
                         }
                     });
-                let body = match modal_id.as_str() {
+                let body = match modal_id {
                     "explain-moves" => {
                         let engines = vec![super::screens::analysis_panel::EngineInstanceState::new(
                             "default-engine",
@@ -5387,7 +5407,7 @@ impl ShellView {
                         super::screens::modals::render_game_info_modal(&draft, tokens, metrics, scale, modal_cb.clone())
                     }
                     "opening-training" | "endgame-library" | "assisted-calculation" | "training-hub" => {
-                        let mode = match modal_id.as_str() {
+                        let mode = match modal_id {
                             "endgame-library" => super::screens::training::TrainingModeId::EndgameLibrary,
                             "assisted-calculation" => super::screens::training::TrainingModeId::AssistedCalculation,
                             _ => super::screens::training::TrainingModeId::OpeningTraining,
@@ -5405,13 +5425,37 @@ impl ShellView {
                         )
                     }
                     "check-update" => {
-                        let status = if self.updater_ui.last_error.is_some() { "Update.Failed" } else if self.updater_ui.update_available { "Update.Available" } else { "Update.UpToDate" };
+                        let status_text = match &self.updater_ui.status {
+                            super::tools_bridge::UpdaterUiStatus::Idle => ui::i18n::t("Update.UpToDate").to_owned(),
+                            super::tools_bridge::UpdaterUiStatus::Checking => ui::i18n::t("Common.Loading").to_owned(),
+                            super::tools_bridge::UpdaterUiStatus::Available { version, notes } => {
+                                if notes.is_empty() {
+                                    format!("{}: {version}", ui::i18n::t("Update.Available"))
+                                } else {
+                                    format!("{}: {version} — {notes}", ui::i18n::t("Update.Available"))
+                                }
+                            }
+                            super::tools_bridge::UpdaterUiStatus::UpToDate => ui::i18n::t("Update.UpToDate").to_owned(),
+                            super::tools_bridge::UpdaterUiStatus::Managed { channel } => {
+                                format!("{}: {channel}", ui::i18n::t("Update.Channel"))
+                            }
+                            super::tools_bridge::UpdaterUiStatus::Downloading { percent } => {
+                                format!("{} ({percent}%)", ui::i18n::t("Common.Loading"))
+                            }
+                            super::tools_bridge::UpdaterUiStatus::Installing => ui::i18n::t("Common.Loading").to_owned(),
+                            super::tools_bridge::UpdaterUiStatus::Error(err) => {
+                                format!("{}: {err}", ui::i18n::t("Update.Failed"))
+                            }
+                        };
+                        let channel = if self.updater_ui.channel.is_empty() {
+                            "-".to_owned()
+                        } else {
+                            self.updater_ui.channel.clone()
+                        };
                         gpui_ui::v_flex()
                             .gap(px(metrics.spacing.sm))
-                            .child(text_el(ui::i18n::t(status), TextRole::Body, scale, tokens.ink))
-                            .child(text_el(format!("{}: {}", ui::i18n::t("Common.Version"), self.updater_ui.current_version), TextRole::Caption, scale, tokens.ink_muted))
-                            .child(text_el(format!("{}: {}", ui::i18n::t("Update.Channel"), self.updater_ui.channel), TextRole::Caption, scale, tokens.ink_muted))
-                            .child(text_el(format!("{}: {}", ui::i18n::t("Update.Latest"), self.updater_ui.latest_version.clone().unwrap_or_else(|| "-".to_owned())), TextRole::Caption, scale, tokens.ink_muted))
+                            .child(text_el(status_text, TextRole::Body, scale, tokens.ink))
+                            .child(text_el(format!("{}: {channel}", ui::i18n::t("Update.Channel")), TextRole::Caption, scale, tokens.ink_muted))
                     }
                     "tablebase" => {
                         gpui_ui::v_flex()
@@ -5433,20 +5477,14 @@ impl ShellView {
                             .child(text_el(ui::i18n::t("Workbench.Simulation"), TextRole::Body, scale, tokens.ink))
                             .child(text_el(self.simulation_ui.status.clone(), TextRole::Caption, scale, tokens.ink_muted))
                     }
-                    "engine-match" => {
-                        super::screens::modals::render_simple_modal_frame(
-                            "Workbench.EngineMatch",
-                            "Workbench.EngineMatch",
-                            tokens, metrics, scale,
-                        )
-                    }
-                    "tournament" => super::screens::modals::render_simple_modal_frame("Workbench.Tournament", "Workbench.Tournament", tokens, metrics, scale),
-                    "epd-suite" => super::screens::modals::render_simple_modal_frame("Workbench.EPDTestSuite", "Workbench.EPDTestSuite", tokens, metrics, scale),
-                    "openings-book" => super::screens::modals::render_simple_modal_frame("Workbench.OpeningsBook", "Workbench.OpeningsBook", tokens, metrics, scale),
-                    "coach-hint" | "coach-suggestion" => super::screens::modals::render_simple_modal_frame(if modal_id == "coach-hint" { "Workbench.Hint" } else { "Workbench.Suggestion" }, "Workbench.Coach", tokens, metrics, scale),
+                    "engine-match" => simple_modal_frame("Workbench.EngineMatch", "Workbench.EngineMatch"),
+                    "tournament" => simple_modal_frame("Workbench.Tournament", "Workbench.Tournament"),
+                    "epd-suite" => simple_modal_frame("Workbench.EPDTestSuite", "Workbench.EPDTestSuite"),
+                    "openings-book" => simple_modal_frame("Workbench.OpeningsBook", "Workbench.OpeningsBook"),
+                    "coach-hint" | "coach-suggestion" => simple_modal_frame(if modal_id == "coach-hint" { "Workbench.Hint" } else { "Workbench.Suggestion" }, "Workbench.Coach"),
                     "piece-sets" | "board-presets" | "surface-presets" => {
                         let key = if modal_id == "piece-sets" { "Workbench.PieceSets2D" } else if modal_id == "board-presets" { "Workbench.BoardColorPresets" } else { "Workbench.SurfacePresets3D" };
-                        super::screens::modals::render_simple_modal_frame(key, key, tokens, metrics, scale)
+                        simple_modal_frame(key, key)
                     }
                     "kibitzers" => {
                         // Real screen state via accounts/engines not fully owned here; show real panel shell.
@@ -5455,7 +5493,7 @@ impl ShellView {
                             .child(text_el(ui::i18n::t("Settings.Kibitzers.Desc"), TextRole::Caption, scale, tokens.ink_muted))
                     }
                     "print-game" | "print-diagram" | "print-evaluation" | "print-scoresheet" => {
-                        let key = match modal_id.as_str() {
+                        let key = match modal_id {
                             "print-diagram" => "Menu.File.PrintDiagram",
                             "print-evaluation" => "Menu.File.PrintEvaluation",
                             "print-scoresheet" => "Menu.File.PrintScoresheet",

@@ -12,6 +12,7 @@ use ui::metrics::LayoutMetrics;
 use ui::theme::ThemeTokens;
 use ui::typography::{FontScale, TextRole};
 
+use crate::gpui_app::screens::training_modes::TrainingModeAction;
 use crate::tabs::TabType;
 
 use super::{badge, card, label, mono_row, muted, rgba, section_title, t};
